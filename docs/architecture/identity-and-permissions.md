@@ -1,0 +1,100 @@
+# Identity and Permissions
+
+## Identity providers
+
+Authentication is abstracted behind `IIdentityProvider`. A deployment enables one or more
+providers; each resolves a login to a `Principal` with a stable `ExternalId` and the set of
+directory groups the user belongs to.
+
+| Provider | Mechanism | Status |
+|----------|-----------|--------|
+| Active Directory (LDAP) | Username and password form; LDAP bind over LDAPS using `System.DirectoryServices.Protocols` (cross-platform); group membership read from `memberOf` with nested group expansion via `tokenGroups` | Version 1 |
+| Active Directory (Kerberos single sign-on) | ASP.NET Core Negotiate authentication (`Microsoft.AspNetCore.Authentication.Negotiate`); works on Windows and on Linux with a keytab; falls back to the LDAP form when the browser cannot negotiate | Version 1 |
+| Local accounts | Password hashed with PBKDF2 (built into .NET); intended for bootstrap, break-glass administration and small installs without a directory | Version 1 |
+| OpenID Connect | `Microsoft.AspNetCore.Authentication.OpenIdConnect`; covers AD FS, Keycloak, Entra ID and similar | Planned |
+| SAML 2.0 | Only if required; no permissive, maintained .NET library is adopted yet | Not planned |
+
+Design points:
+
+- `ExternalId` for AD is the `objectGUID`, not the username, so renames do not create duplicate
+  principals, and so both sites map the same person to the same `Principal` row (which is
+  replicated).
+- Group membership is captured at login and refreshed by a periodic directory sync job so that
+  removals from a group take effect within a bounded time even without a fresh login. The refresh
+  interval is configurable (default 15 minutes) and a session can be forced to re-evaluate.
+- Directory groups can be mapped to Alexandria roles (for example `ALEXANDRIA-ADMINS` to System
+  Administrator, or a project group to Editor on that project). Mappings are replicated.
+- Sessions use ASP.NET Core cookie authentication with the data-protection keys stored per site;
+  sessions are therefore site-local, and a user who switches site addresses logs in again (or is
+  signed in silently by Kerberos).
+- API access for scripts uses personal access tokens scoped to a user, stored hashed.
+
+## Authorisation model
+
+### Roles
+
+| Scope | Role | Capabilities |
+|-------|------|--------------|
+| System | **System Administrator** | Everything: sites, replication, models, identity configuration, all projects. |
+| System | **Project Creator** | Can create projects (becomes Admin of what they create). |
+| Project | **Admin** | Manage members and roles, project settings, delete project, export. |
+| Project | **Editor** | Create, edit, move, delete any page or document in the project; restore revisions. |
+| Project | **Contributor** | Create pages and upload documents; edit pages and documents they created; comment. |
+| Project | **Viewer** | Read pages and documents; download; use the assistant over the project. |
+
+Project visibility adds one shortcut: an `Internal` project grants `Viewer` to every authenticated
+user without explicit membership. `Private` projects require membership.
+
+### Resolution
+
+```
+effectiveRole(user, project) = max(
+    role of direct membership of user,
+    roles of memberships held by any group the user belongs to (directly or nested),
+    Viewer if project.Visibility == Internal,
+    Admin if user is System Administrator
+)
+```
+
+The set of accessible projects for a user is computed once per request (and cached per session
+with invalidation on membership change), producing `AccessibleProjectIds` with the role for each.
+Every query that returns content carries this set as a predicate. There is one implementation,
+`ProjectAccessPolicy` in `Alexandria.Core`, used by the UI, the HTTP API, search and the
+assistant; nothing else decides access.
+
+### Where enforcement happens
+
+| Path | Enforcement |
+|------|-------------|
+| Page and document pages in the UI | ASP.NET Core authorisation policy before rendering. |
+| HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
+| Blob download | Blob URLs are never public; a download is authorised against the owning document or page, then streamed. |
+| Search | `Chunk.ProjectId IN AccessibleProjectIds` in the query; vector candidates filtered before scoring. |
+| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds`, evaluated at the time of each message, not when the conversation was created. A conversation over a project the user has since lost access to retrieves nothing from it. |
+| Replication | Not a user path; peers authenticate with mutual TLS and are trusted to replicate all data. |
+| Export | Requires Admin on the project; exports are audit-logged. |
+
+### Page-level restrictions (planned)
+
+The model reserves a `PageRestriction` entity (page id, principal id, allowed role) so that a
+subtree within a project can be narrowed to a subset of members. Because chunks are denormalised
+with `ProjectId`, adding `PageId`-level filtering is a second predicate on the same queries and
+does not change the architecture. It is deferred from version 1 to keep the permission model easy
+to reason about.
+
+## Administration
+
+- A first-run wizard creates the bootstrap local administrator and, optionally, the directory
+  connection. Local accounts can be disabled once directory login works, except for break-glass
+  accounts flagged as such.
+- Admins see effective permissions per user ("why can this person see this project?") including
+  the group chain that granted it.
+- All permission changes, logins, failed logins and token creation are written to the audit log.
+
+## Permission consistency across sites
+
+Permission data (principals, memberships, mappings) replicates like everything else. During a link
+outage, a revocation made at one site is not visible at the other until the link returns; the
+window is the replication lag. This is inherent to two independently writable sites and is
+documented for operators in [multi-site-replication.md](multi-site-replication.md). Membership
+changes are last-writer-wins by hybrid logical clock, with the audit log preserving both sides.

@@ -1,0 +1,33 @@
+# Architecture Decision Records
+
+Each record captures one significant decision: the context, the options considered, the decision
+and its consequences. Records are numbered and never deleted; a superseded record links to its
+replacement.
+
+| ADR | Title | Status |
+|-----|-------|--------|
+| [0001](ADR-0001-dotnet-modular-monolith.md) | .NET 10 modular monolith with a separate inference host | Accepted |
+| [0002](ADR-0002-blazor-ui.md) | Blazor for the web UI | Accepted |
+| [0003](ADR-0003-database.md) | PostgreSQL for production, SQLite for single-node, through EF Core | Accepted |
+| [0004](ADR-0004-application-level-replication.md) | Application-level multi-master replication | Accepted |
+| [0005](ADR-0005-inference-engine.md) | llama.cpp as the built-in inference engine behind an OpenAI-compatible abstraction | Accepted |
+| [0006](ADR-0006-identity-providers.md) | Pluggable identity providers, Active Directory first | Accepted |
+| [0007](ADR-0007-project-scoped-permissions.md) | Project-scoped permissions enforced at retrieval | Accepted |
+| [0008](ADR-0008-content-addressed-blobs.md) | Content-addressed blob store | Accepted |
+| [0009](ADR-0009-hybrid-search.md) | Hybrid search with database full-text and in-process vectors | Accepted |
+| [0010](ADR-0010-gitflow-and-licensing.md) | Gitflow branching, MIT licence and dependency licence policy | Accepted |
+| [0011](ADR-0011-document-rendering.md) | Document rendering without external converters | Accepted |
+
+## Template
+
+```markdown
+# ADR-NNNN: Title
+
+**Status:** Proposed | Accepted | Superseded by ADR-MMMM
+**Date:** YYYY-MM-DD
+
+## Context
+## Options considered
+## Decision
+## Consequences
+```
