@@ -1,0 +1,20 @@
+# Alexandria Documentation
+
+- [Architecture overview](architecture/overview.md) - start here.
+- [Architecture decision records](architecture/decisions/README.md)
+- [Roadmap](roadmap.md)
+
+Deep dives:
+
+- [Data model](architecture/data-model.md)
+- [Document pipeline](architecture/document-pipeline.md)
+- [AI assistant and model hosting](architecture/ai-assistant.md)
+- [Identity and permissions](architecture/identity-and-permissions.md)
+- [Multi-site replication](architecture/multi-site-replication.md)
+- [Backup and disaster recovery](architecture/backup-and-disaster-recovery.md)
+- [Deployment and hardware](architecture/deployment-and-hardware.md)
+- [Security](architecture/security.md)
+- [Third-party dependencies](architecture/third-party-dependencies.md)
+
+Operator guides (installation, configuration, runbooks) will be added under `docs/operations/`
+as the implementation lands.

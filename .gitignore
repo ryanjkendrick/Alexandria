@@ -1,0 +1,31 @@
+# .NET build output
+bin/
+obj/
+out/
+publish/
+*.user
+*.suo
+*.swp
+.vs/
+.vscode/
+.idea/
+*.DotSettings.user
+TestResults/
+*.trx
+BenchmarkDotNet.Artifacts/
+
+# Local data and secrets
+/data/
+*.secrets.json
+appsettings.*.local.json
+*.pfx
+*.key
+
+# Models and bundles are never committed
+/models/
+*.gguf
+/dist/
+
+# OS
+.DS_Store
+Thumbs.db
