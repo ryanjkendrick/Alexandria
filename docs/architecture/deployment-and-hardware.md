@@ -4,10 +4,15 @@
 
 | Process | Role | Required |
 |---------|------|----------|
-| `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling | Yes |
-| `alexandria --worker` (same binary) | Document extraction, chunking, embedding requests, backups. Isolated so that a hostile or malformed file can only take down the worker | Yes on PostgreSQL; on SQLite the worker runs in-process (single-writer constraint) |
-| `alexandria-inference` (`Alexandria.Inference`) | Model hosting | Yes for the assistant; the portal works without it |
+| `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling, owner of in-memory indexes | Yes |
+| `alexandria --worker` (same binary) | Long-running jobs: chunking and publication, embedding requests, backups, retention | Separate service on PostgreSQL; runs in-process on SQLite (single-writer constraint) |
+| `alexandria extract` (same binary, short-lived child) | Parses one file and writes the extracted block model; no database or network access; killed by the parent on time or memory breach | **Always**, on both providers; this is the isolation boundary for untrusted files |
+| `alexandria-inference` (`Alexandria.Inference`) | Model hosting | Yes for the assistant; the portal, including full-text search, works without it |
 | PostgreSQL | Database | Recommended; SQLite built in as the alternative |
+
+Monitoring and installation describe this topology: the web service, the worker (as a service or
+as a thread pool inside the web service on SQLite), the extraction child processes it spawns, and
+the inference host. Each has its own health signal on the dashboard.
 
 All Alexandria processes run as Windows services or systemd units (`Microsoft.Extensions.Hosting`
 WindowsServices and Systemd integrations). Each is a self-contained .NET publish for `win-x64`,
@@ -19,7 +24,7 @@ WindowsServices and Systemd integrations). Each is a self-contained .NET publish
 |----------|--------------------|
 | Windows Server 2019 or later | NVIDIA driver supporting CUDA 12 (for GPU inference) |
 | Linux (x64 glibc distributions) | `libicu` (or run with invariant globalisation), `libssl`, `libldap` (for `System.DirectoryServices.Protocols`), `krb5` / `libgssapi` (for Kerberos single sign-on), NVIDIA driver supporting CUDA 12 or a Vulkan-capable driver |
-| All | Internal CA certificate for HTTPS; a second host name or port for the content origin (see the security document); for directory login, a reachable domain controller on each site's subnet |
+| All | Internal CA certificate for HTTPS covering both the application host name and the **content host name** (a separate name, not a port: browsers do not scope cookies by port; see the security document); for directory login, a reachable domain controller on each site's subnet |
 
 ### Directory prerequisites
 
@@ -132,7 +137,7 @@ Container images (one per process) are also published for teams that prefer them
 
 | Layer | Examples | Where |
 |-------|----------|-------|
-| Static | Listening addresses, certificate paths, content origin, database connection, data root, directory servers | `appsettings.json`, environment variables, secrets file |
+| Static | Listening addresses, certificate paths, application and content host names, database connection, data root, directory servers, extraction limits | `appsettings.json`, environment variables, secrets file |
 | Site settings | Peers, model assignments, hardware profile, backup target and schedule | Database (site-local), admin UI |
 | Global settings | Branding, default roles, group mappings, feature flags | Database (replicated), admin UI |
 
@@ -140,8 +145,7 @@ Container images (one per process) are also published for teams that prefer them
 
 | Port | Process | Purpose |
 |------|---------|---------|
-| 443 | alexandria | HTTPS for users and API (application origin) |
-| 8443 | alexandria | Content origin: converted documents, pdf.js, Mermaid (no session cookie); may instead be a second host name on 443 |
+| 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, Mermaid, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ |
 | 8444 | alexandria | Replication endpoint (mTLS); may share 443 |
 | 9443 | alexandria-inference | OpenAI-compatible and admin API, private interface |
 | 5432 | PostgreSQL | Database, local or private segment |

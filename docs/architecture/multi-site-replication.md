@@ -17,8 +17,8 @@ or stops on the first conflict, so Alexandria replicates at the application leve
 what each change means. See [ADR-0004](decisions/ADR-0004-application-level-replication.md).
 
 **Version 1 supports two sites.** The protocol is written so that more sites can be added, but
-cross-origin causal ordering (see "Three or more sites") is not implemented until a later phase,
-and the documentation claims nothing beyond two until it is.
+transitive forwarding is not implemented until a later phase, and the documentation claims nothing
+beyond two until it is.
 
 ## Model
 
@@ -45,12 +45,13 @@ Every write transaction appends a `Change`:
 |-------|---------|
 | `Id` | UUID v7 |
 | `OriginSiteId` | Site where the change was made |
-| `OriginEpoch` | Incarnation of the origin site; bumped whenever the site is restored from backup or re-seeded |
-| `Sequence` | Per-origin, per-epoch, gap-free integer that increases in **commit order** |
+| `OriginIncarnation` | Random 128-bit identifier of the origin site's current incarnation; a new one is allocated on every restore or seed |
+| `Sequence` | Per-origin, per-incarnation, gap-free integer that increases in **commit order** |
 | `Hlc` | Hybrid logical clock timestamp (physical milliseconds + logical counter + site id) |
 | `EntityType`, `EntityId` | What was changed |
-| `Operation` | `Create`, `Update`, `Delete` (tombstone), `SetCurrentRevision`, `AddMember`, `ChunksReplaced` and similar domain operations |
+| `Operation` | `Create`, `Update`, `Delete` (tombstone), `SetCurrentRevision`, `AddMember`, `PublishGeneration` and similar domain operations |
 | `Payload` | JSON with the new state (for `Update`, the changed fields each with its own HLC) |
+| `Dependencies` | Identifiers of entities this change requires to exist (the project of a new page, the parent page, the source version of a chunk generation) |
 | `ActorId` | Who did it |
 | `BlobHashes` | Blobs the change references; must be present before the change is applied |
 
@@ -68,20 +69,26 @@ later.
 
 `Sequence` is therefore allocated from a single `SiteCounter` row that each write transaction
 updates under a row lock (`UPDATE ... RETURNING` on PostgreSQL; an `UPDATE` inside the transaction
-on SQLite, which is single-writer anyway). Writers are serialised for the few microseconds of the
-update, which guarantees that a change with sequence *n* is visible to readers only after every
-change below *n* is also visible or rolled back; a rollback re-uses nothing because the counter
-update rolls back with it. The simulation harness includes a test that commits transactions out of
-allocation order to guard this invariant.
+on SQLite, which is single-writer anyway). The row lock is held until the transaction commits, so
+every writing transaction is serialised behind the previous one; this guarantees that a change
+with sequence *n* is visible only after every change below *n* is visible or rolled back, and a
+rollback re-uses nothing because the counter update rolls back with it. The cost is that write
+transactions must stay short: the counter is taken as the **last** statement before commit, batch
+operations (ingestion, replication apply) group many rows under one change where the domain
+allows it, and contention is a metric on the dashboard. The simulation harness includes a test that
+commits transactions out of allocation order to guard the invariant.
 
-#### Epochs
+#### Incarnations
 
 A site that is restored from a backup, or re-seeded, would otherwise re-issue sequence numbers
 that its peers have already applied, and those peers would silently never pull the new changes.
-Every restore or seed bumps `OriginEpoch`, cursors are kept per `(OriginSiteId, OriginEpoch)`, and
-a peer that sees a new epoch starts that epoch at sequence 0. The restore runbook additionally
-pulls back the site's own changes from the previous epoch that the peer still holds (see
-[backup-and-disaster-recovery.md](backup-and-disaster-recovery.md)).
+Every restore or seed therefore allocates a **fresh random incarnation identifier**; cursors are
+kept per `(OriginSiteId, OriginIncarnation)`, and a peer that sees a new incarnation starts it at
+sequence 0. A random identifier rather than an incremented epoch means that restoring the same
+backup twice produces two distinct incarnations, and nothing inside the snapshot needs to be
+trusted to be unique. The previous incarnation is **fenced**: a peer that receives a change under
+an incarnation it has been told is retired rejects it, which stops a stale instance of the site
+from writing into the stream.
 
 ### Hybrid logical clocks
 
@@ -94,31 +101,59 @@ then favour the site with the fast clock.
 HLC is required from the first release, even on a single site, so that history written before a
 second site exists is orderable when replication is enabled.
 
-### Last-writer-wins registers
+### Last-writer-wins registers and projections
 
 Every mutable row carries `UpdatedHlc`, the HLC of the write that last changed it. Entities whose
-fields are merged independently (page metadata, document metadata, project settings) also carry a
-small per-field HLC map. The applier compares the incoming HLC with the stored one and only writes
-if the incoming value is newer; otherwise the incoming change is recorded as superseded. This is
-what makes convergence independent of the order in which changes arrive, and it is the only
-reason the LWW rules in the conflict table are deterministic.
+fields are merged independently also carry a per-field HLC map. The applier compares the incoming
+HLC with the stored one and only writes if the incoming value is newer; otherwise the incoming
+change is recorded as superseded. A register therefore always holds the **requested** value with
+the highest HLC, regardless of arrival order.
+
+Some registers cannot all be honoured at once: two pages may each request the other as parent,
+or two projects may request the same key. Alexandria **never repairs the registers**; a local
+repair would depend on the intermediate state a site happened to pass through and would make
+sites diverge. Instead each site keeps the registers as requested and computes a **materialised
+projection** from them with a deterministic rule. Because the registers converge and the rule is a
+pure function of the registers, the projections converge too.
+
+| Register | Projection rule |
+|----------|-----------------|
+| `Page.RequestedParentId` | Walk from each page up the requested parents. If the walk reaches the root, the requested parent is materialised. If it enters a cycle, the cycle member whose parent register has the **highest HLC** is materialised at the project root (the latest move is the one that completed the cycle), and the walk is repeated; pages outside the cycle that pointed into it keep their requested parent. The page moved to root is flagged so an editor can re-parent it, which writes a new register value. |
+| `Project.RequestedKey`, `Page.RequestedSlug` (per parent) | Among entities requesting the same key, the one whose key register has the **lowest HLC** keeps it; the others are materialised with a numeric suffix in HLC order (`-2`, `-3`). A later rename writes a new register value and the projection recomputes. |
+
+Projections are recomputed incrementally on apply and are what the UI, URLs and search use. The
+simulation harness asserts equality of registers **and** projections across sites after random
+operation sequences, including the known counterexamples (transient cycles created across a
+partition; a key created, renamed and concurrently reused).
+
+### Dependencies and apply order
+
+Ordering is guaranteed per origin only. Even with two sites, a change can arrive before an entity
+it needs: a page created at B inside a project that A created, replayed to a restored A before A
+has caught up on B's stream. Every change therefore lists its `Dependencies`, and the applier
+**buffers** a change whose dependencies are absent instead of failing or applying it against a
+placeholder. Buffered changes are retried as further changes arrive; a buffer that does not drain
+within a bound is reported on the dashboard with the missing identifiers. The cursor for an origin
+does not advance past a buffered change.
 
 ### Peer protocol
 
 Replication is **pull-based** over HTTPS with mutual TLS. Pulling is simpler to secure (the puller
 only needs outbound access), resumable, and works across firewalls that allow one direction.
 
-1. A site keeps a `ReplicationCursor` per `(OriginSiteId, OriginEpoch)`: the last `Sequence` it has
-   applied from that origin and epoch.
+1. A site keeps a `ReplicationCursor` per `(OriginSiteId, OriginIncarnation)`: the last `Sequence`
+   it has applied.
 2. On each cycle (default every 10 seconds, plus immediately on a "changes available" hint from a
-   peer) it calls `GET /replication/changes?origin={site}&epoch={n}&after={sequence}&limit=N` on
-   its peer. The request also carries the puller's full cursor set, which the origin stores as the
-   peer's acknowledgement for retention purposes.
+   peer) it calls `GET /replication/changes?origin={site}&incarnation={id}&after={sequence}&limit=N`
+   on its peer. The request also carries the puller's full cursor set, which the origin stores as
+   the peer's acknowledgement for retention purposes. The response lists the incarnations the
+   origin knows for each site, including which are retired, so the puller learns about new and
+   fenced incarnations.
 3. For each batch, it fetches missing blobs with `GET /replication/blobs/{hash}` (resumable with
    `Range`), verifies the hash, and stores them.
-4. It applies the changes in `Sequence` order per origin inside a transaction and advances the
-   cursor. Application is idempotent (changes already seen by `Id` are skipped), so a crash
-   mid-batch is safe.
+4. It applies the changes in `Sequence` order per origin inside a transaction, buffering those with
+   unmet dependencies, and advances the cursor. Application is idempotent (changes already seen by
+   `Id` are skipped), so a crash mid-batch is safe.
 5. It records lag per origin (`now - Hlc of latest applied`) for the dashboard.
 
 Hints are a best-effort `POST /replication/hint` from the writer to its peers, so the usual
@@ -127,11 +162,11 @@ inter-site latency is a few seconds rather than the polling interval.
 #### Apply mode
 
 Replicated changes are applied through the domain handlers in **replication mode**: the handlers
-validate structure and run conflict rules but do not evaluate the actor's permissions, because the
-membership that authorised the change at the origin may itself arrive later in the stream.
-Permission enforcement happens once, at the origin, for the user who made the change. Peers
-authenticate with mutual TLS and are fully trusted to replicate; a compromised peer is a
-compromised site.
+validate structure and run register and projection rules but do not evaluate the actor's
+permissions, because the membership that authorised the change at the origin may itself arrive
+later in the stream. Permission enforcement happens once, at the origin, for the user who made the
+change. Peers authenticate with mutual TLS and are fully trusted to replicate; a compromised peer
+is a compromised site.
 
 ### Seeding a new or rebuilt site
 
@@ -140,26 +175,28 @@ retention). A seed is:
 
 1. A consistent snapshot taken at the peer: database dump plus the list of referenced blobs plus
    the peer's cursor set at snapshot time (the same artefact as a backup).
-2. Restore of that snapshot at the new site, with a fresh `SiteId` (new site) or a bumped epoch
-   (rebuilt site).
-3. Incremental catch-up from the snapshot's cursors using the normal pull protocol.
+2. Restore of that snapshot at the new site, with a fresh `SiteId` (new site) or a fresh
+   incarnation (rebuilt site).
+3. Incremental catch-up from the snapshot's cursors using the normal pull protocol, with
+   dependency buffering.
 
-`alexandria site seed --from <peer>` performs all three steps.
+`alexandria site seed --from <peer>` performs all three steps. The full restore state machine,
+including what happens when required history has been pruned, is in
+[backup-and-disaster-recovery.md](backup-and-disaster-recovery.md#restore-state-machine).
 
 ### What replicates
 
 See the table in [data-model.md](data-model.md#replicated-versus-site-local-tables). In short:
-content, local identity and project membership, conversations, model profiles, global settings
-and audit events replicate. Directory-derived group membership, job queues, ingestion state,
-full-text indexes, replication cursors, backups and site-specific settings do not.
+content, directory-independent identity and project membership, conversations, model profiles,
+global settings and audit events replicate. Directory-derived group membership, job queues,
+ingestion state, full-text indexes, replication cursors, backups and site-specific settings do not.
 
-Derived data: chunks and embeddings are produced **once, at the origin site** of the page revision
-or document version, and replicate as a single `ChunksReplaced` change per source version with a
-compact binary vector encoding. Chunk identifiers are deterministic (a hash of source version,
-chunker version and ordinal), so a site that chooses to re-ingest produces identical identifiers
-and ingestion is idempotent anywhere. A site whose embedding model differs from the origin's
-re-embeds locally and keeps the result under its own model id; a site with the same model uses the
-replicated vectors. The full-text index is always built locally.
+Derived data (chunks and embeddings) replicates as immutable **derivation generations**, described
+in [document-pipeline.md](document-pipeline.md#derivation-generations). A generation is identified
+by source version, extractor version, chunker version and configuration hash; two sites that
+derive the same generation produce identical rows, and sites that derive different generations
+(during a rolling upgrade) keep both and select the active one by a deterministic rule. Embeddings
+are keyed by an immutable embedding-space identity, not by a profile name.
 
 ## Conflict handling
 
@@ -170,18 +207,19 @@ other's change. The rules, per entity kind:
 |--------|------|--------|
 | Page content (`SetCurrentRevision`) | Compare the incoming revision's `ParentRevisionId` with the local current revision. If they match, fast-forward. If not, both revisions descend from a common ancestor: the one with the higher HLC becomes current, the other is kept as a **conflicting revision**, and the page is flagged. | Nothing is lost. Editors see a banner with a three-way merge view; resolving creates a new revision with both as parents and clears the flag. |
 | Document versions | Versions are append-only; two concurrent uploads produce two versions. The higher HLC becomes current; the other remains in history and the document is flagged. | Same merge banner (choose a version or upload a merged one). |
-| Page tree (title, parent, position) and document metadata | Last-writer-wins by per-field HLC. A parent change that would create a cycle (A moved under B at one site, B under A at the other) is detected on apply; the change with the later HLC loses and that page is re-parented to the project root and flagged. | Deterministic at both sites. |
-| Create or rename with duplicate natural key (project `Key`, page `Slug` under the same parent) | Both rows survive; the one with the later HLC gets a suffix (`-2`). The owner of the suffixed item is told that the key was taken, without revealing by whom or in which project. | No create is lost. |
+| Page tree (parent, position), titles, document metadata | Last-writer-wins registers by per-field HLC; the tree is a projection of the parent registers (rule above). | Deterministic at both sites; a page displaced by the cycle rule is flagged for re-parenting. |
+| Natural keys (project `Key`, page `Slug` under the same parent) | Last-writer-wins registers; the visible key is a projection (rule above). The owner of a suffixed item is told that the key was taken, without revealing by whom or in which project. | No create is lost. |
 | Delete versus edit | Tombstone and edit are both applied; the later HLC decides whether the entity is deleted or live. A deleted entity with a later edit is restored with that edit. | Deletions are soft, so this is always reversible from the history view. |
 | Membership and roles | Last-writer-wins by HLC per (project, principal). | Audit log retains both changes. |
 | Conversations and messages | Append-only; messages interleave by HLC. | Never conflicts. |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
-| Chunks and embeddings | Deterministic identifiers; `ChunksReplaced` for the same source version is idempotent. | Never conflicts. |
+| Derivation generations | Immutable and identified by their inputs; the active generation per source is selected by a deterministic rule, not by arrival. | Never conflicts. |
 | Global settings | Last-writer-wins by HLC per key. | - |
 
-Because the HLC embeds the site id as a final tie-breaker, and every mutable row stores the HLC it
-was last written with, every site reaches the same decision for the same pair of changes without
-talking to each other; convergence does not depend on the order in which changes arrive.
+Because the HLC embeds the site id as a final tie-breaker, every mutable row stores the HLC it
+was last written with, and every materialised structure is a pure projection of registers, every
+site reaches the same state for the same set of changes without talking to each other;
+convergence does not depend on the order in which changes arrive.
 
 Counters are never replicated as values (they do not converge under LWW); anything that looks like
 a count is derived by query at each site.
@@ -198,11 +236,10 @@ a count is derived by query at each site.
 
 ## Three or more sites
 
-Ordering is guaranteed per origin only. With three sites, C can receive B's page-create (which
-references A's project-create) before A's change arrives. The design reserves the mechanism (apply
-in global HLC order behind a per-origin watermark, buffering changes whose referenced entities are
-absent, with transitive forwarding so that a site can relay changes from any origin) but does not
-implement it in version 1. Until then a deployment is two sites.
+Dependency buffering already handles out-of-order arrival across origins. What is deferred is
+**transitive forwarding** (a site relaying changes it holds from a third origin) and the
+retention bookkeeping for more than one peer. Until that is implemented, a deployment is two
+sites.
 
 ## Bandwidth and retention
 
@@ -234,7 +271,12 @@ pinning is used, two thumbprints may be registered during a rotation window.
 `Alexandria.Replication.Tests` includes a deterministic simulation harness: several in-memory sites
 with SQLite databases, a simulated network with controllable partitions and latency, and
 property-based tests that apply random operations at random sites, heal the network, and assert
-that all sites converge to identical state and that every revision ever written is still reachable.
-Specific regression tests cover out-of-order commits against the sequence counter, restore with an
-epoch bump, LWW with changes delivered in reverse order, and page-tree cycles. This harness is the
-primary guard against subtle replication bugs.
+that all sites hold identical registers, identical projections and identical derivation
+selections, and that every revision ever written is still reachable. Specific regression tests
+cover: out-of-order commits against the sequence counter; restore with a fresh incarnation,
+including restoring the same backup twice; LWW with changes delivered in reverse order; the
+transient page-tree cycle created across a partition (X under Y, Y under X, X back to root) with
+all delivery permutations; the key created, renamed and concurrently reused; a restored site
+receiving its own page before the peer's project; and derivation generations delivered in opposite
+orders. This harness is built **before** the portal schema hardens, so that the replication rules
+shape the schema rather than the reverse.

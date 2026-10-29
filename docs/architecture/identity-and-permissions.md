@@ -17,8 +17,12 @@ directory groups the user belongs to.
 Design points:
 
 - `ExternalId` for AD is the `objectGUID`, not the username, so renames do not create duplicate
-  principals, and so both sites map the same person to the same `Principal` row (which is
-  replicated). Group principals also store their SID.
+  principals. The `Principal.Id` of a directory user or group is **derived** from
+  `(IdentityProvider, Realm, ExternalId)` rather than generated at the origin site, so two sites
+  that first see the same person while disconnected create the same row and every membership or
+  conversation created at either site references one identity; on reconnection the duplicate
+  `Create` changes are idempotent. `Realm` is the canonical domain name, so the provider namespace
+  is the same at every site. Group principals also store their SID.
 - Multi-domain forests: the LDAP provider is configured per domain (or against a global catalogue
   for lookups), and `tokenGroups` SIDs from trusted domains are resolved through the configured
   domain list. Users from untrusted domains cannot log in.
@@ -113,9 +117,9 @@ assistant; nothing else decides access.
 | Page and document pages in the UI | ASP.NET Core authorisation policy before rendering. |
 | HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
 | Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
-| Search | `Chunk.ProjectId IN AccessibleProjectIds` in the query; vector candidates filtered before scoring. |
-| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds`, evaluated at the time of each message, not when the conversation was created. A conversation over a project the user has since lost access to retrieves nothing from it. |
-| Moves | Moving a page or document to another project requires Editor on both; the move rewrites the denormalised `ProjectId` on the item and its chunks in one transaction. |
+| Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are filtered by the same predicate before scoring. |
+| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds`, evaluated at the time of each message, not when the conversation was created. A conversation over a project the user has since lost access to retrieves nothing from it, and earlier messages whose recorded scope included that project are excluded from query rewriting and prompt assembly (the user still sees them as their own record). |
+| Moves | Moving a page or document to another project requires Editor on both; the move rewrites `ProjectId` on the item. Chunks carry no ownership, so nothing derived can lag behind the move. |
 | Replication | Not a user path; peers authenticate with mutual TLS, are trusted to replicate all data, and apply changes in replication mode without re-evaluating the actor's permissions (see the replication document). |
 | Export | Requires Admin on the project; exports are audit-logged. |
 
@@ -132,10 +136,15 @@ to reason about.
 Conversations belong to their owner. Administrators see usage metrics (counts, tokens, latency)
 but not conversation content. The audit log records that a user asked the assistant, the
 conversation's project scope and the sources cited, but **not** the question text or the answer.
-A project Admin may enable "assistant review" for a project; it exposes, to that project's Admins
-only, the questions and cited passages from that project within conversations scoped to it, and
-never passages from other projects in a multi-project conversation. Enabling review is itself
-audited and shown to users of that project.
+
+"Assistant review" lets a project's Admins read conversations about that project, for quality
+and training purposes. It is available only when **both** hold: the project has review enabled
+(audited and shown to the project's users), and the conversation is scoped to exactly that one
+project and the user opted in when starting it. Multi-project conversations are never
+reviewable, because a free-text question in a conversation spanning projects A and B may itself
+contain B's content, and filtering the cited passages cannot partition the question. The data
+model records the opt-in on the conversation and refuses to widen the scope of an opted-in
+conversation.
 
 ## Administration
 

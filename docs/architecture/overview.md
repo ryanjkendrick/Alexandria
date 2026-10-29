@@ -92,10 +92,14 @@ controller).
 
 ## 3. Architectural style: modular monolith plus inference host
 
-Alexandria is a **modular monolith**: one .NET process (`Alexandria.Web`) hosts the UI, the HTTP
-API, background jobs and the replication engine. Modules are separate projects with clear
-boundaries, so any of them can be split into its own process later, but a default install is one
-service to run and one to back up.
+Alexandria is a **modular monolith**: one .NET application binary hosts the UI, the HTTP API,
+background jobs and the replication engine, in three roles. The **web** role serves users and owns
+the in-memory indexes; the **worker** role runs long jobs (a separate service on PostgreSQL, a
+thread pool inside the web process on SQLite); and the short-lived **extraction child** parses one
+untrusted file at a time with no database or network access, so that a hostile file can only take
+down a disposable process. Modules are separate projects with clear boundaries, so any of them
+can be split further later, but a default install is one binary, one database and one data
+directory to back up.
 
 The one deliberate exception is the **Inference Host** (`Alexandria.Inference`), a separate .NET
 process that supervises the native model runtime. It is separate because:
@@ -155,7 +159,7 @@ flowchart TB
 | Inference | llama.cpp `llama-server` supervised by `Alexandria.Inference`; any OpenAI-compatible endpoint as alternative | MIT, runs GGUF models on CPU, CUDA, Vulkan, Metal and ROCm; multi-GPU tensor split. [ADR-0005](decisions/ADR-0005-inference-engine.md) |
 | Identity | Pluggable providers; AD via LDAP and Kerberos plus local accounts first; OIDC next | [ADR-0006](decisions/ADR-0006-identity-providers.md) |
 | Replication | Application-level, multi-master, change-log based, with hybrid logical clocks | Database replication cannot give two writable sites that survive partition with sane conflict handling. [ADR-0004](decisions/ADR-0004-application-level-replication.md) |
-| Document rendering | Bundled pdf.js for PDF; HTML generated from an extracted block model for Office and RTF; everything untrusted shown from a separate content origin in a sandboxed frame | No external converter processes; a rendering bug cannot reach the session. [ADR-0011](decisions/ADR-0011-document-rendering.md), [ADR-0012](decisions/ADR-0012-content-isolation.md) |
+| Document rendering | Bundled pdf.js for PDF; HTML generated from an extracted block model for Office and RTF; everything untrusted served from a separate content host name by short-lived capability, in a sandboxed frame | No external converter processes; a rendering bug cannot reach the session. [ADR-0011](decisions/ADR-0011-document-rendering.md), [ADR-0012](decisions/ADR-0012-content-isolation.md) |
 
 ## 5. Solution layout
 
@@ -205,8 +209,9 @@ project.
 | **Page** | A Markdown wiki page in the project page tree. Every save creates an immutable `PageRevision`. |
 | **Document** | An uploaded file. Every upload of a new version creates an immutable `DocumentVersion` pointing at a blob. |
 | **Blob** | Immutable bytes identified by their SHA-256 hash. |
-| **Chunk** | A passage of extracted text from a page revision or document version, with position information, used for search and retrieval. |
-| **Embedding** | A vector for a chunk, tagged with the embedding model that produced it. |
+| **Derivation generation** | An immutable set of chunks derived from one revision or version by one extractor and chunker version. The active generation per source is chosen deterministically. |
+| **Chunk** | A passage of extracted text within a generation, with position information, used for search and retrieval. Ownership is resolved through the source at query time. |
+| **Embedding** | A vector for a chunk in a named embedding space (an immutable identity of model file and settings). |
 | **Conversation** | A chat between a user and the assistant, scoped to a set of projects. |
 | **Change** | An entry in the site change log describing a mutation; the unit of replication. |
 
@@ -224,11 +229,13 @@ project.
    computed on the fly. If the hash already exists the bytes are discarded and the existing blob is
    reused.
 2. A `Document` (or new `DocumentVersion`) row and a `Change` row are written in one transaction.
-3. The ingestion job, running in the worker process, picks the version up: detect format, extract
-   text and structure, chunk (deterministic chunk identifiers), request embeddings from the
-   inference host, write chunks, embeddings and full-text index entries, and log one
-   `ChunksReplaced` change.
-4. The UI shows ingestion status; the document is readable immediately and searchable once indexed.
+3. The worker spawns an extraction child process that writes the extracted block model and exits;
+   the worker chunks it into an immutable derivation generation and commits chunks, full-text
+   entries, a `PublishGeneration` change and an `IndexChange` event together. The document is now
+   searchable by text, without any dependency on the inference host.
+4. A separate, independently retried job requests embeddings per embedding space; the web process
+   consumes the `IndexChange` feed to update its vector index. The UI shows the three states:
+   readable, lexically searchable, semantically searchable.
 
 ### 7.3 Asking the assistant
 
@@ -255,14 +262,19 @@ on the model's output.
 4. Changes are applied idempotently through the same domain handlers used locally (in replication
    mode, which skips the actor's permission checks), with conflict rules described in
    [multi-site-replication.md](multi-site-replication.md).
-5. Chunks and embeddings arrive with the change; the full-text index is rebuilt locally, and
-   embeddings are recomputed only if the site runs a different embedding model.
+5. Derivation generations and embeddings arrive as changes; the full-text index is rebuilt
+   locally, and embeddings are recomputed only for embedding spaces the site serves that the
+   origin did not. Changes whose dependencies have not yet arrived are buffered.
 
 ## 8. Cross-cutting concerns
 
-- **Identifiers.** All entities use UUID version 7 (time-ordered) generated at the originating site,
-  so two sites never allocate the same identifier without coordination. Derived rows use
-  deterministic identifiers.
+- **Identifiers.** Entities use UUID version 7 (time-ordered) generated at the originating site,
+  so two sites never allocate the same identifier without coordination. Two exceptions exist
+  because the same thing can be created independently at two sites: directory principals derive
+  their identifier from the directory identity, and derived rows hash their inputs.
+- **Registers and projections.** Mutable fields are last-writer-wins registers. Structures that
+  cannot always honour every register at once (the page tree, unique keys) are deterministic
+  projections of the registers, never repaired in place.
 - **Time.** Every change carries a hybrid logical clock timestamp, which is robust to modest clock
   skew between sites, and every mutable row stores the timestamp of its last write. NTP (or the
   domain time service) is still recommended. HLC is present from the first release even on a

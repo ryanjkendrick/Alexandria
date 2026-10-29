@@ -42,18 +42,29 @@ SQLite, over any link, and extends to more than two sites.
   edits are unsupported.
 - The change sequence is allocated from a locked per-site counter so that it increases in commit
   order; a database sequence would let a puller skip changes that commit late.
-- Every site has an epoch that is bumped on restore or re-seed, so a site that goes back in time
-  never re-issues sequence numbers its peers have already applied.
+- Every site has a random incarnation identifier allocated afresh on restore or re-seed, so a
+  site that goes back in time never re-issues sequence numbers its peers have already applied,
+  even if the same backup is restored twice; retired incarnations are fenced.
 - Every mutable row stores the HLC of its last write (a last-writer-wins register); without that,
   arrival order would decide the outcome.
-- Identifiers are UUID v7 generated at the origin; natural keys may collide and have defined
-  resolution rules. Derived rows (chunks) use deterministic identifiers so ingestion is
-  idempotent at any site.
+- Structures that cannot always honour every register at once (the page tree, unique keys) are
+  **projections** computed deterministically from the registers, never repaired in place. A local
+  repair depends on the intermediate state a site passed through and makes sites diverge; a
+  projection of converged registers converges.
+- Changes declare their dependencies and are buffered until those exist, because per-origin
+  order does not guarantee cross-origin order even with two sites (a restored site replays its
+  own stream against a peer that moved on).
+- Identifiers are UUID v7 generated at the origin, except directory principals (derived from the
+  external identity so disconnected sites create the same row) and derived rows (hashes of their
+  inputs, including every tool version that influences the output).
 - Consistency is eventual. Permission changes propagate with replication lag, which is documented
   for operators.
 - The change log and tombstones have retention requirements that interact with backups; seeding
   is a snapshot plus catch-up, not a replay from the beginning of the log.
-- Version 1 supports two sites. Cross-origin causal ordering for three or more sites is designed
-  but deferred.
+- Version 1 supports two sites. Transitive forwarding for three or more sites is deferred.
+- The convergence and recovery rules are modelled in a simulation harness before the portal
+  schema is built, so that the counterexamples found in review (transient tree cycles, key
+  create-rename-reuse, restore before a cross-site dependency, double restore) are regression
+  tests rather than production incidents.
 - Replicated changes are applied in a mode that skips the actor's permission checks, because
   authorisation happened at the origin and the authorising membership may arrive later.

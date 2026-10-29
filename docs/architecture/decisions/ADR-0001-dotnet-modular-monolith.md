@@ -33,10 +33,17 @@ with a small HTTP contract (OpenAI-compatible plus admin).
 
 ## Consequences
 
-- Two services to install per site; one database; one data directory.
+- One application binary with three roles (web, worker, extraction child) plus the inference
+  host; one database; one data directory. On PostgreSQL the worker is a separate service; on
+  SQLite it runs inside the web process because SQLite has one writer.
+- The **extraction child process is mandatory on both providers**: .NET cannot cap memory or abort
+  a thread per task, so untrusted file parsing happens in a short-lived process with no database
+  or network access that the parent can kill. This is a process boundary inside the monolith, not
+  a network service.
 - Module boundaries are enforced by project references, not by network calls; tests run in one
   process.
-- Background jobs run inside the web process by default; a `--worker` mode runs the same code in
-  a separate process when needed.
-- Native inference failures are isolated; the portal degrades to "assistant unavailable".
+- In-memory indexes are owned by the web process and kept current through a durable change feed,
+  because the worker cannot update another process's memory.
+- Native inference failures are isolated; the portal degrades to "assistant unavailable" while
+  remaining fully searchable through full-text search.
 - The inference contract allows any OpenAI-compatible engine to be substituted.
