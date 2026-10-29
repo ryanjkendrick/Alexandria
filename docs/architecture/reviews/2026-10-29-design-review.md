@@ -8,8 +8,10 @@ they say.
 
 The headline decisions held. The review blocked on four issues that would each have caused silent
 data divergence or a security bypass, and listed thirteen major and about twenty-five minor
-items. All critical and major findings were addressed in the documents; the dispositions are
-below.
+items. The dispositions below were applied in the documents. A
+[second review](2026-10-29-second-review.md) later showed that several of these fixes were
+incomplete (the tree cycle repair was itself non-convergent, SQLite still ran extraction
+in-process, restore lacked dependency handling) and superseded them.
 
 ## Critical
 

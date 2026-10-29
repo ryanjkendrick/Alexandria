@@ -92,11 +92,19 @@ than failing, and crash restarts use exponential back-off with the same status s
 profiles unloads and loads models explicitly from the admin UI; it is not done automatically per
 request.
 
-### Model profiles
+### Model profiles and embedding spaces
 
 A `ModelProfile` (replicated) names a model and its generation parameters; a site-local override
 says which registry entry and GPUs satisfy that profile at that site. This lets two sites with
-different hardware serve the same profile with differently sized quantisations.
+different hardware serve the same **chat** profile with differently sized quantisations.
+
+Embedding profiles are stricter, because vectors from different models are not comparable even
+when their dimensionality matches. Every embedding is keyed by an **embedding space**: an
+immutable identity derived from the model file hash and the pooling, normalisation and truncation
+settings. A site-local assignment maps an embedding profile to the space it currently serves;
+changing the model file or its settings creates a new space, triggers re-embedding into it, and
+retires the old space only when the new one is complete. Replicated vectors are usable at a peer
+only if the peer serves the same space.
 
 ## Retrieval pipeline
 
@@ -114,18 +122,28 @@ flowchart TB
     GEN --> OUT[Answer with citations]
 ```
 
-- **Scope** is enforced as a SQL predicate (`Chunk.ProjectId IN (...)`) for full-text search and as
-  a pre-filter on the candidate set for vector search, so neither path can return out-of-scope
-  chunks. "Ask about this page" conversations narrow the scope to one page or document.
+- **Scope** is enforced by the current, live-source predicate
+  ([data-model.md](data-model.md#search-eligibility)), resolved through the source entity at query
+  time, for full-text search and as a pre-filter on the candidate set for vector search, so
+  neither path can return out-of-scope, deleted or superseded chunks even when an index lags.
+  "Ask about this page" conversations narrow the scope to one page or document.
+- **History** is filtered the same way on every turn: messages whose recorded retrieval scope
+  includes a project the user can no longer access are left out of query rewriting and prompt
+  assembly. The model therefore never receives content from a revoked project, directly or via
+  history; the user's own past messages remain visible to them as a retained record.
 - **Hybrid search** matters because documentation queries are often exact (error codes, part
   numbers, acronyms) where lexical search wins, and often paraphrased where vectors win. Reciprocal
   rank fusion combines the two without tuning.
 - **Vector search** is an in-process index over the `Embedding` rows for the configured model:
   exact cosine similarity using `System.Numerics.Tensors` for corpora up to a few million chunks,
   with an HNSW index available when latency matters at that scale, and `pgvector` on PostgreSQL
-  when the corpus no longer fits in memory. The index is loaded from the database at start-up
-  (about a minute per million chunks); until it is loaded, retrieval runs full-text only and the
-  dashboard shows the index as warming. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
+  when the corpus no longer fits in memory. The index is owned by the serving process, loaded
+  from a snapshot at start-up (about a minute per million chunks) and then kept current by
+  consuming the durable `IndexChange` feed, so ingestion in the worker and restarts of the web
+  process need no manual rebuild ([data-model.md](data-model.md#index-ownership)). Until it is
+  loaded, retrieval runs full-text only and the dashboard shows the index as warming. Full-text
+  search never depends on the inference host, so a portal without the assistant is still fully
+  searchable. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
 - **Reranking** with a small cross-encoder is optional and off by default because it costs GPU
   time; it is worthwhile on large corpora.
 - **Context assembly** respects the model's context length, reserves room for the answer and the

@@ -33,6 +33,10 @@ modified.
 - Deduplication is free, including across projects and sites.
 - Integrity is verifiable at any time by rehashing.
 - Garbage collection of unreferenced blobs runs as a retention job and respects the tombstone
-  retention window so that restores and late-arriving replication never reference missing bytes.
+  retention window so that late-arriving replication never references missing bytes.
+- Immutability does not by itself make a backup consistent: a dump can reference a blob whose
+  last retaining reference expires before the copy runs. Backups therefore pin the hashes a dump
+  references until the copy is verified, the collector never deletes a pinned hash, and pruning a
+  shared backup pool treats every hash referenced by any retained manifest as live.
 - Derived artefacts (converted HTML, extracted images) are stored in the same pool under a key
   derived from the source hash and the renderer version, and are site-local (not replicated).
