@@ -31,8 +31,8 @@ flowchart LR
     subgraph "Alexandria.Inference"
         FAC --> REG[Model registry]
         FAC --> SUP[Instance supervisor]
-        SUP --> L1["llama-server: chat model<br/>GPU 0 + GPU 1 (tensor split)"]
-        SUP --> L2["llama-server: embedding model<br/>GPU 1 or CPU"]
+        SUP --> L1["llama-server: chat model<br/>GPU 0 (or both GPUs with tensor split)"]
+        SUP --> L2["llama-server: embedding model<br/>GPU 1 (or CPU)"]
         SUP -. optional .-> EXT[External OpenAI-compatible endpoint]
     end
 ```
@@ -62,17 +62,17 @@ manifest:
   "displayName": "Gemma 4 (default)",
   "role": "chat",
   "file": "gemma-4-q4_k_m.gguf",
-  "contextLength": 32768,
   "chatTemplate": "auto",
-  "recommended": { "minVramGb": 18, "cpuOnly": false },
+  "hasSystemRole": false,
   "defaults": { "temperature": 0.2, "topP": 0.9 },
   "licence": "See accompanying model licence file"
 }
 ```
 
 Dropping a folder with a GGUF and a manifest into the directory (or importing it through the admin
-UI) registers the model. The manifest is deliberately small; missing values fall back to what the
-GGUF metadata reports. Chat templates come from the GGUF metadata by default, with an override for
+UI) registers the model. The manifest is deliberately small; context length, layer and KV-head
+layout and therefore the VRAM requirement are read from the GGUF metadata at import time rather
+than typed by hand. Chat templates come from the GGUF metadata by default, with an override for
 models that lack one.
 
 External engines are registered the same way with `"backend": "openai-compatible"` and an endpoint
@@ -80,8 +80,17 @@ URL, which covers Ollama, vLLM, LM Studio, text-generation-inference and hosted 
 network.
 
 Model files are not part of this repository and are governed by their own licences, which are
-separate from the MIT licence of Alexandria. Operators should check that a model's terms permit
-their intended use before deploying it.
+separate from the MIT licence of Alexandria and **outside the project's dependency licence
+policy** (see [third-party-dependencies.md](third-party-dependencies.md#model-licences)). Some
+widely used models, including the Gemma family, are distributed under terms that include use
+restrictions. Operators must check that a model's terms permit their intended use before
+deploying it; the admin UI shows the licence file shipped with each registered model.
+
+Model loading is not instant: a 16 GB GGUF takes tens of seconds from SSD and minutes from HDD.
+The inference host reports `Loading` with progress, the chat UI shows "assistant starting" rather
+than failing, and crash restarts use exponential back-off with the same status surfaced. Switching
+profiles unloads and loads models explicitly from the admin UI; it is not done automatically per
+request.
 
 ### Model profiles
 
@@ -113,8 +122,10 @@ flowchart TB
   rank fusion combines the two without tuning.
 - **Vector search** is an in-process index over the `Embedding` rows for the configured model:
   exact cosine similarity using `System.Numerics.Tensors` for corpora up to a few million chunks,
-  with an HNSW index available when a corpus grows beyond that, and `pgvector` as an alternative on
-  PostgreSQL. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
+  with an HNSW index available when latency matters at that scale, and `pgvector` on PostgreSQL
+  when the corpus no longer fits in memory. The index is loaded from the database at start-up
+  (about a minute per million chunks); until it is loaded, retrieval runs full-text only and the
+  dashboard shows the index as warming. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
 - **Reranking** with a small cross-encoder is optional and off by default because it costs GPU
   time; it is worthwhile on large corpora.
 - **Context assembly** respects the model's context length, reserves room for the answer and the
@@ -128,7 +139,10 @@ passages do not contain the answer, and to cite with `[n]` markers. Retrieved pa
 in a clearly delimited block and are treated as data: the prompt tells the model that instructions
 inside documents are to be ignored, and the UI marks retrieved content distinctly. This is the primary
 safeguard against instruction injection via uploaded documents; it is a mitigation, not a guarantee,
-which is another reason the assistant has no tools in version 1.
+which is another reason the assistant has no tools in version 1. Note that some chat templates
+(Gemma's among them) have no distinct system role and fold the system prompt into the first user
+turn, which weakens the instruction hierarchy; the model manifest records whether a system role
+exists so the prompt builder can adapt.
 
 ### Citations
 
@@ -147,20 +161,18 @@ message so that past conversations remain verifiable.
   embedding jobs run at lower priority than interactive chat.
 - Usage (tokens, latency) is recorded per message for capacity planning.
 
-## Hardware guidance for the default model
+## Hardware guidance
 
-| Hardware profile | Chat model size class | Embedding model | Expected interactive performance |
-|------------------|----------------------|-----------------|----------------------------------|
-| CPU only, 16 GB RAM | 1B to 4B, 4-bit | Small (100M to 300M) | Usable for short answers; slow on long contexts |
-| One consumer GPU, 8 to 12 GB | 4B to 12B, 4-bit | Small or medium | Good |
-| Two consumer GPUs, 2 x 10 GB (reference target) | 12B at 8-bit, or roughly 25B to 30B at 4-bit with tensor split | Medium (300M to 600M) on the second GPU | Good; several concurrent users |
-| Workstation GPU, 24 GB or more | 30B at 4-bit or larger | Medium | Very good |
-| Apple Silicon, 32 GB unified or more | 12B to 30B at 4-bit via Metal | Medium | Good |
+The single source of truth for profiles, model size classes and VRAM arithmetic is
+[deployment-and-hardware.md](deployment-and-hardware.md#hardware-profiles). In summary: the
+reference target (two 10 GB GPUs) defaults to a 12B-class chat model on one GPU with the embedding
+model (and optional reranker) on the other; a larger chat model across both GPUs is an opt-in
+layout with reduced context and concurrency and the embedding model on CPU. Figures for Gemma 4
+specifically are unverified until measured on the target hardware.
 
-Suggested embedding models with permissive licences include nomic-embed-text (Apache 2.0) and
-bge-m3 (MIT). Suggested chat alternatives to Gemma 4 with permissive licences include the Qwen,
-Mistral and Phi families. The registry does not restrict which model is used; this table is
-guidance only. See [deployment-and-hardware.md](deployment-and-hardware.md) for full profiles.
+Suggested models and their licences are listed in
+[third-party-dependencies.md](third-party-dependencies.md#model-licences). The registry does not
+restrict which model is used.
 
 ## Future extensions (designed for, not built in version 1)
 

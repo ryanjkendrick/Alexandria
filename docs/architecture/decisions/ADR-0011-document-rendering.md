@@ -22,15 +22,19 @@ should stay small.
 
 ## Decision
 
-Option 3. PDFs are served inline and rendered by the browser's built-in viewer. DOCX, RTF, ODT,
-XLSX, PPTX, Markdown, HTML and text are converted to sanitised HTML (tables, lists, headings,
-images, code) by Alexandria itself and cached per document version. The original file is always
-downloadable.
+Option 3. PDFs are rendered by a bundled pdf.js viewer (Apache 2.0) inside the sandboxed content
+frame, which works where group policy disables the browser's native viewer and provides a text
+layer for citation highlighting; the native viewer remains an option. DOCX, RTF, ODT, XLSX and
+PPTX are converted by extracting a block model and generating HTML from it (tables, lists,
+headings, images, code) by Alexandria itself, cached per document version. Markdown and text are
+rendered directly. Uploaded HTML is the only input markup and is handled under
+[ADR-0012](ADR-0012-content-isolation.md). The original file is always downloadable.
 
 ## Consequences
 
-- No external process is spawned to render documents; extraction and conversion run in-process
-  under time and memory limits.
+- No external converter is spawned. Extraction and conversion run in Alexandria's own worker
+  process under a watchdog with wall-clock and memory limits, because .NET cannot bound memory
+  per task inside a process; a hostile file can only take down the disposable worker.
 - Rendering fidelity for complex Office layouts (text boxes, floating objects, tracked changes)
   is reduced; the design accepts this for a documentation portal.
 - The same conversion output drives text extraction for search, so what users read is what the

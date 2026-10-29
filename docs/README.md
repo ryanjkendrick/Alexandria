@@ -2,6 +2,7 @@
 
 - [Architecture overview](architecture/overview.md) - start here.
 - [Architecture decision records](architecture/decisions/README.md)
+- [Design reviews](architecture/reviews/2026-10-29-design-review.md)
 - [Roadmap](roadmap.md)
 
 Deep dives:

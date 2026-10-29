@@ -40,8 +40,20 @@ SQLite, over any link, and extends to more than two sites.
   domain operations small.
 - Every write path must go through domain handlers that append to the change log; direct table
   edits are unsupported.
+- The change sequence is allocated from a locked per-site counter so that it increases in commit
+  order; a database sequence would let a puller skip changes that commit late.
+- Every site has an epoch that is bumped on restore or re-seed, so a site that goes back in time
+  never re-issues sequence numbers its peers have already applied.
+- Every mutable row stores the HLC of its last write (a last-writer-wins register); without that,
+  arrival order would decide the outcome.
 - Identifiers are UUID v7 generated at the origin; natural keys may collide and have defined
-  resolution rules.
+  resolution rules. Derived rows (chunks) use deterministic identifiers so ingestion is
+  idempotent at any site.
 - Consistency is eventual. Permission changes propagate with replication lag, which is documented
   for operators.
-- The change log and tombstones have retention requirements that interact with backups.
+- The change log and tombstones have retention requirements that interact with backups; seeding
+  is a snapshot plus catch-up, not a replay from the beginning of the log.
+- Version 1 supports two sites. Cross-origin causal ordering for three or more sites is designed
+  but deferred.
+- Replicated changes are applied in a mode that skips the actor's permission checks, because
+  authorisation happened at the origin and the authorising membership may arrive later.

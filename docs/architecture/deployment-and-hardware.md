@@ -4,13 +4,31 @@
 
 | Process | Role | Required |
 |---------|------|----------|
-| `alexandria` (`Alexandria.Web`) | UI, API, background jobs, replication | Yes |
+| `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling | Yes |
+| `alexandria --worker` (same binary) | Document extraction, chunking, embedding requests, backups. Isolated so that a hostile or malformed file can only take down the worker | Yes on PostgreSQL; on SQLite the worker runs in-process (single-writer constraint) |
 | `alexandria-inference` (`Alexandria.Inference`) | Model hosting | Yes for the assistant; the portal works without it |
 | PostgreSQL | Database | Recommended; SQLite built in as the alternative |
 
-Both Alexandria processes run as Windows services or systemd units. Each is a self-contained .NET
-publish (no runtime to install) for `win-x64`, `linux-x64` and `linux-arm64`, with `osx-arm64` for
-development and small installs.
+All Alexandria processes run as Windows services or systemd units (`Microsoft.Extensions.Hosting`
+WindowsServices and Systemd integrations). Each is a self-contained .NET publish for `win-x64`,
+`linux-x64` and `linux-arm64`, with `osx-arm64` for development and small installs.
+
+### Operating system prerequisites
+
+| Platform | Needed on the host |
+|----------|--------------------|
+| Windows Server 2019 or later | NVIDIA driver supporting CUDA 12 (for GPU inference) |
+| Linux (x64 glibc distributions) | `libicu` (or run with invariant globalisation), `libssl`, `libldap` (for `System.DirectoryServices.Protocols`), `krb5` / `libgssapi` (for Kerberos single sign-on), NVIDIA driver supporting CUDA 12 or a Vulkan-capable driver |
+| All | Internal CA certificate for HTTPS; a second host name or port for the content origin (see the security document); for directory login, a reachable domain controller on each site's subnet |
+
+### Directory prerequisites
+
+- A domain controller reachable from each site's subnet, with Active Directory Sites and Services
+  configured so each subnet prefers its local controller. Without this, a link failure also
+  disables new logins at the far site.
+- A service account for Alexandria with a service principal name per site address
+  (`HTTP/site-a.example`, `HTTP/site-b.example`) and, on Linux, a keytab for it.
+- Browsers configured to trust both site addresses for Negotiate.
 
 ## Topologies
 
@@ -22,28 +40,33 @@ One machine runs everything. This matches the reference hardware (i9, 64 GB RAM,
 flowchart TB
     subgraph "One server"
         W[alexandria service]
+        K[alexandria worker]
         I[alexandria-inference service]
         P[(PostgreSQL)]
         S[(Blob store on local disk)]
-        G0[GPU 0] --- I
-        G1[GPU 1] --- I
+        G0[GPU 0: chat model] --- I
+        G1[GPU 1: embeddings, reranker] --- I
         W --> P
+        K --> P
         W --> S
+        K --> S
         W --> I
+        K --> I
     end
 ```
 
 ### Split: application server plus GPU host
 
-The web application (and database) run on an ordinary server; the inference host runs on a GPU
-machine. Only the OpenAI-compatible port crosses between them. Several application instances or
-sites can share one GPU host if desired, though each site is then dependent on it for the
+The web application, worker and database run on an ordinary server; the inference host runs on a
+GPU machine. Only the OpenAI-compatible port crosses between them. Several application instances
+or sites can share one GPU host if desired, though each site is then dependent on it for the
 assistant only.
 
 ### Multi-site
 
 Each site is an all-in-one or split deployment with its own address. Sites are peers; see
-[multi-site-replication.md](multi-site-replication.md). Nothing is shared.
+[multi-site-replication.md](multi-site-replication.md). Nothing is shared. Version 1 supports two
+sites.
 
 ### Developer laptop
 
@@ -52,38 +75,46 @@ account. `dotnet run` on the two projects.
 
 ## Hardware profiles
 
-The bundle ships `llama-server` builds for CPU (AVX2 and AVX-512), CUDA 12, Vulkan and Metal, and the
-inference host chooses the build and parameters from a detected or configured **hardware profile**.
+The bundle ships `llama-server` builds for CPU (AVX2 and AVX-512), CUDA 12, Vulkan and Metal. AMD
+GPUs are served by the Vulkan build; a ROCm (HIP) build is not included by default but the build
+pipeline can produce one. The inference host chooses the build and parameters from a detected or
+configured **hardware profile**.
 
-| Profile | Example hardware | Engine build | Chat model class | Embedding model | Notes |
-|---------|------------------|--------------|------------------|-----------------|-------|
-| `cpu-small` | 4 cores, 16 GB | CPU | 1B to 4B, Q4 | 100M to 300M | Portal fully usable; assistant slow but functional |
-| `cpu-large` | 16+ cores, 64 GB | CPU | 7B to 12B, Q4 | 300M | Acceptable for a few users |
-| `gpu-single-8` | One 8 to 12 GB GPU | CUDA or Vulkan | 4B to 12B, Q4 | 300M (same GPU) | Most common small-team setup |
-| `gpu-dual-10` | **Two RTX 3080 (10 GB each)** | CUDA, tensor split | 12B at Q8 or roughly 25B to 30B at Q4 across both GPUs; or 12B Q4 on GPU 0 with embeddings and a reranker on GPU 1 | 300M to 600M on GPU 1 | Reference target. Two layouts are provided; the second gives better concurrency, the first a smarter model |
-| `gpu-single-24` | One 24 GB GPU | CUDA or ROCm | 30B at Q4 | 600M | Workstation |
-| `gpu-multi-pro` | 2 x 48 GB or more | CUDA | 70B at Q4 or larger | 600M | Large deployments |
-| `apple-silicon` | M-series, 32 GB+ | Metal | 12B to 30B, Q4 | 300M | Development and small installs |
+| Profile | Example hardware | Engine build | Default layout | Notes |
+|---------|------------------|--------------|----------------|-------|
+| `cpu-small` | 4 cores, 16 GB | CPU | Chat 1B to 4B at Q4; embeddings 100M to 300M | Portal fully usable; assistant slow but functional; corpora above about 50,000 chunks will take days to embed |
+| `cpu-large` | 16+ cores, 64 GB | CPU | Chat 7B to 12B at Q4; embeddings 300M | Acceptable for a few users |
+| `gpu-single-8` | One 8 to 12 GB GPU | CUDA or Vulkan | Chat 4B to 9B at Q4 with 8K context, 2 parallel slots; embeddings 300M on the same GPU | Most common small-team setup |
+| `gpu-dual-10` | **Two RTX 3080 (10 GB each)** | CUDA | **Layout A (default):** chat 12B-class at Q4_K_M on GPU 0 (about 7.5 GB weights, 16K context, 4 parallel slots); embeddings 300M to 600M and optional reranker on GPU 1. **Layout B (opt-in):** chat roughly 27B-class at Q3 or IQ3 across both GPUs with tensor split, 8K context, 1 to 2 parallel slots; embeddings on CPU | Reference target. Layout A is the default because it fits with headroom and keeps ingestion fast; Layout B trades concurrency and context for a larger model |
+| `gpu-single-24` | One 24 GB GPU | CUDA or Vulkan | Chat 27B to 32B at Q4, 16K context, 4 slots; embeddings on the same GPU | Workstation |
+| `gpu-multi-pro` | 2 x 48 GB or more | CUDA | Chat 70B at Q4 or larger | Large deployments |
+| `apple-silicon` | M-series, 32 GB+ unified | Metal | Chat 12B to 27B at Q4; embeddings 300M | Development and small installs |
 
-Rough guidance for the reference target: a roughly 27B-class model at 4-bit uses about 16 to 18 GB
-across the two GPUs with a 16K context, leaving little room for a co-located embedding model, which
-then runs on CPU. The 12B-class layout leaves GPU 1 free for embeddings and keeps ingestion fast.
-Operators choose in the admin UI; both layouts are preconfigured.
+### VRAM arithmetic
 
-Memory rules of thumb used by the profile selector:
+The profile selector computes the budget from GGUF metadata rather than from this table:
 
-- Weights: parameters x bits / 8 (a 12B model at Q4_K_M is about 7.5 GB).
-- KV cache: scales with context length x layers x heads; the selector computes it from GGUF metadata
-  and caps the context length to what fits.
-- Keep 1 GB per GPU free for the driver and fragmentation.
+- Weights: parameters x bits per weight / 8 (12B at Q4_K_M is about 7.5 GB; 27B at Q4_K_M is about
+  16.5 GB, which already fills two 10 GB cards once headroom is subtracted).
+- KV cache: `context length x parallel slots x layers x KV heads x head dim x 2 x bytes`, read from
+  the model's metadata, with sliding-window layers counted at their window size. For a 27B-class
+  model one 16K slot is on the order of 1.5 to 2 GB; four slots at 16K do not fit beside 16.5 GB
+  of weights in 18 GB usable.
+- Compute buffers and CUDA context: about 1 to 2 GB per model instance, plus 1 GB per GPU kept
+  free for the driver and fragmentation.
+
+The selector caps context length and parallel slots so that the sum fits, and reports the result.
+Figures for any particular model, Gemma 4 included, are unverified until measured on the hardware;
+the manifest's `minVramGb` is derived from the actual file at import time, not typed by hand.
 
 ## Offline installation bundle
 
 Because target networks have no internet access, the release artefact is a single archive per
 platform containing:
 
-- the two self-contained applications;
+- the self-contained applications (web/worker and inference host);
 - `llama-server` binaries for every supported backend on that platform;
+- bundled viewer assets (pdf.js, Mermaid) with their licence files;
 - database migrations for PostgreSQL and SQLite;
 - the admin CLI;
 - installation scripts (PowerShell and Bash) that create service accounts, services, data root,
@@ -101,7 +132,7 @@ Container images (one per process) are also published for teams that prefer them
 
 | Layer | Examples | Where |
 |-------|----------|-------|
-| Static | Listening addresses, certificate paths, database connection, data root, directory server | `appsettings.json`, environment variables, secrets file |
+| Static | Listening addresses, certificate paths, content origin, database connection, data root, directory servers | `appsettings.json`, environment variables, secrets file |
 | Site settings | Peers, model assignments, hardware profile, backup target and schedule | Database (site-local), admin UI |
 | Global settings | Branding, default roles, group mappings, feature flags | Database (replicated), admin UI |
 
@@ -109,19 +140,22 @@ Container images (one per process) are also published for teams that prefer them
 
 | Port | Process | Purpose |
 |------|---------|---------|
-| 443 | alexandria | HTTPS for users and API |
-| 8443 | alexandria | Replication endpoint (mTLS); may share 443 |
+| 443 | alexandria | HTTPS for users and API (application origin) |
+| 8443 | alexandria | Content origin: converted documents, pdf.js, Mermaid (no session cookie); may instead be a second host name on 443 |
+| 8444 | alexandria | Replication endpoint (mTLS); may share 443 |
 | 9443 | alexandria-inference | OpenAI-compatible and admin API, private interface |
 | 5432 | PostgreSQL | Database, local or private segment |
 
 ## Upgrades
 
-- Releases follow semantic versioning. Replication is backwards compatible across one minor version
-  so sites can be upgraded one at a time.
+- Releases follow semantic versioning. Replication is compatible across one minor version so sites
+  can be upgraded one at a time; unknown change types are buffered, never dropped (see the
+  replication document).
 - Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at
   start-up when enabled.
 - Extractor, chunker and embedding changes carry version numbers; after an upgrade the ingestion
-  job re-processes affected content in the background.
+  job re-processes affected content in the background, keeping the old embeddings live until the
+  new ones are complete.
 - A backup is taken automatically before migrating.
 
 ## Capacity planning
