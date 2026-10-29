@@ -30,7 +30,11 @@ provider. Full-text search and optional vector indexing are the only provider-sp
 ## Consequences
 
 - Two migration sets to maintain; the CI pipeline runs the test suite against both providers.
-- No use of PostgreSQL-only features in core paths (for example array columns, `LISTEN/NOTIFY`)
-  except behind the full-text and vector interfaces.
+- No use of PostgreSQL-only features in core paths (for example array columns, `LISTEN/NOTIFY`,
+  `SKIP LOCKED`) except behind the full-text, vector and sequence-allocator interfaces. Vectors
+  are stored as binary columns, HLC maps as JSON, and job leasing uses a portable
+  update-with-row-count pattern.
+- SQLite runs in WAL mode with a busy timeout and a single in-process writer queue; the data root
+  must be on local disk; the separate worker process mode is PostgreSQL-only.
 - Sizing guidance states when to move from SQLite to PostgreSQL.
 - Backups use `pg_dump` or the SQLite backup API respectively, wrapped by the CLI.

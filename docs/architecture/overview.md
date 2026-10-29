@@ -35,9 +35,9 @@ This document is the entry point to the architecture. Deep-dive documents cover 
    content from projects they are members of.
 5. **Directory login.** Active Directory (LDAP and Kerberos) is the first identity provider. Others
    (OpenID Connect, local accounts) plug into the same abstraction.
-6. **Two writable sites.** Two (or more) sites, each with its own address, each fully writable,
+6. **Two writable sites.** Two sites, each with its own address, each fully writable,
    cross-replicating. A site keeps working when the inter-site link is down and converges when it
-   returns.
+   returns. More than two sites is designed for and deferred.
 7. **Backup and disaster recovery** as first-class, built-in features.
 
 ### Non-functional constraints
@@ -85,7 +85,10 @@ flowchart LR
 
 Each site is a complete, independent deployment. Users reach a site directly by its own address.
 There is no shared database, shared storage or load balancer between sites; the only inter-site
-dependency is the replication link, and the system is designed to tolerate its absence.
+dependency is the replication link, and the system is designed to tolerate its absence. Directory
+login at a site depends on a domain controller being reachable from that site's subnet, which is a
+deployment prerequisite (the diagram shows one directory; in practice each subnet has its own
+controller).
 
 ## 3. Architectural style: modular monolith plus inference host
 
@@ -150,9 +153,9 @@ flowchart TB
 | File storage | Content-addressed blob store on the local filesystem | Immutable, deduplicated, trivially replicable and backup-friendly. [ADR-0008](decisions/ADR-0008-content-addressed-blobs.md) |
 | Search | Database full-text search plus an in-process vector index (SIMD cosine similarity, HNSW optional) | No search server to run; ACL pre-filtering in one place. [ADR-0009](decisions/ADR-0009-hybrid-search.md) |
 | Inference | llama.cpp `llama-server` supervised by `Alexandria.Inference`; any OpenAI-compatible endpoint as alternative | MIT, runs GGUF models on CPU, CUDA, Vulkan, Metal and ROCm; multi-GPU tensor split. [ADR-0005](decisions/ADR-0005-inference-engine.md) |
-| Identity | Pluggable providers; AD via LDAP and Kerberos first; OIDC and local accounts next | [ADR-0006](decisions/ADR-0006-identity-providers.md) |
+| Identity | Pluggable providers; AD via LDAP and Kerberos plus local accounts first; OIDC next | [ADR-0006](decisions/ADR-0006-identity-providers.md) |
 | Replication | Application-level, multi-master, change-log based, with hybrid logical clocks | Database replication cannot give two writable sites that survive partition with sane conflict handling. [ADR-0004](decisions/ADR-0004-application-level-replication.md) |
-| Document rendering | Native browser viewer for PDF; server-side conversion to sanitised HTML for Office and RTF formats | No external converter processes. [ADR-0011](decisions/ADR-0011-document-rendering.md) |
+| Document rendering | Bundled pdf.js for PDF; HTML generated from an extracted block model for Office and RTF; everything untrusted shown from a separate content origin in a sandboxed frame | No external converter processes; a rendering bug cannot reach the session. [ADR-0011](decisions/ADR-0011-document-rendering.md), [ADR-0012](decisions/ADR-0012-content-isolation.md) |
 
 ## 5. Solution layout
 
@@ -176,8 +179,12 @@ src/
                               bootstrap, model management, local user bootstrap.
 tests/
   Alexandria.Core.Tests/
+  Alexandria.Infrastructure.Tests/ Runs against both database providers.
   Alexandria.Documents.Tests/
+  Alexandria.Assistant.Tests/
+  Alexandria.Jobs.Tests/
   Alexandria.Replication.Tests/   Includes a multi-site simulation harness.
+  Alexandria.Inference.Tests/
   Alexandria.Web.Tests/
 tools/
   bundle/                     Scripts that produce the offline installation bundle.
@@ -213,11 +220,14 @@ project.
 
 ### 7.2 Uploading a document
 
-1. The upload is streamed to the blob store; the SHA-256 is computed on the fly. If the hash already
-   exists the bytes are discarded and the existing blob is reused.
+1. The upload goes to a multipart HTTP endpoint and is streamed to the blob store; the SHA-256 is
+   computed on the fly. If the hash already exists the bytes are discarded and the existing blob is
+   reused.
 2. A `Document` (or new `DocumentVersion`) row and a `Change` row are written in one transaction.
-3. The ingestion job picks the version up: detect format, extract text and structure, chunk, request
-   embeddings from the inference host, write chunks, embeddings and full-text index entries.
+3. The ingestion job, running in the worker process, picks the version up: detect format, extract
+   text and structure, chunk (deterministic chunk identifiers), request embeddings from the
+   inference host, write chunks, embeddings and full-text index entries, and log one
+   `ChunksReplaced` change.
 4. The UI shows ingestion status; the document is readable immediately and searchable once indexed.
 
 ### 7.3 Asking the assistant
@@ -242,16 +252,21 @@ on the model's output.
 2. On a schedule, and when a peer sends a "changes available" hint, the replication module pulls
    from each peer the changes it has not yet applied, per originating site.
 3. Any blobs referenced by incoming changes are fetched first and verified by hash.
-4. Changes are applied idempotently through the same domain handlers used locally, with conflict
-   rules described in [multi-site-replication.md](multi-site-replication.md).
-5. Derived data (chunks, index entries, embeddings for a different model) is rebuilt locally.
+4. Changes are applied idempotently through the same domain handlers used locally (in replication
+   mode, which skips the actor's permission checks), with conflict rules described in
+   [multi-site-replication.md](multi-site-replication.md).
+5. Chunks and embeddings arrive with the change; the full-text index is rebuilt locally, and
+   embeddings are recomputed only if the site runs a different embedding model.
 
 ## 8. Cross-cutting concerns
 
 - **Identifiers.** All entities use UUID version 7 (time-ordered) generated at the originating site,
-  so two sites never allocate the same identifier without coordination.
+  so two sites never allocate the same identifier without coordination. Derived rows use
+  deterministic identifiers.
 - **Time.** Every change carries a hybrid logical clock timestamp, which is robust to modest clock
-  skew between sites. NTP (or the domain time service) is still recommended.
+  skew between sites, and every mutable row stores the timestamp of its last write. NTP (or the
+  domain time service) is still recommended. HLC is present from the first release even on a
+  single site.
 - **Versioning.** Page revisions and document versions are immutable and append-only. "Current"
   pointers are the only mutable part, which keeps replication conflicts small and reversible.
 - **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
@@ -263,7 +278,8 @@ on the model's output.
   and an admin dashboard (replication lag, job queues, inference load). An OpenTelemetry exporter is
   optional and off by default.
 - **Audit.** Security-relevant actions (logins, permission changes, deletions, exports, assistant
-  queries) are written to an append-only audit table that is replicated.
+  queries by scope and cited sources but not text) are written to an append-only audit table that
+  is replicated.
 
 ## 9. What is deliberately out of scope for version 1
 

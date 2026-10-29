@@ -35,3 +35,10 @@ client-side execution can opt into WebAssembly later without changing the archit
 - A persistent connection is required; a brief network blip reconnects automatically.
 - The HTTP API exists independently for the CLI, replication and third-party integrations; the
   UI calls services directly in-process.
+- Large uploads use a plain multipart HTTP endpoint rather than the circuit, which is slow and
+  size-limited for file transfer.
+- A single cross-site scripting bypass in a server-rendered component exposes the whole circuit,
+  which is why untrusted markup is isolated on a separate origin ([ADR-0012](ADR-0012-content-isolation.md)).
+- The two bundled JavaScript libraries (pdf.js, Mermaid) are the only npm-origin code; their
+  transitive licence sets are audited at the pinned versions, which is the small residue of the
+  licence-checking burden this decision otherwise avoids.

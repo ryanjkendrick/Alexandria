@@ -13,8 +13,9 @@ language model that answers questions from the documents each person is allowed 
 ## What it will do
 
 - **Projects, pages and documents.** Markdown pages in a tree, uploaded files (PDF, DOCX, RTF, TXT,
-  Markdown, OpenDocument, spreadsheets, presentations) with version history, labels and search.
-- **Read in the browser.** PDFs through the browser viewer; Office and RTF formats converted to a
+  Markdown, HTML and images first; spreadsheets, presentations and OpenDocument planned) with
+  version history, labels and search.
+- **Read in the browser.** PDFs through a bundled viewer; Office and RTF formats converted to a
   clean reading view; the original is always downloadable.
 - **AI assistant, fully local.** Chat grounded in your documents with citations. Runs on your own
   hardware with a bundled inference engine (llama.cpp). Gemma 4 is the suggested default; bring
@@ -23,8 +24,9 @@ language model that answers questions from the documents each person is allowed 
   belong to. Enforced once, before retrieval, for the UI, the API, search and chat.
 - **Directory login.** Active Directory via Kerberos single sign-on or LDAPS, with local accounts
   for bootstrap and OpenID Connect planned.
-- **Multiple writable sites.** Run a site per location, each on its own address, each fully
-  writable. Sites replicate to each other and keep working when the link between them is down.
+- **Two writable sites.** Run a site per location, each on its own address, each fully writable.
+  Sites replicate to each other and keep working when the link between them is down. (More than
+  two sites is designed for and planned.)
 - **Backup and disaster recovery built in.** Consistent, incremental backups; verified restores;
   rebuild a site from a peer; portable export archives.
 - **Runs on what you have.** From a CPU-only laptop to multi-GPU servers; Windows or Linux; offline

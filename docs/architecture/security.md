@@ -8,7 +8,8 @@ This document lists the controls built into the design.
 - All user traffic is HTTPS on Kestrel, with certificates from the organisation's internal
   certificate authority. HTTP is only offered as a redirect to HTTPS.
 - Replication between sites uses **mutual TLS**: each site has a site certificate, and each peer is
-  registered with the thumbprint it must present. No shared passwords between sites.
+  registered by issuing CA and subject, optionally pinned to a thumbprint. No shared passwords
+  between sites.
 - The inference host listens on a private interface and requires either mutual TLS or a per-site
   API key; it is never exposed to end users directly.
 - The application makes **no outbound network calls** except to configured peers, the directory,
@@ -21,8 +22,13 @@ This document lists the controls built into the design.
   per-user salts (`Microsoft.AspNetCore.Identity` primitives, no third-party library).
 - Cookie sessions with `HttpOnly`, `Secure`, `SameSite=Lax`, sliding expiry and server-side
   revocation.
-- Data-protection keys are stored per site in the data root (encrypted at rest with DPAPI on
-  Windows or a configured key file on Linux) and are included in backups.
+- Data-protection keys are stored per site in the data root and **protected with a certificate**
+  from the organisation's PKI (`ProtectKeysWithCertificate`), not with DPAPI, so that a backup of
+  the key ring is usable on replacement hardware. Nothing durable is encrypted with these keys
+  except session cookies and anti-forgery tokens; a restore without the key ring therefore costs
+  only active sessions. Secrets on disk (database password, directory service account, inference
+  API key) live in a secrets file with filesystem permissions restricted to the service account,
+  and are not encrypted with data-protection keys.
 - Brute-force protection: progressive delays and lockout on local accounts; directory lockout
   policies apply to directory accounts.
 
@@ -30,20 +36,31 @@ This document lists the controls built into the design.
 
 A single policy implementation decides every access (see
 [identity-and-permissions.md](identity-and-permissions.md)). Blob URLs are never guessable public
-links; every download is authorised. Project existence is not revealed to non-members.
+links; every download is authorised against the referencing entity, never by hash alone. Project
+existence is not revealed to non-members, including through key-collision notices.
 
 ## Content safety
 
+The principle: **untrusted markup never enters the application's DOM.** Details are in
+[ADR-0012](decisions/ADR-0012-content-isolation.md) and the document pipeline.
+
 - Uploaded files are stored as opaque bytes and never executed or opened by an external program.
-- Converted HTML (from DOCX, RTF, Markdown, HTML uploads) is produced by Alexandria's own
-  renderers and passed through an allow-list sanitiser; scripts, event handlers, external resource
-  references and `javascript:` URLs are removed. SVG uploads are sanitised the same way.
-- Converted content is rendered inside a sandboxed container with a strict Content Security Policy
-  (`default-src 'self'`, no inline scripts, `frame-ancestors 'self'`).
+- Office, RTF and OpenDocument files are converted by generating HTML from a closed block model;
+  no input HTML is sanitised, because none exists.
+- Uploaded HTML and SVG are parsed by AngleSharp (spec-compliant HTML5 parser) and sanitised by
+  HtmlSanitizer, both MIT. No in-tree sanitiser is written.
+- All converted and uploaded markup, pdf.js and Mermaid rendering are served from a separate
+  content origin that carries no session cookie, and are displayed in `<iframe sandbox>` without
+  `allow-same-origin`. A sanitiser bypass therefore cannot reach the session, the Blazor circuit
+  or the API.
+- The application origin sends a nonce-based Content Security Policy; the content origin sends
+  `default-src 'none'` with only the sources its viewers need, and `frame-ancestors` restricted to
+  the application origin.
 - Upload limits, media-type allow-lists and a pluggable scanning hook (`IUploadScanner`) are
   applied before storage.
-- Extraction runs with time and memory budgets per document so malformed files cannot exhaust
-  the ingestion worker.
+- Extraction runs in the worker process under a watchdog with wall-clock and memory limits; a
+  file that breaches them kills only the worker and is quarantined. ZIP containers have entry and
+  decompression-ratio limits; XML parsing prohibits DTDs and external entities.
 
 ## Assistant-specific controls
 
@@ -52,27 +69,29 @@ links; every download is authorised. Project existence is not revealed to non-me
 - Retrieved passages are marked as data in the prompt; the UI shows the sources used so a user can
   judge an answer. Prompt injection through documents can at worst produce a misleading answer, not
   an action.
-- Conversations are private to their owner; administrators can see usage metrics but not
-  conversation content unless a project-level policy enables review and the audit log records it.
+- Conversations are private to their owner; the audit log records scope and cited sources, not
+  question or answer text. Project-level "assistant review" is opt-in, audited, and limited to
+  that project's passages. See the conversation privacy section of the permissions document.
 
 ## Secrets and configuration
 
-- Secrets (database password, directory service account, inference API key, site certificate key)
-  are read from environment variables or a secrets file with restricted permissions, never from
-  the replicated settings table.
-- The site certificate private key never replicates; peers exchange only thumbprints.
+- Secrets are read from environment variables or the secrets file, never from the replicated
+  settings table.
+- The site certificate private key never replicates; peers exchange only CA, subject and
+  optional thumbprints.
 
 ## Auditing
 
 An append-only, replicated audit log records logins and failures, permission changes, project
-creation and deletion, page and document deletions, exports, replication peer changes, model
-changes and assistant queries (question text and cited sources, not the answer). Audit entries
-are visible to System Administrators and exportable.
+creation, archive and deletion, page and document deletions, moves between projects, exports,
+replication peer changes, model changes, assistant-review enablement and assistant queries (scope
+and cited sources). Audit entries are visible to System Administrators and exportable.
 
 ## Supply chain
 
 - Dependencies are few, pinned to exact versions, and listed with licences in
-  [third-party-dependencies.md](third-party-dependencies.md).
+  [third-party-dependencies.md](third-party-dependencies.md). Bundled JavaScript (pdf.js,
+  Mermaid) is audited with its transitive licence set at the pinned version.
 - The offline bundle includes a manifest of every file with SHA-256 hashes and is signed, so an
   installation on an isolated network can be verified against the published hashes.
 - Native `llama-server` binaries are built from a pinned llama.cpp commit by the bundle pipeline;
@@ -80,9 +99,12 @@ are visible to System Administrators and exportable.
 
 ## Operational hardening checklist
 
-- Run the application and inference host as dedicated service accounts with no interactive login.
+- Run the application, worker and inference host as dedicated service accounts with no interactive
+  login.
 - Restrict the data root (database, blobs, keys, models) to those accounts.
 - Place the database on the same host or a private network segment; require TLS to PostgreSQL
   when remote.
 - Keep backups on separate storage with a copy offline (see
   [backup-and-disaster-recovery.md](backup-and-disaster-recovery.md)).
+- Give the content origin its own host name or port and never reuse the application certificate's
+  cookie domain for it.

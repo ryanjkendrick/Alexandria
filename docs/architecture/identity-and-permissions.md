@@ -8,7 +8,7 @@ directory groups the user belongs to.
 
 | Provider | Mechanism | Status |
 |----------|-----------|--------|
-| Active Directory (LDAP) | Username and password form; LDAP bind over LDAPS using `System.DirectoryServices.Protocols` (cross-platform); group membership read from `memberOf` with nested group expansion via `tokenGroups` | Version 1 |
+| Active Directory (LDAP) | Username and password form; LDAP bind over LDAPS using `System.DirectoryServices.Protocols` (cross-platform); group membership read from `tokenGroups` (which returns SIDs, resolved to group principals and cached) for full nested expansion | Version 1 |
 | Active Directory (Kerberos single sign-on) | ASP.NET Core Negotiate authentication (`Microsoft.AspNetCore.Authentication.Negotiate`); works on Windows and on Linux with a keytab; falls back to the LDAP form when the browser cannot negotiate | Version 1 |
 | Local accounts | Password hashed with PBKDF2 (built into .NET); intended for bootstrap, break-glass administration and small installs without a directory | Version 1 |
 | OpenID Connect | `Microsoft.AspNetCore.Authentication.OpenIdConnect`; covers AD FS, Keycloak, Entra ID and similar | Planned |
@@ -18,16 +18,56 @@ Design points:
 
 - `ExternalId` for AD is the `objectGUID`, not the username, so renames do not create duplicate
   principals, and so both sites map the same person to the same `Principal` row (which is
-  replicated).
+  replicated). Group principals also store their SID.
+- Multi-domain forests: the LDAP provider is configured per domain (or against a global catalogue
+  for lookups), and `tokenGroups` SIDs from trusted domains are resolved through the configured
+  domain list. Users from untrusted domains cannot log in.
 - Group membership is captured at login and refreshed by a periodic directory sync job so that
   removals from a group take effect within a bounded time even without a fresh login. The refresh
-  interval is configurable (default 15 minutes) and a session can be forced to re-evaluate.
+  interval is configurable (default 15 minutes) and a session can be forced to re-evaluate. The
+  cache is **site-local** (each site talks to its own domain controller); only local group
+  membership and role mappings replicate.
 - Directory groups can be mapped to Alexandria roles (for example `ALEXANDRIA-ADMINS` to System
   Administrator, or a project group to Editor on that project). Mappings are replicated.
 - Sessions use ASP.NET Core cookie authentication with the data-protection keys stored per site;
   sessions are therefore site-local, and a user who switches site addresses logs in again (or is
   signed in silently by Kerberos).
-- API access for scripts uses personal access tokens scoped to a user, stored hashed.
+- API access for scripts uses personal access tokens scoped to a user, stored hashed, issued by
+  and valid at one site.
+
+### Single sign-on flow
+
+Negotiate authentication is not performed over the Blazor WebSocket. The flow is:
+
+1. The browser loads the login page. A small script probes `/auth/sso`, an endpoint that requires
+   Negotiate.
+2. If the browser holds a Kerberos ticket for the site's service principal name, the probe
+   succeeds, the server resolves the principal and group SIDs, issues the session cookie and
+   redirects into the application.
+3. If the probe fails (no ticket, browser not configured for the site's address, or the directory
+   is unreachable), the login form is shown for LDAPS or local login.
+
+Each site has its own address and therefore its own service principal name (`HTTP/site-a.example`
+and `HTTP/site-b.example`) registered on the service account, and both addresses must be in the
+browsers' trusted-for-Negotiate list (Intranet zone on Windows, `AuthServerAllowlist` or
+`network.negotiate-auth.trusted-uris` on other browsers). The deployment guide covers this.
+
+### Directory availability
+
+A site that cannot reach a domain controller cannot authenticate directory users. To meet the
+requirement that each site keeps working when the inter-site link is down, **each site's subnet
+must have a reachable domain controller**, with Active Directory Sites and Services configured so
+that clients and Alexandria on each subnet prefer the local controller. This is a deployment
+prerequisite, listed in [deployment-and-hardware.md](deployment-and-hardware.md).
+
+If the directory is nevertheless unreachable from a site:
+
+- existing sessions continue, using the cached group membership until it expires (configurable;
+  default 24 hours), after which the session is signed out;
+- new Kerberos and LDAPS logins fail with a clear "directory unavailable" message; no directory
+  password is ever cached by Alexandria;
+- local accounts flagged break-glass continue to work;
+- the directory sync job skips its cycle and the dashboard shows the directory as unreachable.
 
 ## Authorisation model
 
@@ -37,13 +77,17 @@ Design points:
 |-------|------|--------------|
 | System | **System Administrator** | Everything: sites, replication, models, identity configuration, all projects. |
 | System | **Project Creator** | Can create projects (becomes Admin of what they create). |
-| Project | **Admin** | Manage members and roles, project settings, delete project, export. |
+| Project | **Admin** | Manage members and roles, project settings, archive or delete project, export. |
 | Project | **Editor** | Create, edit, move, delete any page or document in the project; restore revisions. |
 | Project | **Contributor** | Create pages and upload documents; edit pages and documents they created; comment. |
 | Project | **Viewer** | Read pages and documents; download; use the assistant over the project. |
 
 Project visibility adds one shortcut: an `Internal` project grants `Viewer` to every authenticated
 user without explicit membership. `Private` projects require membership.
+
+Project lifecycle: **archive** hides a project from navigation and search defaults while keeping it
+readable to members; **delete** is a tombstone that makes the project and all its contents
+inaccessible, reversible by a System Administrator until the retention job hard-deletes it.
 
 ### Resolution
 
@@ -68,10 +112,11 @@ assistant; nothing else decides access.
 |------|-------------|
 | Page and document pages in the UI | ASP.NET Core authorisation policy before rendering. |
 | HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
-| Blob download | Blob URLs are never public; a download is authorised against the owning document or page, then streamed. |
+| Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
 | Search | `Chunk.ProjectId IN AccessibleProjectIds` in the query; vector candidates filtered before scoring. |
 | Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds`, evaluated at the time of each message, not when the conversation was created. A conversation over a project the user has since lost access to retrieves nothing from it. |
-| Replication | Not a user path; peers authenticate with mutual TLS and are trusted to replicate all data. |
+| Moves | Moving a page or document to another project requires Editor on both; the move rewrites the denormalised `ProjectId` on the item and its chunks in one transaction. |
+| Replication | Not a user path; peers authenticate with mutual TLS, are trusted to replicate all data, and apply changes in replication mode without re-evaluating the actor's permissions (see the replication document). |
 | Export | Requires Admin on the project; exports are audit-logged. |
 
 ### Page-level restrictions (planned)
@@ -81,6 +126,16 @@ subtree within a project can be narrowed to a subset of members. Because chunks 
 with `ProjectId`, adding `PageId`-level filtering is a second predicate on the same queries and
 does not change the architecture. It is deferred from version 1 to keep the permission model easy
 to reason about.
+
+## Conversation privacy
+
+Conversations belong to their owner. Administrators see usage metrics (counts, tokens, latency)
+but not conversation content. The audit log records that a user asked the assistant, the
+conversation's project scope and the sources cited, but **not** the question text or the answer.
+A project Admin may enable "assistant review" for a project; it exposes, to that project's Admins
+only, the questions and cited passages from that project within conversations scoped to it, and
+never passages from other projects in a multi-project conversation. Enabling review is itself
+audited and shown to users of that project.
 
 ## Administration
 
@@ -93,8 +148,10 @@ to reason about.
 
 ## Permission consistency across sites
 
-Permission data (principals, memberships, mappings) replicates like everything else. During a link
-outage, a revocation made at one site is not visible at the other until the link returns; the
-window is the replication lag. This is inherent to two independently writable sites and is
-documented for operators in [multi-site-replication.md](multi-site-replication.md). Membership
-changes are last-writer-wins by hybrid logical clock, with the audit log preserving both sides.
+Permission data (principals, project memberships, mappings) replicates like everything else.
+During a link outage, a revocation made at one site is not visible at the other until the link
+returns; the window is the replication lag. This is inherent to two independently writable sites
+and is documented for operators in [multi-site-replication.md](multi-site-replication.md).
+Membership changes are last-writer-wins by hybrid logical clock, with the audit log preserving
+both sides. Directory group removals, by contrast, take effect at each site independently as soon
+as that site's sync job sees them.
