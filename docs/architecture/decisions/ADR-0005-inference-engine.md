@@ -37,8 +37,9 @@ that options 3 and 4 (or any other compatible server) can be used instead by con
   pinned commit; the bundle pipeline owns that build.
 - Bring-your-own-model means dropping a GGUF file and a small manifest in the models directory, or
   pointing at an external endpoint.
-- Alexandria never calls the engine directly from the web process; all inference goes through the
-  inference host, which keeps the GPU dependency isolated and optional.
+- Alexandria never calls the engine directly from the web process; all inference goes through an
+  inference host, which keeps the GPU dependency isolated and optional. A site may run any number
+  of hosts ([ADR-0013](ADR-0013-inference-pool.md)).
 - Model licences are the operator's responsibility and are separate from Alexandria's MIT licence.
 - Features that depend on engine specifics (reranking endpoint, KV-cache quantisation) are
   feature-detected and degrade gracefully on other engines.

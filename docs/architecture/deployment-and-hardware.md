@@ -7,7 +7,7 @@
 | `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling, owner of in-memory indexes | Yes |
 | `alexandria --worker` (same binary) | Long-running jobs: chunking and publication, embedding requests, backups, retention | Separate service on PostgreSQL; runs in-process on SQLite (single-writer constraint) |
 | `alexandria extract` (same binary, short-lived child) | Parses one file and writes the extracted block model; no database or network access; killed by the parent on time or memory breach | **Always**, on both providers; this is the isolation boundary for untrusted files |
-| `alexandria-inference` (`Alexandria.Inference`) | Model hosting | Yes for the assistant; the portal, including full-text search, works without it |
+| `alexandria-inference` (`Alexandria.Inference`), **one or more per site** | Model hosting. Each host registers with the site's web process and serves the profiles whose model files it holds; hosts may differ in hardware and in which profiles they serve | Yes for the assistant; the portal, including full-text search, works without any |
 | PostgreSQL | Database | Recommended; SQLite built in as the alternative |
 
 Monitoring and installation describe this topology: the web service, the worker (as a service or
@@ -60,12 +60,38 @@ flowchart TB
     end
 ```
 
-### Split: application server plus GPU host
+### Split: application server plus one or more GPU hosts
 
-The web application, worker and database run on an ordinary server; the inference host runs on a
-GPU machine. Only the OpenAI-compatible port crosses between them. Several application instances
-or sites can share one GPU host if desired, though each site is then dependent on it for the
-assistant only.
+The web application, worker and database run on an ordinary server; inference hosts run on GPU
+machines. Only the OpenAI-compatible port and the registration endpoint cross between them. A site
+may run any number of inference hosts on mixed hardware: for example two dual-GPU boxes both
+serving the standard chat profile for throughput, and a workstation-class box serving a larger
+profile. The web process routes requests by profile and balances load across hosts that serve the
+same profile ([ADR-0013](decisions/ADR-0013-inference-pool.md)). Several sites can also share one
+GPU host if desired, though each is then dependent on it for the assistant only.
+
+```mermaid
+flowchart LR
+    subgraph "Application server"
+        W[alexandria web]
+        K[alexandria worker]
+        P[(PostgreSQL)]
+    end
+    subgraph "GPU host A: 2 x 10 GB"
+        IA[inference host] --> MA1[chat-12b]
+        IA --> MA2[embed-base]
+    end
+    subgraph "GPU host B: 2 x 10 GB"
+        IB[inference host] --> MB1[chat-12b]
+    end
+    subgraph "GPU host C: 48 GB"
+        IC[inference host] --> MC1[chat-70b]
+    end
+    W -- "routes by profile" --> IA
+    W --> IB
+    W --> IC
+    K --> IA
+```
 
 ### Multi-site
 
@@ -147,7 +173,8 @@ Container images (one per process) are also published for teams that prefer them
 |------|---------|---------|
 | 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, Mermaid, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ |
 | 8444 | alexandria | Replication endpoint (mTLS); may share 443 |
-| 9443 | alexandria-inference | OpenAI-compatible and admin API, private interface |
+| 9443 | alexandria-inference (each host) | OpenAI-compatible and admin API, private interface |
+| 8445 | alexandria | Inference host registration and heartbeat endpoint (mTLS or per-site key), private interface |
 | 5432 | PostgreSQL | Database, local or private segment |
 
 ## Upgrades
@@ -170,5 +197,6 @@ Container images (one per process) are also published for teams that prefer them
 | 50 to 500 | 8 cores, 32 GB | PostgreSQL, separate host optional |
 | 500+ | 16 cores, 64 GB; consider the split topology | PostgreSQL on its own host |
 
-The inference host is sized by the hardware profile table above; interactive chat throughput is
-the usual bottleneck, and the admission queue makes overload degrade gracefully.
+Inference hosts are sized by the hardware profile table above; interactive chat throughput is
+the usual bottleneck. Capacity for a profile is added by placing its model file on another host,
+and the per-profile admission queue makes overload degrade gracefully.

@@ -18,6 +18,7 @@ replacement.
 | [0010](ADR-0010-gitflow-and-licensing.md) | Gitflow branching, MIT licence and dependency licence policy | Accepted |
 | [0011](ADR-0011-document-rendering.md) | Document rendering without external converters | Accepted |
 | [0012](ADR-0012-content-isolation.md) | Untrusted markup is isolated on a separate host, never sanitised in-tree | Accepted |
+| [0013](ADR-0013-inference-pool.md) | Any number of inference hosts per site, routed by profile | Accepted |
 
 ## Template
 

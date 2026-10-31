@@ -47,7 +47,11 @@ assistant yet.
 
 - `Alexandria.Inference`: model registry with metadata-derived VRAM budgets, `llama-server`
   supervision, hardware profiles (both reference layouts), OpenAI-compatible facade, external
-  endpoint support, loading and restart status.
+  endpoint support, loading and restart status, registration and heartbeat.
+- Inference pool in the web process: any number of hosts per site, routing by profile with
+  conversation affinity and least-load fallback, per-profile admission control, host and profile
+  dashboard, per-message model selection with project allow-lists and profile access
+  restrictions.
 - Embedding spaces as immutable identities; embedding jobs retried independently of text
   publication; old spaces kept live during re-embedding; in-process vector index owned by the web
   process with snapshot-plus-catch-up from the `IndexChange` feed; hybrid retrieval with

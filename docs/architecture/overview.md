@@ -59,7 +59,7 @@ flowchart LR
     end
     subgraph "Site A"
         WA[Alexandria App]
-        IA[Inference Host]
+        IA[Inference hosts]
         DA[(Database)]
         FA[(Blob Store)]
         WA --- DA
@@ -68,7 +68,7 @@ flowchart LR
     end
     subgraph "Site B"
         WB[Alexandria App]
-        IB[Inference Host]
+        IB[Inference hosts]
         DB[(Database)]
         FB[(Blob Store)]
         WB --- DB
@@ -101,12 +101,15 @@ down a disposable process. Modules are separate projects with clear boundaries, 
 can be split further later, but a default install is one binary, one database and one data
 directory to back up.
 
-The one deliberate exception is the **Inference Host** (`Alexandria.Inference`), a separate .NET
-process that supervises the native model runtime. It is separate because:
+The one deliberate exception is the **inference host** (`Alexandria.Inference`), a separate .NET
+process that supervises the native model runtime. A site runs **one or more** of them, on mixed
+hardware, each serving the model profiles whose files it holds; the web process routes requests
+by profile and balances load across hosts serving the same profile
+([ADR-0013](decisions/ADR-0013-inference-pool.md)). It is a separate process because:
 
 - native GPU code must not be able to take down the web application;
 - GPU memory is managed per process, and model loading and unloading is simpler in isolation;
-- the inference host can live on a different machine (the GPU box) from the web application;
+- inference hosts live on whichever machines have the GPUs, and capacity is added by adding hosts;
 - it lets an external engine (any OpenAI-compatible server) replace the built-in one.
 
 ```mermaid
@@ -124,7 +127,7 @@ flowchart TB
         PERSIST[Persistence: EF Core]
         BLOB[Blob store]
     end
-    subgraph "Alexandria.Inference process"
+    subgraph "Alexandria.Inference processes (one or more hosts)"
         SUP[Model supervisor and registry]
         LLAMA[llama.cpp llama-server instances]
         SUP --> LLAMA
@@ -156,7 +159,7 @@ flowchart TB
 | Database | PostgreSQL (production) or SQLite (single node, small teams); accessed through EF Core | Both permissive; both have built-in full-text search; SQLite makes a laptop install trivial. [ADR-0003](decisions/ADR-0003-database.md) |
 | File storage | Content-addressed blob store on the local filesystem | Immutable, deduplicated, trivially replicable and backup-friendly. [ADR-0008](decisions/ADR-0008-content-addressed-blobs.md) |
 | Search | Database full-text search plus an in-process vector index (SIMD cosine similarity, HNSW optional) | No search server to run; ACL pre-filtering in one place. [ADR-0009](decisions/ADR-0009-hybrid-search.md) |
-| Inference | llama.cpp `llama-server` supervised by `Alexandria.Inference`; any OpenAI-compatible endpoint as alternative | MIT, runs GGUF models on CPU, CUDA, Vulkan, Metal and ROCm; multi-GPU tensor split. [ADR-0005](decisions/ADR-0005-inference-engine.md) |
+| Inference | llama.cpp `llama-server` supervised by `Alexandria.Inference`, any number of hosts per site routed by profile; any OpenAI-compatible endpoint as alternative | MIT, runs GGUF models on CPU, CUDA, Vulkan, Metal and ROCm; multi-GPU tensor split; capacity grows by adding hosts. [ADR-0005](decisions/ADR-0005-inference-engine.md), [ADR-0013](decisions/ADR-0013-inference-pool.md) |
 | Identity | Pluggable providers; AD via LDAP and Kerberos plus local accounts first; OIDC next | [ADR-0006](decisions/ADR-0006-identity-providers.md) |
 | Replication | Application-level, multi-master, change-log based, with hybrid logical clocks | Database replication cannot give two writable sites that survive partition with sane conflict handling. [ADR-0004](decisions/ADR-0004-application-level-replication.md) |
 | Document rendering | Bundled pdf.js for PDF; HTML generated from an extracted block model for Office and RTF; everything untrusted served from a separate content host name by short-lived capability, in a sandboxed frame | No external converter processes; a rendering bug cannot reach the session. [ADR-0011](decisions/ADR-0011-document-rendering.md), [ADR-0012](decisions/ADR-0012-content-isolation.md) |
@@ -239,14 +242,16 @@ project.
 
 ### 7.3 Asking the assistant
 
-1. The user sends a message in a conversation scoped to one or more projects.
+1. The user sends a message in a conversation scoped to one or more projects, choosing the model
+   profile that should answer (or accepting the conversation's default).
 2. The assistant computes `allowedProjects = conversationScope ∩ user.accessibleProjects`.
 3. Hybrid retrieval runs with `allowedProjects` as a hard pre-filter: full-text search and vector
    similarity, fused by reciprocal rank fusion.
 4. The top passages are assembled into a prompt within the model's context budget, each tagged with
    a citation index.
-5. The inference host streams tokens back; the UI renders them live, with citations linking to the
-   source page or document and highlighting the passage.
+5. The router picks a healthy inference host serving that profile (preferring the one that served
+   the previous turn, then the least loaded) and the host streams tokens back; the UI renders them
+   live, with citations linking to the source page or document and highlighting the passage.
 6. The message, the answer and the citation list are persisted (and replicated like any other
    change).
 
