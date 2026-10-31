@@ -16,26 +16,70 @@ passages, and the **conversation layer** that the UI talks to.
 4. **Permission-bounded before generation.** Retrieval is filtered by the user's accessible
    projects. The model never sees content the user cannot open.
 
-## Inference Host (`Alexandria.Inference`)
+## Inference pool
 
-A separate .NET process. It owns the GPUs and exposes two APIs on the internal network:
-
-| API | Purpose |
-|-----|---------|
-| `/v1/chat/completions`, `/v1/embeddings`, `/v1/models` | OpenAI-compatible facade, proxied to the right engine instance. Used by the web application and usable by other internal tools. |
-| `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, GPU assignment, live stats. Used by the admin UI and CLI. Authenticated with a shared key or mTLS. |
+A site runs **any number of inference hosts** (`Alexandria.Inference`), from one to many, on
+whatever hardware is available. Hosts need not serve the same models: two hosts may serve the same
+profile for throughput while a third, on more capable hardware, serves a larger profile. The web
+process manages the pool and routes each request; users choose the profile that answers each
+prompt. See [ADR-0013](decisions/ADR-0013-inference-pool.md).
 
 ```mermaid
 flowchart LR
-    WEB[Alexandria.Web] -- "OpenAI-compatible HTTP" --> FAC[Facade and router]
-    subgraph "Alexandria.Inference"
-        FAC --> REG[Model registry]
-        FAC --> SUP[Instance supervisor]
-        SUP --> L1["llama-server: chat model<br/>GPU 0 (or both GPUs with tensor split)"]
-        SUP --> L2["llama-server: embedding model<br/>GPU 1 (or CPU)"]
-        SUP -. optional .-> EXT[External OpenAI-compatible endpoint]
+    subgraph "Alexandria.Web"
+        ASSIST[Assistant module] --> ROUTER[Pool manager and router]
+    end
+    ROUTER -- "OpenAI-compatible HTTP" --> H1
+    ROUTER -- "OpenAI-compatible HTTP" --> H2
+    ROUTER -- "OpenAI-compatible HTTP" --> H3
+    subgraph "Host 1: two consumer GPUs"
+        H1[Inference host] --> A1["chat-12b"]
+        H1 --> A2["embed-base"]
+    end
+    subgraph "Host 2: two consumer GPUs"
+        H2[Inference host] --> B1["chat-12b"]
+        H2 --> B2["rerank-small"]
+    end
+    subgraph "Host 3: workstation GPU"
+        H3[Inference host] --> C1["chat-32b"]
     end
 ```
+
+### The inference host
+
+Each host is a separate .NET process. It owns its GPUs and exposes two APIs on the internal
+network:
+
+| API | Purpose |
+|-----|---------|
+| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade, proxied to the right engine instance. Used by the web process and usable by other internal tools. |
+| `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, GPU assignment, live stats. Used by the admin UI and CLI. Authenticated with mutual TLS or a per-site key. |
+
+A host **registers** with its site's web process at start-up (address, hardware profile, loaded
+models with their file hashes and embedding spaces, slot counts) and sends a heartbeat every few
+seconds carrying free slots, queue depth and VRAM use. A host that misses heartbeats is marked
+unhealthy and receives no new requests until it recovers. Registration uses the same mutual TLS
+or key as the facade.
+
+### Routing
+
+1. A message names a **profile** (chosen by the user, or the conversation's default).
+2. The router lists healthy hosts that serve that profile. If there are none, the message is
+   refused with a clear "profile unavailable" and the profiles that are available.
+3. It prefers the host that served the previous turn of the same conversation, because the
+   llama.cpp prompt cache is per instance and reusing it avoids re-processing the conversation
+   prefix; if that host has no free slot it falls back to the host with the most free slots.
+4. The stream is pinned to the chosen host until it completes. A host failure mid-stream is
+   surfaced to the user as an interrupted answer that can be retried; it is not silently resumed
+   elsewhere because the partial output cannot be continued exactly.
+5. Embedding and reranking requests from ingestion use the same router with the lowest priority.
+
+### Admission control
+
+Capacity for a profile is the sum of free slots across the healthy hosts serving it (each
+instance's `--parallel` setting). Requests beyond capacity queue **per profile**, with a visible
+position and a timeout, so a busy small model never blocks the large one. Ingestion embedding runs
+below interactive requests in the queue.
 
 ### Engine
 
@@ -53,8 +97,11 @@ embedding models do not compete.
 
 ### Model registry and "bring your own model"
 
-Models live in a directory (`<data-root>/models/<name>/`) with the GGUF file(s) and a `model.json`
-manifest:
+On each host, models live in a directory (`<data-root>/models/<name>/`) with the GGUF file(s) and a
+`model.json` manifest. A profile is served by every host whose registry holds a file with the
+profile's hash; placing the file on a second host and loading it is all that is needed to add
+capacity for that profile. Distribution of model files between hosts is by `alexandria model
+import` on each host (or a shared read-only share), not automatic.
 
 ```json
 {
@@ -94,17 +141,31 @@ request.
 
 ### Model profiles and embedding spaces
 
-A `ModelProfile` (replicated) names a model and its generation parameters; a site-local override
-says which registry entry and GPUs satisfy that profile at that site. This lets two sites with
-different hardware serve the same **chat** profile with differently sized quantisations.
+A `ModelProfile` (replicated) is **one exact model identity**: the model file hash, its role
+(chat, embedding, rerank) and its generation parameters, under a display name such as
+"Standard (12B)" or "Large (32B)". A host either serves a profile or it does not; the same
+profile is never served at a different quantisation on another host, because answers would then
+depend on which host took the request. A smaller or larger variant is its own profile. Which
+hosts serve which profiles is site-local state learned from registration, so two sites with
+different hardware can offer different sets of profiles under the same replicated definitions.
 
-Embedding profiles are stricter, because vectors from different models are not comparable even
-when their dimensionality matches. Every embedding is keyed by an **embedding space**: an
+Embedding profiles are stricter still, because vectors from different models are not comparable
+even when their dimensionality matches. Every embedding is keyed by an **embedding space**: an
 immutable identity derived from the model file hash and the pooling, normalisation and truncation
-settings. A site-local assignment maps an embedding profile to the space it currently serves;
-changing the model file or its settings creates a new space, triggers re-embedding into it, and
-retires the old space only when the new one is complete. Replicated vectors are usable at a peer
-only if the peer serves the same space.
+settings. Every host serving an embedding profile must report the same space at registration, or
+its registration for that profile is rejected. Changing the model file or its settings creates a
+new space, triggers re-embedding into it, and retires the old space only when the new one is
+complete. Replicated vectors are usable at a peer only if the peer serves the same space.
+
+### Choosing a model
+
+The chat composer shows the profiles the user may use at this site: those currently served by at
+least one healthy host, filtered by the project's allow-list (a project Admin can restrict a
+project to certain profiles and set its default) and by any role or group restriction a System
+Administrator has placed on a profile (for example, the large model only for one group). The site
+has a default profile; a conversation remembers the last profile used; and each message records
+the profile that answered it, since a conversation may switch models part way through. "Ask
+about this page" uses the same selection.
 
 ## Retrieval pipeline
 
@@ -172,12 +233,11 @@ message so that past conversations remain verifiable.
 
 - Conversations are private to their owner and replicated between sites so a user can continue a
   conversation at either address.
-- Streaming goes from the inference host to the web server over HTTP server-sent events and from
-  the web server to the browser over the Blazor circuit.
-- Admission control: each site has a concurrency limit derived from the engine's `--parallel`
-  setting; additional requests queue with a visible position and a timeout. Long-running ingestion
-  embedding jobs run at lower priority than interactive chat.
-- Usage (tokens, latency) is recorded per message for capacity planning.
+- Streaming goes from the chosen inference host to the web server over HTTP server-sent events and
+  from the web server to the browser over the Blazor circuit.
+- Admission control is per profile across the pool, as described above.
+- Usage (tokens, latency, profile, host) is recorded per message for capacity planning; the
+  dashboard shows load per host and per profile.
 
 ## Hardware guidance
 

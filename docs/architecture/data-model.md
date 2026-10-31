@@ -87,10 +87,13 @@ erDiagram
 
 | Entity | Key fields | Notes |
 |--------|-----------|-------|
-| `Conversation` | `Id`, `OwnerId`, `Title`, `ProjectScope` (list of project ids, or "all accessible"), `ModelProfileId`, `ReviewOptIn`, `CreatedAt`, `UpdatedHlc` | Private to its owner. `ReviewOptIn` can only be true for a conversation scoped to exactly one project. |
-| `Message` | `Id`, `ConversationId`, `Role` (User, Assistant, System), `Content`, `CreatedAt`, `Hlc`, `TokenUsage`, `ScopeAtTime` | Immutable. `ScopeAtTime` records the accessible project set used for that message's retrieval, which is what later history filtering uses. |
+| `Conversation` | `Id`, `OwnerId`, `Title`, `ProjectScope` (list of project ids, or "all accessible"), `LastModelProfileId`, `ReviewOptIn`, `CreatedAt`, `UpdatedHlc` | Private to its owner. `ReviewOptIn` can only be true for a conversation scoped to exactly one project. `LastModelProfileId` is the default for the next message; a user may pick a different profile per message. |
+| `Message` | `Id`, `ConversationId`, `Role` (User, Assistant, System), `Content`, `CreatedAt`, `Hlc`, `TokenUsage`, `ScopeAtTime`, `ModelProfileId` | Immutable. `ScopeAtTime` records the accessible project set used for that message's retrieval, which is what later history filtering uses. `ModelProfileId` records which profile produced an assistant message, since a conversation may switch models. |
+| `ProjectModelPolicy` | `ProjectId`, `AllowedProfileIds`, `DefaultProfileId`, `UpdatedHlc` | Replicated. Restricts a project to certain profiles and sets its default; empty means "any profile the site offers". |
+| `ModelProfileAccess` | `ProfileId`, `PrincipalId`, `UpdatedHlc` | Replicated. Optional restriction of a profile to listed users or groups (for example, the large model for one team); absent means every authenticated user. |
 | `Citation` | `MessageId`, `Index`, `SourceKind`, `SourceId` (revision or version id), `Location`, `QuotedText`, `Score` | Stored by source and location rather than by chunk id, so that a new derivation generation does not leave citations dangling. `QuotedText` lets the UI highlight the passage even if the location scheme changes. |
-| `ModelProfile` | `Id`, `Name`, `Backend`, `Role` (Chat, Embedding, Rerank), `ContextLength`, `Parameters`, `IsDefault`, `UpdatedHlc` | Replicated so project settings can refer to a profile by id; the concrete model file, endpoint, GPU assignment and (for embedding profiles) the `EmbeddingSpaceId` currently served are site-local (`ModelAssignment`). |
+| `ModelProfile` | `Id`, `Name`, `Role` (Chat, Embedding, Rerank), `ModelFileHash`, `EmbeddingSpaceId` (embedding profiles), `ContextLength`, `Parameters`, `HasSystemRole`, `IsSiteDefault`, `UpdatedHlc` | Replicated. One exact model identity: the file hash is part of the profile, so the same profile is never served at a different quantisation anywhere. Which hosts serve it at a given site is learned from registration (`InferenceHost`). |
+| `InferenceHost` | `Id`, `Name`, `Address`, `HardwareProfile`, `CertificateSubject`, `IsEnabled`, `LastHeartbeatAt`, `Health`, `ServedProfiles` (profile id, instance id, slots, free slots, VRAM use) | Site-local. Written by registration and heartbeats; read by the router and the dashboard. |
 
 ### Platform
 
@@ -112,7 +115,7 @@ erDiagram
 
 | Replicated | Site-local |
 |------------|------------|
-| Principal, LocalGroupMembership, Project, ProjectMembership, Page, PageRevision, Attachment, Document, DocumentVersion, Label, Blob (metadata), DerivationGeneration, Chunk, EmbeddingSpace, Embedding, Conversation, Message, Citation, ModelProfile, Site, AuditEvent, Setting (Global) | GroupMembership (directory cache), UserProfile, PersonalAccessToken, IngestionState, IndexChange, full-text index, SiteCounter, ReplicationPeer, ReplicationCursor, BufferedChange, Job, BackupPin, BackupRecord, ModelAssignment, Setting (Site) |
+| Principal, LocalGroupMembership, Project, ProjectMembership, Page, PageRevision, Attachment, Document, DocumentVersion, Label, Blob (metadata), DerivationGeneration, Chunk, EmbeddingSpace, Embedding, Conversation, Message, Citation, ModelProfile, ProjectModelPolicy, ModelProfileAccess, Site, AuditEvent, Setting (Global) | GroupMembership (directory cache), UserProfile, PersonalAccessToken, IngestionState, IndexChange, full-text index, SiteCounter, ReplicationPeer, ReplicationCursor, BufferedChange, Job, BackupPin, BackupRecord, InferenceHost, Setting (Site) |
 
 ## Search eligibility
 
