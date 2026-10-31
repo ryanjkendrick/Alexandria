@@ -93,6 +93,9 @@ assistant yet.
 
 - Embedding on NPUs through an ONNX Runtime instance kind with validated embedding-space
   equivalence.
+- Built-in device benchmark: embed a sample batch on each available device at install time and
+  record measured throughput, so the profile selector proposes placements from numbers rather
+  than assumptions.
 - Assistant tools with approval (create page from conversation, summarise a project).
 - Comments and mentions on pages.
 - Speech input through a local speech-to-text model.
