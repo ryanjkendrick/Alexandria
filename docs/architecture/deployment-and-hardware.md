@@ -106,17 +106,20 @@ account. `dotnet run` on the two projects.
 
 ## Hardware profiles
 
-The bundle ships `llama-server` builds for CPU (AVX2 and AVX-512), CUDA 12, Vulkan and Metal. AMD
-GPUs are served by the Vulkan build; a ROCm (HIP) build is not included by default but the build
-pipeline can produce one. The inference host chooses the build and parameters from a detected or
-configured **hardware profile**.
+The bundle ships llama.cpp's **dynamic-backend** `llama-server`: one binary per platform that
+loads the CPU (AVX2 and AVX-512), CUDA 12, Vulkan and Metal backends at runtime and exposes every
+device by name, so a single host can pin different instances to different kinds of device (a
+discrete GPU, the integrated GPU through Vulkan, the CPU). AMD GPUs are served by the Vulkan
+backend; a ROCm (HIP) backend is not included by default but the build pipeline can produce one.
+The inference host proposes instance placements from a detected or configured **hardware
+profile**; the operator can adjust them and save named layouts.
 
 | Profile | Example hardware | Engine build | Default layout | Notes |
 |---------|------------------|--------------|----------------|-------|
 | `cpu-small` | 4 cores, 16 GB | CPU | Chat 1B to 4B at Q4; embeddings 100M to 300M | Portal fully usable; assistant slow but functional; corpora above about 50,000 chunks will take days to embed |
 | `cpu-large` | 16+ cores, 64 GB | CPU | Chat 7B to 12B at Q4; embeddings 300M | Acceptable for a few users |
 | `gpu-single-8` | One 8 to 12 GB GPU | CUDA or Vulkan | Chat 4B to 9B at Q4 with 8K context, 2 parallel slots; embeddings 300M on the same GPU | Most common small-team setup |
-| `gpu-dual-10` | **Two RTX 3080 (10 GB each)** | CUDA | **Layout A (default):** chat 12B-class at Q4_K_M on GPU 0 (about 7.5 GB weights, 16K context, 4 parallel slots); embeddings 300M to 600M and optional reranker on GPU 1. **Layout B (opt-in):** chat roughly 27B-class at Q3 or IQ3 across both GPUs with tensor split, 8K context, 1 to 2 parallel slots; embeddings on CPU | Reference target. Layout A is the default because it fits with headroom and keeps ingestion fast; Layout B trades concurrency and context for a larger model |
+| `gpu-dual-10` | **Two RTX 3080 (10 GB each) plus the CPU's integrated GPU** | CUDA for the discrete GPUs, Vulkan for the integrated GPU | **Throughput (default):** two instances of the standard 12B-class chat profile at Q4_K_M, one per discrete GPU (about 7.5 GB weights each, roughly 8K context with 2 slots each within the remaining headroom); embeddings 300M to 600M on the integrated GPU; optional reranker on the CPU. **Size (opt-in):** one instance of a roughly 27B-class profile at Q3 or IQ3, or the 12B profile with 32K context and 4 slots, split across both discrete GPUs; embeddings on the integrated GPU | Reference target. Throughput gives twice the slots for the standard profile; Size gives a larger model or far more context from a single instance at some cost in PCIe traffic. Embeddings may be moved to the CPU in either layout. Integrated-GPU embedding speed is in the CPU's range and should be measured; its benefit is keeping both discrete GPUs free for chat |
 | `gpu-single-24` | One 24 GB GPU | CUDA or Vulkan | Chat 27B to 32B at Q4, 16K context, 4 slots; embeddings on the same GPU | Workstation |
 | `gpu-multi-pro` | 2 x 48 GB or more | CUDA | Chat 70B at Q4 or larger | Large deployments |
 | `apple-silicon` | M-series, 32 GB+ unified | Metal | Chat 12B to 27B at Q4; embeddings 300M | Development and small installs |
@@ -144,7 +147,8 @@ Because target networks have no internet access, the release artefact is a singl
 platform containing:
 
 - the self-contained applications (web/worker and inference host);
-- `llama-server` binaries for every supported backend on that platform;
+- the dynamic-backend `llama-server` binary with every supported backend library for that
+  platform;
 - bundled viewer assets (pdf.js, Mermaid) with their licence files;
 - database migrations for PostgreSQL and SQLite;
 - the admin CLI;
