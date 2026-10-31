@@ -53,6 +53,7 @@ with proprietary or non-commercial clauses.
 | `pgvector` PostgreSQL extension | Disk-resident vector index for corpora that do not fit in memory | PostgreSQL Licence |
 | OpenTelemetry .NET exporter | Metrics and traces to an internal collector | Apache 2.0 |
 | Tesseract (via a thin P/Invoke wrapper) | OCR for scanned documents (planned) | Apache 2.0 |
+| ONNX Runtime (`Microsoft.ML.OnnxRuntime`) | Embedding instances on NPUs via vendor execution providers (planned, not version 1) | MIT. Vendor execution providers differ: OpenVINO is Apache 2.0; DirectML and the Qualcomm and AMD providers are under vendor terms and must be checked against this policy before being bundled |
 
 ## Build and test dependencies
 

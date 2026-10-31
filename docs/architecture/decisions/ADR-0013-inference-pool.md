@@ -34,10 +34,18 @@ profile per message from those they are allowed to use.
 
 ## Consequences
 
-- Capacity for a profile is the sum of free slots across hosts serving it; admission control and
-  queue position are per profile.
-- Routing prefers the host that served the previous turn of the conversation (prompt-cache
-  locality), then the host with the most free slots; a stream is pinned to one host.
+- A host runs any number of instances, each one loaded model pinned to a device list; several
+  instances of the same profile on one host are allowed (for example one per discrete GPU), as is
+  a single instance split across GPUs. The bundled `llama-server` is the dynamic-backend build so
+  that one host can place instances on CUDA, Vulkan (including an integrated GPU) and CPU devices
+  at once.
+- Capacity for a profile is the sum of free slots across instances serving it; admission control
+  and queue position are per profile.
+- Routing prefers the instance that served the previous turn of the conversation (prompt-cache
+  locality), then the instance with the most free slots; a stream is pinned to one instance.
+- The embedding profile may be placed on a discrete GPU, the integrated GPU or the CPU; all yield
+  the same embedding space. NPU placement through ONNX Runtime is a planned later addition and
+  needs a validated equivalence rule because the ONNX artefact is a different file.
 - Hosts can differ in hardware and in which profiles they serve; the dashboard shows the matrix of
   hosts and profiles and the health of each.
 - Embedding profiles are stricter: every host serving one must serve the same embedding space,

@@ -1,8 +1,8 @@
 # AI Assistant and Model Hosting
 
 The assistant answers questions using the documents a user is allowed to read. It is built from
-three parts: the **Inference Host** that runs models, the **retrieval pipeline** that finds relevant
-passages, and the **conversation layer** that the UI talks to.
+three parts: the **inference pool** of hosts that run models, the **retrieval pipeline** that finds
+relevant passages, and the **conversation layer** that the UI talks to.
 
 ## Design principles
 
@@ -55,28 +55,35 @@ network:
 | `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade, proxied to the right engine instance. Used by the web process and usable by other internal tools. |
 | `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, GPU assignment, live stats. Used by the admin UI and CLI. Authenticated with mutual TLS or a per-site key. |
 
-A host **registers** with its site's web process at start-up (address, hardware profile, loaded
-models with their file hashes and embedding spaces, slot counts) and sends a heartbeat every few
-seconds carrying free slots, queue depth and VRAM use. A host that misses heartbeats is marked
-unhealthy and receives no new requests until it recovers. Registration uses the same mutual TLS
-or key as the facade.
+A host runs any number of **instances**. An instance is one loaded model pinned to a device list
+(one GPU, several GPUs with tensor split, the integrated GPU, or the CPU). A host may run several
+instances of the **same** profile on different devices, and instances of different profiles side
+by side. A host **registers** with its site's web process at start-up (address, hardware profile,
+and for each instance its profile, file hash, embedding space, devices and slot count) and sends a
+heartbeat every few seconds carrying free slots, queue depth and memory use per instance. A host
+that misses heartbeats is marked unhealthy and receives no new requests until it recovers.
+Registration uses the same mutual TLS or key as the facade.
 
 ### Routing
 
+Routing works at the level of instances; hosts are just where instances live.
+
 1. A message names a **profile** (chosen by the user, or the conversation's default).
-2. The router lists healthy hosts that serve that profile. If there are none, the message is
-   refused with a clear "profile unavailable" and the profiles that are available.
-3. It prefers the host that served the previous turn of the same conversation, because the
+2. The router lists healthy instances that serve that profile, across all hosts. If there are
+   none, the message is refused with a clear "profile unavailable" and the profiles that are
+   available.
+3. It prefers the instance that served the previous turn of the same conversation, because the
    llama.cpp prompt cache is per instance and reusing it avoids re-processing the conversation
-   prefix; if that host has no free slot it falls back to the host with the most free slots.
-4. The stream is pinned to the chosen host until it completes. A host failure mid-stream is
-   surfaced to the user as an interrupted answer that can be retried; it is not silently resumed
-   elsewhere because the partial output cannot be continued exactly.
+   prefix; if that instance has no free slot it falls back to the instance with the most free
+   slots.
+4. The stream is pinned to the chosen instance until it completes. An instance or host failure
+   mid-stream is surfaced to the user as an interrupted answer that can be retried; it is not
+   silently resumed elsewhere because the partial output cannot be continued exactly.
 5. Embedding and reranking requests from ingestion use the same router with the lowest priority.
 
 ### Admission control
 
-Capacity for a profile is the sum of free slots across the healthy hosts serving it (each
+Capacity for a profile is the sum of free slots across the healthy instances serving it (each
 instance's `--parallel` setting). Requests beyond capacity queue **per profile**, with a visible
 position and a timeout, so a busy small model never blocks the large one. Ingestion embedding runs
 below interactive requests in the queue.
@@ -89,11 +96,30 @@ several GPUs, and already speaks the OpenAI-compatible protocol with continuous 
 caching and streaming. Alexandria ships prebuilt `llama-server` binaries per platform in the
 offline bundle. See [ADR-0005](decisions/ADR-0005-inference-engine.md).
 
-The supervisor starts one `llama-server` process per loaded model with parameters derived from the
-model manifest and the hardware profile (`--n-gpu-layers`, `--tensor-split`, `--ctx-size`,
-`--parallel`, `--flash-attn`, `--cache-type-k/v`). It monitors health, restarts on crash with
-back-off, and reports VRAM use. Instances can be pinned to specific GPUs so that chat and
-embedding models do not compete.
+The supervisor starts one `llama-server` process per **instance** with parameters derived from
+the model manifest, the instance's device list and the hardware profile (`--device`,
+`--n-gpu-layers`, `--tensor-split`, `--ctx-size`, `--parallel`, `--threads`, `--flash-attn`,
+`--cache-type-k/v`). It monitors health, restarts on crash with back-off, and reports memory use.
+
+Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
+CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,
+`CUDA1`, `Vulkan0`, `CPU`). One host can therefore run instances on different kinds of device at
+once, for example two chat instances on two discrete GPUs and an embedding instance on the
+integrated GPU through Vulkan, each pinned with its own `--device` list. CPU-only instances take a
+thread cap so that a long re-embedding does not starve the web process on an all-in-one machine.
+
+### Embedding placement
+
+The embedding profile is small and its workload is steady batches, so it can be placed wherever
+spare capacity exists. All placements produce the same embedding space when the model file and
+settings are identical; only speed differs.
+
+| Device | Throughput (300M to 600M model, 500-token chunks, rough) | When to use |
+|--------|-----------------------------------------------------------|-------------|
+| Discrete GPU | Hundreds of chunks per second | Initial ingestion of a large corpus, model changes |
+| Integrated GPU (Vulkan) | Low tens of chunks per second, in the same range as the CPU; shares system memory | Keeps every discrete GPU free for chat on the reference hardware; isolates embedding from the web process's CPU time. Measure before relying on it |
+| CPU | One to a few chunks per second, thread-capped | Machines without a GPU; small corpora; fallback when GPUs are fully committed to chat |
+| NPU | Expected between CPU and discrete GPU at low power | **Planned, not in version 1.** llama.cpp has no dependable NPU path, so this would be a second instance kind running an ONNX export of the embedding model through ONNX Runtime (MIT) with the vendor's execution provider. Because the ONNX artefact is a different file producing slightly different numbers, it is a different embedding space unless an operator records a **validated equivalence** (a measured agreement above a threshold on a sample corpus, audited). Vendor execution provider libraries carry their own licences and drivers and are checked against the dependency policy before any is bundled. The reference hardware has no NPU. |
 
 ### Model registry and "bring your own model"
 
@@ -242,11 +268,13 @@ message so that past conversations remain verifiable.
 ## Hardware guidance
 
 The single source of truth for profiles, model size classes and VRAM arithmetic is
-[deployment-and-hardware.md](deployment-and-hardware.md#hardware-profiles). In summary: the
-reference target (two 10 GB GPUs) defaults to a 12B-class chat model on one GPU with the embedding
-model (and optional reranker) on the other; a larger chat model across both GPUs is an opt-in
-layout with reduced context and concurrency and the embedding model on CPU. Figures for Gemma 4
-specifically are unverified until measured on the target hardware.
+[deployment-and-hardware.md](deployment-and-hardware.md#hardware-profiles). In summary, the
+reference target (two 10 GB GPUs plus an integrated GPU) ships with two named layouts, switchable
+from the admin UI without redeploying: **Throughput**, two instances of the standard 12B-class
+chat profile, one per discrete GPU, with embeddings on the integrated GPU; and **Size**, one
+instance of a larger profile (or the standard profile with far more context) split across both
+discrete GPUs, with embeddings on the integrated GPU. Embeddings can be moved to the CPU in either
+layout. Figures for Gemma 4 specifically are unverified until measured on the target hardware.
 
 Suggested models and their licences are listed in
 [third-party-dependencies.md](third-party-dependencies.md#model-licences). The registry does not
@@ -258,4 +286,6 @@ restrict which model is used.
 - Reranking and query decomposition for multi-hop questions.
 - Per-project assistant instructions ("project persona").
 - OCR for scanned documents feeding the same chunk pipeline.
+- Embedding on NPUs through an ONNX Runtime instance kind with validated embedding-space
+  equivalence (see "Embedding placement").
 - Speech input through a locally hosted speech-to-text model.
