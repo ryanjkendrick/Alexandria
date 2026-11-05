@@ -6,7 +6,8 @@
   [second](architecture/reviews/2026-10-29-second-review.md),
   [third](architecture/reviews/2026-11-05-third-review.md),
   [fourth](architecture/reviews/2026-11-05-fourth-review.md),
-  [fifth](architecture/reviews/2026-11-05-fifth-review.md)
+  [fifth](architecture/reviews/2026-11-05-fifth-review.md),
+  [sixth](architecture/reviews/2026-11-05-sixth-review.md)
 - [Roadmap](roadmap.md)
 
 Deep dives:

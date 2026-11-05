@@ -235,17 +235,25 @@ into it, and vector search runs in it. Changing the embedding model creates a ne
 both spaces, and at least one instance must keep serving the active space's model (a small CPU
 instance suffices) so that queries can still be embedded and vector search keeps working for the
 days a backfill can take. **Cut-over** to the warming space is an explicit, audited step the
-dashboard offers only when every current live source is fully embedded in it; the old space is then
-retired at this site and `Site.ServedEmbeddingSpaces` is updated in the same transaction. The
-peer is never stranded by a cut-over here: its embedding reconciler embeds locally whatever this
-site stops providing ([document-pipeline.md](document-pipeline.md#re-ingestion-and-embedding-space-migration)).
+dashboard offers only when every *embeddable* live source is fully embedded in it (current, live,
+with a complete generation of at least one chunk, in a project whose policy allows the profile;
+lexical-only projects, text-free sources and quarantined files are outside the predicate and never
+block it); the old space is then retired at this site and `Site.ServedEmbeddingSpaces` is updated
+in the same transaction. The peer is never stranded by a cut-over here: its embedding reconciler
+embeds locally whatever this site stops providing, under the same predicate
+([document-pipeline.md](document-pipeline.md#re-ingestion-and-embedding-space-migration)).
 A space is garbage-collected only when no site's active or warming role references it, which the
 replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
 
 Project model policies apply to embedding and rerank profiles exactly as to chat profiles: a
 restricted project must list its embedding profile or it is indexed lexically only, which the
-project dashboard shows. Unverified external profiles are never used to embed a restricted
-project's content.
+project dashboard shows; restricting a policy afterwards withdraws the project's existing vectors
+from that space and from every in-memory index. Unverified external profiles are never used to
+embed a restricted project's content. The policy protects the project's **stored text**, not the
+user's own words: a user's query is embedded into the active space whenever at least one project
+in scope allows that profile, just as the question itself goes to whichever chat profile the user
+chose, and the composer shows which projects in scope are lexical-only so the user knows those
+contribute lexical matches alone.
 
 ### Choosing a model
 
@@ -267,7 +275,7 @@ records the profile that answered it, since a conversation may switch models par
 ```mermaid
 flowchart TB
     Q[User message with chosen profile] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects<br/>∩ projects whose policy allows the profile]
-    SCOPE --> HIST[Select history:<br/>messages whose effective taint ⊆ scope]
+    SCOPE --> HIST[Select history:<br/>longest prefix whose effective taint ⊆ scope]
     HIST --> REWRITE[Optional query rewrite on the same profile<br/>using selected history]
     REWRITE --> FTS[Full-text search<br/>filtered by scope]
     REWRITE --> VEC[Vector search in the active space<br/>pre-filtered in memory, over-fetched, rechecked]
@@ -288,16 +296,21 @@ flowchart TB
   result set. "Ask about this page" conversations narrow the scope to one page or document.
 - **History and taint.** Every message records its **prompt sources**: every revision, version or
   attachment whose passage entered the prompt that produced it, **cited or not**, plus the prompt
-  sources of every earlier message included in that prompt. Its **effective taint** at query time
-  is the set of *current* projects of those sources, and a message any of whose prompt sources has
-  been deleted is excluded outright, so a document moved to a restricted project or deleted after
-  being wrongly shared immediately taints every answer that drew on it, including answers that
-  paraphrased it without citing it. A message is included in query rewriting and prompt assembly
-  only if its effective taint is a subset of the current message's scope. This is transitive by
-  construction, so content from a project that was later revoked, or that the chosen profile may
-  not receive, cannot reach the model through an intermediate answer that restated it. The user
-  still sees all their own past messages as a retained record; only what the model receives is
-  filtered.
+  sources of every earlier message in the conversation. User messages carry this set too, because
+  the user has read every earlier answer and a follow-up question may quote one; taint is therefore
+  monotone along the conversation. Its **effective taint** at query time is the set of *current*
+  projects of those sources, resolved **fail-closed**: every id must resolve to an existing, live
+  source in a live project within scope, and the count of resolved sources must equal the size of
+  the set, so a source that was purged, or has not yet arrived from the peer, excludes the message
+  instead of disappearing from a join. A document moved to a restricted project or deleted after
+  being wrongly shared therefore immediately taints every answer that drew on it, including answers
+  that paraphrased it without citing it, and every message after them. Because taint is monotone,
+  the history given to query rewriting and prompt assembly is the **longest prefix** of the
+  conversation whose messages are all eligible; the model never sees a later turn without the
+  earlier ones it may refer to. This is transitive by construction, so content from a project that
+  was later revoked, or that the chosen profile may not receive, cannot reach the model through an
+  intermediate answer that restated it or a follow-up that quoted it. The user still sees all their
+  own past messages as a retained record; only what the model receives is filtered.
 - **Query rewriting**, when enabled, runs on the **same chosen profile** as the answer, never on a
   default or unrestricted model, because the selected history it reads is governed by the same
   policies.

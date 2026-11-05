@@ -31,7 +31,9 @@ This document lists the controls built into the design.
   third-party library.
 - The application host name is served over HTTP/1.1 only, because Kestrel does not perform
   connection-based Negotiate authentication over HTTP/2 and sets protocols per listener or per SNI
-  host name, not per path. The content host name on the same port allows HTTP/2.
+  host name, not per path. The content host name on the same port allows HTTP/2. The per-name
+  choice is made in the TLS handshake callback by the ALPN list offered for each host name (see
+  the deployment document), to be confirmed in phase 1.
 - On Linux, LDAPS certificate validation in `System.DirectoryServices.Protocols` relies on the OS
   trust store and OpenLDAP configuration rather than a per-connection callback; the installation
   scripts place the internal CA in the system trust store.
@@ -50,10 +52,15 @@ This document lists the controls built into the design.
   policies apply to directory accounts.
 - **Restore resets site-local credentials.** A backup may predate the revocation of a token, the
   disabling of an inference host or the removal of a peer thumbprint, and none of those tables
-  replicate. Restoring a backup therefore revokes every personal access token, ends every session,
-  disables every inference host pending re-approval and clears pinned peer thumbprints, unless the
-  operator explicitly keeps them; revocations and host disables are also replicated audit events
-  that a restored site re-applies from the peer's stream.
+  replicate. Restoring a backup therefore revokes every personal access token, ends every session
+  and disables every inference host pending re-approval, unless the operator explicitly keeps them.
+  Peer registrations and pinned thumbprints are kept, because a pin only tightens what the site
+  accepts and a rejoin must verify the peer before any admin screen is open; a `--rejoin` restore
+  prints the peer's registered identity and thumbprint for the operator to confirm on the console,
+  and `--reset-peers` clears the registrations when a peer's certificate was compromised, after
+  which the site opens isolated and the peer is re-registered through the admin UI. Revocations
+  and host disables are also replicated audit events that a restored site re-applies from the
+  peer's stream.
 
 ## Authorisation
 
@@ -118,16 +125,20 @@ following controls make it harmless even when prompting fails.
 - **Scope before retrieval.** Retrieval scope is the conversation's projects, intersected with the
   user's current access, intersected with the projects whose model policy allows the chosen
   profile. Vector results are re-checked against the database before use.
-- **Transitive history taint, re-evaluated.** Every message records every source whose passage
-  entered its prompt, **cited or not**, plus the prompt sources of every earlier message in that
-  prompt. At query time the effective taint is the *current* project of each of those sources, and
-  a message with a deleted prompt source is excluded, so a document moved to a restricted project
-  or deleted after being wrongly shared taints every answer that drew on it, including one that
-  paraphrased it without citing it. Only messages whose effective taint is within the current scope
-  are given to the model (including to query rewriting, which runs on the same chosen profile), so
-  revoked or policy-excluded content cannot reach it through an answer that restated it, and
-  switching to a profile that one project forbids excludes that project's history as well as its
-  passages.
+- **Transitive history taint, re-evaluated.** Every message, the user's as well as the
+  assistant's, records every source whose passage entered its prompt, **cited or not**, plus the
+  prompt sources of every earlier message in the conversation, so taint only grows along a
+  conversation and a follow-up that quotes an answer carries the answer's taint. At query time the
+  effective taint is the *current* project of each of those sources, resolved fail-closed: every
+  recorded source must resolve to a live source in a live project within scope, counted against the
+  set, so a purged or missing source excludes the message instead of slipping out of a join. A
+  document moved to a restricted project or deleted after being wrongly shared therefore taints
+  every answer that drew on it, including one that paraphrased it without citing it. The model is
+  given the longest prefix of the conversation whose messages are all within the current scope
+  (including for query rewriting, which runs on the same chosen profile), so revoked or
+  policy-excluded content cannot reach it through an answer that restated it or a question that
+  quoted one, and switching to a profile that one project forbids cuts the history at the first
+  message that drew on that project.
 - **No exfiltration or request forgery through the answer.** Assistant output is rendered with
   image syntax not rendered at all, **no link built from model-written URL text** (the only links
   are citation markers resolved from the persisted citation rows, because even an internal path
@@ -139,7 +150,10 @@ following controls make it harmless even when prompting fails.
 - **Model policy per project and per profile**, both fail-closed, so an empty list never means
   "everyone". The project policy covers embedding and rerank profiles too, so a restricted
   project's text is never sent to an embedding server its allow-list does not name; such a project
-  is indexed lexically only.
+  is indexed lexically only, and restricting a policy withdraws vectors already computed. The policy
+  governs the project's stored text; the user's own question goes to the chat profile they chose
+  and to the site's embedding profile, and the composer shows which projects in scope are
+  lexical-only.
 - Conversations are private to their owner; the audit log records scope, profile and cited
   sources, not question or answer text. Opt-in, single-project assistant review is a later-phase
   feature and will be audited when added.

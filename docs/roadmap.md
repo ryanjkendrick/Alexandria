@@ -5,15 +5,17 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed five times.
+- Architecture documents and ADRs, reviewed six times.
 - Solution skeleton with project boundaries and an empty test suite per module.
 - **Convergence and recovery model first:** registers, projections (tree, project key, revision
-  heads, liveness over a grow-only set of delete records with observed heads), dependency
-  buffering with separate received and applied cursors and buffered-change blob liveness,
-  clock-skew deferral with the origin-side clock-jump guard and the receiver override,
-  incarnations with maximum-merged fences, "retired is final" and automatic retirement of
-  superseded incarnations, derivation generations with the origin-wins output-hash rule and
-  output-hash-checked embedding sets, and the two-phase blob collector are implemented against
+  heads, liveness and the delete-conflict banner over a grow-only set of delete records with
+  observed heads, project liveness and the unseen-content flag over delete records with observed
+  watermarks), dependency buffering with separate received and applied cursors and buffered-change
+  blob liveness, clock-skew deferral with the origin-side clock-jump guard and the receiver
+  override, incarnations with maximum-merged fences, "retired is final" with the fixed evaluation
+  order and never-pruned cursors, derivation generations with the origin-wins output-hash rule and
+  embedding sets that depend on their generation's change, and the two-phase blob collector are
+  implemented against
   in-memory SQLite in `Alexandria.Replication.Tests` with every review counterexample as a test,
   before the portal schema is built. The rules shape the schema, not the reverse.
 
@@ -52,7 +54,8 @@ documentation portal on one machine, no assistant yet.
   pinning per database engine, per-backup directories over a shared pool with shared and exclusive
   pool locks, isolated-by-default restore that opens isolated (and so works for a single site) with
   explicit rejoin run via service stop and maintenance mode, the site-local credential reset on
-  restore, fresh incarnation adopted after merging the peer's clocks, and dependency-aware replay;
+  restore with peer registrations kept and confirmed on the console (`--reset-peers` to clear
+  them), fresh incarnation adopted after merging the peer's clocks, and dependency-aware replay;
   seed export including the exporter's own counter; tombstone and blob retention tied to backup
   retention.
 - Admin UI: users, projects, settings, audit log, backup status, directory reachability.
@@ -72,13 +75,16 @@ documentation portal on one machine, no assistant yet.
   instances to the least-loaded instance, host and instance dashboard, per-message model selection
   with fail-closed project and profile policies.
 - Embedding spaces as immutable identities with probe vectors checked by the web process; active
-  and warming space roles with explicit cut-over and the embedding reconciler; project model
-  policy applied to embedding profiles; embedding jobs retried independently of text publication
-  at the bulk priority class, completing per generation with the output hash; in-process exact
-  vector index owned by the web process with snapshot-plus-catch-up from the `IndexChange` feed,
-  attachment-aware ownership updates, bounded over-fetch and database re-check of results; hybrid
-  retrieval with reciprocal rank fusion; prompt-source history taint re-evaluated against current
-  ownership; query rewriting on the chosen profile.
+  and warming space roles with explicit cut-over and the embedding reconciler, both over the
+  embeddable-source predicate; project model policy applied to embedding profiles, withdrawing
+  vectors when restricted; embedding jobs retried independently of text publication at the bulk
+  priority class, completing per generation with the output hash and a dependency on the
+  generation's change; in-process exact vector index owned by the web process with
+  snapshot-plus-catch-up from the `IndexChange` feed, attachment-aware ownership updates, bounded
+  over-fetch and database re-check of results; hybrid retrieval with reciprocal rank fusion;
+  prompt-source history taint on user and assistant messages, resolved fail-closed and
+  re-evaluated against current ownership, with the longest-eligible-prefix history rule; query
+  rewriting on the chosen profile.
 - Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules (no
   images, no model-written links), citations by source, generation, ordinal and location linked to
   viewer positions, "ask about this page".
@@ -94,12 +100,15 @@ documentation portal on one machine, no assistant yet.
   per-SNI client certificates on shared ports.
 - The phase 0 simulation harness extended to the real protocol, with the full regression set
   (out-of-order commit and HLC, forward clock jump and override, double and concurrent restore
-  including a slow-clock second restore, fenced incarnation's unreplicated changes, a fence rising
-  after a cursor completed, stale instance self-fencing, reverse-order LWW delivery, permanently
-  buffered change and its condemned blob, transient tree cycles, deleted and cross-project parents,
-  key create-rename-reuse, merge revision before its parent, concurrent deletes with different
-  heads, content arriving into a deleted project, restore before a cross-site dependency, seed
-  cursor for the exporter's own stream, generations and losing-text embeddings in opposite orders).
+  including a slow-clock second restore that explicitly retires the first, fenced incarnation's
+  unreplicated changes, a fence rising after a cursor completed and a complete retired stream not
+  re-pulled, stale instance self-fencing, reverse-order LWW delivery, permanently buffered change
+  and its condemned blob, transient tree cycles, deleted and cross-project parents, key
+  create-rename-reuse, merge revision before its parent, concurrent deletes with different heads,
+  a replicated revision after a delete raising rather than clearing the banner, a project deleted
+  with content created earlier at the peer in both orders, restore before a cross-site dependency,
+  seed cursor for the exporter's own stream, generations and losing-text embeddings in opposite
+  orders, winning-text embeddings replayed before their generation).
 
 ## Phase 4: Operations maturity
 
