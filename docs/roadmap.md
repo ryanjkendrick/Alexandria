@@ -5,15 +5,17 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed three times.
+- Architecture documents and ADRs, reviewed five times.
 - Solution skeleton with project boundaries and an empty test suite per module.
 - **Convergence and recovery model first:** registers, projections (tree, project key, revision
-  heads, liveness with observed heads), dependency buffering with separate received and applied
-  cursors, clock-skew deferral, incarnations with maximum-merged fences and automatic retirement of
-  superseded incarnations, derivation generations with the origin-wins output-hash rule, and the
-  two-phase blob collector are implemented against in-memory SQLite in
-  `Alexandria.Replication.Tests` with every review counterexample as a test, before the portal
-  schema is built. The rules shape the schema, not the reverse.
+  heads, liveness over a grow-only set of delete records with observed heads), dependency
+  buffering with separate received and applied cursors and buffered-change blob liveness,
+  clock-skew deferral with the origin-side clock-jump guard and the receiver override,
+  incarnations with maximum-merged fences, "retired is final" and automatic retirement of
+  superseded incarnations, derivation generations with the origin-wins output-hash rule and
+  output-hash-checked embedding sets, and the two-phase blob collector are implemented against
+  in-memory SQLite in `Alexandria.Replication.Tests` with every review counterexample as a test,
+  before the portal schema is built. The rules shape the schema, not the reverse.
 
 ## Phase 1: One proven portal slice, then the single-site portal
 
@@ -26,14 +28,17 @@ documentation portal on one machine, no assistant yet.
   extraction child process with job-object and cgroup limits on both providers.
 - PostgreSQL and SQLite providers, migrations, portable job leasing, SQLite single-writer mode with
   `BEGIN IMMEDIATE`.
-- **Hybrid logical clock and sequence from one locked counter, site incarnation,
-  dependency-declaring change log written on every mutation**, so that every row created in phase 1
-  is orderable and replicable in phase 3.
-- Derivation generations with output hashes, commit-ordered `IndexChange` feed and the three
-  ingestion states (readable, lexically searchable, semantically searchable) from the start, even
-  though embeddings arrive in phase 2.
-- Local accounts, Active Directory (LDAPS form and Kerberos single sign-on on an HTTP/1.1
-  endpoint), site-local group cache, group-to-role mappings, personal access tokens.
+- **Hybrid logical clock and sequence from one locked counter (taken as late as possible in the
+  transaction), site incarnation, clock-jump guard, dependency-declaring change log written on
+  every mutation**, so that every row created in phase 1 is orderable and replicable in phase 3.
+- Derivation generations with output hashes and the replicated chunking configuration version,
+  source-structure block ids with a versioned location scheme and the quoted-text fallback,
+  commit-ordered `IndexChange` feed and the four ingestion states (downloadable, viewable,
+  lexically searchable, semantically searchable) from the start, even though embeddings arrive in
+  phase 2.
+- Local accounts, Active Directory (LDAPS form and Kerberos single sign-on, with the application
+  host name on HTTP/1.1 per SNI), site-local group cache, role assignments and group-to-role
+  mappings, personal access tokens, per-action access evaluation with the full invalidation set.
 - Projects, page tree with id-based URLs, Markdown editor with preview, revisions with merge
   revisions and the heads projection, attachments, labels, archive and delete.
 - Document upload (multipart endpoint), versioning, content-addressed blob store with two-phase
@@ -44,9 +49,12 @@ documentation portal on one machine, no assistant yet.
   Edge and Firefox.
 - Full-text search with the current, live-source predicate.
 - **Backup create, verify, prune, scheduling and restore** as state machines with snapshot-scoped
-  pinning per database engine, per-backup directories over a shared pool, isolated-by-default
-  restore with explicit rejoin run via service stop and maintenance mode, fresh incarnation and
-  dependency-aware replay; seed export; tombstone and blob retention tied to backup retention.
+  pinning per database engine, per-backup directories over a shared pool with shared and exclusive
+  pool locks, isolated-by-default restore that opens isolated (and so works for a single site) with
+  explicit rejoin run via service stop and maintenance mode, the site-local credential reset on
+  restore, fresh incarnation adopted after merging the peer's clocks, and dependency-aware replay;
+  seed export including the exporter's own counter; tombstone and blob retention tied to backup
+  retention.
 - Admin UI: users, projects, settings, audit log, backup status, directory reachability.
 - Offline bundle for Windows and Linux with install scripts, content-host setup, vendor runtime
   option and prerequisite checks.
@@ -54,39 +62,44 @@ documentation portal on one machine, no assistant yet.
 ## Phase 2: Assistant
 
 - `Alexandria.Inference`: model registry with metadata-derived VRAM budgets, `llama-server`
-  supervision with per-instance device visibility, hardware profiles (Throughput, Size and
-  initial-ingestion layouts), per-instance scheduler with priority classes, OpenAI-compatible
+  supervision with per-instance device visibility and loopback-only `llama-server` processes,
+  hardware profiles (Throughput, Size and initial-ingestion layouts, with the layout-switch
+  check of affected allow-lists), per-instance scheduler with priority classes, OpenAI-compatible
   facade, external endpoint support marked unverified, loading and restart status, certificate
   registration and heartbeat.
 - Inference pool in the web process: any number of approved hosts per site, each with any number
   of instances pinned to device lists (dynamic-backend `llama-server`), routing by profile across
   instances to the least-loaded instance, host and instance dashboard, per-message model selection
   with fail-closed project and profile policies.
-- Embedding spaces as immutable identities with probe vectors; active and warming space roles with
-  explicit cut-over; embedding jobs retried independently of text publication at the bulk priority
-  class, completing per generation; in-process exact vector index owned by the web process with
-  snapshot-plus-catch-up from the `IndexChange` feed, attachment-aware ownership updates,
-  over-fetch and database re-check of results; hybrid retrieval with reciprocal rank fusion;
-  transitive history taint re-evaluated against current ownership; query rewriting on the chosen
-  profile.
-- Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules,
-  citations by source, generation, ordinal and location linked to viewer positions, "ask about
-  this page".
+- Embedding spaces as immutable identities with probe vectors checked by the web process; active
+  and warming space roles with explicit cut-over and the embedding reconciler; project model
+  policy applied to embedding profiles; embedding jobs retried independently of text publication
+  at the bulk priority class, completing per generation with the output hash; in-process exact
+  vector index owned by the web process with snapshot-plus-catch-up from the `IndexChange` feed,
+  attachment-aware ownership updates, bounded over-fetch and database re-check of results; hybrid
+  retrieval with reciprocal rank fusion; prompt-source history taint re-evaluated against current
+  ownership; query rewriting on the chosen profile.
+- Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules (no
+  images, no model-written links), citations by source, generation, ordinal and location linked to
+  viewer positions, "ask about this page".
 - Model import tooling and documentation for obtaining suggested models, with their licences.
 
 ## Phase 3: Two-site replication
 
 - `Alexandria.Replication`: peer protocol over mutual TLS with received and applied cursors,
-  incarnation lists with fences, blob transfer with prefetch pins, replication apply mode,
-  dependency buffering, register and projection rules, conflict UI, self-fencing.
+  incarnation lists with fences and the read-only incarnation query, blob transfer with prefetch
+  pins, replication apply mode, dependency buffering, register and projection rules, conflict UI,
+  self-fencing, the `accept-skew` override.
 - Site registration, seed export and seeding, replication dashboard, certificate rotation,
   per-SNI client certificates on shared ports.
 - The phase 0 simulation harness extended to the real protocol, with the full regression set
-  (out-of-order commit and HLC, double and concurrent restore, fenced incarnation's unreplicated
-  changes, stale instance self-fencing, reverse-order LWW delivery, permanently buffered change,
-  transient tree cycles, deleted and cross-project parents, key create-rename-reuse, merge
-  revision before its parent, restore before a cross-site dependency, generations and embeddings in
-  opposite orders).
+  (out-of-order commit and HLC, forward clock jump and override, double and concurrent restore
+  including a slow-clock second restore, fenced incarnation's unreplicated changes, a fence rising
+  after a cursor completed, stale instance self-fencing, reverse-order LWW delivery, permanently
+  buffered change and its condemned blob, transient tree cycles, deleted and cross-project parents,
+  key create-rename-reuse, merge revision before its parent, concurrent deletes with different
+  heads, content arriving into a deleted project, restore before a cross-site dependency, seed
+  cursor for the exporter's own stream, generations and losing-text embeddings in opposite orders).
 
 ## Phase 4: Operations maturity
 

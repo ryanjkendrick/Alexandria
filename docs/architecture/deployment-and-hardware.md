@@ -100,9 +100,11 @@ flowchart LR
 
 Each site is an all-in-one or split deployment with its own address. Sites are peers; see
 [multi-site-replication.md](multi-site-replication.md). Nothing is shared. Version 1 supports two
-sites. Load is spread by directing each subnet's users to their local site, either by the address
-they are given or by a split-horizon DNS name that resolves to the local site on each subnet;
-either site can take the whole population when the other is down.
+sites. Load is spread by directing each subnet's users to their local site by the address they are
+given; either site can take the whole population when the other is down. Each site has its own
+application, content and replication host names and its own service principal name. A single name
+resolved differently per subnet is not supported, because sessions, content capabilities and
+Kerberos service principal names are each bound to one site.
 
 ### Developer laptop
 
@@ -124,32 +126,45 @@ profile**; the operator can adjust them and save named layouts.
 | `cpu-small` | 4 cores, 16 GB | CPU | Chat 1B to 4B at Q4; embeddings 100M to 300M | Portal fully usable; assistant slow but functional; corpora above about 50,000 chunks will take days to embed |
 | `cpu-large` | 16+ cores, 64 GB | CPU | Chat 7B to 12B at Q4; embeddings 300M | Acceptable for a few users |
 | `gpu-single-8` | One 8 to 12 GB GPU | CUDA or Vulkan | Chat 4B to 9B at Q4 with 8K context, 2 parallel slots; embeddings 300M on the same GPU | Most common small-team setup |
-| `gpu-dual-10` | **Two RTX 3080 (10 GB each)**, i9 CPU; the CPU's integrated GPU if present and enabled | CUDA for the discrete GPUs, CPU backend for embeddings, Vulkan for the integrated GPU if opted in | **Throughput (default):** two instances of the standard 12B-class chat profile at Q4_K_M, one per discrete GPU, each with **2 slots of 8K context and a q8_0 KV cache** (flash attention on); embeddings 300M to 600M on the CPU, thread-capped. **Size (opt-in):** one instance of either a roughly 27B-class profile at Q3 or IQ3 with 8K per slot, or the standard 12B profile with 4 slots of 16K, split across both discrete GPUs with q8_0 KV; embeddings on the CPU. **Initial ingestion (temporary):** one chat-12b instance on GPU 0, embeddings on GPU 1, until a large backlog is cleared | Reference target. Throughput gives twice the slots for the standard profile; Size gives a larger model or more context from a single instance at some cost in PCIe traffic. The integrated GPU is an opt-in embedding device after measurement (see the assistant document for why it may be absent or hidden). The arithmetic below shows why the KV cache must be quantised on 10 GB cards |
+| `gpu-dual-10` | **Two RTX 3080 (10 GB each)**, i9 CPU; the CPU's integrated GPU if present and enabled | CUDA for the discrete GPUs, CPU backend for embeddings, Vulkan for the integrated GPU if opted in | **Throughput (default):** two instances of the **"Standard 12B"** profile at Q4_K_M, one per discrete GPU, each with **2 slots of up to 8K context and a q8_0 KV cache** (flash attention on), the exact per-slot context computed by the selector from the real file at install time (see the arithmetic below; 2 x 8K is expected to fit narrowly, 2 x 6K otherwise); embeddings 300M to 600M on the CPU, thread-capped. **Size (opt-in):** one instance of either a **"Large 27B"** profile at Q3 or IQ3 with 8K per slot, or a separate **"Standard 12B long-context"** profile with 4 slots of 16K, split across both discrete GPUs with q8_0 KV; embeddings on the CPU. **Initial ingestion (temporary):** one Standard 12B instance on GPU 0, embeddings on GPU 1, until a large backlog is cleared | Reference target. Throughput gives twice the slots for the standard profile; Size gives a larger model or more context from a single instance at some cost in PCIe traffic. Because per-slot context is part of the profile identity, the long-context variant is a **different profile**: switching to Size without keeping a Standard 12B instance removes the profile that project allow-lists and conversation defaults may name, and the layout-switch screen lists those and offers to add the new profile or keep one instance of the old. The integrated GPU is an opt-in embedding device after measurement (see the assistant document for why it may be absent or hidden). The arithmetic below shows why the KV cache must be quantised on 10 GB cards |
 | `gpu-single-24` | One 24 GB GPU | CUDA or Vulkan | Chat 27B to 32B at Q4, 16K context, 4 slots; embeddings on the same GPU | Workstation |
 | `gpu-multi-pro` | 2 x 48 GB or more | CUDA | Chat 70B at Q4 or larger | Large deployments |
 | `apple-silicon` | M-series, 32 GB+ unified | Metal | Chat 12B to 27B at Q4; embeddings 300M | Development and small installs |
 
 ### VRAM arithmetic
 
-The profile selector computes the budget from GGUF metadata rather than from this table:
+The profile selector computes the budget from GGUF metadata rather than from this table. All
+figures below are in **GiB** (a "10 GB" card has 10 GiB of memory):
 
-- Weights: parameters x bits per weight / 8 (12B at Q4_K_M is about 7.5 GB; 27B at Q4_K_M is about
-  16.5 GB, which already fills two 10 GB cards once headroom is subtracted).
+- Weights: parameters x bits per weight / 8. A 12B-class model at Q4_K_M is about 6.8 to 7.0 GiB;
+  a 27B-class model at Q4_K_M is about 15.4 GiB, which already fills two 10 GiB cards once headroom
+  is subtracted, hence Q3 or IQ3 for it.
 - KV cache: `context length x parallel slots x layers x KV heads x head dim x 2 x bytes`, read from
   the model's metadata, with sliding-window layers counted at their window size. For a 12B-class
-  model with a mix of global and sliding-window layers, two 8K slots are roughly 1.6 GB in f16 and
-  roughly 0.85 GB in q8_0; for a 27B-class model one 16K slot is on the order of 1.5 to 2 GB in
-  f16.
-- Compute buffers and CUDA context: about 1 to 2 GB per model instance, plus 1 GB per GPU kept
-  free for the driver and fragmentation. A vision projector, if the model has one and it is
-  loaded, adds roughly another 0.8 GB.
+  model with 48 layers of which 8 are global, 8 KV heads of 256 and a 1024-token window, two 8K
+  slots are about 1.64 GiB in f16 and about 0.87 GiB in q8_0; two 6K slots are about 0.66 GiB in
+  q8_0; for a 27B-class model one 16K slot is on the order of 1.5 to 2 GiB in f16.
+- Compute buffers and CUDA context: a measured quantity, not a constant. With a micro-batch of 512
+  the compute buffer for a 12B-class model is roughly 0.6 to 0.9 GiB, plus about 0.3 GiB of CUDA
+  context; 0.8 GiB per GPU is kept free for the driver and fragmentation. A vision projector, if
+  the model has one and it is loaded, adds roughly another 0.8 GiB and is **not** loaded by the
+  chat profiles.
 
-Worked example for one 10 GB card in the Throughput layout: 10 GB (about 10.7 GB in decimal
-units) minus 1 GB driver headroom minus about 1.5 GB compute buffers minus 7.5 GB weights leaves
-under 1 GB for the KV cache. Two 8K slots fit only with a **q8_0 KV cache** (about 0.85 GB) and
-with the vision projector not loaded; with an f16 cache they do not. The Size layout's 12B profile
-at 4 slots of 16K needs about 3.4 GB of q8_0 KV across the two cards, which fits beside 7.5 GB of
-weights in roughly 18 GB usable; the same at f16 (about 6.8 GB) is marginal and is not offered.
+Worked example for one 10 GiB card in the Throughput layout, at the pessimistic end of each range:
+10.0 minus 0.8 (driver headroom) minus 1.2 (compute and context) minus 7.0 (weights) leaves
+**1.0 GiB** for the KV cache. Two 8K slots in q8_0 (0.87 GiB) fit, with about 0.13 GiB to spare;
+at the optimistic end (6.8 GiB weights, 0.9 GiB compute) the margin is about 0.4 GiB. An f16 cache
+(1.64 GiB) does not fit at either end, which is why the KV cache is quantised on these cards. The
+margin is narrow enough that the selector, working from the real file and a measured compute
+buffer at install time, may define the Standard 12B profile at 2 x 6K instead; the profile created
+at install is named by its computed context and the figure here is the expectation, not a
+guarantee.
+
+The Size layout's long-context profile at 4 slots of 16K needs about 3.5 GiB of q8_0 KV across the
+two cards, or about 6.6 GiB in f16; with about 7.0 GiB of weights and two sets of compute buffers
+in roughly 17 GiB usable, **both fit**, and q8_0 is the default for headroom rather than because
+f16 is impossible. The 27B-class Size profile at Q3 or IQ3 (about 11 to 12 GiB of weights) leaves
+room for one 8K slot in q8_0 and little else.
 
 The selector computes these figures from the GGUF and caps context length, slots and KV type so
 that the sum fits, and reports the result. Because per-slot context and KV type are part of the
@@ -193,7 +208,7 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 
 | Port | Process | Purpose |
 |------|---------|---------|
-| 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ. The single sign-on endpoint is served over HTTP/1.1 |
+| 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ. Protocols are configured **per SNI host name** (Kestrel cannot set them per path): the application host name is HTTP/1.1 only, which Negotiate single sign-on requires and which the Blazor WebSocket circuit uses anyway; the content host name allows HTTP/2 for its many small sub-resources |
 | 8444 | alexandria | Replication endpoint (mTLS); may share 443 with client certificates requested only for the replication host name |
 | 9443 | alexandria-inference (each host) | OpenAI-compatible and admin API, mTLS, private interface |
 | 8445 | alexandria | Inference host registration and heartbeat endpoint (per-host client certificates), private interface |
@@ -206,9 +221,11 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
   replication document).
 - Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at
   start-up when enabled.
-- Extractor, chunker and embedding changes carry version numbers; after an upgrade the ingestion
-  job re-processes affected content in the background, keeping the old embeddings live until the
-  new ones are complete.
+- Extractor, chunker and chunking-configuration changes carry version numbers; after an upgrade
+  the ingestion job re-processes affected content in the background, and the previous generation
+  of each revision keeps serving until the new one is embedded. An embedding model change creates
+  a **warming** space that is backfilled in the background; the switch to it is an explicit,
+  audited cut-over by an administrator, not automatic (see the assistant document).
 - A backup is taken automatically before migrating.
 
 ## Capacity planning

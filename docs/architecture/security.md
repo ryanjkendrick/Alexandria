@@ -15,9 +15,11 @@ This document lists the controls built into the design.
   is no shared per-site key. A new host is disabled until a System Administrator approves it, which
   binds its address to its certificate; the router connects only to that address and verifies the
   host's server certificate. A host receives the retrieved passages of every prompt routed to it,
-  so it is trusted exactly like the web process and is never shared between sites. Internal tools
-  that want to call a host use a separate administrator-issued credential subject to the same
-  profile access rules.
+  so it is trusted exactly like the web process and is never shared between sites. The web process
+  holds the only client certificate a host accepts; internal tools that want model access call the
+  web process's API with a personal access token, where profile access and project policy are
+  enforced, since a host has no copy of the policy tables. Each `llama-server` behind a host binds
+  to loopback with a per-instance API key and its slot-inspection endpoint disabled.
 - The application makes **no outbound network calls** except to configured peers, the directory,
   approved inference hosts and the database. There is no telemetry, update check, CDN or font
   download. All static assets are bundled.
@@ -27,8 +29,9 @@ This document lists the controls built into the design.
 - Directory authentication over LDAPS or Kerberos; local passwords hashed with the ASP.NET Core
   Identity password hasher (PBKDF2-HMAC-SHA512, 100,000 iterations, per-user salt), no
   third-party library.
-- The Negotiate single sign-on endpoint is pinned to HTTP/1.1, because Kestrel does not perform
-  connection-based authentication over HTTP/2.
+- The application host name is served over HTTP/1.1 only, because Kestrel does not perform
+  connection-based Negotiate authentication over HTTP/2 and sets protocols per listener or per SNI
+  host name, not per path. The content host name on the same port allows HTTP/2.
 - On Linux, LDAPS certificate validation in `System.DirectoryServices.Protocols` relies on the OS
   trust store and OpenLDAP configuration rather than a per-connection callback; the installation
   scripts place the internal CA in the system trust store.
@@ -45,6 +48,12 @@ This document lists the controls built into the design.
   service account, and are not encrypted with data-protection keys.
 - Brute-force protection: progressive delays and lockout on local accounts; directory lockout
   policies apply to directory accounts.
+- **Restore resets site-local credentials.** A backup may predate the revocation of a token, the
+  disabling of an inference host or the removal of a peer thumbprint, and none of those tables
+  replicate. Restoring a backup therefore revokes every personal access token, ends every session,
+  disables every inference host pending re-approval and clears pinned peer thumbprints, unless the
+  operator explicitly keeps them; revocations and host disables are also replicated audit events
+  that a restored site re-applies from the peer's stream.
 
 ## Authorisation
 
@@ -75,9 +84,9 @@ document pipeline.
   only. Access to content is granted by a short-lived, document-scoped **content capability** used
   as a path prefix, issued by the application after its own authorisation check and refreshed over
   a `MessageChannel` that the viewer frame itself hands to the parent (the parent verifies the
-  frame's `contentWindow` before using it, since an opaque-origin frame cannot be targeted by
-  origin); the content host sends `Referrer-Policy: no-referrer`; a blob hash on its own grants
-  nothing.
+  frame's `contentWindow`, accepts one port per frame load bound to the document it opened, refuses
+  a second handshake from a navigated frame, and re-runs the access policy on every refresh); the
+  content host sends `Referrer-Policy: no-referrer`; a blob hash on its own grants nothing.
 - **Original-file downloads** from the application host carry `Content-Disposition: attachment`,
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so
   an uploaded HTML or SVG file can never render or execute on the application origin. Images in
@@ -85,8 +94,10 @@ document pipeline.
 - Two Content Security Policies are defined and tested in Chrome, Edge and Firefox: a
   `default-src 'none'` policy for inert documents, and a viewer policy that permits only the
   bundled scripts, a blob-URL worker and capability-authenticated data requests. The application
-  origin's policy restricts `img-src` and `connect-src` to the application and content hosts, uses
-  a nonce only for inline scripts and the import map, and sets `object-src 'none'`.
+  origin's policy sets `img-src 'self' <content host>` (its own icons, and content images from the
+  content host), `connect-src 'self'` (the circuit and API only; frames talk to the content host
+  under their own policy), `frame-src <content host>`, uses a nonce only for inline scripts and
+  the import map, and sets `object-src 'none'`.
 - Markdown rendering (pages and assistant answers) runs Markdig with raw HTML disabled and without
   the generic-attributes extension, and passes every link and image URL through a scheme and host
   allow-list, as a second layer beneath the policy.
@@ -107,23 +118,28 @@ following controls make it harmless even when prompting fails.
 - **Scope before retrieval.** Retrieval scope is the conversation's projects, intersected with the
   user's current access, intersected with the projects whose model policy allows the chosen
   profile. Vector results are re-checked against the database before use.
-- **Transitive history taint, re-evaluated.** Every message records the projects whose passages
-  entered its prompt plus the taint of every earlier message in that prompt. At query time the
-  effective taint also includes the *current* project of every cited source, and messages citing a
-  deleted source are excluded, so a document moved to a restricted project or deleted after being
-  wrongly shared taints the history that drew on it. Only messages whose effective taint is within
-  the current scope are given to the model (including to query rewriting, which runs on the same
-  chosen profile), so revoked or policy-excluded content cannot reach it through an answer that
-  restated it, and switching to a profile that one project forbids excludes that project's history
-  as well as its passages.
+- **Transitive history taint, re-evaluated.** Every message records every source whose passage
+  entered its prompt, **cited or not**, plus the prompt sources of every earlier message in that
+  prompt. At query time the effective taint is the *current* project of each of those sources, and
+  a message with a deleted prompt source is excluded, so a document moved to a restricted project
+  or deleted after being wrongly shared taints every answer that drew on it, including one that
+  paraphrased it without citing it. Only messages whose effective taint is within the current scope
+  are given to the model (including to query rewriting, which runs on the same chosen profile), so
+  revoked or policy-excluded content cannot reach it through an answer that restated it, and
+  switching to a profile that one project forbids excludes that project's history as well as its
+  passages.
 - **No exfiltration or request forgery through the answer.** Assistant output is rendered with
-  image syntax not rendered at all, links limited to internal page and document targets, no
-  auto-loading of anything, and an application CSP whose `img-src` and `connect-src` name only
-  Alexandria's own hosts. An injected "include this image" produces no request anywhere.
+  image syntax not rendered at all, **no link built from model-written URL text** (the only links
+  are citation markers resolved from the persisted citation rows, because even an internal path
+  chosen by the model can carry data into a page's view log), no auto-loading of anything, and an
+  application CSP whose `img-src` names only Alexandria's own hosts and whose `connect-src` is the
+  application itself. An injected "include this image" produces no request anywhere.
 - **Trusted hosts only.** Prompts go only to approved, certificate-bound inference hosts in this
   site's pool.
 - **Model policy per project and per profile**, both fail-closed, so an empty list never means
-  "everyone".
+  "everyone". The project policy covers embedding and rerank profiles too, so a restricted
+  project's text is never sent to an embedding server its allow-list does not name; such a project
+  is indexed lexically only.
 - Conversations are private to their owner; the audit log records scope, profile and cited
   sources, not question or answer text. Opt-in, single-project assistant review is a later-phase
   feature and will be audited when added.
@@ -139,10 +155,12 @@ following controls make it harmless even when prompting fails.
 
 An append-only, replicated audit log records logins and failures, permission changes, project
 creation, archive and deletion, page and document deletions, moves between projects, exports,
-replication peer changes, incarnation changes (restore, seed, fence, self-fence), inference host
-registration and approval, model and policy changes, administrative access to project content, and
-assistant queries (scope, profile and cited sources). Audit entries are visible to System
-Administrators and exportable.
+replication peer changes, incarnation changes (restore, seed, fence, self-fence), clock-skew
+overrides, the credential reset performed by a restore, inference host registration, approval and
+disabling, model and policy changes, embedding-space cut-overs, token revocations, administrative
+access to project content, and assistant queries (scope, profile and cited sources). Audit entries
+are visible to System Administrators and exportable, and because the log replicates, revocations
+and host disables recorded in it are re-applied at a site restored from an older backup.
 
 ## Supply chain
 

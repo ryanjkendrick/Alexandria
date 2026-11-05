@@ -9,7 +9,7 @@ directory groups the user belongs to.
 | Provider | Mechanism | Status |
 |----------|-----------|--------|
 | Active Directory (LDAP) | Username and password form; LDAP bind over LDAPS using `System.DirectoryServices.Protocols` (cross-platform); group membership read from `tokenGroups` (which returns SIDs, resolved to group principals and cached) for full nested expansion | Version 1 |
-| Active Directory (Kerberos single sign-on) | ASP.NET Core Negotiate authentication (`Microsoft.AspNetCore.Authentication.Negotiate`) on an HTTP/1.1 endpoint; works on Windows and on Linux with a keytab; falls back to the LDAP form when the browser cannot negotiate | Version 1 |
+| Active Directory (Kerberos single sign-on) | ASP.NET Core Negotiate authentication (`Microsoft.AspNetCore.Authentication.Negotiate`); the application host name is served over HTTP/1.1 only (Kestrel sets protocols per listener or per SNI host name, not per path), which Blazor's WebSocket circuit uses in any case; works on Windows and on Linux with a keytab; falls back to the LDAP form when the browser cannot negotiate | Version 1 |
 | Local accounts | Password hashed with the ASP.NET Core Identity hasher (PBKDF2-HMAC-SHA512); intended for bootstrap, break-glass administration and small installs without a directory | Version 1 |
 | OpenID Connect | `Microsoft.AspNetCore.Authentication.OpenIdConnect`; covers AD FS, Keycloak, Entra ID and similar | Planned |
 | SAML 2.0 | Only if required; no permissive, maintained .NET library is adopted yet | Not planned |
@@ -32,7 +32,9 @@ Design points:
   cache is **site-local** (each site talks to its own domain controller); only local group
   membership and role mappings replicate.
 - Directory groups can be mapped to Alexandria roles (for example `ALEXANDRIA-ADMINS` to System
-  Administrator, or a project group to Editor on that project). Mappings are replicated.
+  Administrator, or a project group to Editor on that project). System-role mappings and directly
+  held system roles are `RoleAssignment` rows; project-role mappings are `ProjectMembership` rows
+  naming the group principal. Both are replicated.
 - Sessions use ASP.NET Core cookie authentication with the data-protection keys stored per site;
   sessions are therefore site-local, and a user who switches site addresses logs in again (or is
   signed in silently by Kerberos).
@@ -54,7 +56,9 @@ Negotiate authentication is not performed over the Blazor WebSocket. The flow is
 Each site has its own address and therefore its own service principal name (`HTTP/site-a.example`
 and `HTTP/site-b.example`) registered on the service account, and both addresses must be in the
 browsers' trusted-for-Negotiate list (Intranet zone on Windows, `AuthServerAllowlist` or
-`network.negotiate-auth.trusted-uris` on other browsers). The deployment guide covers this.
+`network.negotiate-auth.trusted-uris` on other browsers). One shared name resolving to a different
+site per subnet is not supported: a service principal name belongs to one account and sessions
+and content capabilities are issued by one site. The deployment guide covers this.
 
 ### Directory availability
 
@@ -108,8 +112,11 @@ The set of accessible projects for a user is computed per **action** (a page nav
 an assistant turn, an API call), not per HTTP request, because in Blazor interactive server
 rendering most actions travel over one long-lived circuit rather than as new requests. The result
 is cached in memory per session and invalidated on any local or replicated change to
-`ProjectMembership`, `LocalGroupMembership`, `Principal` (including `IsDisabled`) or the
-directory group cache, so a revocation takes effect on the user's next action without a new login.
+`ProjectMembership`, `LocalGroupMembership`, `RoleAssignment`, `Principal` (including
+`IsDisabled`), `Project` (visibility, archive, delete and restore registers) or the directory group
+cache, so a revocation, a project made private or a withdrawn administrator mapping takes effect on
+the user's next action without a new login. Every page and document action runs the project
+liveness check through the same policy, not only search.
 For API calls authenticated by a personal access token, the token's `Scopes` are intersected with
 the principal's effective role inside the same evaluation. The output is `AccessibleProjectIds`
 with the role for each. Every query that returns content carries this set as a predicate. There is
@@ -123,8 +130,8 @@ search and the assistant; nothing else decides access.
 | Page and document pages in the UI | ASP.NET Core authorisation policy before rendering. |
 | HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
 | Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
-| Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are pre-filtered in memory and the top results re-checked against the database before any text is returned. |
-| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages are included only if their transitive taint (the projects whose passages fed them, directly or through earlier messages) is within that scope, so revoked or policy-excluded content never reaches the model through history. The user still sees all their own messages. Model policies are fail-closed. |
+| Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are pre-filtered in memory, over-fetched, and re-checked against the database until *k* verified results (or a bound) before any text is returned. |
+| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages are included only if their effective taint (the **current** projects of every source that entered their prompt, cited or not, directly or through earlier messages; a deleted prompt source excludes the message) is within that scope, so revoked or policy-excluded content never reaches the model through history. The user still sees all their own messages. Model policies are fail-closed and apply to embedding and rerank profiles as well as chat. |
 | Moves | Moving a page or document to another project requires Editor on both; the move rewrites `ProjectId` on the item. Chunks carry no ownership, so nothing derived can lag behind the move. |
 | Replication | Not a user path; peers authenticate with mutual TLS, are trusted to replicate all data, and apply changes in replication mode without re-evaluating the actor's permissions (see the replication document). |
 | Export | Requires Admin on the project; exports are audit-logged. |
@@ -164,7 +171,10 @@ the last entry can never widen access.
   accounts flagged as such.
 - Admins see effective permissions per user ("why can this person see this project?") including
   the group chain that granted it.
-- All permission changes, logins, failed logins and token creation are written to the audit log.
+- All permission changes, logins, failed logins, token creation and token revocation are written to
+  the audit log; revocations are replicated audit events so that a restored site re-applies them.
+- Restoring a site from a backup revokes every personal access token and ends every session at
+  that site (see the backup document), because the backup may predate a revocation.
 
 ## Permission consistency across sites
 

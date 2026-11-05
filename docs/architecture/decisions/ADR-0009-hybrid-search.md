@@ -40,7 +40,8 @@ without touching callers.
   per million chunks) and kept current from the commit-ordered `IndexChange` feed. Until it is
   loaded, or when no embedding instance is healthy for the query space, retrieval is full-text only
   and the dashboard reports it. The index caches source and project per chunk for the pre-filter;
-  the top-k results are re-checked against the database before any text is returned.
+  the search over-fetches and re-checks candidates against the database until *k* verified results
+  are collected or a bound is reached, so it neither returns stale text nor starves the result set.
 - With `pgvector`, an HNSW index scan combined with the project predicate post-filters and can
   return fewer than *k* results for a narrow scope; the implementation requires `pgvector` 0.8 or
   later for iterative scans, or falls back to exact search for small scopes.

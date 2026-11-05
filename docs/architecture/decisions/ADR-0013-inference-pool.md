@@ -59,9 +59,19 @@ administrator approves it (which binds its address), and a host belongs to exact
   an explicit step once every current source is embedded in the new space.
 - The embedding profile may be placed on a discrete GPU, the CPU (the default) or, opt-in after
   measurement, the integrated GPU. Any instance claiming an embedding space must reproduce the
-  space's probe vectors within tolerance at registration and after engine upgrades; that check,
-  not the device or file, is what makes vectors comparable, and it is the same mechanism a future
-  NPU instance kind (ONNX Runtime) would pass.
+  space's probe vectors within tolerance at registration and after engine upgrades, in a check the
+  **web process runs through the router** (a host never reports its own result); that check, not
+  the device or file, is what makes vectors comparable, and it is the same mechanism a future NPU
+  instance kind (ONNX Runtime) would pass. A peer's embedding reconciler embeds locally whatever
+  this site stops providing after a cut-over, so no site waits on another indefinitely.
+- Project model policies cover embedding and rerank profiles as well as chat, so a restricted
+  project's text never reaches an embedding server its allow-list does not name.
+- A layout that serves a different profile (the long-context variant of a model is a different
+  profile) changes what projects and conversations can use; the layout switch lists the affected
+  allow-lists and defaults and offers to add the new profile or keep one instance of the old.
+- A host accepts only the web process's client certificate; internal tools go through the web
+  process's API so that policy is enforced where the policy tables are. Each `llama-server` binds
+  to loopback with a per-instance API key and no slot-inspection endpoint.
 - Hosts can differ in hardware and in which profiles they serve; the dashboard shows the matrix of
   hosts, instances and profiles and the health of each.
 - External OpenAI-compatible profiles cannot be hash-verified, are marked unverified, and are

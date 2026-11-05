@@ -6,7 +6,7 @@
 ## Context
 
 Alexandria shows user-supplied content in the browser: converted Office and RTF files, uploaded
-HTML and SVG, Markdown with Mermaid diagrams, and PDFs. The UI is Blazor with interactive server
+HTML and SVG, Markdown (with Mermaid diagrams in a later phase), and PDFs. The UI is Blazor with interactive server
 rendering, where a single cross-site scripting bypass gives an attacker the victim's SignalR
 circuit and therefore every in-process operation the victim may perform, across every project
 they can read. That would defeat the project-scoped permission model entirely. .NET has no HTML5
@@ -23,8 +23,8 @@ vulnerabilities (mutation XSS, parser differentials, namespace tricks).
    origin for scripts, but cookies are not scoped by port, so the session cookie would still
    accompany requests to the content port.
 4. **Generate HTML from a closed block model for converted formats; parse and sanitise only
-   genuinely uploaded markup with AngleSharp and HtmlSanitizer; serve all of it, plus pdf.js and
-   Mermaid, from a separate content host name that never receives the session cookie, authorised
+   genuinely uploaded markup with AngleSharp and HtmlSanitizer; serve all of it, plus pdf.js (and
+   later Mermaid), from a separate content host name that never receives the session cookie, authorised
    by short-lived document-scoped capabilities, displayed in `<iframe sandbox>` without
    `allow-same-origin`, with distinct policies for inert documents and for viewer code.**
 
@@ -35,8 +35,10 @@ to the "implement in-tree" preference, because the policy's purpose is to limit 
 in-tree sanitiser would increase it. The content host name is a configuration requirement; the
 application cookie is host-only; the installation scripts set both up and the test suite verifies
 in a real browser that no application cookie reaches the content host, that a blob hash alone
-grants nothing, and that the two frame policies load a PDF, highlight a citation and render
-Mermaid while denying access to the session and API.
+grants nothing, and that the two frame policies load a PDF with range requests, load a DOCX
+reading view with extracted images, highlight a citation (including the quoted-text fallback),
+refresh a capability once per frame load and refuse a second handshake, while denying access to
+the session and API (Mermaid rendering joins the suite in the phase that adds it).
 
 ## Consequences
 
@@ -46,8 +48,14 @@ Mermaid while denying access to the session and API.
   their images by relative URL; the content host sends `Referrer-Policy: no-referrer`. Because a
   sandboxed viewer frame has an opaque origin, the parent cannot address it by origin: the viewer
   posts one end of a `MessageChannel` to the parent on load, the parent verifies the sender is the
-  frame's own `contentWindow`, and refreshed capabilities travel over that private channel; pdf.js
-  uses a custom range transport so later range requests carry the latest capability.
+  frame's own `contentWindow`, accepts one port per frame load bound to the opened document and
+  refuses a second handshake (a navigated frame still reports the same `contentWindow`), re-runs
+  the access policy on every refresh, and refreshed capabilities travel over that private channel;
+  pdf.js uses a custom range transport so later range requests carry the latest capability and
+  opens external links in a new window, never by navigating the frame.
+- Assistant answers contain no link built from model-written URL text; the citation markers,
+  resolved from persisted citation rows, are the only links, because even an internal path chosen
+  by the model can carry data into a page's view log.
 - Original-file downloads from the application host are served with `Content-Disposition:
   attachment`, `nosniff` and a sandboxing CSP, so an uploaded HTML or SVG never executes on the
   application origin; page images, including SVG, are served from the content host.

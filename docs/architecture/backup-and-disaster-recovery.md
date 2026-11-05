@@ -35,9 +35,10 @@ alexandria backup create   [--target <path>] [--include-models] [--full]
 alexandria backup list     [--target <path>]
 alexandria backup verify   <backup-id>      # checksums and a trial restore into a temporary database
 alexandria backup prune    [--keep-daily 14 --keep-weekly 8 --keep-monthly 12]
-alexandria restore         <backup-id> [--to <data-root>] [--database <connection>] [--rejoin]
+alexandria restore         <backup-id> [--to <data-root>] [--database <connection>] [--rejoin] [--keep-site-credentials]
 alexandria site seed       --from <peer>
 alexandria site export     --seed <path>    # replicated tables only, for seeding
+alexandria replication accept-skew --origin <site>   # apply a stream deferred for clock skew, unaltered
 ```
 
 A backup target holds many backups that share one content-addressed pool. Per-backup files live
@@ -87,8 +88,12 @@ pins:
    Upload dedup and replication prefetch write a short-lived `BlobPin` in the same transaction as
    the check, so there is no window at all for those paths.
 
-The collector derives liveness from replicated rows (`DocumentVersion`, `Attachment`,
-`PublishEmbeddings` vector blobs) only. The **rendered-view cache** is a separate store under
+The collector derives liveness from the rows that reference blobs (`DocumentVersion`, `Attachment`,
+`Embedding` for the vector blobs of `PublishEmbeddings`) **and from the `BlobHashes` of every
+`BufferedChange`**: a change can wait in the buffer for a day or more, far longer than a prefetch
+pin lives, and its bytes must still be present when it finally applies. The applier re-checks
+presence at every apply, including retries from the buffer, and re-fetches under a pin if a blob
+is missing anyway. The **rendered-view cache** is a separate store under
 `<data-root>/cache/rendered/` with its own size- and age-based eviction and is never seen by the
 blob collector.
 
@@ -104,8 +109,9 @@ exposes a snapshot:
    `pg_export_snapshot()`, reads every referenced blob hash **inside that snapshot** into memory,
    and stays open for the whole dump. `pg_dump --snapshot=<id>` attaches to the same snapshot, so
    the dump and the hash set are the same consistent cut. (The exporting transaction must stay
-   open until the dump has attached; committing it would invalidate the snapshot. A transaction
-   that has imported a snapshot cannot also write, which is why the pins are not written here.)
+   open until the dump has attached; committing it would invalidate the snapshot. It is declared
+   read-only so that it can never be the writer of the pins, which must commit at once rather than
+   at the end of the dump.)
 2. Connection 2, an ordinary read-write transaction, inserts the `BlobPin` rows for those hashes and
    **commits immediately**, before the copy begins. The few milliseconds between the snapshot and
    the committed pins are covered by the sweep grace period: a blob referenced at snapshot time
@@ -113,24 +119,32 @@ exposes a snapshot:
 
 **SQLite.** The online backup API copies pages from the live database, so a hash set read before
 the copy completes could miss an upload committed during it. The backup therefore holds the
-single-writer lock for the duration of `BackupDatabase` (which on a local disk is short), then
-reads the referenced hashes **from the completed backup file**, so the pinned set is exactly what
-the dump references; the pins are then written and committed before the copy begins, under the same
-grace-period cover.
+single-writer lock for the duration of `BackupDatabase`, then reads the referenced hashes **from
+the completed backup file**, so the pinned set is exactly what the dump references; the pins are
+then written and committed before the copy begins, under the same grace-period cover. While the
+lock is held, user writes queue behind the in-process writer queue rather than failing on
+`busy_timeout`, and the UI shows a "backup in progress" indicator; on a local disk the copy runs at
+disk speed, so a multi-gigabyte SQLite database pauses writes for tens of seconds, which is one of
+the reasons PostgreSQL is recommended beyond the SQLite sizing guidance. (Whether
+`BackupDatabase` is permitted while the source connection holds a `BEGIN IMMEDIATE` transaction
+is to be confirmed in phase 1; if not, the lock is taken by the writer queue itself, which simply
+stops dispatching writes for the duration.)
 
 With the hashes pinned:
 
-3. Copy every pinned hash not already in the pool; verify each copy by rehashing.
-4. Write the manifest, run verification, mark the backup complete.
+3. Take the pool lock **shared** and copy every pinned hash not already in the pool, verifying each
+   copy by rehashing. The shared lock prevents a concurrent `prune` from deleting a hash between
+   the presence check and the manifest that will reference it.
+4. Write the manifest, run verification, mark the backup complete, release the pool lock.
 5. Release the pins.
 
 Pins belonging to a backup that has crashed or been abandoned expire after the grace period and are
 released by the next backup run, which also marks the incomplete backup as failed.
 
-The backup **pool** has its own rule: `prune` takes a pool lock, and treats as live every hash
-referenced by any retained manifest **and** every hash pinned by a backup in progress (whose
-manifest does not yet exist), so a running `create` that found a hash already in the pool cannot
-have it pruned from under it.
+The backup **pool** has its own rule: `prune` takes the pool lock **exclusive**, and treats as live
+every hash referenced by any retained manifest **and** every hash pinned by a backup in progress
+(whose manifest does not yet exist), so a running `create` that found a hash already in the pool
+cannot have it pruned from under it.
 
 The harness interleaves dump, reference expiry, condemn, sweep, copy, dedup, prefetch and backup
 failure and asserts that every backup declared complete restores with all its bytes and that no
@@ -147,29 +161,44 @@ environment cannot fence production by accident.
 **Running services.** The restore cannot replace a database that the web or worker service has
 open (on Windows the files are locked; on Linux replacing an open SQLite file corrupts its WAL
 state). `alexandria restore` therefore stops the `alexandria` web and worker services, performs
-step 1, and starts the web service in **maintenance mode** (no user traffic, no jobs) to run the
-remaining steps; the service opens for users only at step 5. On PostgreSQL the database is restored
-into a fresh database name and the connection string switched, so no live connections are
-disturbed.
+step 1, and starts the web service in **maintenance mode** (no user traffic, no jobs, replication
+puller, serving endpoint and hints all off) to run the remaining steps; the service opens for users
+only at step 5 or at the "open isolated" step. On PostgreSQL the database is restored into a fresh
+database name, so no live connections are disturbed; the connection string in the restored
+configuration is then overwritten with the new name, because the backup's configuration names the
+old database. In general the backup's configuration is **merged** into the live configuration
+(secrets and connection strings from the live machine win), not copied over it.
 
 1. **Restore the consistent cut.** Load the dump, place the blobs, place the key ring and
    configuration. The site is closed to users. **All jobs are paused**: retention purge, garbage
    collection and re-ingestion must not run against a database that has gone back in time, and the
    restored `IngestionState` and index rows are marked stale for rebuild; the rendered-view cache
-   is empty and refills on demand.
-2. **Allocate a fresh incarnation.** A new random incarnation identifier is generated and adopted
-   with the current HLC (`CurrentIncarnationHlc`). The restore asks the peer (if reachable) for
-   every incarnation it knows for this site and merges all of them except the new one into the
-   grow-only retired map, each with the **maximum** of the backup's own counter and the peer's
-   received sequence for that incarnation. If the peer is unreachable, only the backup's counter is
-   known; that is safe because fences only rise, and the peer raises the fence to cover whatever it
-   received when the link returns (see the replication document). The identifier is random, not an
-   increment of the snapshot's value, so restoring the same backup twice produces two distinct
-   incarnations; the later one supersedes the earlier by HLC, and the peer retires the earlier
-   automatically with a fence covering what it received. Fencing is a high-water mark: changes under
-   a retired incarnation at or below its fence are still accepted, so the restored site's own
-   unreplicated changes from the backup are not lost; a stale instance that is still running
-   self-fences when it learns of the retirement.
+   is empty and refills on demand. **Site-local security state is reset:** every personal access
+   token is revoked, every session is ended, every inference host is disabled pending re-approval,
+   and every replication peer's pinned thumbprints are cleared for re-entry. A backup is a snapshot
+   of the past, and the past may contain a token that was revoked, a host that was disabled or a
+   thumbprint that was removed *because of* the incident the restore is recovering from; none of
+   these tables replicate, so no peer can correct them. `--keep-site-credentials` skips this reset
+   for the "lost database, intact blobs" case where no revocation has happened since the backup.
+   Revocations, host disables and peer changes are also written as **replicated audit events**, and
+   step 4 re-applies any such event found in the peer's stream for this site, so a revocation made
+   before the incident at this site and already replicated takes effect again even with the flag.
+2. **Allocate a fresh incarnation.** A new random incarnation identifier is generated. If the peer
+   is reachable, the restore first calls its read-only `GET /replication/incarnations` (which
+   records nothing about the caller), merges every `CurrentIncarnationHlc` it reports into the
+   local HLC, and only then adopts the new incarnation with the current HLC
+   (`CurrentIncarnationHlc`), so a slow machine clock cannot produce an adoption HLC below one the
+   peer already holds. It merges every incarnation the peer knows for this site, except the new
+   one, into the grow-only retired map, each with the **maximum** of the backup's own counter and
+   the peer's received sequence for that incarnation. If the peer is unreachable, only the backup's
+   counter is known; that is safe because fences only rise, and the peer raises the fence to cover
+   whatever it received when the link returns (see the replication document). The identifier is
+   random, not an increment of the snapshot's value, so restoring the same backup twice produces
+   two distinct incarnations; the later one supersedes the earlier by HLC among the non-retired
+   incarnations, and the peer retires the earlier automatically with a fence covering what it
+   received. Fencing is a high-water mark: changes under a retired incarnation at or below its fence
+   are still accepted, so the restored site's own unreplicated changes from the backup are not
+   lost; a stale instance that is still running self-fences when it learns of the retirement.
 3. **Check for pruned history** (before any replay). If the peer reports that the snapshot's
    watermark for any stream is older than its retained log, replay cannot make the site coherent.
    The tool stops and says so; the operator runs `alexandria site seed --from <peer>` instead. This
@@ -189,15 +218,22 @@ disturbed.
    pruned-history check (step 3) must still pass before replication resumes.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
-if reachable, otherwise the backup's own) and stops with replication disabled. That is the mode
-for drills and for deliberately restoring clean content after an incident without automatically
-replaying the incident's changes. Re-enabling replication later runs steps 3 to 5.
+through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
+jobs resume, users are admitted, and replication stays entirely off (puller, serving endpoint and
+hints), so the peer cannot learn of the new incarnation by pulling from the restored site and
+retire the production incarnation by accident. This is the mode for drills, for a single-site
+deployment (which has no peer, so every restore is isolated and ends here) and for deliberately
+restoring clean content after an incident. `alexandria replication enable` later runs steps 3 to 5
+against a high-water mark captured at that moment, with users still admitted; it is refused while
+step 3 fails.
 
 A **seed** uses the same machine with a seed export in place of a backup: the export contains
 replicated tables only, so the new or rebuilt site starts with empty site-local tables and its own
 key ring and configuration (see the replication document). A rebuilt site therefore loses its
 previous personal access tokens, user preferences, inference host registrations and rendered
-cache, and the tool reports this.
+cache, and the tool reports this. After either a restore or a seed the site **re-asserts its own
+`Site` row** (served embedding spaces, address) from its local state with a fresh HLC, because the
+peer may hold a newer register value describing what the site served before it went back in time.
 
 ## Restore scenarios
 
@@ -218,8 +254,8 @@ Multi-site deployment:
    <peer>` when there is no recent backup or the backup's history has been pruned at the peer.
 4. Re-register the site certificate with the peer if it was reissued under a different subject.
 
-Single-site deployment: steps 2 and 3 with restore only; data created after the last backup is
-lost.
+Single-site deployment: steps 2 and 3 with a plain `alexandria restore`, which opens isolated; data
+created after the last backup is lost.
 
 ### Accidental mass deletion or malicious edits
 
@@ -231,10 +267,26 @@ tombstones have been purged by retention is a backup needed.
 ### Corrupted or compromised content replicated to all sites
 
 Replication cannot distinguish a bad edit from a good one, so backups remain essential in
-multi-site deployments. Restore the earliest clean backup to one site without `--rejoin`, then
-either reseed the other site from it (fast, loses its post-incident changes) or re-enable
-replication (which runs the pruned-history check) and resolve the conflicts the dashboard reports
-(slower, keeps good changes).
+multi-site deployments. There are two supported paths, and **re-enabling replication after a clean
+restore is not one of them**: the peer still holds the incident's changes under the restored site's
+retired incarnation and in its own stream, re-enabling raises the fence to cover them, and because
+they descend linearly from the clean heads they are not conflicts at all; they would simply become
+current again, with malicious deletes and register writes winning by last-writer-wins.
+
+1. **Revert from history** (preferred when tombstones and revisions are intact): run
+   `alexandria content restore --project <key> --before <timestamp>` at either site. It creates new
+   revisions and registers restoring the state as of the time, which replicate like any edit and
+   keep every good change made since. Revoke the credentials used in the incident first.
+2. **Restore and reseed** (when history itself is damaged or purged): restore the earliest clean
+   backup to one site without `--rejoin` (which resets its site-local credentials, see step 1 of
+   the state machine), verify the content, then reseed the other site from it with
+   `alexandria site seed --from <clean-site>`. Changes made at the other site after the backup are
+   lost; export them first with `alexandria export` if any are worth keeping and re-import them by
+   hand.
+
+A quarantine mode that pins the retired incarnation's fence at the backup's counter and routes
+everything above it into a review queue instead of applying it would allow a selective rejoin; it
+is noted as future work and is not part of version 1.
 
 ## Point-in-time recovery
 
@@ -260,6 +312,6 @@ for, backups.
 | Backup create (automated) | Nightly, hourly for busy sites |
 | Backup verify (automated) | After every backup |
 | Copy latest backup to offline media | Weekly |
-| Restore drill into a scratch environment (isolated, never `--rejoin`), including a double restore of one backup | Quarterly |
+| Restore drill into a scratch environment (isolated, never `--rejoin`), including a double restore of one backup and a check that restored tokens and hosts are revoked | Quarterly |
 | Review dashboard: backup age, verification, replication lag, buffered changes, clock-skew alerts, condemned blobs, directory reachability | Daily |
 | Test site failover (users switch address) | Twice a year |

@@ -24,8 +24,10 @@ network access (no CDN assets).
 Option 3. Interactive server rendering by default: it keeps all logic in .NET, needs no JavaScript
 build, streams assistant tokens naturally over the existing circuit, and renders quickly on modest
 client machines. Small JavaScript interop modules (bundled, no CDN) cover editor keyboard
-handling, image paste, PDF iframe control and Mermaid rendering. Components that benefit from
-client-side execution can opt into WebAssembly later without changing the architecture.
+handling, image paste and PDF iframe control (and Mermaid rendering when that later-phase feature
+is added). Components that benefit from client-side execution can opt into WebAssembly later
+without changing the architecture; version 1 ships none, so the application origin's policy needs
+no `'wasm-unsafe-eval'`.
 
 ## Consequences
 
@@ -39,6 +41,6 @@ client-side execution can opt into WebAssembly later without changing the archit
   size-limited for file transfer.
 - A single cross-site scripting bypass in a server-rendered component exposes the whole circuit,
   which is why untrusted markup is isolated on a separate origin ([ADR-0012](ADR-0012-content-isolation.md)).
-- The two bundled JavaScript libraries (pdf.js, Mermaid) are the only npm-origin code; their
-  transitive licence sets are audited at the pinned versions, which is the small residue of the
-  licence-checking burden this decision otherwise avoids.
+- The one bundled JavaScript library in version 1 (pdf.js; Mermaid joins it in a later phase) is
+  the only npm-origin code; its transitive licence set is audited at the pinned version, which is
+  the small residue of the licence-checking burden this decision otherwise avoids.
