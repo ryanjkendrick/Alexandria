@@ -46,7 +46,10 @@ external resources or link where the model chooses.
   and the model receives the longest eligible prefix of the conversation. Model policies per
   project and per profile are fail-closed and cover embedding and rerank profiles as well as chat;
   restricting a policy withdraws vectors already computed, and the policy governs the project's
-  stored text rather than the user's own question.
+  stored text rather than the user's own typed question. Model-generated intermediate text (a
+  rewritten query) is not the user's own words: it carries the taint of the history it was produced
+  from and is checked against every destination profile, with the user's typed words substituted
+  where a project in that taint forbids the destination.
 - The access cache on a circuit is invalidated by changes to memberships, role assignments,
   principals and projects (visibility and liveness), so no cached decision outlives the fact it
   was based on.

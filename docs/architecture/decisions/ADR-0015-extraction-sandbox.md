@@ -1,0 +1,117 @@
+# ADR-0015: Extraction runs in an operating-system sandbox, or not at all
+
+**Status:** Accepted
+**Date:** 2026-11-05
+
+## Context
+
+Every uploaded file is parsed by `alexandria extract`, a short-lived child of the worker. The
+design has always promised that the child has "no database or network access", but until this
+record the only enforced measures were a memory limit, a wall-clock limit and running under the
+worker's own account. Those contain a file that exhausts resources; they do nothing against a
+parser bug that gives the file's author code execution inside the child. Such a child, running as
+the worker, could read the secrets file, the data-protection key ring, every blob and the SQLite
+database, and could connect to the loopback replication, inference or database ports. A job object
+limits resources; it is not a security boundary, and Microsoft's documentation says so. The
+promise must be made true by the operating system or withdrawn.
+
+Alexandria ships for Windows and Linux without third-party native dependencies, on an isolated
+network, so the mechanisms must be ones the operating systems provide.
+
+## Options considered
+
+1. **Resource limits only** (the previous position). Contains denial of service, not compromise.
+2. **A second service account for the child.** Keeps the child out of the worker's files if the
+   data root is ACLed, but needs the worker to hold that account's credential, does nothing about
+   network access, and leaves every world-readable file on the machine readable.
+3. **Platform sandboxes:** a Windows AppContainer inside a job object; Linux user, network, mount
+   and PID namespaces with a private root, with a sandboxed systemd unit as the fallback where
+   unprivileged namespaces are disabled. No credential to hold, network denied by the kernel,
+   file view reduced to what the sandbox is given.
+4. **A separate sandboxing product** (a container runtime, bubblewrap, gVisor). Adds a dependency
+   with its own licence and installation story on an isolated network, for what option 3 provides
+   with operating-system primitives.
+
+## Decision
+
+Option 3. The child runs only inside a sandbox that provides every clause of the contract below;
+if the sandbox cannot be established on a machine, extraction is **disabled** with a dashboard
+alert and ingestion stops at "readable" (download only) rather than running unsandboxed.
+
+### The contract (both platforms)
+
+- **Files.** The child can read the .NET runtime, the Alexandria binaries and one per-job scratch
+  directory containing a copy of the input, and can write only inside that directory. The blob
+  store, database, secrets file, key ring, configuration and every other path are not visible or
+  not accessible. The parent copies the input in and reads the bounded output out after exit, then
+  deletes the directory.
+- **Network.** No network access of any kind, including loopback, so the child cannot reach the
+  replication, inference, registration or database ports on the same machine.
+- **Inheritance.** The child inherits only its stdout and stderr pipes (stdin closed), an explicit
+  minimal environment block (runtime settings such as `DOTNET_GCHeapHardLimit`, nothing from the
+  worker's environment), and no credentials, tokens or connection strings. The `extract` verb is a
+  separate minimal entry point that never loads configuration, data-protection keys or a database
+  context.
+- **Resources.** A wall-clock limit and a memory limit, with `DOTNET_GCHeapHardLimit` set in the
+  child so the garbage collector fails cleanly before the operating system kills it.
+- **Refusal.** At start-up, and whenever the sandbox configuration changes, the worker runs an
+  **adversarial self-test**: a fixture extractor that attempts to read the secrets file, read a
+  blob outside its scratch directory, write outside it, and connect to the loopback replication
+  port. If the sandbox cannot be constructed or any attempt succeeds, extraction is disabled and the
+  reason shown. The same fixture is a test in the continuous build on both platforms.
+
+### Windows
+
+The child is started with `CreateProcess` using an extended start-up information block carrying
+`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` for a per-installation **AppContainer** profile
+(`CreateAppContainerProfile`) with **no capabilities**: without `internetClient` and
+`privateNetworkClientServer` the container has no network, and AppContainers are denied loopback
+by default. An AppContainer process can open only objects whose ACL grants its container SID or
+`ALL APPLICATION PACKAGES`: the installer grants read on the installation directory, the parent
+grants read and write on the scratch directory to the container SID, and nothing else is granted,
+so the data root and secrets are inaccessible whatever the worker account could read. The handle
+list attribute (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) restricts inheritance to the two pipes. The
+process is placed in a **job object** with `JOB_OBJECT_LIMIT_PROCESS_MEMORY`,
+`JOB_OBJECT_LIMIT_ACTIVE_PROCESS` of one, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
+`JOB_OBJECT_LIMIT_DIE_ON_UNHANDLED_EXCEPTION` and `JOB_OBJECT_UILIMIT_ALL`, and the parent kills
+the job on timeout. All of this is P/Invoke into Windows APIs; no library is added.
+
+### Linux
+
+The primary mechanism is **namespaces** through `unshare(1)` and `setpriv(1)` from util-linux,
+present on every supported distribution: a new user namespace mapping the worker's uid to root
+inside it (a privilege that reaches nothing outside the namespace), a new **network namespace**
+containing only a down loopback interface, a new mount namespace in which the launcher builds a
+private root on a tmpfs with the runtime and binaries bind-mounted read-only and the scratch
+directory read-write, then `pivot_root`, and a new PID namespace with `--fork --kill-child` so the
+tree dies with the launcher. Before `exec`, `setpriv` drops every capability from the bounding and
+inheritable sets and sets `no_new_privs`. Memory and wall-clock limits come from a cgroup v2
+`memory.max` on a delegated subtree and a parent timer. .NET cannot call `unshare` on itself,
+because the runtime is multi-threaded before `Main` and `CLONE_NEWUSER` requires a single-threaded
+caller, which is why the launcher is an external tool rather than a P/Invoke.
+
+Where unprivileged user namespaces are disabled (`user.max_user_namespaces` of zero, the
+`kernel.unprivileged_userns_clone` sysctl, or a distribution's AppArmor restriction on unprivileged
+user namespaces), the installer offers the fallback: a **systemd template unit**
+`alexandria-extract@.service` with `DynamicUser=yes`, `PrivateNetwork=yes`, `ProtectSystem=strict`,
+`ProtectHome=yes`, `PrivateTmp=yes`, `InaccessiblePaths=` for the data root,
+`BindReadOnlyPaths=` for the installation directory, `BindPaths=` for the scratch directory,
+`NoNewPrivileges=yes`, an empty `CapabilityBoundingSet=`, `RestrictAddressFamilies=AF_UNIX`,
+`SystemCallFilter=@system-service`, `MemoryMax=` and `RuntimeMaxSec=`, started by the worker over
+D-Bus under a polkit rule that lets the worker account start and stop exactly that template. If
+neither mechanism is available, extraction refuses to run.
+
+## Consequences
+
+- The "no database or network access" promise is enforced by the kernel, not by the absence of
+  code paths, and a parser compromise is contained to a copy of one file and an empty directory.
+- The installer gains platform checks (AppContainer availability, `unshare` and user-namespace
+  availability, systemd and polkit for the fallback) and installs the template unit and polkit rule
+  on Linux when needed; the prerequisite checks report which mechanism will be used.
+- Start-up is slightly slower per extraction (profile and namespace set-up, measured in tens of
+  milliseconds), which is irrelevant against parsing time.
+- The self-test fixture is part of the test suite and of every installation, so a regression in
+  sandboxing is detected before an untrusted file is parsed.
+- Both mechanisms are to be validated in phase 1 against the pinned .NET version and the supported
+  distributions, in particular the AppContainer's access to the runtime directory, the behaviour of
+  `unshare` under each distribution's default restrictions, and the latency of the systemd path.

@@ -5,17 +5,19 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed six times.
+- Architecture documents and ADRs, reviewed seven times.
 - Solution skeleton with project boundaries and an empty test suite per module.
 - **Convergence and recovery model first:** registers, projections (tree, project key, revision
   heads, liveness and the delete-conflict banner over a grow-only set of delete records with
   observed heads, project liveness and the unseen-content flag over delete records with observed
-  watermarks), dependency buffering with separate received and applied cursors and buffered-change
-  blob liveness, clock-skew deferral with the origin-side clock-jump guard and the receiver
-  override, incarnations with maximum-merged fences, "retired is final" with the fixed evaluation
-  order and never-pruned cursors, derivation generations with the origin-wins output-hash rule and
-  embedding sets that depend on their generation's change, and the two-phase blob collector are
-  implemented against
+  watermarks compared with membership coordinates including moves and attachments, project keys
+  allocated sequentially over the whole keyspace), dependency buffering with separate received and
+  applied cursors and buffered-change blob liveness, clock-skew deferral with the origin-side
+  clock-jump guard and the receiver override, incarnations with maximum-merged fences, "retired is
+  final" with the fixed evaluation order and never-pruned cursors, content-addressed chunking
+  configurations named by a replicated register, derivation generations with the origin-wins
+  output-hash rule and embedding sets judged against generation state (never a change identifier,
+  so seeded sites converge), and the two-phase blob collector are implemented against
   in-memory SQLite in `Alexandria.Replication.Tests` with every review counterexample as a test,
   before the portal schema is built. The rules shape the schema, not the reverse.
 
@@ -27,13 +29,16 @@ viewer on the content host with capability prefix, backup and restore), then wid
 documentation portal on one machine, no assistant yet.
 
 - `Alexandria.Web` with Blazor UI; `Alexandria.Core`, `Infrastructure`, `Documents`, `Jobs`;
-  extraction child process with job-object and cgroup limits on both providers.
+  extraction child process in the operating-system sandbox of ADR-0015 on both providers
+  (AppContainer and job object; namespaces or the systemd template unit), with the adversarial
+  self-test fixture and refusal when the sandbox cannot be built, validated on Windows and on each
+  supported Linux distribution.
 - PostgreSQL and SQLite providers, migrations, portable job leasing, SQLite single-writer mode with
   `BEGIN IMMEDIATE`.
 - **Hybrid logical clock and sequence from one locked counter (taken as late as possible in the
   transaction), site incarnation, clock-jump guard, dependency-declaring change log written on
   every mutation**, so that every row created in phase 1 is orderable and replicable in phase 3.
-- Derivation generations with output hashes and the replicated chunking configuration version,
+- Derivation generations with output hashes and content-addressed chunking configurations,
   source-structure block ids with a versioned location scheme and the quoted-text fallback,
   commit-ordered `IndexChange` feed and the four ingestion states (downloadable, viewable,
   lexically searchable, semantically searchable) from the start, even though embeddings arrive in
@@ -84,7 +89,8 @@ documentation portal on one machine, no assistant yet.
   over-fetch and database re-check of results; hybrid retrieval with reciprocal rank fusion;
   prompt-source history taint on user and assistant messages, resolved fail-closed and
   re-evaluated against current ownership, with the longest-eligible-prefix history rule; query
-  rewriting on the chosen profile.
+  rewriting on the chosen profile, with the rewrite's provenance checked against every destination
+  profile.
 - Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules (no
   images, no model-written links), citations by source, generation, ordinal and location linked to
   viewer positions, "ask about this page".
@@ -106,9 +112,11 @@ documentation portal on one machine, no assistant yet.
   and its condemned blob, transient tree cycles, deleted and cross-project parents, key
   create-rename-reuse, merge revision before its parent, concurrent deletes with different heads,
   a replicated revision after a delete raising rather than clearing the banner, a project deleted
-  with content created earlier at the peer in both orders, restore before a cross-site dependency,
-  seed cursor for the exporter's own stream, generations and losing-text embeddings in opposite
-  orders, winning-text embeddings replayed before their generation).
+  with content created at, moved to or attached within it at the peer in both orders, requested
+  keys `ops`, `ops` and `ops-2` in different orders, concurrent chunking-configuration changes,
+  restore before a cross-site dependency, seed cursor for the exporter's own stream, generations
+  and losing-text embeddings in opposite orders, winning-text embeddings replayed before their
+  generation, embedding catch-up at a seeded site after the generation's change was pruned).
 
 ## Phase 4: Operations maturity
 

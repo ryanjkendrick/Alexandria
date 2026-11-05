@@ -66,25 +66,37 @@ flowchart LR
    RTF and later ODT, XLSX, PPTX) become viewable when the render job has produced the reading view,
    which the UI shows as "preparing view" with the download available meanwhile.
 3. **Extract.** The job runner spawns a **disposable child process** (`alexandria extract`) for
-   each file, on both database providers. The child has no database access and no network: it
-   receives the blob path and format hint, writes an `ExtractedDocument` (an ordered list of
-   blocks: heading, paragraph, list item, table cell, code, image reference, each with a
-   source-structure block id and a location) to a bounded output file, and exits. The parent enforces
-   a wall-clock limit and a memory limit. The memory limit is a Windows job object, or on Linux a
-   cgroup v2 `memory.max` (via a delegated subtree or `systemd-run`) together with
-   `DOTNET_GCHeapHardLimit` in the child; `RLIMIT_AS` is **not** used because the .NET garbage
-   collector reserves a large virtual range at start-up and a realistic address-space limit stops
-   the child from starting. On breach the parent kills the child and quarantines the version
-   (`Failed: resource limit`). .NET cannot cap memory per task or abort a thread inside a process,
-   so this is the only way a hostile file can be contained; it holds for the SQLite all-in-one
-   deployment as much as for PostgreSQL. ZIP containers are opened with entry-count and
-   decompression-ratio limits; all XML parsing uses `DtdProcessing.Prohibit` and a null resolver.
-   Format is determined from magic bytes first and the file extension second. The same child
-   process is used by the render job at any site.
+   each file, on both database providers, inside an **operating-system sandbox** whose contract is
+   [ADR-0015](decisions/ADR-0015-extraction-sandbox.md). The parent copies the input into a
+   per-job scratch directory (the child never sees the blob store, the database, the secrets file
+   or the key ring), passes the format hint on the command line, gives the child an explicit
+   minimal environment block, inherits nothing but the stdout and stderr pipes, and reads the
+   `ExtractedDocument` (an ordered list of blocks: heading, paragraph, list item, table cell, code,
+   image reference, each with a source-structure block id and a location) from a bounded output
+   file in the same directory after the child exits. The sandbox denies **all** network access
+   including loopback, and makes the scratch directory the only writable path and, with the runtime
+   and extractor binaries, the only readable one: on Windows an **AppContainer** with no
+   capabilities inside a job object, on Linux user, network, mount and PID namespaces with a
+   private root (or a sandboxed systemd template unit where unprivileged namespaces are disabled).
+   The parent enforces a wall-clock limit and a memory limit through the job object or cgroup v2
+   `memory.max` together with `DOTNET_GCHeapHardLimit` in the child; `RLIMIT_AS` is **not** used
+   because the .NET garbage collector reserves a large virtual range at start-up and a realistic
+   address-space limit stops the child from starting. On breach the parent kills the child and
+   quarantines the version (`Failed: resource limit`). **If the sandbox cannot be established, the
+   worker refuses to extract**: at start-up it runs an adversarial self-test fixture that tries to
+   read the secrets file, read another blob, write outside the scratch directory and connect to the
+   loopback replication port, and disables extraction with a dashboard alert if the sandbox cannot
+   be built or any attempt succeeds; ingestion then stops at "readable". .NET cannot cap memory per
+   task or abort a thread inside a process, so the child is the only way a hostile file can be
+   contained; it holds for the SQLite all-in-one deployment as much as for PostgreSQL. ZIP
+   containers are opened with entry-count and decompression-ratio limits; all XML parsing uses
+   `DtdProcessing.Prohibit` and a null resolver. Format is determined from magic bytes first and
+   the file extension second. The same child process is used by the render job at any site.
 4. **Chunk and publish.** Blocks are grouped into chunks according to the **chunking
-   configuration**, a replicated global setting (tokenizer identity, target length of roughly 400
-   to 600 tokens, token cap, overlap) with a monotone `ConfigVersion` that an administrator raises
-   when changing it, so both sites derive the same generation for the same source. Splitting is on
+   configuration**: an immutable, content-addressed `ChunkingConfiguration` row (tokenizer
+   identity, target length of roughly 400 to 600 tokens, token cap, overlap) named by a replicated
+   active-configuration register, so both sites derive the same generation for the same source under
+   the same settings and never the same generation under different ones. Splitting is on
    headings first and paragraphs second, with a one-sentence overlap. Tokens are counted with the
    configured fixed tokenizer, which is not the embedding model's tokenizer, so the cap is set with a
    safety margin below the shortest trained context of the embedding models in use (for a 512-token
@@ -106,9 +118,10 @@ flowchart LR
    `IndexChange(EmbeddingsWithdrawn)`; unverified external embedding profiles are never used for
    restricted projects. A generation with no chunks (an image, an empty page) has nothing to embed
    and is complete as it stands. When **every** chunk of the generation has a vector in a space,
-   one `PublishEmbeddings` change (vector array as a blob, carrying the generation's `OutputHash`
-   and depending on the `PublishGeneration` change that produced the text, so a receiver can reject
-   vectors of a losing text without ever judging them before their generation has arrived)
+   one `PublishEmbeddings` change (vector array as a blob, carrying the generation's `OutputHash`,
+   judged by a receiver only against a generation row that holds that hash or was published by the
+   source's origin site and buffered otherwise, so vectors of a losing text are rejected and vectors
+   of the winning text are never judged before their generation has arrived)
    and one `IndexChange(EmbeddingsComplete)` event are committed together; nothing is emitted per
    batch, so a partially embedded generation never serves vector queries. This stage is retried
    independently with back-off; if no embedding instance exists (a portal without the assistant,
@@ -136,11 +149,14 @@ different extractor versions would otherwise write different text under the same
 "idempotent" replacement would silently depend on arrival order.
 
 A **generation** is therefore identified by `(SourceKind, SourceId, ExtractorVersion,
-ChunkerVersion, ConfigVersion)`, is immutable once complete, and owns its chunks (chunk id = hash of
-generation id and ordinal). `ConfigVersion` is the monotone version of the replicated chunking
-configuration, so a configuration change is an upgrade like any other and activates the same new
-generation at both sites; a site-local difference in configuration is impossible by construction,
-and `ConfigHash` is recorded only for diagnosis. Each generation also records an **output hash**
+ChunkerVersion, ConfigId)`, is immutable once complete, and owns its chunks (chunk id = hash of
+generation id and ordinal). `ConfigId` is the content hash of the immutable `ChunkingConfiguration`
+the chunks were cut under, so a configuration change is an upgrade like any other and activates the
+same new generation at both sites, and two configurations created concurrently during a partition
+yield two distinguishable generations rather than one identity with two contents. (A monotone
+version number in the identity was the earlier design; both sites could raise it to the same value
+with different settings.) Which configuration is active is a replicated last-writer-wins register,
+`Setting(ActiveChunkingConfigurationId)`. Each generation also records an **output hash**
 over its chunk texts and locations. Two sites that derive the same generation should produce
 identical rows and the second `PublishGeneration` is a no-op. If the output hashes differ, the
 sites must still converge, so the publication from the **origin site of the source** wins (ties by
@@ -150,17 +166,25 @@ platform-dependent extraction (text normalisation, for instance) is fixed rather
 Because a `PublishEmbeddings` carries the output hash of the text it embedded, a set the losing
 site published **before** it learned it had lost is discarded at the winner too, and the losing
 site's re-embedding of the winning text replaces it; without that, the winner could keep vectors of
-one text against chunks of another for ever. The check runs only after the `PublishGeneration`
-change the set depends on has been applied: a restoring site that replays the peer's stream ahead
-of its own may hold the losing generation when the peer's vectors of the winning text arrive, and
-must buffer them for its own generation rather than discard them as a mismatch.
+one text against chunks of another for ever. The check runs only against a generation row that
+holds the set's hash or was published by the source's origin site, whose publication is final;
+otherwise the set is buffered. A restoring site that replays the peer's stream ahead of its own
+may hold the peer's losing generation when the peer's vectors of the winning text arrive, and
+buffers them for its own generation rather than discarding them as a mismatch. The condition is
+over rows, not over the change log, so a seeded site, which receives rows but no log, can satisfy
+it after the originating changes have long been pruned.
 
 During a rolling upgrade, two sites can hold two generations for one revision; both are kept.
 Activation has two parts:
 
 - The **lexically active** generation of a revision is a global projection: the complete
-  generation with the highest `(ExtractorVersion, ChunkerVersion, ConfigVersion)`, a tuple that is
-  unique per source. Every site activates the same one once both have arrived.
+  generation ranking highest by `(ConfigId == active configuration, ExtractorVersion,
+  ChunkerVersion, ConfigId)`. Generations under the active configuration win; among the rest a
+  newer tool chain wins and the configuration hash is a deterministic final tie-break. The tuple is
+  unique per source, and every site activates the same one once both have arrived. When two sites
+  activated different configurations during a partition, the register picks one; the loser's
+  generations stay as rows, are never active once the winner's complete, and are collected by
+  retention.
 - The **semantically active** generation of a revision in a given embedding space is site-local:
   the newest complete generation **of that same revision** that is fully embedded in that space.
   An extractor or chunker upgrade therefore does not drop a revision out of vector search; the

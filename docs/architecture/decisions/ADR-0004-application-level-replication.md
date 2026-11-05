@@ -72,10 +72,17 @@ SQLite, over any link, and extends to more than two sites.
 - Deletes are a grow-only **set** of records, each with the heads the deleter saw, so concurrent
   deletes combine and an unseen concurrent edit survives; the heads are dependencies of the delete.
   Only an explicit restore or keep clears the records, never a replicated revision. Project deletes
-  record observed replication watermarks in place of heads, so the unseen-content flag is a
-  projection too.
-- A `PublishEmbeddings` depends on the `PublishGeneration` change whose text it embedded, so the
-  output-hash check never discards vectors of the winning text that arrived before their generation.
+  record observed replication watermarks in place of heads, compared with the coordinates of the
+  change that last placed each item in the project (a creation, a move in, or an attachment), so
+  the unseen-content flag is a projection too and a concurrent move is never consumed.
+- A `PublishEmbeddings` is judged only against a generation row holding its hash or published by
+  the source's origin site, and buffered otherwise, so the output-hash check never discards
+  vectors of the winning text that arrived before their generation. No dependency or projection
+  refers to a change identifier, because seeds carry no change log and the log is pruned.
+- Project keys are allocated sequentially in HLC order over the whole keyspace, generated suffixes
+  included, so the projection is unique as well as deterministic.
+- Chunking configurations are immutable content-addressed rows named by a replicated register, so
+  concurrent configuration changes never produce one generation identity with two contents.
 - The blobs named by a change waiting in the buffer, and by any unpruned change row, are live to
   the collector, and every apply re-checks presence.
 - A restore resets the site-local security state the backup carries (tokens, host approvals,

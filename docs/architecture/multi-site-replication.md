@@ -237,10 +237,10 @@ every projection, so site-local purge timing cannot change a projection.
 | Projection | Inputs | Rule |
 |------------|--------|------|
 | **Page tree** (`Page.ParentPageId`) | `Page.RequestedParentId` registers, page liveness, page `ProjectId` | A requested parent is *effective* only if it exists, is live and is in the same project as the page; otherwise the page is materialised at its own project's root and flagged. Walk from each page up effective parents. If the walk enters a cycle, the cycle member whose parent register has the **highest HLC** (ties by lowest page id) is materialised at the root and flagged, and the walk is repeated. Each page has exactly one parent register, so cycles are disjoint and the rule terminates. A flagged page keeps its register; an editor re-parents it by writing a new register value. |
-| **Project key** (`Project.Key`) | `Project.RequestedKey` registers, project liveness | Among live projects requesting the same key, the one whose key register has the **lowest HLC** keeps it; the others are shown with a numeric suffix in HLC order (`-2`, `-3`). The owner of a suffixed project is told only that the key was taken. Project keys are the only unique natural key in the system. |
+| **Project key** (`Project.Key`) | `Project.RequestedKey` registers, project liveness | Keys are allocated **sequentially over the whole keyspace** in the order of the key registers' HLCs: each live project, taken in that order, receives its requested key if no earlier allocation holds it, otherwise the first of `<key>-2`, `<key>-3`, ... that no earlier allocation holds. A project that explicitly requests `ops-2` after two projects requested `ops` therefore becomes `ops-2-2`, so generated suffixes never collide with requested keys and the projection is both deterministic and unique. The owner of a suffixed project is told only that the key was taken. Project keys are the only unique natural key in the system. |
 | **Current revision** (`Page.CurrentRevisionId`, `Document.CurrentVersionId`) and **conflict flag** | The revision graph: every `PageRevision` with its `ParentRevisionId` and `MergedFromRevisionIds` | *Heads* are revisions that no other revision names as a parent or merged-from. The current revision is the head with the highest HLC; the page is in conflict when there is more than one head. A merge revision that names all current heads as parents (one parent plus any number of merged-from) resolves the conflict at every site by construction, regardless of the order in which revisions arrive. The same rule applies to document versions. Neither the current pointer nor the flag is a stored register. |
 | **Liveness** (`Page.IsDeleted`, `Document.IsDeleted`) | The **grow-only set** of delete records `Deletes = {(DeletedHlc, DeletedHeads)}`, the restore register `RestoreHlc`, and the revision graph | Each `Delete` adds a record with its HLC and the set of revision heads the deleting site could see (`DeletedHeads`); those heads are dependencies of the `Delete` change, so the rule is never evaluated over a graph that lacks them. Let *D* be the records with `DeletedHlc > RestoreHlc`. Two projections follow. `IsDeleted`: *D* is non-empty **and** every current head is in the union of the `DeletedHeads` of *D*. `IsDeleteConflicted` (the "deleted while someone was editing" banner): *D* is non-empty and the entity is **not** deleted. Records are unioned, not last-writer-wins, so two users who delete concurrently at the two sites (each observing a different concurrent head) together cover both heads and the page is deleted, as both intended. A revision no deleter saw (a concurrent edit during a partition) is never silently destroyed: the entity stays live and carries the banner, and the editor may delete again (observing the new head) or keep it. **Only `Restore` writes `RestoreHlc`.** An `AddRevision` that arrives by replication never touches it, so a concurrent partition edit always produces `IsDeleted = false, IsDeleteConflicted = true` rather than silently emptying *D*; the banner's "keep" action, and a save made through the UI on an entity the user can see is deleted or conflicted, write `RestoreHlc` in the same transaction as the revision, which empties *D* and clears both projections. Metadata changes (position, labels, title) never affect liveness, so a concurrent drag-reorder cannot resurrect a deleted page. The rule is a pure function of the set, the register and the graph, so it is independent of arrival order and of clock skew between the deleter and the editor. |
-| **Project liveness** (`Project.IsDeleted`) and **unseen-content flag** (`Project.HasUnseenContent`) | The grow-only set `Project.Deletes = {(DeletedHlc, ObservedWatermarks)}`, the restore register `RestoreHlc`, and the origin coordinates `(OriginSiteId, OriginIncarnation, Sequence)` that every replicated row records for the change that created it | A project has no revision graph, so each `DeleteProject` records instead the deleting site's **applied watermark per origin incarnation** at the moment of deletion (its own sequence for its own stream). Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty. `HasUnseenContent`: *D* is non-empty and some live page, revision, document or version in the project has origin coordinates **above** the highest watermark in *D* for that origin incarnation, meaning no deleter had seen it. Both are pure functions of the records and the rows, so the two sites agree whichever arrived first; the earlier rule ("content that *arrives into* a deleted project") depended on arrival order and let the site that received the content first hard-delete it while the other withheld. While `HasUnseenContent` stands, hard deletion by retention is withheld and the dashboard shows the project; an Admin either restores it (writes `RestoreHlc`) or confirms the deletion, which appends a new record whose watermarks cover the content. Watermarks for an incarnation the record does not name are treated as zero, so content from an incarnation the deleter never heard of is unseen by definition. |
+| **Project liveness** (`Project.IsDeleted`) and **unseen-content flag** (`Project.HasUnseenContent`) | The grow-only set `Project.Deletes = {(DeletedHlc, ObservedWatermarks)}`, the restore register `RestoreHlc`, the origin coordinates `(OriginSiteId, OriginIncarnation, Sequence)` that every replicated row records for the change that created it, and the coordinates each page's and document's `ProjectId` register records for the change that last wrote it | A project has no revision graph, so each `DeleteProject` records instead the deleting site's **applied watermark per origin incarnation** at the moment of deletion (its own sequence for its own stream). Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty. `HasUnseenContent`: *D* is non-empty and some live content of the project has **membership coordinates** above the highest watermark in *D* for that origin incarnation, meaning no deleter had seen it in this project. Membership coordinates are: for a page or document, the coordinates of the change that last wrote its `ProjectId` register, so a **move into the project** counts as unseen content exactly like a creation; for a revision, version or attachment, its own creation coordinates, so a revision or attachment added during the partition to a page that already lived in the project is unseen too. Both projections are pure functions of the records and the rows, so the two sites agree whichever arrived first; the earlier rule ("content that *arrives into* a deleted project") depended on arrival order, and a rule over creation coordinates alone would have let a project deletion consume a page moved into it concurrently, since the page's creation preceded the deleter's watermark. While `HasUnseenContent` stands, hard deletion by retention is withheld and the dashboard shows the project; an Admin either restores it (writes `RestoreHlc`) or confirms the deletion, which appends a new record whose watermarks cover the content. Watermarks for an incarnation the record does not name are treated as zero, so content from an incarnation the deleter never heard of is unseen by definition. |
 | **Active derivation generation** | The `DerivationGeneration` rows for a source | See [document-pipeline.md](document-pipeline.md#derivation-generations). |
 
 Pages have **no slug uniqueness**: page URLs are id-based (`/p/{id}/{slug}` with the slug cosmetic),
@@ -254,7 +254,10 @@ a partition; a key created, renamed and concurrently reused; a merge revision ar
 whose current head differs from the merge's first parent; a delete concurrent with an unseen
 revision; two concurrent deletes each observing a different head; a replicated revision arriving
 after a delete, which must raise the banner and not clear it; a project deleted at one site after
-content was created at the other, delivered in both orders).
+content was created at, moved to, or attached within it at the other, delivered in both orders;
+requested keys `ops`, `ops` and `ops-2` through creation, rename, deletion and restoration in
+different delivery orders; the chunking configuration changed differently at both sites during a
+partition).
 
 ### Dependencies and apply order
 
@@ -270,13 +273,18 @@ placeholder.
   before one of its parents is buffered until the parent arrives and the heads projection is never
   computed over a partial graph. The heads a `Delete` observed are dependencies of the delete for
   the same reason.
-- A `PublishEmbeddings` names as a dependency the **`PublishGeneration` change** (by change
-  identifier, not by generation id) whose chunk text it embedded. The output-hash check that
-  discards vectors of a losing text is evaluated only once that dependency is applied. Without the
-  dependency, a restored site replaying the peer's stream before its own could hold the peer's
-  losing generation when the peer's embeddings of the *winning* text arrived, discard them as a
-  mismatch, and then replay its own winning generation with no vectors left for it, while the peer
-  kept them.
+- A `PublishEmbeddings` depends on **generation state**, never on a change identifier: it is
+  applicable when the `DerivationGeneration` row it names exists and either holds the same
+  `OutputHash` (apply) or was published by the **origin site of the source**, whose publication is
+  final, so a differing hash is a losing text (discard). In every other case (no row yet, or a row
+  from a non-origin site whose hash differs) the set is **buffered** until the row changes. The
+  condition is a function of retained rows alone, so it is satisfiable at a seeded site, which
+  receives generation rows but no change log, and after the log is pruned; a dependency on the
+  `PublishGeneration` change's identifier, as the sixth round specified, would have left embeddings
+  buffered for ever at a seeded site and reseeding would have reproduced the gap. The rule still
+  closes the replay case: a restored site replaying the peer's stream before its own holds the
+  peer's (non-origin) losing generation when the peer's embeddings of the *winning* text arrive,
+  buffers them, replays its own winning generation and then applies them.
 - Buffered changes are retried as further changes arrive. A change buffered longer than a bound
   (default 24 hours) is reported on the dashboard with the missing identifiers; if the dependency
   has been purged at every site that could hold it, the operator is told to reseed the lagging
@@ -382,11 +390,11 @@ vectors from its peer. Three deterministic rules keep derived data convergent re
 order: where two sites publish the **same generation id with different output hashes**, the
 publication from the origin site of the source wins (ties by lowest site id), the loser's chunks
 are replaced and any embeddings derived from them are discarded, and an alert names the source;
-every `PublishEmbeddings` carries the `OutputHash` of the chunks it embedded and depends on the
-`PublishGeneration` change that produced that text, and a receiver, once that dependency is
-applied, discards an embedding set whose output hash is not the generation's winning hash, so
-vectors of a losing text can never be kept against the winning chunks and vectors of the winning
-text are never discarded for arriving before it; and where two sites embed the same chunk
+every `PublishEmbeddings` carries the `OutputHash` of the chunks it embedded and is judged only
+against a generation row that holds that hash or was published by the source's origin site
+(buffered otherwise, a condition satisfiable from seeded state), so vectors of a losing text can
+never be kept against the winning chunks and vectors of the winning text are never discarded for
+arriving before it; and where two sites embed the same chunk
 in the same space from the winning text, the row from the origin site of the source wins, ties by
 lowest site id. **Rendered views** of documents (reading-view HTML, extracted images) are
 site-local derived data, produced on demand at each site; they are not replicated.
@@ -403,7 +411,7 @@ other's change. The rules, per entity kind:
 | Project key | Last-writer-wins register; the visible key is a projection (rule above). | No create is lost. |
 | Delete versus edit | Liveness is the projection above over the set of delete records with observed heads, the restore register and the revision graph. | A delete that never saw a concurrent revision leaves the entity live and flagged; deletes that together saw every head delete; metadata changes never undelete. Deletions are soft and reversible from the history view. |
 | Project delete versus concurrent content | Project liveness and the unseen-content flag are the projection above over the set of delete records with observed watermarks, the restore register and the origin coordinates of the project's content. | The content is **not** destroyed: at both sites, whichever change arrived first, the project is flagged as "deleted with unseen content", hard deletion by retention is withheld while the flag stands, and an Admin either restores the project or confirms the deletion with a record that covers the content. |
-| Cross-project page move | The moved page's `ProjectId` register changes; its descendants keep their own `ProjectId` registers. | Descendants whose requested parent is now in another project become displaced roots in the old project and are flagged, by the tree rule. The UI moves a subtree by writing every descendant's register in one transaction, so the flag appears only when a concurrent edit at the peer added a child during the move. |
+| Cross-project page move | The moved page's `ProjectId` register changes and records the coordinates of the moving change, so the destination project's unseen-content projection sees the move; its descendants keep their own `ProjectId` registers. | Descendants whose requested parent is now in another project become displaced roots in the old project and are flagged, by the tree rule. The UI moves a subtree by writing every descendant's register in one transaction, so the flag appears only when a concurrent edit at the peer added a child during the move. |
 | Membership and roles | Last-writer-wins by HLC per (project, principal). | Audit log retains both changes. |
 | Conversations and messages | Append-only; messages interleave by HLC. | Never conflicts. |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
@@ -505,5 +513,11 @@ cleared by a confirming delete; a restored site receiving its own page before th
 a seed export's cursor for the exporter's own stream; derivation generations, output-hash
 mismatches and embeddings of a losing text delivered in opposite orders; and a restored site
 replaying the peer's embeddings of the winning text before its own winning generation, which
-must buffer them rather than discard them. This harness is built **before** the portal schema hardens, so that
+must buffer them rather than discard them; a generation published, its change-log entry pruned,
+another site seeded, and embedding catch-up completing there from generation state alone; a page
+and a document moved into a concurrently deleted project, and an attachment added to a page in one,
+in both delivery orders; the chunking configuration changed differently at both sites during a
+partition, with both derivations kept distinct and activation following the winning configuration;
+and requested keys `ops`, `ops` and `ops-2` with creation, rename, deletion and restoration in
+different delivery orders. This harness is built **before** the portal schema hardens, so that
 the replication rules shape the schema rather than the reverse.
