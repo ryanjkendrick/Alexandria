@@ -110,11 +110,19 @@ document pipeline.
   allow-list, as a second layer beneath the policy.
 - Upload limits, media-type allow-lists and a pluggable scanning hook (`IUploadScanner`) are
   applied before storage.
-- Extraction runs in a **disposable child process** with no database or network access, on both
-  database providers, under a wall-clock limit and a memory limit (job object on Windows, cgroup
-  `memory.max` plus `DOTNET_GCHeapHardLimit` on Linux); a file that breaches them kills only that
-  child and is quarantined. ZIP containers have entry and decompression-ratio limits; XML parsing
-  prohibits DTDs and external entities.
+- Extraction runs in a **disposable child process** inside an operating-system sandbox
+  ([ADR-0015](decisions/ADR-0015-extraction-sandbox.md)), on both database providers. The
+  contract, enforced by the platform rather than promised by the code: the child can read only the
+  runtime, the extractor binaries and a per-job scratch directory holding a copy of the input, can
+  write only to that directory, has no network access including loopback, inherits no handles
+  beyond its output pipes, no credentials and no environment beyond an explicit minimal block, and
+  runs under a wall-clock limit and a memory limit (AppContainer plus job object on Windows;
+  user, network, mount and PID namespaces with a private root plus cgroup `memory.max` on Linux,
+  or a sandboxed systemd template unit where unprivileged namespaces are disabled, with
+  `DOTNET_GCHeapHardLimit` in the child on both). A file that breaches the limits kills only that
+  child and is quarantined. The worker proves the sandbox with an adversarial self-test at
+  start-up and **refuses to extract** if it cannot be established. ZIP containers have entry and
+  decompression-ratio limits; XML parsing prohibits DTDs and external entities.
 
 ## Assistant-specific controls
 
@@ -151,9 +159,11 @@ following controls make it harmless even when prompting fails.
   "everyone". The project policy covers embedding and rerank profiles too, so a restricted
   project's text is never sent to an embedding server its allow-list does not name; such a project
   is indexed lexically only, and restricting a policy withdraws vectors already computed. The policy
-  governs the project's stored text; the user's own question goes to the chat profile they chose
-  and to the site's embedding profile, and the composer shows which projects in scope are
-  lexical-only.
+  governs the project's stored text; the user's own typed question goes to the chat profile they
+  chose and to the site's embedding profile, and the composer shows which projects in scope are
+  lexical-only. Text a model generated from history, such as a rewritten query, carries the taint
+  of what it read and is checked against every destination profile before it is sent; where a
+  project in that taint forbids the destination, the user's typed words are used instead.
 - Conversations are private to their owner; the audit log records scope, profile and cited
   sources, not question or answer text. Opt-in, single-project assistant review is a later-phase
   feature and will be audited when added.
@@ -192,8 +202,10 @@ and host disables recorded in it are re-applied at a site restored from an older
 ## Operational hardening checklist
 
 - Run the application, worker and inference hosts as dedicated service accounts with no
-  interactive login; the extraction child runs under the worker's account with no additional
-  privileges.
+  interactive login; the extraction child runs inside the sandbox of ADR-0015, which strips the
+  worker's own access to everything but the per-job scratch directory. On Linux hosts that disable
+  unprivileged user namespaces, install the sandboxed systemd template unit and its polkit rule, or
+  extraction will refuse to run.
 - Restrict the data root (database, blobs, keys, models) to those accounts.
 - Place the database on the same host or a private network segment; require TLS to PostgreSQL
   when remote.

@@ -250,10 +250,12 @@ restricted project must list its embedding profile or it is indexed lexically on
 project dashboard shows; restricting a policy afterwards withdraws the project's existing vectors
 from that space and from every in-memory index. Unverified external profiles are never used to
 embed a restricted project's content. The policy protects the project's **stored text**, not the
-user's own words: a user's query is embedded into the active space whenever at least one project
-in scope allows that profile, just as the question itself goes to whichever chat profile the user
-chose, and the composer shows which projects in scope are lexical-only so the user knows those
-contribute lexical matches alone.
+user's own words: a user's typed query is embedded into the active space whenever at least one
+project in scope allows that profile, just as the question itself goes to whichever chat profile the
+user chose, and the composer shows which projects in scope are lexical-only so the user knows those
+contribute lexical matches alone. Text a model generated from history, such as a rewritten query,
+is **not** the user's own words and is checked against every destination profile by its
+provenance (see "Query rewriting" below).
 
 ### Choosing a model
 
@@ -276,7 +278,7 @@ records the profile that answered it, since a conversation may switch models par
 flowchart TB
     Q[User message with chosen profile] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects<br/>∩ projects whose policy allows the profile]
     SCOPE --> HIST[Select history:<br/>longest prefix whose effective taint ⊆ scope]
-    HIST --> REWRITE[Optional query rewrite on the same profile<br/>using selected history]
+    HIST --> REWRITE[Optional query rewrite on the same profile<br/>using selected history; carries its taint]
     REWRITE --> FTS[Full-text search<br/>filtered by scope]
     REWRITE --> VEC[Vector search in the active space<br/>pre-filtered in memory, over-fetched, rechecked]
     FTS --> RRF[Reciprocal rank fusion]
@@ -313,7 +315,14 @@ flowchart TB
   own past messages as a retained record; only what the model receives is filtered.
 - **Query rewriting**, when enabled, runs on the **same chosen profile** as the answer, never on a
   default or unrestricted model, because the selected history it reads is governed by the same
-  policies.
+  policies. Its output is **model-generated text with provenance**, not the user's own words: the
+  rewritten query carries the effective taint of every message in the prompt that produced it, and
+  before it is sent anywhere else, that taint is checked against the destination profile's project
+  policies. The rewrite goes to the embedding profile only if every project in its taint allows
+  that profile, and to a rerank profile on the same condition; otherwise the user's typed message is
+  embedded or passed instead, and the rewrite is used for full-text search alone, which involves no
+  model. A conversation drawing on a project that permits the chat profile but forbids the
+  embedding profile therefore never leaks that project's text into a query vector.
 - **Hybrid search** matters because documentation queries are often exact (error codes, part
   numbers, acronyms) where lexical search wins, and often paraphrased where vectors win. Reciprocal
   rank fusion combines the two without tuning. Content whose current revision is not yet embedded

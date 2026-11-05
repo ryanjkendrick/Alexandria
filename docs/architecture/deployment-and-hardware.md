@@ -6,7 +6,7 @@
 |---------|------|----------|
 | `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling, owner of in-memory indexes | Yes |
 | `alexandria --worker` (same binary) | Long-running jobs: chunking and publication, embedding requests, backups, retention | Separate service on PostgreSQL; runs in-process on SQLite (single-writer constraint) |
-| `alexandria extract` (same binary, short-lived child) | Parses one file and writes the extracted block model; no database or network access; killed by the parent on time or memory breach | **Always**, on both providers; this is the isolation boundary for untrusted files |
+| `alexandria extract` (same binary, short-lived child) | Parses one file and writes the extracted block model inside the operating-system sandbox of ADR-0015 (AppContainer and job object on Windows; namespaces or a sandboxed systemd unit on Linux): no database, no network including loopback, no files beyond the runtime and a per-job scratch directory; killed by the parent on time or memory breach | **Always**, on both providers; this is the isolation boundary for untrusted files, and the worker refuses to extract without it |
 | `alexandria-inference` (`Alexandria.Inference`), **one or more per site** | Model hosting. Each host registers with its own client certificate, is approved by an administrator, and serves the profiles whose model files it holds; hosts may differ in hardware and in which profiles they serve, and belong to exactly one site | Yes for the assistant; the portal, including full-text search, works without any |
 | PostgreSQL | Database | Recommended; SQLite built in as the alternative |
 
@@ -221,7 +221,8 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
   replication document).
 - Database migrations are forward-only and applied by the CLI (`alexandria migrate`) or at
   start-up when enabled.
-- Extractor, chunker and chunking-configuration changes carry version numbers; after an upgrade
+- Extractor and chunker changes carry version numbers and a chunking-configuration change creates a
+  new content-addressed configuration that an administrator makes active; after an upgrade
   the ingestion job re-processes affected content in the background, and the previous generation
   of each revision keeps serving until the new one is embedded. An embedding model change creates
   a **warming** space that is backfilled in the background; the switch to it is an explicit,
