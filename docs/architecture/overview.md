@@ -247,9 +247,9 @@ project.
 1. The user sends a message in a conversation scoped to one or more projects, choosing the model
    profile that should answer (or accepting the conversation's default).
 2. The assistant computes `allowedProjects = conversationScope ∩ user.accessibleProjects ∩
-   projects whose model policy allows the chosen profile`, and selects the conversation history
-   whose effective taint (the current projects of every source that entered each earlier prompt,
-   cited or not) lies within it.
+   projects whose model policy allows the chosen profile`, and selects the longest prefix of the
+   conversation whose effective taint (the current projects of every source that entered each
+   earlier prompt, cited or not, resolved fail-closed) lies within it.
 3. Hybrid retrieval runs with `allowedProjects` as a hard pre-filter: full-text search and vector
    similarity (over-fetched and re-checked against the database until *k* verified results), fused
    by reciprocal rank fusion.
@@ -259,8 +259,8 @@ project.
    streams tokens back; the UI renders them live with image syntax shown as text and no link built
    from model-written URLs, the citation markers being the only links, resolved from the persisted
    citation rows to the source page or document and highlighting the passage.
-6. The message, the answer, its prompt sources and the citation list are persisted (and replicated
-   like any other change).
+6. The message, the answer, their prompt sources (the user's message inherits every earlier
+   message's) and the citation list are persisted (and replicated like any other change).
 
 The model never receives content outside `allowedProjects`, directly or through history, and the
 rendered answer cannot send what the model saw anywhere else.
@@ -297,10 +297,13 @@ rendered answer cannot send what the model saw anywhere else.
   part as a date; ages use wall-clock fields. NTP (or the domain time service) is still
   recommended. HLC is present from the first release even on a single site.
 - **Versioning.** Page revisions and document versions are immutable and append-only. The current
-  revision, the conflict flag and liveness are projections over the revision graph, the grow-only
-  set of delete records and the restore register (the head with the highest HLC is current; conflict when there is more than
-  one head; deleted only when the delete saw every head), not stored pointers, which keeps
-  replication conflicts small, reversible and order-independent.
+  revision, the conflict flag, liveness and the delete-conflict banner are projections over the
+  revision graph, the grow-only set of delete records and the restore register (the head with the
+  highest HLC is current; conflict when there is more than one head; deleted only when the deletes
+  together saw every head; only an explicit restore or keep clears a delete record), not stored
+  pointers, which keeps replication conflicts small, reversible and order-independent. Project
+  deletion follows the same pattern with observed replication watermarks in place of heads, so
+  "deleted with unseen content" is computed identically at both sites.
 - **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
   avoids a separate message broker. Jobs are site-local; they are not replicated.
 - **Configuration.** Static configuration in `appsettings.json` and environment variables; runtime

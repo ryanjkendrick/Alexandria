@@ -35,7 +35,7 @@ alexandria backup create   [--target <path>] [--include-models] [--full]
 alexandria backup list     [--target <path>]
 alexandria backup verify   <backup-id>      # checksums and a trial restore into a temporary database
 alexandria backup prune    [--keep-daily 14 --keep-weekly 8 --keep-monthly 12]
-alexandria restore         <backup-id> [--to <data-root>] [--database <connection>] [--rejoin] [--keep-site-credentials]
+alexandria restore         <backup-id> [--to <data-root>] [--database <connection>] [--rejoin] [--keep-site-credentials] [--reset-peers]
 alexandria site seed       --from <peer>
 alexandria site export     --seed <path>    # replicated tables only, for seeding
 alexandria replication accept-skew --origin <site>   # apply a stream deferred for clock skew, unaltered
@@ -174,15 +174,22 @@ old database. In general the backup's configuration is **merged** into the live 
    collection and re-ingestion must not run against a database that has gone back in time, and the
    restored `IngestionState` and index rows are marked stale for rebuild; the rendered-view cache
    is empty and refills on demand. **Site-local security state is reset:** every personal access
-   token is revoked, every session is ended, every inference host is disabled pending re-approval,
-   and every replication peer's pinned thumbprints are cleared for re-entry. A backup is a snapshot
-   of the past, and the past may contain a token that was revoked, a host that was disabled or a
-   thumbprint that was removed *because of* the incident the restore is recovering from; none of
-   these tables replicate, so no peer can correct them. `--keep-site-credentials` skips this reset
-   for the "lost database, intact blobs" case where no revocation has happened since the backup.
-   Revocations, host disables and peer changes are also written as **replicated audit events**, and
-   step 4 re-applies any such event found in the peer's stream for this site, so a revocation made
-   before the incident at this site and already replicated takes effect again even with the flag.
+   token is revoked, every session is ended and every inference host is disabled pending
+   re-approval. A backup is a snapshot of the past, and the past may contain a token that was
+   revoked or a host that was disabled *because of* the incident the restore is recovering from;
+   none of these tables replicate, so no peer can correct them. `--keep-site-credentials` skips this
+   reset for the "lost database, intact blobs" case where no revocation has happened since the
+   backup. **Peer registrations and pinned thumbprints are kept**, because a pin can only narrow
+   what the site accepts, and steps 2 to 4 of a `--rejoin` restore connect to the peer before any
+   admin screen is open, so clearing the pins would either make those steps connect unpinned or
+   make them fail. With `--rejoin` the tool prints the peer's registered issuer, subject and
+   thumbprints and requires console confirmation before step 2 connects. `--reset-peers` clears the
+   registrations for the case where a peer's certificate was compromised; it is incompatible with
+   `--rejoin`, the site opens isolated, and the peer is re-registered through the admin UI before
+   `alexandria replication enable`. Revocations, host disables and peer changes are also written as
+   **replicated audit events**, and step 4 re-applies any such event found in the peer's stream for
+   this site, so a revocation made before the incident at this site and already replicated takes
+   effect again even with the flag.
 2. **Allocate a fresh incarnation.** A new random incarnation identifier is generated. If the peer
    is reachable, the restore first calls its read-only `GET /replication/incarnations` (which
    records nothing about the caller), merges every `CurrentIncarnationHlc` it reports into the
@@ -312,6 +319,6 @@ for, backups.
 | Backup create (automated) | Nightly, hourly for busy sites |
 | Backup verify (automated) | After every backup |
 | Copy latest backup to offline media | Weekly |
-| Restore drill into a scratch environment (isolated, never `--rejoin`), including a double restore of one backup and a check that restored tokens and hosts are revoked | Quarterly |
+| Restore drill into a scratch environment (isolated, never `--rejoin`), including a double restore of one backup and a check that restored tokens and hosts are revoked while peer registrations are kept | Quarterly |
 | Review dashboard: backup age, verification, replication lag, buffered changes, clock-skew alerts, condemned blobs, directory reachability | Daily |
 | Test site failover (users switch address) | Twice a year |

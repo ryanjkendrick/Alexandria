@@ -63,17 +63,25 @@ SQLite, over any link, and extends to more than two sites.
   adoption HLC **among those not retired** (retired is final, so a later restore on a slow clock
   cannot leave an incarnation both current and retired and the site unwritable); a superseded one
   is retired automatically, so two concurrent restores converge, and a restore merges the peer's
-  adoption HLCs into its own clock before adopting. Retired incarnations are pulled like any other
-  stream up to their fence, and their cursors are kept until the peer acknowledges the same fence.
-  The incarnation is part of the HLC tie-breaker, and a running instance that learns it is retired
+  adoption HLCs into its own clock before adopting; on every update the retired map is merged
+  before the current incarnation is chosen among the remaining candidates. Retired incarnations are
+  pulled like any other stream up to their fence, and their cursors are **never pruned**, since the
+  retired map is grow-only and a forgotten cursor would re-pull the stream every cycle. The
+  incarnation is part of the HLC tie-breaker, and a running instance that learns it is retired
   fences itself read-only.
 - Deletes are a grow-only **set** of records, each with the heads the deleter saw, so concurrent
   deletes combine and an unseen concurrent edit survives; the heads are dependencies of the delete.
-- The blobs named by a change waiting in the buffer are live to the collector for as long as it
-  waits, and every apply re-checks presence.
-- A restore resets the site-local security state the backup carries (tokens, host approvals, peer
-  thumbprints, sessions), because none of it replicates and the backup may predate a revocation;
-  revocations are also replicated audit events re-applied from the peer.
+  Only an explicit restore or keep clears the records, never a replicated revision. Project deletes
+  record observed replication watermarks in place of heads, so the unseen-content flag is a
+  projection too.
+- A `PublishEmbeddings` depends on the `PublishGeneration` change whose text it embedded, so the
+  output-hash check never discards vectors of the winning text that arrived before their generation.
+- The blobs named by a change waiting in the buffer, and by any unpruned change row, are live to
+  the collector, and every apply re-checks presence.
+- A restore resets the site-local security state the backup carries (tokens, host approvals,
+  sessions), because none of it replicates and the backup may predate a revocation; peer
+  registrations and pins are kept so a rejoin verifies the peer, with an explicit flag to clear
+  them; revocations are also replicated audit events re-applied from the peer.
 - Every mutable row stores the HLC of its last write (a last-writer-wins register); without that,
   arrival order would decide the outcome.
 - Structures that cannot always honour every register at once (the page tree, project keys) or that

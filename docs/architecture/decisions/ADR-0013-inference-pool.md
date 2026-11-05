@@ -32,8 +32,9 @@ length, KV-cache type and generation settings, since each of these changes answe
 either serves a profile or it does not; the same profile is **never** served at a different
 quantisation, context or KV type anywhere, because answers would then depend on which instance took
 the request. A cheaper, larger or longer-context variant is its own profile. Users select a profile
-per message from those that every project in the conversation's scope allows and that they are
-allowed to use.
+per message from those that at least one project in the conversation's scope allows and that they
+are allowed to use; projects that forbid the chosen profile are excluded from that message's
+retrieval and history and listed to the user.
 
 Hosts are trusted like the web process, because every prompt they receive contains retrieved
 passages. Registration is by **per-host client certificate** only, a new host is disabled until an

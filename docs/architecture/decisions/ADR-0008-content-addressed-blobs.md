@@ -39,7 +39,9 @@ only ever created or garbage-collected, never modified.
   the condemnation. Dedup and prefetch pin in the same transaction as their check; backups pin the
   hash set read from the dump's snapshot through a second connection at once (below); the blobs
   named by a change waiting in the replication buffer are live for as long as it waits, since a
-  prefetch pin is far shorter than a buffer stay. Pruning a shared backup pool holds the pool lock
+  prefetch pin is far shorter than a buffer stay, and so are the blobs named by any unpruned change
+  row, so a vector blob is never swept while the change naming it can still be served to a peer or a
+  restoring site. Pruning a shared backup pool holds the pool lock
   exclusively, a running backup holds it shared, and prune treats every hash referenced by any
   retained manifest or pinned by a backup in progress as live.
 - Tombstone retention and the sweep grace period together guarantee that late-arriving

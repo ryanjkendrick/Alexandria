@@ -40,10 +40,13 @@ external resources or link where the model chooses.
   search over-fetches and re-checks candidates against the database until *k* verified results
   (or a bound) before any text is returned, so a lagging index can neither return stale text nor
   starve the result set; `pgvector` queries combine the predicate with the index scan.
-- Each message records its prompt sources (every source whose passage fed it, cited or not,
-  directly or through earlier messages); their current projects are the message's effective taint.
-  Model policies per project and per profile are fail-closed and cover embedding and rerank
-  profiles as well as chat.
+- Each message, user or assistant, records its prompt sources (every source whose passage fed it,
+  cited or not, plus those of every earlier message in the conversation); their current projects,
+  resolved fail-closed so a missing source excludes the message, are the message's effective taint,
+  and the model receives the longest eligible prefix of the conversation. Model policies per
+  project and per profile are fail-closed and cover embedding and rerank profiles as well as chat;
+  restricting a policy withdraws vectors already computed, and the policy governs the project's
+  stored text rather than the user's own question.
 - The access cache on a circuit is invalidated by changes to memberships, role assignments,
   principals and projects (visibility and liveness), so no cached decision outlives the fact it
   was based on.

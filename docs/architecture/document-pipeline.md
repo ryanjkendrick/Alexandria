@@ -102,9 +102,13 @@ flowchart LR
    one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. The project's model
    policy applies to the embedding profile as to any other: a restricted project whose allow-list
    does not include the site's embedding profile is left lexical-only, and its dashboard says so;
-   unverified external embedding profiles are never used for restricted projects. When **every**
-   chunk of the generation has a vector in a space, one `PublishEmbeddings` change (vector array as
-   a blob, carrying the generation's `OutputHash` so a receiver can reject vectors of a losing text)
+   restricting a policy afterwards deletes the project's existing vectors in that space and emits
+   `IndexChange(EmbeddingsWithdrawn)`; unverified external embedding profiles are never used for
+   restricted projects. A generation with no chunks (an image, an empty page) has nothing to embed
+   and is complete as it stands. When **every** chunk of the generation has a vector in a space,
+   one `PublishEmbeddings` change (vector array as a blob, carrying the generation's `OutputHash`
+   and depending on the `PublishGeneration` change that produced the text, so a receiver can reject
+   vectors of a losing text without ever judging them before their generation has arrived)
    and one `IndexChange(EmbeddingsComplete)` event are committed together; nothing is emitted per
    batch, so a partially embedded generation never serves vector queries. This stage is retried
    independently with back-off; if no embedding instance exists (a portal without the assistant,
@@ -146,7 +150,10 @@ platform-dependent extraction (text normalisation, for instance) is fixed rather
 Because a `PublishEmbeddings` carries the output hash of the text it embedded, a set the losing
 site published **before** it learned it had lost is discarded at the winner too, and the losing
 site's re-embedding of the winning text replaces it; without that, the winner could keep vectors of
-one text against chunks of another for ever.
+one text against chunks of another for ever. The check runs only after the `PublishGeneration`
+change the set depends on has been applied: a restoring site that replays the peer's stream ahead
+of its own may hold the losing generation when the peer's vectors of the winning text arrive, and
+must buffer them for its own generation rather than discard them as a mismatch.
 
 During a rolling upgrade, two sites can hold two generations for one revision; both are kept.
 Activation has two parts:
@@ -178,19 +185,25 @@ possible if an instance keeps serving the **old** model for query embeddings, so
 distinguishes the site's **active** space (queries and new content are embedded into it; at least
 one instance, a small CPU instance if nothing else, must serve it) from a **warming** space being
 backfilled. New content is embedded into both while the warming space fills. Cut-over, which makes
-the warming space active and retires the old one at this site, happens only when every current
-live source is fully embedded in the new space, and is an explicit, audited step with a dashboard
-estimate of completion; it writes `Site.ServedEmbeddingSpaces` in the same transaction. See
+the warming space active and retires the old one at this site, happens only when every
+**embeddable** live source is fully embedded in the new space, and is an explicit, audited step
+with a dashboard estimate of completion; it writes `Site.ServedEmbeddingSpaces` in the same
+transaction. A source is *embeddable* in a space when it is current and live, its lexically active
+generation is complete with at least one chunk, and its project's model policy allows the profile
+serving the space. Sources outside that predicate (lexical-only by policy, image or empty sources
+with no text, quarantined files) are not waited for, so one restricted project or one photograph
+cannot block a cut-over for ever. See
 [ai-assistant.md](ai-assistant.md#model-profiles-and-embedding-spaces).
 
 Whether a site waits for vectors from the origin or embeds locally is **not** decided once at
 arrival, because the origin may cut over, retire the space, or be restored to a state from before
 it served it, and content would then stay lexical-only here for ever. Instead an **embedding
-reconciler** runs periodically at each site: every current live source lacking a complete
+reconciler** runs periodically at each site: every embeddable source lacking a complete
 embedding in this site's active (or warming) space, whose origin site does not currently serve that
 space or has not published vectors for it within a timeout (default one hour after the generation
-arrived), is queued for local embedding. The duplicate-vector rule makes a race between the
-reconciler and a late publication harmless.
+arrived), is queued for local embedding; the same predicate keeps it from retrying sources that can
+never be embedded. The duplicate-vector rule makes a race between the reconciler and a late
+publication harmless.
 
 Expected throughput for a 300M to 600M parameter embedding model at about 500 tokens per chunk is
 roughly 50 to 250 chunks per second on a single RTX 3080 and roughly one to a few chunks per second
