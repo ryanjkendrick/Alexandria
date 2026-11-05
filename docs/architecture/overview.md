@@ -235,10 +235,12 @@ project.
 3. The worker spawns an extraction child process that writes the extracted block model and exits;
    the worker chunks it into an immutable derivation generation and commits chunks, full-text
    entries, a `PublishGeneration` change and an `IndexChange` event together. The document is now
-   searchable by text, without any dependency on the inference host.
-4. A separate, independently retried job requests embeddings per embedding space; the web process
-   consumes the `IndexChange` feed to update its vector index. The UI shows the three states:
-   readable, lexically searchable, semantically searchable.
+   searchable by text, without any dependency on the inference host. The reading view for
+   block-rendered formats is produced by a site-local render job on first view, at every site.
+4. A separate, independently retried job embeds the generation into the site's active embedding
+   space and publishes the vectors when complete; the web process consumes the `IndexChange` feed
+   to update its vector index. The UI shows the states: downloadable, viewable, lexically
+   searchable, semantically searchable.
 
 ### 7.3 Asking the assistant
 
@@ -283,13 +285,15 @@ rendered answer cannot send what the model saw anywhere else.
   cannot always honour every register at once (the page tree, unique keys) are deterministic
   projections of the registers, never repaired in place.
 - **Time.** Every change carries a hybrid logical clock timestamp, which is robust to modest clock
-  skew between sites, and every mutable row stores the timestamp of its last write. NTP (or the
-  domain time service) is still recommended. HLC is present from the first release even on a
-  single site.
+  skew between sites, and every mutable row stores the timestamp of its last write. Timestamps are
+  never altered after assignment; a batch from a site whose clock is too far ahead is held, not
+  rewritten. NTP (or the domain time service) is still recommended. HLC is present from the first
+  release even on a single site.
 - **Versioning.** Page revisions and document versions are immutable and append-only. The current
-  revision and the conflict flag are projections over the revision graph (the head with the highest
-  HLC; conflict when there is more than one head), not stored pointers, which keeps replication
-  conflicts small, reversible and order-independent.
+  revision, the conflict flag and liveness are projections over the revision graph and the delete
+  and restore registers (the head with the highest HLC is current; conflict when there is more than
+  one head; deleted only when the delete saw every head), not stored pointers, which keeps
+  replication conflicts small, reversible and order-independent.
 - **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
   avoids a separate message broker. Jobs are site-local; they are not replicated.
 - **Configuration.** Static configuration in `appsettings.json` and environment variables; runtime

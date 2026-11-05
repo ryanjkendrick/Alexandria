@@ -104,11 +104,17 @@ effectiveRole(user, project) = max(
 )
 ```
 
-The set of accessible projects for a user is computed once per request (and cached per session
-with invalidation on membership change), producing `AccessibleProjectIds` with the role for each.
-Every query that returns content carries this set as a predicate. There is one implementation,
-`ProjectAccessPolicy` in `Alexandria.Core`, used by the UI, the HTTP API, search and the
-assistant; nothing else decides access.
+The set of accessible projects for a user is computed per **action** (a page navigation, a search,
+an assistant turn, an API call), not per HTTP request, because in Blazor interactive server
+rendering most actions travel over one long-lived circuit rather than as new requests. The result
+is cached in memory per session and invalidated on any local or replicated change to
+`ProjectMembership`, `LocalGroupMembership`, `Principal` (including `IsDisabled`) or the
+directory group cache, so a revocation takes effect on the user's next action without a new login.
+For API calls authenticated by a personal access token, the token's `Scopes` are intersected with
+the principal's effective role inside the same evaluation. The output is `AccessibleProjectIds`
+with the role for each. Every query that returns content carries this set as a predicate. There is
+one implementation, `ProjectAccessPolicy` in `Alexandria.Core`, used by the UI, the HTTP API,
+search and the assistant; nothing else decides access.
 
 ### Where enforcement happens
 

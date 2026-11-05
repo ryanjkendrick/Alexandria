@@ -8,10 +8,12 @@ absent; the phases describe scope and dependencies.
 - Architecture documents and ADRs, reviewed three times.
 - Solution skeleton with project boundaries and an empty test suite per module.
 - **Convergence and recovery model first:** registers, projections (tree, project key, revision
-  heads), dependency buffering with separate received and applied cursors, incarnations with
-  high-water-mark fencing, derivation generations and the two-phase blob collector are implemented
-  against in-memory SQLite in `Alexandria.Replication.Tests` with every review counterexample as a
-  test, before the portal schema is built. The rules shape the schema, not the reverse.
+  heads, liveness with observed heads), dependency buffering with separate received and applied
+  cursors, clock-skew deferral, incarnations with maximum-merged fences and automatic retirement of
+  superseded incarnations, derivation generations with the origin-wins output-hash rule, and the
+  two-phase blob collector are implemented against in-memory SQLite in
+  `Alexandria.Replication.Tests` with every review counterexample as a test, before the portal
+  schema is built. The rules shape the schema, not the reverse.
 
 ## Phase 1: One proven portal slice, then the single-site portal
 
@@ -35,14 +37,16 @@ documentation portal on one machine, no assistant yet.
 - Projects, page tree with id-based URLs, Markdown editor with preview, revisions with merge
   revisions and the heads projection, attachments, labels, archive and delete.
 - Document upload (multipart endpoint), versioning, content-addressed blob store with two-phase
-  garbage collection.
+  garbage collection; site-local on-demand render job and rendered-view cache outside the pool.
 - Extractors and viewers: PDF (pdf.js), DOCX, RTF, Markdown, text, CSV, HTML and SVG (AngleSharp
-  and HtmlSanitizer), images; separate content host name, path-prefixed capabilities, the two
-  frame policies verified in Chrome, Edge and Firefox.
+  and HtmlSanitizer), images; separate content host name, path-prefixed capabilities with
+  message-channel refresh, hardened download headers, the two frame policies verified in Chrome,
+  Edge and Firefox.
 - Full-text search with the current, live-source predicate.
-- **Backup create, verify, prune, scheduling and restore** as state machines with the GC barrier,
-  isolated-by-default restore with explicit rejoin, fresh incarnation and dependency-aware replay;
-  seed export; tombstone and blob retention tied to backup retention.
+- **Backup create, verify, prune, scheduling and restore** as state machines with snapshot-scoped
+  pinning per database engine, per-backup directories over a shared pool, isolated-by-default
+  restore with explicit rejoin run via service stop and maintenance mode, fresh incarnation and
+  dependency-aware replay; seed export; tombstone and blob retention tied to backup retention.
 - Admin UI: users, projects, settings, audit log, backup status, directory reachability.
 - Offline bundle for Windows and Linux with install scripts, content-host setup, vendor runtime
   option and prerequisite checks.
@@ -56,13 +60,15 @@ documentation portal on one machine, no assistant yet.
   registration and heartbeat.
 - Inference pool in the web process: any number of approved hosts per site, each with any number
   of instances pinned to device lists (dynamic-backend `llama-server`), routing by profile across
-  instances to the least-loaded instance whose per-slot context fits, host and instance dashboard,
-  per-message model selection with fail-closed project and profile policies.
-- Embedding spaces as immutable identities with probe vectors; embedding jobs retried
-  independently of text publication at the bulk priority class; old spaces kept live during
-  re-embedding; in-process exact vector index owned by the web process with snapshot-plus-catch-up
-  from the `IndexChange` feed and database re-check of results; hybrid retrieval with reciprocal
-  rank fusion; transitive history taint.
+  instances to the least-loaded instance, host and instance dashboard, per-message model selection
+  with fail-closed project and profile policies.
+- Embedding spaces as immutable identities with probe vectors; active and warming space roles with
+  explicit cut-over; embedding jobs retried independently of text publication at the bulk priority
+  class, completing per generation; in-process exact vector index owned by the web process with
+  snapshot-plus-catch-up from the `IndexChange` feed, attachment-aware ownership updates,
+  over-fetch and database re-check of results; hybrid retrieval with reciprocal rank fusion;
+  transitive history taint re-evaluated against current ownership; query rewriting on the chosen
+  profile.
 - Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules,
   citations by source, generation, ordinal and location linked to viewer positions, "ask about
   this page".

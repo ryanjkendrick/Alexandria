@@ -43,8 +43,16 @@ Mermaid while denying access to the session and API.
 - Even a sanitiser bypass cannot reach the session, the circuit or the API; the damage is limited
   to the sandboxed frame, which holds only a capability for the one document being viewed.
 - The capability is a URL path prefix so that inert documents, which run no script, can reference
-  their images by relative URL; the content host sends `Referrer-Policy: no-referrer`; refresh of a
-  capability into a long-lived viewer is an origin-checked `postMessage`.
+  their images by relative URL; the content host sends `Referrer-Policy: no-referrer`. Because a
+  sandboxed viewer frame has an opaque origin, the parent cannot address it by origin: the viewer
+  posts one end of a `MessageChannel` to the parent on load, the parent verifies the sender is the
+  frame's own `contentWindow`, and refreshed capabilities travel over that private channel; pdf.js
+  uses a custom range transport so later range requests carry the latest capability.
+- Original-file downloads from the application host are served with `Content-Disposition:
+  attachment`, `nosniff` and a sandboxing CSP, so an uploaded HTML or SVG never executes on the
+  application origin; page images, including SVG, are served from the content host.
+- Assistant answers do not render image syntax at all, since the model cannot produce a valid
+  capability and an image would only ever be a request-forgery or exfiltration vector.
 - Viewer frames have an opaque origin, so their scripts, worker and data are cross-origin fetches:
   the content host answers viewer assets and capability-scoped data with permissive CORS headers
   and exposes the range headers pdf.js needs. Whether `'self'` matches inside an opaque frame and

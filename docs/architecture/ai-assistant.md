@@ -15,8 +15,9 @@ relevant passages, and the **conversation layer** that the UI talks to.
    system.
 4. **Permission-bounded before generation, and after.** Retrieval is filtered by the user's
    accessible projects and by each project's model policy; conversation history carries a
-   transitive taint; and the rendered answer cannot load external resources. The model never sees
-   content the user cannot open, and the browser never sends what the model saw anywhere else.
+   transitive taint re-evaluated against current ownership; and the rendered answer cannot load
+   anything. The model never sees content the user cannot open, and the browser never sends what
+   the model saw anywhere else.
 
 ## Inference pool
 
@@ -84,10 +85,11 @@ trusted as the web process. Registration is therefore **certificate-based only**
 Routing works at the level of instances; hosts are just where instances live.
 
 1. A message names a **profile** (chosen by the user, or the conversation's default), filtered as
-   described under "Choosing a model".
-2. The router lists healthy instances that serve that profile, across all approved hosts, whose
-   **per-slot context is at least the assembled prompt**. If there are none, the message is refused
-   with a clear "profile unavailable" and the profiles that are available.
+   described under "Choosing a model". Because per-slot context is part of the profile identity,
+   every instance of the profile has the same context, and the prompt is assembled to fit it.
+2. The router lists healthy instances that serve that profile, across all approved hosts. If there
+   are none, the message is refused with a clear "profile unavailable" and the profiles that are
+   available.
 3. It sends the request to the instance with the most free slots as reported by that instance's
    scheduler, counting its own in-flight requests. (Conversation affinity for prompt-cache reuse is
    a later-phase optimisation; it only helps if the prompt layout keeps the conversation prefix
@@ -143,8 +145,8 @@ spaces"); that check, not the device type, decides whether the vectors are compa
 
 | Device | Throughput (300M to 600M model, 500-token chunks, order of magnitude) | When to use |
 |--------|------------------------------------------------------------------------|-------------|
-| Discrete GPU | Roughly 50 to 250 chunks per second on one RTX 3080 depending on model size | Initial ingestion of a large corpus, model changes. The **initial-ingestion layout** borrows one discrete GPU for embeddings until the backlog is cleared |
-| CPU (**default**) | One to a few chunks per second, thread-capped | Steady-state ingestion of edits and uploads on any machine; the default because it needs no driver, is always present, and keeps every GPU free for chat |
+| Discrete GPU | Roughly 50 to 250 chunks per second on one RTX 3080 depending on model size | Initial ingestion of a large corpus, embedding-space migration. The **initial-ingestion layout** borrows one discrete GPU for embeddings until the backlog is cleared |
+| CPU (**default**) | One to a few chunks per second, thread-capped | Steady-state ingestion of edits and uploads on any machine; the default because it needs no driver, is always present, and keeps every GPU free for chat. Also the natural home for the small instance that keeps the **active** space answering queries during a migration |
 | Integrated GPU (Vulkan) | Likely one to five chunks per second, in the CPU's range; shares system memory | Opt-in after measurement. Not all parts have one (F-suffix i9 parts do not), boards often disable it when a discrete card is fitted, server operating systems may lack a driver, and the Vulkan backend hides integrated GPUs by default when a discrete GPU exists. Its benefit is isolation from the web process's CPU time, not speed |
 | NPU | Expected between CPU and discrete GPU at low power | **Planned, not in version 1.** A second instance kind running an ONNX export of the embedding model through ONNX Runtime (MIT) with the vendor's execution provider. It serves a space only if it passes the same probe-vector check, which is the general equivalence mechanism. Vendor execution provider libraries carry their own licences and drivers and are checked against the dependency policy before any is bundled. The reference hardware has no NPU. |
 
@@ -217,10 +219,17 @@ derived from the model file hash and the pooling, normalisation, truncation and 
 prefix templates. When a space is created, the host embeds a fixed probe text set and stores the
 **probe vectors** with the space. Every instance that claims the space, on any backend and after
 every engine upgrade, must reproduce them within tolerance (cosine at least 0.999) or its
-registration for that profile is rejected. Changing the model file or its settings creates a new
-space, triggers re-embedding into it, and retires the old space at this site only when the new one
-is complete; a space is garbage-collected only when no profile at any site references it, which
-the replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
+registration for that profile is rejected.
+
+Each site has exactly one **active** embedding space: user queries and new content are embedded
+into it, and vector search runs in it. Changing the embedding model creates a new space in the
+**warming** role: the corpus is backfilled into it in the background, new content is embedded into
+both spaces, and at least one instance must keep serving the active space's model (a small CPU
+instance suffices) so that queries can still be embedded and vector search keeps working for the
+days a backfill can take. **Cut-over** to the warming space is an explicit, audited step the
+dashboard offers only when every current live source is fully embedded in it; the old space is then
+retired at this site. A space is garbage-collected only when no site's active or warming role
+references it, which the replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
 
 ### Choosing a model
 
@@ -239,10 +248,10 @@ selection.
 ```mermaid
 flowchart TB
     Q[User message with chosen profile] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects<br/>∩ projects whose policy allows the profile]
-    SCOPE --> HIST[Select history:<br/>messages whose taint ⊆ scope]
-    HIST --> REWRITE[Optional query rewrite<br/>using selected history]
+    SCOPE --> HIST[Select history:<br/>messages whose effective taint ⊆ scope]
+    HIST --> REWRITE[Optional query rewrite on the same profile<br/>using selected history]
     REWRITE --> FTS[Full-text search<br/>filtered by scope]
-    REWRITE --> VEC[Vector search<br/>pre-filtered in memory, top-k rechecked]
+    REWRITE --> VEC[Vector search in the active space<br/>pre-filtered in memory, over-fetched, rechecked]
     FTS --> RRF[Reciprocal rank fusion]
     VEC --> RRF
     RRF --> RERANK[Optional cross-encoder rerank]
@@ -254,30 +263,35 @@ flowchart TB
 - **Scope** for a message is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model
   policy allows the chosen profile}`, evaluated at the time of the message. It is enforced by the
   current, live-source predicate ([data-model.md](data-model.md#search-eligibility)) for full-text
-  search; for vector search the pre-filter runs on ownership cached in the index and the top-k are
-  **re-checked against the database** before any text is used, so a lagging index can return fewer
-  results but never out-of-scope text. "Ask about this page" conversations narrow the scope to one
-  page or document.
+  search; for vector search the pre-filter runs on ownership cached in the index, the search
+  over-fetches, and candidates are **re-checked against the database** until *k* verified results
+  are collected, so a lagging index can never return out-of-scope text and does not starve the
+  result set. "Ask about this page" conversations narrow the scope to one page or document.
 - **History and taint.** Every message records its **taint**: the projects whose passages entered
-  the prompt that produced it, plus the taint of every earlier message included in that prompt. A
-  message is included in query rewriting and prompt assembly only if its taint is a subset of the
-  current message's scope. This is transitive by construction, so content from a project that was
-  later revoked, or that the chosen profile may not receive, cannot reach the model through an
+  the prompt that produced it, plus the taint of every earlier message included in that prompt. Its
+  **effective taint** at query time adds the *current* project of every source it cites, and a
+  message citing a deleted source is excluded outright, so a document moved to a restricted project
+  or deleted after being wrongly shared immediately taints the history that drew on it. A message
+  is included in query rewriting and prompt assembly only if its effective taint is a subset of
+  the current message's scope. This is transitive by construction, so content from a project that
+  was later revoked, or that the chosen profile may not receive, cannot reach the model through an
   intermediate answer that restated it. The user still sees all their own past messages as a
-  retained record; only what the model receives is filtered. Taint is per project, so revoking one
-  project excludes only the messages that drew on it.
+  retained record; only what the model receives is filtered.
+- **Query rewriting**, when enabled, runs on the **same chosen profile** as the answer, never on a
+  default or unrestricted model, because the selected history it reads is governed by the same
+  policies.
 - **Hybrid search** matters because documentation queries are often exact (error codes, part
   numbers, acronyms) where lexical search wins, and often paraphrased where vectors win. Reciprocal
-  rank fusion combines the two without tuning.
-- **Vector search** runs in the query space of the site's current embedding profile over an
-  in-process exact index (`System.Numerics.Tensors`) for corpora up to about ten million chunks,
-  and over `pgvector` on PostgreSQL beyond that. The index is owned by the serving process, loaded
-  from a snapshot at start-up (about a minute per million chunks) and kept current by consuming the
-  commit-ordered `IndexChange` feed ([data-model.md](data-model.md#index-ownership)). Until it is
-  loaded, or when no embedding instance is healthy for the query space, retrieval runs full-text
-  only and the dashboard says so. Full-text search never depends on the inference pool, so a portal
-  without the assistant is still fully searchable. See
-  [ADR-0009](decisions/ADR-0009-hybrid-search.md).
+  rank fusion combines the two without tuning. Content whose current revision is not yet embedded
+  is found through the lexical branch alone until it is ([document-pipeline.md](document-pipeline.md#what-a-user-sees-after-an-edit)).
+- **Vector search** runs in the site's active embedding space over an in-process exact index
+  (`System.Numerics.Tensors`) for corpora up to about ten million chunks, and over `pgvector` on
+  PostgreSQL beyond that. The index is owned by the serving process, loaded from a snapshot at
+  start-up (about a minute per million chunks) and kept current by consuming the commit-ordered
+  `IndexChange` feed ([data-model.md](data-model.md#index-ownership)). Until it is loaded, or when
+  no embedding instance is healthy for the active space, retrieval runs full-text only and the
+  dashboard says so. Full-text search never depends on the inference pool, so a portal without the
+  assistant is still fully searchable. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
 - **Reranking** with a small cross-encoder is optional and off by default because it costs GPU
   time; it is worthwhile on large corpora.
 - **Context assembly** respects the profile's per-slot context length, reserves room for the
@@ -300,12 +314,11 @@ system role exists so the prompt builder can adapt.
 
 Instruction injection through documents is mitigated, not prevented, by prompting. The controls
 that make it harmless are structural: the model has no tools; retrieval, history and model choice
-are all policy-filtered; and the **rendered answer cannot exfiltrate**. Assistant output is
-Markdown rendered with images disabled except for Alexandria's own content host, links limited to
-`https:` URLs within the configured host names and to internal page and document links, no
-auto-loading of any resource, and the application origin's Content Security Policy restricts
-`img-src` and `connect-src` to the application and content hosts. An injected instruction to
-"include an image from this address" therefore produces no request to that address.
+are all policy-filtered; and the **rendered answer cannot exfiltrate or forge requests**. Assistant
+output is Markdown rendered with **image syntax not rendered at all** (shown as text), links limited
+to internal page and document targets, no auto-loading of anything, and an application origin
+Content Security Policy whose `img-src` and `connect-src` name only Alexandria's own hosts. An
+injected instruction to "include an image from this address" produces no request anywhere.
 
 ### Citations
 

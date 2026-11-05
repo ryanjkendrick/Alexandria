@@ -73,9 +73,15 @@ document pipeline.
   cookie, and are displayed in `<iframe sandbox>` without `allow-same-origin`. Inert documents also
   run without `allow-scripts`; viewer frames allow scripts for Alexandria's bundled viewer code
   only. Access to content is granted by a short-lived, document-scoped **content capability** used
-  as a path prefix, issued by the application after its own authorisation check and refreshed by an
-  origin-checked `postMessage`; the content host sends `Referrer-Policy: no-referrer`; a blob hash
-  on its own grants nothing.
+  as a path prefix, issued by the application after its own authorisation check and refreshed over
+  a `MessageChannel` that the viewer frame itself hands to the parent (the parent verifies the
+  frame's `contentWindow` before using it, since an opaque-origin frame cannot be targeted by
+  origin); the content host sends `Referrer-Policy: no-referrer`; a blob hash on its own grants
+  nothing.
+- **Original-file downloads** from the application host carry `Content-Disposition: attachment`,
+  `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so
+  an uploaded HTML or SVG file can never render or execute on the application origin. Images in
+  Markdown pages are served from the content host, never inline from the application host.
 - Two Content Security Policies are defined and tested in Chrome, Edge and Firefox: a
   `default-src 'none'` policy for inert documents, and a viewer policy that permits only the
   bundled scripts, a blob-URL worker and capability-authenticated data requests. The application
@@ -101,15 +107,19 @@ following controls make it harmless even when prompting fails.
 - **Scope before retrieval.** Retrieval scope is the conversation's projects, intersected with the
   user's current access, intersected with the projects whose model policy allows the chosen
   profile. Vector results are re-checked against the database before use.
-- **Transitive history taint.** Every message records the projects whose passages entered its
-  prompt plus the taint of every earlier message in that prompt. Only messages whose taint is
-  within the current scope are given to the model, so revoked or policy-excluded content cannot
-  reach it through an answer that restated it, and switching to a profile that one project forbids
-  excludes that project's history as well as its passages.
-- **No exfiltration through the answer.** Assistant output is rendered with images limited to the
-  content host, links limited to the configured hosts and internal targets, no auto-loading of
-  anything, and an application CSP whose `img-src` and `connect-src` name only Alexandria's own
-  hosts. An injected "include this image" produces no request.
+- **Transitive history taint, re-evaluated.** Every message records the projects whose passages
+  entered its prompt plus the taint of every earlier message in that prompt. At query time the
+  effective taint also includes the *current* project of every cited source, and messages citing a
+  deleted source are excluded, so a document moved to a restricted project or deleted after being
+  wrongly shared taints the history that drew on it. Only messages whose effective taint is within
+  the current scope are given to the model (including to query rewriting, which runs on the same
+  chosen profile), so revoked or policy-excluded content cannot reach it through an answer that
+  restated it, and switching to a profile that one project forbids excludes that project's history
+  as well as its passages.
+- **No exfiltration or request forgery through the answer.** Assistant output is rendered with
+  image syntax not rendered at all, links limited to internal page and document targets, no
+  auto-loading of anything, and an application CSP whose `img-src` and `connect-src` name only
+  Alexandria's own hosts. An injected "include this image" produces no request anywhere.
 - **Trusted hosts only.** Prompts go only to approved, certificate-bound inference hosts in this
   site's pool.
 - **Model policy per project and per profile**, both fail-closed, so an empty list never means
