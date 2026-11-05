@@ -22,10 +22,16 @@ made from it with different lifecycles:
 | **Rendered view** (reading-view HTML and extracted images for block-rendered formats) | A **site-local render job** at whichever site needs to display the document: on first view (cache miss), on arrival by replication, after a restore or seed | Site-local cache, regenerated on demand, evicted by size and age | `<data-root>/cache/rendered/`, tracked by `RenderedArtifact` |
 
 Rendered views are deliberately not replicated and not backed up: they are large, derived, and
-every site has the extractor needed to rebuild them. Because block ids are deterministic for a
-given extractor version and input, a `Citation.Location` produced at one site resolves to the same
-block in a view rendered at another. The rendered cache is kept **outside the blob pool** so the
-blob garbage collector, which derives liveness from replicated rows, never sees or deletes it.
+every site has the extractor needed to rebuild them. Block ids are derived from the **source
+structure** (the paragraph identifier or paragraph path in a DOCX, the paragraph ordinal in an RTF,
+page and text-item ordinal in a PDF, heading path and block ordinal in Markdown), not from the
+extractor's output, so they are the same whichever extractor version or platform produced the view
+and whichever produced the chunks. A `Citation.Location` made at one site therefore resolves in a
+view rendered at another site on a newer build, and survives an upgrade that evicts and regenerates
+the local cache. The id scheme carries its own `LocationSchemeVersion`, changes rarely, and when a
+citation and a view disagree on it the viewer falls back to a `QuotedText` search; that fallback is
+part of the browser test suite. The rendered cache is kept **outside the blob pool** so the blob
+garbage collector, which derives liveness from replicated rows, never sees or deletes it.
 
 ## Ingestion pipeline
 
@@ -63,7 +69,7 @@ flowchart LR
    each file, on both database providers. The child has no database access and no network: it
    receives the blob path and format hint, writes an `ExtractedDocument` (an ordered list of
    blocks: heading, paragraph, list item, table cell, code, image reference, each with a
-   deterministic block id and a location) to a bounded output file, and exits. The parent enforces
+   source-structure block id and a location) to a bounded output file, and exits. The parent enforces
    a wall-clock limit and a memory limit. The memory limit is a Windows job object, or on Linux a
    cgroup v2 `memory.max` (via a delegated subtree or `systemd-run`) together with
    `DOTNET_GCHeapHardLimit` in the child; `RLIMIT_AS` is **not** used because the .NET garbage
@@ -75,19 +81,30 @@ flowchart LR
    decompression-ratio limits; all XML parsing uses `DtdProcessing.Prohibit` and a null resolver.
    Format is determined from magic bytes first and the file extension second. The same child
    process is used by the render job at any site.
-4. **Chunk and publish.** Blocks are grouped into chunks of roughly 400 to 600 tokens, counted
-   with a fixed, model-independent tokenizer whose identity is part of the generation's
-   `ConfigHash`, splitting on headings first and paragraphs second, with a one-sentence overlap;
-   chunk length is also capped at the shortest trained context of the embedding models in use
-   (512 tokens for many 300M-class models), which the embedding profile declares. Each chunk keeps
-   its heading trail. The chunks form a **derivation generation** (see below); the generation, its
-   chunks, the full-text index entries, one `PublishGeneration` change for replication and one
-   `IndexChange` event are committed in a single transaction. The source is now **lexically
-   searchable**. This stage never waits for the inference pool.
+4. **Chunk and publish.** Blocks are grouped into chunks according to the **chunking
+   configuration**, a replicated global setting (tokenizer identity, target length of roughly 400
+   to 600 tokens, token cap, overlap) with a monotone `ConfigVersion` that an administrator raises
+   when changing it, so both sites derive the same generation for the same source. Splitting is on
+   headings first and paragraphs second, with a one-sentence overlap. Tokens are counted with the
+   configured fixed tokenizer, which is not the embedding model's tokenizer, so the cap is set with a
+   safety margin below the shortest trained context of the embedding models in use (for a 512-token
+   model, a cap of about 380 counted tokens plus room for the document prefix template), and the
+   embedding stage handles any input that still exceeds the model's context **deterministically**
+   under the space's declared truncation rule, so that two sites embed the same text. Code and
+   non-Latin text tokenise less efficiently than prose, which is why the margin exists. Each chunk
+   keeps its heading trail. The chunks are inserted first; then, under the counter lock, the
+   generation row, the full-text entries' visibility, one `PublishGeneration` change and one
+   `IndexChange` event are committed in the same transaction (see the allocation rule in the
+   replication document). The source is now **lexically searchable**. This stage never waits for the
+   inference pool.
 5. **Embed.** An `EmbedJob` batches the generation's chunks to the pool's embedding instances at
    the bulk priority class, into the site's **active** embedding space (and into a warming space if
-   one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. When **every** chunk of
-   the generation has a vector in a space, one `PublishEmbeddings` change (vector array as a blob)
+   one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. The project's model
+   policy applies to the embedding profile as to any other: a restricted project whose allow-list
+   does not include the site's embedding profile is left lexical-only, and its dashboard says so;
+   unverified external embedding profiles are never used for restricted projects. When **every**
+   chunk of the generation has a vector in a space, one `PublishEmbeddings` change (vector array as
+   a blob, carrying the generation's `OutputHash` so a receiver can reject vectors of a losing text)
    and one `IndexChange(EmbeddingsComplete)` event are committed together; nothing is emitted per
    batch, so a partially embedded generation never serves vector queries. This stage is retried
    independently with back-off; if no embedding instance exists (a portal without the assistant,
@@ -115,22 +132,28 @@ different extractor versions would otherwise write different text under the same
 "idempotent" replacement would silently depend on arrival order.
 
 A **generation** is therefore identified by `(SourceKind, SourceId, ExtractorVersion,
-ChunkerVersion, ConfigHash)`, is immutable once complete, and owns its chunks (chunk id = hash of
-generation id and ordinal). `ConfigHash` covers every input that influences the output, including
-the chunk-size tokenizer and the chunk length cap. Each generation also records an **output
-hash** over its chunk texts and locations. Two sites that derive the same generation should produce
+ChunkerVersion, ConfigVersion)`, is immutable once complete, and owns its chunks (chunk id = hash of
+generation id and ordinal). `ConfigVersion` is the monotone version of the replicated chunking
+configuration, so a configuration change is an upgrade like any other and activates the same new
+generation at both sites; a site-local difference in configuration is impossible by construction,
+and `ConfigHash` is recorded only for diagnosis. Each generation also records an **output hash**
+over its chunk texts and locations. Two sites that derive the same generation should produce
 identical rows and the second `PublishGeneration` is a no-op. If the output hashes differ, the
 sites must still converge, so the publication from the **origin site of the source** wins (ties by
 lowest site id): the losing site replaces its chunks with the winner's, discards any embeddings it
 derived from the losing text, re-embeds, and raises an alert naming the source so the
 platform-dependent extraction (text normalisation, for instance) is fixed rather than hidden.
+Because a `PublishEmbeddings` carries the output hash of the text it embedded, a set the losing
+site published **before** it learned it had lost is discarded at the winner too, and the losing
+site's re-embedding of the winning text replaces it; without that, the winner could keep vectors of
+one text against chunks of another for ever.
 
 During a rolling upgrade, two sites can hold two generations for one revision; both are kept.
 Activation has two parts:
 
 - The **lexically active** generation of a revision is a global projection: the complete
-  generation with the highest version tuple, ties by identifier. Every site activates the same one
-  once both have arrived.
+  generation with the highest `(ExtractorVersion, ChunkerVersion, ConfigVersion)`, a tuple that is
+  unique per source. Every site activates the same one once both have arrived.
 - The **semantically active** generation of a revision in a given embedding space is site-local:
   the newest complete generation **of that same revision** that is fully embedded in that space.
   An extractor or chunker upgrade therefore does not drop a revision out of vector search; the
@@ -157,13 +180,26 @@ one instance, a small CPU instance if nothing else, must serve it) from a **warm
 backfilled. New content is embedded into both while the warming space fills. Cut-over, which makes
 the warming space active and retires the old one at this site, happens only when every current
 live source is fully embedded in the new space, and is an explicit, audited step with a dashboard
-estimate of completion. See [ai-assistant.md](ai-assistant.md#model-profiles-and-embedding-spaces).
+estimate of completion; it writes `Site.ServedEmbeddingSpaces` in the same transaction. See
+[ai-assistant.md](ai-assistant.md#model-profiles-and-embedding-spaces).
+
+Whether a site waits for vectors from the origin or embeds locally is **not** decided once at
+arrival, because the origin may cut over, retire the space, or be restored to a state from before
+it served it, and content would then stay lexical-only here for ever. Instead an **embedding
+reconciler** runs periodically at each site: every current live source lacking a complete
+embedding in this site's active (or warming) space, whose origin site does not currently serve that
+space or has not published vectors for it within a timeout (default one hour after the generation
+arrived), is queued for local embedding. The duplicate-vector rule makes a race between the
+reconciler and a late publication harmless.
 
 Expected throughput for a 300M to 600M parameter embedding model at about 500 tokens per chunk is
 roughly 50 to 250 chunks per second on a single RTX 3080 and roughly one to a few chunks per second
-on CPU. At the design point of one million chunks that is a few hours on the GPU and days to weeks
-on CPU, so a deployment with a large existing corpus uses the **initial-ingestion layout** (a
-discrete GPU for embeddings) until the backlog clears ([ai-assistant.md](ai-assistant.md#embedding-placement)).
+on CPU; both figures are **unverified** estimates to be measured in phase 2 (CPU with AVX2 and a
+100M to 300M model may do considerably better), and the roadmap's device benchmark would replace
+them with measurements. At the design point of one million chunks the estimates give a few hours
+on the GPU and days to weeks on CPU, so a deployment with a large existing corpus uses the
+**initial-ingestion layout** (a discrete GPU for embeddings) until the backlog clears
+([ai-assistant.md](ai-assistant.md#embedding-placement)).
 
 ### Index ownership
 
@@ -230,10 +266,15 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
   with `postMessage`, and posting to `*` would deliver a capability to whatever the frame had
   navigated to. The handshake therefore runs the other way: on load, the viewer script creates a
   `MessageChannel` and posts one end to `window.parent` with the application origin as the target;
-  the parent accepts it only if `event.source` is the frame's own `contentWindow`, and thereafter
-  sends refreshed capabilities over that private channel. pdf.js is configured with a custom range
-  transport whose requests substitute the latest capability prefix, since stock pdf.js binds one
-  document URL for the life of the view.
+  the parent accepts it only if `event.source` is the frame's own `contentWindow`, accepts **one
+  port per frame load** and binds it to the document version it opened the frame for, and
+  thereafter sends refreshed capabilities over that private channel. `event.source` stays equal to
+  `contentWindow` after the frame navigates, so a second handshake from the same frame is refused
+  and the frame is torn down; pdf.js is configured to open external links in a new window (which
+  the sandbox blocks), never by navigating the frame. Every refresh re-runs the access policy for
+  the document, so a revoked user's long-lived viewer stops at the next refresh. pdf.js is also
+  configured with a custom range transport whose requests substitute the latest capability prefix,
+  since stock pdf.js binds one document URL for the life of the view.
 - **Original-file downloads** are served by the application host with `Content-Disposition:
   attachment`, `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none';
   sandbox`, so an uploaded HTML or SVG file opened from a download link can never execute on the
@@ -256,9 +297,12 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
   opaque-origin frame, and whether blob-URL workers construct there, differ between browsers and
   are **verified in a real browser as part of the test suite** for Chrome, Edge and Firefox: a PDF
   loads with range requests, a citation highlights, a capability refresh over the message channel
-  succeeds, a download of an uploaded HTML file does not execute, and the frame cannot reach the
-  application session or API (Mermaid rendering joins the suite when it is added). If a browser
-  fails the `'self'` check, the policy names the content host origin explicitly instead.
+  succeeds, a second handshake from a navigated frame is refused, a DOCX reading view with
+  extracted images loads under the inert policy (the same `'self'` question applies to it), a
+  citation whose location scheme differs falls back to the quoted text, a download of an uploaded
+  HTML file does not execute, and the frame cannot reach the application session or API (Mermaid
+  rendering joins the suite when it is added). If a browser fails the `'self'` check, the policy
+  names the content host origin explicitly instead.
 
 ### Viewer behaviour
 
@@ -276,19 +320,26 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
   host, which removes `javascript:` and external URLs. The result may be shown in the application
   DOM. Mermaid is a later-phase feature; when added, Mermaid blocks render in a viewer frame with
   Mermaid's strict security level, because Mermaid parses user text.
-- **Assistant answers** use the same Markdown renderer with one further restriction: **image
+- **Assistant answers** use the same Markdown renderer with two further restrictions: **image
   syntax is not rendered at all** (it is shown as plain text), because the model cannot produce a
-  valid capability and an image would only ever be an exfiltration or request-forgery vector.
-  Links in answers are limited to internal page and document targets.
+  valid capability and an image would only ever be an exfiltration or request-forgery vector; and
+  **no URL text written by the model is ever used**. The only links in an answer are the `[n]`
+  citation markers, which the UI resolves from the persisted `Citation` rows to page and document
+  ids. A Markdown link in the model's output is shown as its link text only, because even an
+  "internal" path chosen by the model (`/p/{some page}/{anything}`) can carry data to whoever can
+  read that page's view log.
 - **PDF** is shown by the bundled pdf.js viewer. The browser's native viewer is an option, but it
   is often disabled by group policy on managed desktops and cannot highlight cited text.
 - **Citations** carry the chunk's generation, ordinal and location, so the viewer scrolls to and
-  highlights the cited text (by deterministic block id in the reading view, by page and text span
-  in pdf.js).
+  highlights the cited text (by source-structure block id in the reading view, by page and text
+  span in pdf.js), falling back to a `QuotedText` search when the location scheme differs.
 - The application origin sends a strict Content Security Policy: `script-src 'self'` plus a nonce
   for the inline import map and any inline script (the Blazor script file itself loads under
-  `'self'`), `img-src <content host>`, `connect-src 'self'`, `frame-src <content host>`,
-  `object-src 'none'`.
+  `'self'`; version 1 ships no WebAssembly on the application origin, and a component that needed
+  it would add `'wasm-unsafe-eval'` explicitly), `img-src 'self' <content host>` (`'self'` for the
+  application's own branding and icons, the content host for every content image),
+  `connect-src 'self'` (the application's own circuit and API; frames talk to the content host from
+  inside their own policy), `frame-src <content host>`, `object-src 'none'`.
 
 ## Pages and the editor
 
@@ -309,7 +360,11 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
   conflict with three or more heads resolves in one merge.
 - Deleting a page records the revision heads the deleter could see; a revision written elsewhere
   during a partition that the deleter never saw keeps the page live and flagged, rather than being
-  lost (rule in the replication document).
+  lost, while two deletes that together saw every head delete the page (rule in the replication
+  document).
+- Moving a page to another project moves its **subtree**: the UI writes every descendant's
+  `ProjectId` register in one transaction. A child added at the peer during the move is left behind
+  as a displaced root in the old project and flagged by the tree rule; the editor re-parents it.
 - History view lists revisions with diffs and allows restore (which creates a new revision).
 - Attachments are uploaded through the same blob pipeline and ingested like documents.
 

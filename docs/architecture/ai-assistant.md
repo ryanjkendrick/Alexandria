@@ -14,10 +14,10 @@ relevant passages, and the **conversation layer** that the UI talks to.
    its sources. The assistant is retrieval-only in version 1; it has no tools that act on the
    system.
 4. **Permission-bounded before generation, and after.** Retrieval is filtered by the user's
-   accessible projects and by each project's model policy; conversation history carries a
-   transitive taint re-evaluated against current ownership; and the rendered answer cannot load
-   anything. The model never sees content the user cannot open, and the browser never sends what
-   the model saw anywhere else.
+   accessible projects and by each project's model policy; conversation history records every
+   source that entered each prompt and is re-evaluated against current ownership; and the rendered
+   answer cannot load anything or link anywhere the model chose. The model never sees content the
+   user cannot open, and the browser never sends what the model saw anywhere else.
 
 ## Inference pool
 
@@ -55,7 +55,7 @@ network:
 
 | API | Purpose |
 |-----|---------|
-| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade in front of the host's scheduler. Used by the web process; other internal tools use it only through a separate, administrator-issued credential that is subject to the same profile access rules. |
+| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade in front of the host's scheduler. Used **only** by the web process, which holds the only client certificate the host accepts. Internal tools that want model access call the web process's API with a personal access token, so that profile access and project policy are enforced where the policy tables are; a host has no copy of them and cannot enforce them. |
 | `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, device assignment, live stats. Used by the admin UI and CLI. |
 
 A host runs any number of **instances**. An instance is one loaded model pinned to a device list
@@ -70,9 +70,11 @@ trusted as the web process. Registration is therefore **certificate-based only**
 
 - Each host has its own client certificate. There is no shared per-site key.
 - A host **registers** with its site's web process at start-up (address, hardware profile, and for
-  each instance its profile, file hash, embedding space with probe results, devices, per-slot
-  context, KV type and slot count) and sends a heartbeat every few seconds with free slots, queue
-  depth and memory use per instance.
+  each instance its profile, file hash, embedding space, devices, per-slot context, KV type and
+  slot count) and sends a heartbeat every few seconds with free slots, queue depth and memory use
+  per instance. For an embedding instance the **web process runs the probe check itself** through
+  the router against the newly registered instance and records the result; a host never reports
+  its own probe result, since a self-reported pass would be no better than a self-reported label.
 - A newly registered host is **disabled until a System Administrator approves it**. Approval binds
   the host's address to its certificate; the router connects only to that address and verifies the
   host's server certificate. A host that later reports a different address is disabled again.
@@ -122,13 +124,18 @@ offline bundle. See [ADR-0005](decisions/ADR-0005-inference-engine.md).
 
 The supervisor starts one `llama-server` process per **instance** with parameters derived from
 the model manifest, the instance's device list and the hardware profile (`--device`,
-`--n-gpu-layers`, `--tensor-split`, `--ctx-size` which `llama-server` divides across `--parallel`
-slots, `--threads`, `--flash-attn on` where a quantised KV cache is used, `--cache-type-k/v`, and
-for embedding models `-b`/`-ub` at least the maximum chunk length, because non-causal embedding
-models need the whole input in one micro-batch). It sets `CUDA_VISIBLE_DEVICES` and the Vulkan
-device-visibility variable per instance so that a process creates contexts only on the GPUs it
-uses and so that an integrated GPU is visible when a discrete one exists. It monitors health,
-restarts on crash with back-off, and reports memory use.
+`--n-gpu-layers`, `--tensor-split`, `--ctx-size` together with `--parallel` and an explicit
+`--kv-unified` setting, because whether the context is divided per slot or shared depends on it
+and the profile's per-slot context must not depend on a build default; `--threads`,
+`--flash-attn on` where a quantised KV cache is used, `--cache-type-k/v`, and for embedding models
+`-b`/`-ub` at least the maximum chunk length, because non-causal embedding models need the whole
+input in one micro-batch). Each `llama-server` binds to the loopback address only, with a
+per-instance `--api-key` known to the host process and `--no-slots` so that the slot-inspection
+endpoint, which can expose prompt text, is not served at all; the host's mutual-TLS facade is the
+only way in from the network. It sets `CUDA_VISIBLE_DEVICES` and the Vulkan device-visibility
+variable per instance so that a process creates contexts only on the GPUs it uses and so that an
+integrated GPU is visible when a discrete one exists. It monitors health, restarts on crash with
+back-off, and reports memory use.
 
 Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
 CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,
@@ -146,7 +153,7 @@ spaces"); that check, not the device type, decides whether the vectors are compa
 | Device | Throughput (300M to 600M model, 500-token chunks, order of magnitude) | When to use |
 |--------|------------------------------------------------------------------------|-------------|
 | Discrete GPU | Roughly 50 to 250 chunks per second on one RTX 3080 depending on model size | Initial ingestion of a large corpus, embedding-space migration. The **initial-ingestion layout** borrows one discrete GPU for embeddings until the backlog is cleared |
-| CPU (**default**) | One to a few chunks per second, thread-capped | Steady-state ingestion of edits and uploads on any machine; the default because it needs no driver, is always present, and keeps every GPU free for chat. Also the natural home for the small instance that keeps the **active** space answering queries during a migration |
+| CPU (**default**) | One to a few chunks per second, thread-capped (an unverified estimate; an i9 with AVX2 and a 100M to 300M model may do considerably better, and the figure is measured in phase 2) | Steady-state ingestion of edits and uploads on any machine; the default because it needs no driver, is always present, and keeps every GPU free for chat. Also the natural home for the small instance that keeps the **active** space answering queries during a migration |
 | Integrated GPU (Vulkan) | Likely one to five chunks per second, in the CPU's range; shares system memory | Opt-in after measurement. Not all parts have one (F-suffix i9 parts do not), boards often disable it when a discrete card is fitted, server operating systems may lack a driver, and the Vulkan backend hides integrated GPUs by default when a discrete GPU exists. Its benefit is isolation from the web process's CPU time, not speed |
 | NPU | Expected between CPU and discrete GPU at low power | **Planned, not in version 1.** A second instance kind running an ONNX export of the embedding model through ONNX Runtime (MIT) with the vendor's execution provider. It serves a space only if it passes the same probe-vector check, which is the general equivalence mechanism. Vendor execution provider libraries carry their own licences and drivers and are checked against the dependency policy before any is bundled. The reference hardware has no NPU. |
 
@@ -216,10 +223,11 @@ Embedding profiles are stricter still, because vectors from different models are
 even when their dimensionality matches, and vectors from the same model on different backends can
 differ in the last bits. Every embedding is keyed by an **embedding space**: an immutable identity
 derived from the model file hash and the pooling, normalisation, truncation and query and document
-prefix templates. When a space is created, the host embeds a fixed probe text set and stores the
-**probe vectors** with the space. Every instance that claims the space, on any backend and after
-every engine upgrade, must reproduce them within tolerance (cosine at least 0.999) or its
-registration for that profile is rejected.
+prefix templates. When a space is created, the **web process** embeds a fixed probe text set
+through the router and stores the **probe vectors** with the space (if two sites create the same
+space while disconnected, the lowest site id's probe set wins). Every instance that claims the
+space, on any backend and after every engine upgrade, must reproduce them within tolerance (cosine
+at least 0.999) in a check the web process runs, or its registration for that profile is rejected.
 
 Each site has exactly one **active** embedding space: user queries and new content are embedded
 into it, and vector search runs in it. Changing the embedding model creates a new space in the
@@ -228,20 +236,31 @@ both spaces, and at least one instance must keep serving the active space's mode
 instance suffices) so that queries can still be embedded and vector search keeps working for the
 days a backfill can take. **Cut-over** to the warming space is an explicit, audited step the
 dashboard offers only when every current live source is fully embedded in it; the old space is then
-retired at this site. A space is garbage-collected only when no site's active or warming role
-references it, which the replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
+retired at this site and `Site.ServedEmbeddingSpaces` is updated in the same transaction. The
+peer is never stranded by a cut-over here: its embedding reconciler embeds locally whatever this
+site stops providing ([document-pipeline.md](document-pipeline.md#re-ingestion-and-embedding-space-migration)).
+A space is garbage-collected only when no site's active or warming role references it, which the
+replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
+
+Project model policies apply to embedding and rerank profiles exactly as to chat profiles: a
+restricted project must list its embedding profile or it is indexed lexically only, which the
+project dashboard shows. Unverified external profiles are never used to embed a restricted
+project's content.
 
 ### Choosing a model
 
 The chat composer shows the profiles the user may use at this site: those currently served by at
-least one approved, healthy instance, filtered by **every project in the conversation's scope**
-allowing the profile (a project's model policy says which profiles may receive its content; a
-multi-project conversation can only use profiles all of its projects allow) and by any
-restriction a System Administrator has placed on the profile. Both policies are fail-closed: a
-restricted project or profile with an empty list allows nothing. The site has a default profile; a
-conversation remembers the last profile used; and each message records the profile that answered
-it, since a conversation may switch models part way through. "Ask about this page" uses the same
-selection.
+least one approved, healthy instance, allowed by **at least one project in the conversation's
+scope**, and not withheld from the user by a System Administrator's profile restriction. Both
+policies are fail-closed: a restricted project or profile with an empty list allows nothing. When
+the chosen profile is forbidden by some projects in the scope, those projects are **excluded from
+retrieval and history for that message** and the composer lists them beside the profile, so the
+user knows which part of their scope the answer cannot draw on. (Requiring every project in scope
+to allow the profile would leave an "all accessible projects" conversation with no usable profile
+as soon as one restricted project existed; the retrieval scope rule below is the one that applies.)
+The site has a default profile; a conversation remembers the last profile used; and each message
+records the profile that answered it, since a conversation may switch models part way through.
+"Ask about this page" uses the same selection.
 
 ## Retrieval pipeline
 
@@ -267,16 +286,18 @@ flowchart TB
   over-fetches, and candidates are **re-checked against the database** until *k* verified results
   are collected, so a lagging index can never return out-of-scope text and does not starve the
   result set. "Ask about this page" conversations narrow the scope to one page or document.
-- **History and taint.** Every message records its **taint**: the projects whose passages entered
-  the prompt that produced it, plus the taint of every earlier message included in that prompt. Its
-  **effective taint** at query time adds the *current* project of every source it cites, and a
-  message citing a deleted source is excluded outright, so a document moved to a restricted project
-  or deleted after being wrongly shared immediately taints the history that drew on it. A message
-  is included in query rewriting and prompt assembly only if its effective taint is a subset of
-  the current message's scope. This is transitive by construction, so content from a project that
-  was later revoked, or that the chosen profile may not receive, cannot reach the model through an
-  intermediate answer that restated it. The user still sees all their own past messages as a
-  retained record; only what the model receives is filtered.
+- **History and taint.** Every message records its **prompt sources**: every revision, version or
+  attachment whose passage entered the prompt that produced it, **cited or not**, plus the prompt
+  sources of every earlier message included in that prompt. Its **effective taint** at query time
+  is the set of *current* projects of those sources, and a message any of whose prompt sources has
+  been deleted is excluded outright, so a document moved to a restricted project or deleted after
+  being wrongly shared immediately taints every answer that drew on it, including answers that
+  paraphrased it without citing it. A message is included in query rewriting and prompt assembly
+  only if its effective taint is a subset of the current message's scope. This is transitive by
+  construction, so content from a project that was later revoked, or that the chosen profile may
+  not receive, cannot reach the model through an intermediate answer that restated it. The user
+  still sees all their own past messages as a retained record; only what the model receives is
+  filtered.
 - **Query rewriting**, when enabled, runs on the **same chosen profile** as the answer, never on a
   default or unrestricted model, because the selected history it reads is governed by the same
   policies.
@@ -315,10 +336,13 @@ system role exists so the prompt builder can adapt.
 Instruction injection through documents is mitigated, not prevented, by prompting. The controls
 that make it harmless are structural: the model has no tools; retrieval, history and model choice
 are all policy-filtered; and the **rendered answer cannot exfiltrate or forge requests**. Assistant
-output is Markdown rendered with **image syntax not rendered at all** (shown as text), links limited
-to internal page and document targets, no auto-loading of anything, and an application origin
-Content Security Policy whose `img-src` and `connect-src` name only Alexandria's own hosts. An
-injected instruction to "include an image from this address" produces no request anywhere.
+output is Markdown rendered with **image syntax not rendered at all** (shown as text), **no link
+built from model-written URL text** (the only links are the `[n]` citation markers, resolved from
+the persisted citation rows, because even an internal path chosen by the model can carry data to
+whoever reads that page's view log), no auto-loading of anything, and an application origin
+Content Security Policy whose `img-src` names only Alexandria's own hosts and whose `connect-src`
+is the application itself. An injected instruction to "include an image from this address" produces
+no request anywhere.
 
 ### Citations
 
@@ -345,11 +369,14 @@ The single source of truth for profiles, model size classes and VRAM arithmetic 
 reference target (two 10 GB GPUs) ships with three named layouts, switchable from the admin UI
 without redeploying: **Throughput** (default), two instances of the standard 12B-class chat
 profile, one per discrete GPU, with a quantised KV cache, and embeddings on the CPU; **Size**, one
-instance of a larger profile, or the standard profile with a longer context, split across both
-discrete GPUs, embeddings on the CPU; and **Initial ingestion**, one chat instance on one GPU and
-embeddings on the other until a large backlog is cleared. The integrated GPU is an opt-in embedding
-device after measurement. Figures for Gemma 4 specifically are unverified until measured on the
-target hardware.
+instance of a larger profile, or of a **separate long-context profile** of the standard model,
+split across both discrete GPUs, embeddings on the CPU; and **Initial ingestion**, one chat
+instance on one GPU and embeddings on the other until a large backlog is cleared. A layout that
+serves a different profile from the one it replaces changes what projects and conversations can
+use: the layout-switch screen lists the project allow-lists and conversation defaults that name a
+profile the new layout no longer serves and offers to add the new profile to them, or to keep one
+instance of the old profile. The integrated GPU is an opt-in embedding device after measurement.
+Figures for Gemma 4 specifically are unverified until measured on the target hardware.
 
 Suggested models and their licences are listed in
 [third-party-dependencies.md](third-party-dependencies.md#model-licences). The registry does not

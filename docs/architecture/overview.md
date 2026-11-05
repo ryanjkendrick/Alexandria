@@ -248,16 +248,19 @@ project.
    profile that should answer (or accepting the conversation's default).
 2. The assistant computes `allowedProjects = conversationScope ∩ user.accessibleProjects ∩
    projects whose model policy allows the chosen profile`, and selects the conversation history
-   whose transitive taint lies within it.
+   whose effective taint (the current projects of every source that entered each earlier prompt,
+   cited or not) lies within it.
 3. Hybrid retrieval runs with `allowedProjects` as a hard pre-filter: full-text search and vector
-   similarity (top results re-checked against the database), fused by reciprocal rank fusion.
+   similarity (over-fetched and re-checked against the database until *k* verified results), fused
+   by reciprocal rank fusion.
 4. The top passages are assembled into a prompt within the profile's per-slot context budget, each
    tagged with a citation index, after the history so the conversation prefix stays stable.
 5. The router picks the least-loaded approved instance serving that profile and the instance
-   streams tokens back; the UI renders them live under a policy that blocks external images and
-   links, with citations linking to the source page or document and highlighting the passage.
-6. The message, the answer, its taint and the citation list are persisted (and replicated like any
-   other change).
+   streams tokens back; the UI renders them live with image syntax shown as text and no link built
+   from model-written URLs, the citation markers being the only links, resolved from the persisted
+   citation rows to the source page or document and highlighting the passage.
+6. The message, the answer, its prompt sources and the citation list are persisted (and replicated
+   like any other change).
 
 The model never receives content outside `allowedProjects`, directly or through history, and the
 rendered answer cannot send what the model saw anywhere else.
@@ -272,26 +275,30 @@ rendered answer cannot send what the model saw anywhere else.
    mode, which skips the actor's permission checks), with conflict rules described in
    [multi-site-replication.md](multi-site-replication.md).
 5. Derivation generations and embeddings arrive as changes; the full-text index is rebuilt
-   locally, and embeddings are recomputed only for embedding spaces the site serves that the
-   origin did not. Changes whose dependencies have not yet arrived are buffered.
+   locally, and a periodic reconciler embeds locally any current source whose vectors for this
+   site's active space have not arrived from an origin that currently serves that space. Changes
+   whose dependencies have not yet arrived are buffered, and their blobs stay live meanwhile.
 
 ## 8. Cross-cutting concerns
 
 - **Identifiers.** Entities use UUID version 7 (time-ordered) generated at the originating site,
-  so two sites never allocate the same identifier without coordination. Two exceptions exist
+  so two sites never allocate the same identifier without coordination. Three exceptions exist
   because the same thing can be created independently at two sites: directory principals derive
-  their identifier from the directory identity, and derived rows hash their inputs.
+  their identifier from the directory identity, derived rows hash their inputs, and embedding
+  spaces hash their model and settings.
 - **Registers and projections.** Mutable fields are last-writer-wins registers. Structures that
   cannot always honour every register at once (the page tree, unique keys) are deterministic
   projections of the registers, never repaired in place.
 - **Time.** Every change carries a hybrid logical clock timestamp, which is robust to modest clock
   skew between sites, and every mutable row stores the timestamp of its last write. Timestamps are
-  never altered after assignment; a batch from a site whose clock is too far ahead is held, not
-  rewritten. NTP (or the domain time service) is still recommended. HLC is present from the first
-  release even on a single site.
+  never altered after assignment; a change from a site whose clock is too far ahead is held, not
+  rewritten, a site whose own clock jumps forward refuses writes until an operator confirms the
+  time, and an operator can accept a held stream unaltered. Nothing interprets the clock's physical
+  part as a date; ages use wall-clock fields. NTP (or the domain time service) is still
+  recommended. HLC is present from the first release even on a single site.
 - **Versioning.** Page revisions and document versions are immutable and append-only. The current
-  revision, the conflict flag and liveness are projections over the revision graph and the delete
-  and restore registers (the head with the highest HLC is current; conflict when there is more than
+  revision, the conflict flag and liveness are projections over the revision graph, the grow-only
+  set of delete records and the restore register (the head with the highest HLC is current; conflict when there is more than
   one head; deleted only when the delete saw every head), not stored pointers, which keeps
   replication conflicts small, reversible and order-independent.
 - **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
@@ -312,8 +319,8 @@ rendered answer cannot send what the model saw anywhere else.
 - Page-level permissions within a project. (Designed for; see the permissions document.)
 - Agentic assistant features that execute tools. (Retrieval-only assistant first.)
 - OCR of scanned documents. (Extractor interface allows adding it.)
-- Load balancing or shared sessions across sites. (Each site has its own address by design; users
-  are directed to their local site by address or split-horizon DNS.)
+- Load balancing or shared sessions across sites. (Each site has its own address, host names and
+  service principal name by design; users are directed to their local site by address.)
 - Mermaid diagrams, assistant review, history search for Editors, conversation-affinity routing
   and an in-tree HNSW index. (Deferred as not needed to meet the requirements; see the roadmap.)
 - More than two sites. (Dependency buffering is in; transitive forwarding is deferred.)

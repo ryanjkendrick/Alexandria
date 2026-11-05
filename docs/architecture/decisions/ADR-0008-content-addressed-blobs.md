@@ -36,9 +36,12 @@ only ever created or garbage-collected, never modified.
   (backup dump, upload dedup, replication prefetch) races with garbage collection. Collection is
   therefore **two-phase**: unreferenced blobs are condemned first and swept only after a grace
   period longer than the longest backup, and any new reference, dedup hit, prefetch or pin cancels
-  the condemnation. Dedup and prefetch pin in the same transaction as their check; backups pin
-  inside the dump's own snapshot. Pruning a shared backup pool holds a pool lock and treats every
-  hash referenced by any retained manifest or pinned by a backup in progress as live.
+  the condemnation. Dedup and prefetch pin in the same transaction as their check; backups pin the
+  hash set read from the dump's snapshot through a second connection at once (below); the blobs
+  named by a change waiting in the replication buffer are live for as long as it waits, since a
+  prefetch pin is far shorter than a buffer stay. Pruning a shared backup pool holds the pool lock
+  exclusively, a running backup holds it shared, and prune treats every hash referenced by any
+  retained manifest or pinned by a backup in progress as live.
 - Tombstone retention and the sweep grace period together guarantee that late-arriving
   replication and restored backups never reference missing bytes.
 - Rendered views (reading-view HTML, extracted images) are **not** stored in the blob pool. They

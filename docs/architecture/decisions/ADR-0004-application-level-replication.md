@@ -47,7 +47,12 @@ SQLite, over any link, and extends to more than two sites.
 - An HLC is **never altered** after assignment, on a change or a row, and the receiver never clamps
   its own clock on apply; altering either makes two sites hold different timestamps for one write
   or discards the receiver's next local write. Excessive clock skew is handled by **deferring** the
-  batch in the buffer with an alert until local time catches up.
+  change in the buffer with an alert until local time catches up. Because an HLC is monotone, a
+  single write stamped during a large forward clock jump would otherwise pin the whole stream in
+  the future, so the origin **refuses writes** when its wall clock runs ahead of its last HLC plus
+  elapsed monotonic time by more than the bound, until an operator confirms the time, and the
+  receiver has an audited override that accepts a deferred stream unaltered. Age-based decisions
+  use wall-clock fields, never the HLC.
 - Every site has a random incarnation identifier allocated afresh on restore or re-seed, so a
   site that goes back in time never re-issues sequence numbers its peers have already applied,
   even if the same backup is restored twice. Retired incarnations are fenced by a **high-water
@@ -55,9 +60,20 @@ SQLite, over any link, and extends to more than two sites.
   still reach the peer. The retired set is a grow-only map merged by **maximum fence**, and every
   site raises a fence to cover what it has received, so a restore performed while the link was
   down converges when the link returns. The current incarnation is the one with the highest
-  adoption HLC; a superseded one is retired automatically, so two concurrent restores converge.
-  Retired incarnations are pulled like any other stream up to their fence. The incarnation is part
-  of the HLC tie-breaker, and a running instance that learns it is retired fences itself read-only.
+  adoption HLC **among those not retired** (retired is final, so a later restore on a slow clock
+  cannot leave an incarnation both current and retired and the site unwritable); a superseded one
+  is retired automatically, so two concurrent restores converge, and a restore merges the peer's
+  adoption HLCs into its own clock before adopting. Retired incarnations are pulled like any other
+  stream up to their fence, and their cursors are kept until the peer acknowledges the same fence.
+  The incarnation is part of the HLC tie-breaker, and a running instance that learns it is retired
+  fences itself read-only.
+- Deletes are a grow-only **set** of records, each with the heads the deleter saw, so concurrent
+  deletes combine and an unseen concurrent edit survives; the heads are dependencies of the delete.
+- The blobs named by a change waiting in the buffer are live to the collector for as long as it
+  waits, and every apply re-checks presence.
+- A restore resets the site-local security state the backup carries (tokens, host approvals, peer
+  thumbprints, sessions), because none of it replicates and the backup may predate a revocation;
+  revocations are also replicated audit events re-applied from the peer.
 - Every mutable row stores the HLC of its last write (a last-writer-wins register); without that,
   arrival order would decide the outcome.
 - Structures that cannot always honour every register at once (the page tree, project keys) or that
