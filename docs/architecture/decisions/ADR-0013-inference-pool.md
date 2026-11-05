@@ -50,10 +50,13 @@ administrator approves it (which binds its address), and a host belongs to exact
   decided by each instance's scheduler (so the web process and the worker cannot overcommit a
   slot), queues are per profile and priority class, and every embedding instance reserves a slot
   for interactive query embeddings.
-- Routing sends a request to the least-loaded instance whose per-slot context fits the assembled
-  prompt; a stream is pinned to one instance. Conversation-affinity routing for prompt-cache reuse
-  is deferred, and the prompt layout (passages after history) is specified so it will work when
-  added.
+- Routing sends a request to the least-loaded instance serving the profile; because per-slot
+  context is part of the profile identity, every instance fits the same prompt, and a stream is
+  pinned to one instance. Conversation-affinity routing for prompt-cache reuse is deferred, and the
+  prompt layout (passages after history) is specified so it will work when added.
+- Each site has one **active** embedding space; a model change creates a **warming** space that is
+  backfilled while an instance keeps serving the active space for query embeddings, and cut-over is
+  an explicit step once every current source is embedded in the new space.
 - The embedding profile may be placed on a discrete GPU, the CPU (the default) or, opt-in after
   measurement, the integrated GPU. Any instance claiming an embedding space must reproduce the
   space's probe vectors within tolerance at registration and after engine upgrades; that check,

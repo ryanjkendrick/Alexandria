@@ -52,16 +52,21 @@ Every write transaction appends a `Change`:
 | `Sequence` | Per-origin, per-incarnation, gap-free integer that increases in **commit order** |
 | `Hlc` | Hybrid logical clock timestamp (physical milliseconds, logical counter, site id, incarnation) taken under the same lock as `Sequence` |
 | `EntityType`, `EntityId` | What was changed |
-| `Operation` | `Create`, `Update`, `Delete` (tombstone), `AddRevision`, `AddMember`, `PublishGeneration` and similar domain operations |
+| `Operation` | `Create`, `Update`, `Delete` (tombstone, with observed heads), `Restore`, `AddRevision`, `AddMember`, `PublishGeneration`, `PublishEmbeddings` and similar domain operations |
 | `Payload` | JSON with the new state (for `Update`, the changed fields each with its own HLC) |
-| `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the source version of a chunk generation) |
+| `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the parents of a revision, the source version of a chunk generation) |
 | `ActorId` | Who did it |
-| `BlobHashes` | Blobs the change references; must be present before the change is applied |
+| `BlobHashes` | Blobs the change references (document bytes, and the vector arrays of `PublishEmbeddings`); must be present before the change is applied |
 
 The log is the outbox: it is written in the same transaction as the domain rows, so a change is
 never logged without its data or vice versa. Changes are **domain operations, not row diffs**, which
 is what lets the receiving side apply them with the same handlers and conflict rules as local
 writes.
+
+Replicated references between entities (a page's requested parent, a revision's parents, a
+dependency) are **not** database foreign keys: a tombstoned parent is purged after the retention
+window without failing or mutating any child's register, and a change can be stored in the buffer
+before the entity it names has arrived.
 
 #### Sequence and HLC allocation
 
@@ -91,6 +96,28 @@ one change where the domain allows it, and lock wait time is a metric on the das
 simulation harness includes a test that commits transactions out of allocation order to guard the
 invariant.
 
+### Hybrid logical clocks
+
+Each site keeps an HLC that advances with the local clock and with every timestamp it receives.
+This gives a total order of changes that respects causality (a change made after seeing another
+always sorts later) while tolerating skew between site clocks.
+
+An HLC is **never altered** once assigned: not on the change, not on the row, and not when the
+receiving site advances its own clock. Altering either would make two sites hold different
+timestamps for one write (and so disagree on every later last-writer-wins decision), or make the
+receiver's next local write sort before a change it had already seen (and so be discarded as
+superseded). Clock skew is handled instead by **deferring**: if a received change's physical time
+is more than a configured bound (default 60 seconds) ahead of the receiver's wall clock, the
+receiver stores the batch in the buffer without applying it, does not advance the applied
+watermark past it, raises a clock-skew alert naming the origin, and retries on later cycles until
+the local clock has caught up or the origin's clock has been corrected. Nothing is lost and nothing
+is rewritten; replication from that origin simply waits for time to pass. The harness includes a
+site whose clock runs 90 seconds fast and asserts that no row ends with different HLCs at the two
+sites and that no local follow-up write is dropped.
+
+HLC is required from the first release, even on a single site, so that history written before a
+second site exists is orderable when replication is enabled.
+
 #### Incarnations and fencing
 
 A site that is restored from a backup, or re-seeded, would otherwise re-issue sequence numbers
@@ -102,34 +129,38 @@ backup twice produces two distinct incarnations, and nothing inside the snapshot
 trusted to be unique. The incarnation is part of the HLC tie-breaker, so two incarnations of one
 site never produce equal HLCs.
 
-A retired incarnation is **fenced by a high-water mark**, not rejected outright. Changes from a
-retired incarnation that the restoring site still holds (those made after the backup's cursor
-but before the backup was taken, which the peer may never have received) are legitimate and must
-still replicate. The fence is therefore "incarnation *I* is valid up to sequence *S*", where *S* is
-the larger of the backup's own counter for *I* and the peer's cursor for *I* at fence time. A
-change under *I* with sequence at or below *S* is accepted from any holder, because changes are
-immutable and identified by `Id`; a change above *S* is rejected. The set of retired
-incarnations with their marks is a **grow-only set** on the `Site` row, merged by union, so two
-concurrent restores retire each other's predecessors deterministically, and the peer accepts
-exactly one current incarnation per site: the one with the highest fence-time HLC it has seen.
+The `Site` row carries `CurrentIncarnation` with the HLC at which it was adopted
+(`CurrentIncarnationHlc`), and `RetiredIncarnations`, a **grow-only map** from incarnation id to
+`(FenceSequence, FenceHlc)` that merges by taking the **maximum** fence for each incarnation. Every
+site applies the same rules:
 
-**Self-fencing.** A running instance that learns its incarnation has been retired (from a pull
-response or a hint) immediately goes read-only, stops publishing changes and raises an alert, so
-a stale instance that comes back after a restore cannot keep accepting writes that the peer
-discards. Adopting a new incarnation at the peer is an audited event; the restore tooling makes
-the retirement explicit (see the restore state machine) and a plain restore is **isolated by
-default**, so a restore drill into a scratch environment cannot fence production by accident.
-
-### Hybrid logical clocks
-
-Each site keeps an HLC that advances with the local clock and with every timestamp it receives.
-This gives a total order of changes that respects causality (a change made after seeing another
-always sorts later) while tolerating skew between site clocks. Received timestamps that are more
-than a configured bound ahead of local time (default 60 seconds) are **clamped** and raise an
-alert, so one fast clock cannot drag both sites' clocks forward.
-
-HLC is required from the first release, even on a single site, so that history written before a
-second site exists is orderable when replication is enabled.
+- **Fence is a high-water mark, not a rejection.** A change under a retired incarnation *I* with
+  sequence at or below `FenceSequence(I)` is accepted from any holder, because changes are immutable
+  and identified by `Id`; a change above the fence is rejected. Changes a restoring site still holds
+  from its retired incarnation (made after the backup's cursor but before the backup) are therefore
+  not lost.
+- **Fences only rise.** Whenever a site learns of a retired incarnation *I*, from a pull response,
+  a hint or a restore, it sets `FenceSequence(I)` to the maximum of the reported fence and its own
+  `ReceivedSequence(I)`. This is what makes a restore performed while the link was down safe: the
+  restoring site may only know the backup's counter, but the peer that applied later changes under
+  *I* raises the fence to cover them when the link returns, and both sites then pull everything up
+  to the converged fence.
+- **One current incarnation per site, by HLC.** When a site sees a `CurrentIncarnation` for a peer
+  with a higher `CurrentIncarnationHlc` than the one it holds, it adopts the new one and
+  **automatically retires the superseded incarnation** with a fence equal to its own
+  `ReceivedSequence` for it. Two concurrent restores from one backup therefore converge: the
+  second restore's incarnation supersedes the first, the first is retired by the peer with a fence
+  covering what the peer received, and the second restore pulls the first's changes up to that
+  fence like any other retired stream.
+- **Retired streams are ordinary streams.** In every replication cycle, not only during a restore,
+  a site pulls every incarnation it knows for every site, including its own retired incarnations
+  held by the peer, up to that incarnation's fence. A retired stream whose applied watermark has
+  reached its fence is complete and is pruned by retention like any other.
+- **Self-fencing.** A running instance that learns its incarnation has been retired (from a pull
+  response or a hint) immediately goes read-only, stops publishing changes and raises an alert, so
+  a stale instance that comes back after a restore cannot keep accepting writes that the peer
+  discards. Adopting a new incarnation is an audited event; a plain restore is **isolated by
+  default**, so a restore drill into a scratch environment cannot fence production by accident.
 
 ### Last-writer-wins registers and projections
 
@@ -151,7 +182,8 @@ every projection, so site-local purge timing cannot change a projection.
 |------------|--------|------|
 | **Page tree** (`Page.ParentPageId`) | `Page.RequestedParentId` registers, page liveness, page `ProjectId` | A requested parent is *effective* only if it exists, is live and is in the same project as the page; otherwise the page is materialised at its own project's root and flagged. Walk from each page up effective parents. If the walk enters a cycle, the cycle member whose parent register has the **highest HLC** (ties by lowest page id) is materialised at the root and flagged, and the walk is repeated. Each page has exactly one parent register, so cycles are disjoint and the rule terminates. A flagged page keeps its register; an editor re-parents it by writing a new register value. |
 | **Project key** (`Project.Key`) | `Project.RequestedKey` registers, project liveness | Among live projects requesting the same key, the one whose key register has the **lowest HLC** keeps it; the others are shown with a numeric suffix in HLC order (`-2`, `-3`). The owner of a suffixed project is told only that the key was taken. Project keys are the only unique natural key in the system. |
-| **Current revision** (`Page.CurrentRevisionId`, `Document.CurrentVersionId`) and **conflict flag** | The revision graph: every `PageRevision` with its `ParentRevisionId` and `MergedFromRevisionId` | *Heads* are revisions that no other revision names as parent or merged-from. The current revision is the head with the highest HLC; the page is in conflict when there is more than one head. A merge revision that names both heads as parents resolves the conflict at every site by construction, regardless of the order in which revisions arrive. The same rule applies to document versions. Neither the current pointer nor the flag is a stored register. |
+| **Current revision** (`Page.CurrentRevisionId`, `Document.CurrentVersionId`) and **conflict flag** | The revision graph: every `PageRevision` with its `ParentRevisionId` and `MergedFromRevisionIds` | *Heads* are revisions that no other revision names as a parent or merged-from. The current revision is the head with the highest HLC; the page is in conflict when there is more than one head. A merge revision that names all current heads as parents (one parent plus any number of merged-from) resolves the conflict at every site by construction, regardless of the order in which revisions arrive. The same rule applies to document versions. Neither the current pointer nor the flag is a stored register. |
+| **Liveness** (`Page.IsDeleted`, `Document.IsDeleted`) | The delete register `(DeletedHlc, DeletedHeads)`, the restore register `RestoreHlc`, and the revision graph | A `Delete` records the HLC and the set of revision heads the deleting site could see (`DeletedHeads`). The entity is deleted **if and only if** `DeletedHlc > RestoreHlc` **and** every current head is in `DeletedHeads` or is an ancestor of one. A revision the deleter never saw (a concurrent edit during a partition) is therefore never silently destroyed: the entity stays live and is flagged for the editor, who may delete again (observing the new head) or keep it. A later `Restore` or a new revision clears the deletion. Metadata changes (position, labels, title) never affect liveness, so a concurrent drag-reorder cannot resurrect a deleted page. The rule is a pure function of the registers and the graph, so it is independent of arrival order and of clock skew between the deleter and the editor. |
 | **Active derivation generation** | The `DerivationGeneration` rows for a source | See [document-pipeline.md](document-pipeline.md#derivation-generations). |
 
 Pages have **no slug uniqueness**: page URLs are id-based (`/p/{id}/{slug}` with the slug cosmetic),
@@ -162,7 +194,8 @@ Projections are recomputed incrementally on apply and are what the UI, URLs and 
 simulation harness asserts equality of registers, graphs **and** projections across sites after
 random operation sequences, including the known counterexamples (transient cycles created across
 a partition; a key created, renamed and concurrently reused; a merge revision arriving at a site
-whose current head differs from the merge's first parent).
+whose current head differs from the merge's first parent; a delete concurrent with an unseen
+revision).
 
 ### Dependencies and apply order
 
@@ -174,12 +207,15 @@ placeholder.
 
 - A dependency is satisfied by an entity that exists **live or as a tombstone**; otherwise an edit
   to a child of a deleted parent would buffer for ever.
+- A revision's parent and merged-from revisions are dependencies, so a merge revision that arrives
+  before one of its parents is buffered until the parent arrives and the heads projection is never
+  computed over a partial graph.
 - Buffered changes are retried as further changes arrive. A change buffered longer than a bound
   (default 24 hours) is reported on the dashboard with the missing identifiers; if the dependency
   has been purged at every site that could hold it, the operator is told to reseed the lagging
   site, which is the give-up outcome.
-- Changes with an unknown `EntityType` or `Operation` (a peer on a newer minor version) are
-  buffered the same way and applied after upgrade.
+- Changes with an unknown `EntityType` or `Operation` (a peer on a newer minor version), and
+  batches deferred for clock skew, are buffered the same way.
 
 Buffering must never stall the stream. The puller therefore keeps **two cursors per origin
 incarnation**: the *received* cursor advances past every change that is durably stored, whether
@@ -195,20 +231,21 @@ Replication is **pull-based** over HTTPS with mutual TLS. Pulling is simpler to 
 only needs outbound access), resumable, and works across firewalls that allow one direction.
 
 1. A site keeps a `ReplicationCursor` per `(OriginSiteId, OriginIncarnation)` with the received
-   cursor and the applied watermark.
+   cursor and the applied watermark, for current and retired incarnations alike.
 2. On each cycle (default every 10 seconds, plus immediately on a "changes available" hint from a
    peer) it calls `GET /replication/changes?origin={site}&incarnation={id}&after={received}&limit=N`
-   on its peer. The request also carries the puller's applied watermarks, which the origin stores
-   as the peer's acknowledgement for retention purposes. The response lists the incarnations the
-   origin knows for each site, with their fences, so the puller learns about new and retired
-   incarnations.
+   on its peer for every incarnation it knows. The request also carries the puller's applied
+   watermarks, which the origin stores as the peer's acknowledgement for retention purposes. The
+   response lists every incarnation the origin knows for each site, with `CurrentIncarnationHlc`
+   and the fence map, so the puller learns about new, superseded and retired incarnations and
+   merges the fences by maximum.
 3. For each batch, it fetches missing blobs with `GET /replication/blobs/{hash}` (resumable with
    `Range`), verifies the hash, and stores them under a **prefetch pin** so that garbage collection
    cannot remove a blob between the presence check and the apply (see the blob store rules in
    [backup-and-disaster-recovery.md](backup-and-disaster-recovery.md#garbage-collection-barrier)).
 4. It applies the changes in `Sequence` order per origin inside a transaction, buffering those with
-   unmet dependencies, and advances the received cursor. Application is idempotent (changes already
-   seen by `Id` are skipped), so a crash mid-batch is safe.
+   unmet dependencies or excessive clock skew, and advances the received cursor. Application is
+   idempotent (changes already seen by `Id` are skipped), so a crash mid-batch is safe.
 5. It records lag per origin (`now - Hlc at the applied watermark`) for the dashboard.
 
 Hints are a best-effort `POST /replication/hint` from the writer to its peers, so the usual
@@ -235,10 +272,10 @@ retention). A seed is:
    jobs and keys), none of which may be copied into another site.
 2. Restore of that export at the new site, with a fresh `SiteId` (new site) or a fresh
    incarnation (rebuilt site), and the new site's own site-local tables initialised empty. A
-   rebuilt site therefore loses its previous personal access tokens, user preferences and host
-   registrations, and the tool says so.
+   rebuilt site therefore loses its previous personal access tokens, user preferences, host
+   registrations and rendered-document cache, and the tool says so.
 3. Incremental catch-up from the export's watermarks using the normal pull protocol, with
-   dependency buffering.
+   dependency buffering, followed by site-local rendering of documents on demand.
 
 `alexandria site seed --from <peer>` performs all three steps. The full restore state machine,
 including what happens when required history has been pruned, is in
@@ -249,17 +286,24 @@ including what happens when required history has been pruned, is in
 See the table in [data-model.md](data-model.md#replicated-versus-site-local-tables). In short:
 content, directory-independent identity and project membership, conversations, model profiles,
 global settings and audit events replicate. Directory-derived group membership, job queues,
-ingestion state, full-text indexes, replication cursors, backups and site-specific settings do not.
-Directory group *principals* are created through a replicated `Create` (idempotent, since their
-ids are derived), so a `ProjectMembership` that names a group can always be satisfied at the peer.
+ingestion state, full-text indexes, rendered-document cache, replication cursors, backups and
+site-specific settings do not. Directory group *principals* are created through a replicated
+`Create` (idempotent, since their ids are derived), so a `ProjectMembership` that names a group can
+always be satisfied at the peer.
 
-Derived data (chunks and embeddings) replicates as immutable **derivation generations**, described
+Derived data replicates as immutable **derivation generations** (`PublishGeneration`) and
+**embedding sets** (`PublishEmbeddings`, one change per generation and embedding space, whose
+vector array travels as a blob named in `BlobHashes` rather than as JSON in the payload), described
 in [document-pipeline.md](document-pipeline.md#derivation-generations). Embeddings are keyed by an
 immutable embedding-space identity; the set of spaces each site serves is a replicated attribute
 of the `Site` row, so a peer can tell whether vectors will arrive from the origin or must be
-computed locally. Where both sites embed the same chunk in the same space, the row from the
-**origin site of the source** wins; vectors from different backends can differ in the last bits,
-and the rule keeps the outcome independent of arrival order.
+computed locally. Two deterministic rules keep derived data convergent regardless of arrival
+order: where two sites publish the **same generation id with different output hashes**, the
+publication from the origin site of the source wins (ties by lowest site id), the loser's chunks
+are replaced and any embeddings derived from them are discarded, and an alert names the source;
+where two sites embed the same chunk in the same space, the row from the origin site of the source
+wins, ties by lowest site id. **Rendered views** of documents (reading-view HTML, extracted
+images) are site-local derived data, produced on demand at each site; they are not replicated.
 
 ## Conflict handling
 
@@ -268,14 +312,14 @@ other's change. The rules, per entity kind:
 
 | Entity | Rule | Result |
 |--------|------|--------|
-| Page content and document versions | Revisions and versions are append-only. Current and conflict are projections over the revision graph (rule above). | Nothing is lost. Editors see a banner with a three-way merge view; resolving creates a merge revision with both heads as parents, which clears the flag at every site. |
+| Page content and document versions | Revisions and versions are append-only. Current and conflict are projections over the revision graph (rule above). | Nothing is lost. Editors see a banner with a three-way merge view; resolving creates a merge revision naming all heads, which clears the flag at every site. |
 | Page tree (parent, position), titles, document metadata | Last-writer-wins registers by per-field HLC; the tree is a projection of the parent registers (rule above). | Deterministic at both sites; a page displaced by the cycle rule or by an ineffective parent is flagged for re-parenting. |
 | Project key | Last-writer-wins register; the visible key is a projection (rule above). | No create is lost. |
-| Delete versus edit | Tombstone and edit are both applied. A later **content** change (new revision, new version, explicit restore) undeletes; a later structural or metadata change (position, label, title) does not, so a concurrent drag-reorder cannot resurrect a deleted page. | Deletions are soft and reversible from the history view. |
+| Delete versus edit | Liveness is the projection above over the delete register with observed heads, the restore register and the revision graph. | A delete that never saw a concurrent revision leaves the entity live and flagged; a delete that saw every head deletes; metadata changes never undelete. Deletions are soft and reversible from the history view. |
 | Membership and roles | Last-writer-wins by HLC per (project, principal). | Audit log retains both changes. |
 | Conversations and messages | Append-only; messages interleave by HLC. | Never conflicts. |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
-| Derivation generations and embeddings | Immutable and identified by their inputs; active generation and winning vector chosen by deterministic rules, not by arrival. | Never conflicts. |
+| Derivation generations and embeddings | Immutable and identified by their inputs; origin-wins rules for output-hash mismatch and duplicate vectors. | Converges without arrival-order dependence. |
 | Global settings | Last-writer-wins by HLC per key. | - |
 
 Because the HLC embeds the site id and incarnation as final tie-breakers, every mutable row stores
@@ -292,9 +336,10 @@ a count is derived by query at each site.
 |-----------|-----------|
 | Link down | Each site serves all reads and writes from its own data. The dashboard shows the peer as unreachable and lag growing. Users with a session are unaffected. New logins depend on directory availability at that site (see below). |
 | Directory unreachable from a site | Kerberos and LDAPS logins at that site fail with a clear message; existing sessions continue with their cached group membership; local break-glass accounts still work. A domain controller on each site's subnet is a deployment prerequisite precisely so that this does not coincide with a link failure. See [identity-and-permissions.md](identity-and-permissions.md#directory-availability). |
-| Link restored | Sites exchange the backlog; flagged conflicts appear for the pages involved (typically few: both sites had to edit the same page during the outage). |
+| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. |
+| Link restored | Sites exchange the backlog and merge incarnation fences; flagged conflicts appear for the pages involved (typically few: both sites had to edit the same page during the outage). |
 | Site completely lost | Users switch to the other site's address (they must be told the address; sessions and unsaved edits at the lost site are gone). Restore the lost site from backup or seed it from the surviving peer. The surviving peer holds every change the lost site had replicated before failure; changes made at the lost site after its last successful sync and before its failure are lost unless they are in a backup (this is the replication-lag RPO). |
-| Site restored while the link is down | The restore can open the site in **degraded** mode with replay pending, on operator acknowledgement; with a fresh incarnation and LWW this behaves like an ordinary partition. See the restore state machine. |
+| Site restored while the link is down | The restore can open the site in **degraded** mode with replay pending, on operator acknowledgement; with a fresh incarnation and LWW this behaves like an ordinary partition, and the fence for the retired incarnation rises to cover whatever the peer received when the link returns. |
 | Permission revoked during partition | Takes effect at the other site when the link returns. Documented and accepted; see the permissions document. |
 
 ## Three or more sites
@@ -338,13 +383,16 @@ with SQLite databases, a simulated network with controllable partitions and late
 property-based tests that apply random operations at random sites, heal the network, and assert
 that all sites hold identical registers, identical graphs, identical projections and identical
 derivation selections, and that every revision ever written is still reachable. Specific
-regression tests cover: out-of-order commits against the sequence counter and HLC; restore with a
-fresh incarnation, including restoring the same backup twice and two concurrent restores; a
+regression tests cover: out-of-order commits against the sequence counter and HLC; a site clock 90
+seconds fast; restore with a fresh incarnation, including restoring the same backup twice, two
+concurrent restores, and a restore performed while the link is down followed by reconnection; a
 retired incarnation's unreplicated backup changes reaching the peer under the fence; a stale
 instance self-fencing; LWW with changes delivered in reverse order; one permanently buffered change
 followed by more than a batch of later changes; the transient page-tree cycle created across a
 partition with all delivery permutations; a requested parent that is deleted or moved to another
 project; the key created, renamed and concurrently reused; a merge revision arriving before one of
-its parents; a restored site receiving its own page before the peer's project; and derivation
-generations and embeddings delivered in opposite orders. This harness is built **before** the
-portal schema hardens, so that the replication rules shape the schema rather than the reverse.
+its parents; a delete concurrent with an unseen revision, in both delivery orders and with the
+delete later than the edit; a restored site receiving its own page before the peer's project; and
+derivation generations, output-hash mismatches and embeddings delivered in opposite orders. This
+harness is built **before** the portal schema hardens, so that the replication rules shape the
+schema rather than the reverse.

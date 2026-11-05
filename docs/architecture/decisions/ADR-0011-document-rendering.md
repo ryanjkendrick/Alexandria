@@ -26,9 +26,14 @@ Option 3. PDFs are rendered by a bundled pdf.js viewer (Apache 2.0) inside the s
 frame, which works where group policy disables the browser's native viewer and provides a text
 layer for citation highlighting; the native viewer remains an option. DOCX, RTF, ODT, XLSX and
 PPTX are converted by extracting a block model and generating HTML from it (tables, lists,
-headings, images, code) by Alexandria itself, cached per document version. Markdown and text are
-rendered directly. Uploaded HTML is the only input markup and is handled under
-[ADR-0012](ADR-0012-content-isolation.md). The original file is always downloadable.
+headings, images, code) by Alexandria itself. The rendering is **site-local and produced on
+demand** at whichever site displays the document (first view, arrival by replication, after a
+restore), cached outside the blob pool and regenerated when evicted; it is neither replicated nor
+backed up, because every site holds the extractor and the block ids it emits are deterministic, so
+citations resolve identically everywhere. Markdown and text are rendered directly. Uploaded HTML
+is the only input markup and is handled under [ADR-0012](ADR-0012-content-isolation.md). The
+original file is always downloadable immediately; block-rendered formats become viewable when
+their first render completes.
 
 ## Consequences
 

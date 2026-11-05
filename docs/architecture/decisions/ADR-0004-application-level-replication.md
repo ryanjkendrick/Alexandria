@@ -44,21 +44,32 @@ SQLite, over any link, and extends to more than two sites.
   as the last step before commit, so both increase in commit order; a database sequence would let a
   puller skip changes that commit late, and an HLC taken at transaction start would let a local
   write hold a value that last-writer-wins at the peer rejects.
+- An HLC is **never altered** after assignment, on a change or a row, and the receiver never clamps
+  its own clock on apply; altering either makes two sites hold different timestamps for one write
+  or discards the receiver's next local write. Excessive clock skew is handled by **deferring** the
+  batch in the buffer with an alert until local time catches up.
 - Every site has a random incarnation identifier allocated afresh on restore or re-seed, so a
   site that goes back in time never re-issues sequence numbers its peers have already applied,
   even if the same backup is restored twice. Retired incarnations are fenced by a **high-water
   mark**, not rejected outright, so a restored site's own unreplicated changes from the backup
-  still reach the peer; the retired set is grow-only; the incarnation is part of the HLC
-  tie-breaker; and a running instance that learns it is retired fences itself read-only.
+  still reach the peer. The retired set is a grow-only map merged by **maximum fence**, and every
+  site raises a fence to cover what it has received, so a restore performed while the link was
+  down converges when the link returns. The current incarnation is the one with the highest
+  adoption HLC; a superseded one is retired automatically, so two concurrent restores converge.
+  Retired incarnations are pulled like any other stream up to their fence. The incarnation is part
+  of the HLC tie-breaker, and a running instance that learns it is retired fences itself read-only.
 - Every mutable row stores the HLC of its last write (a last-writer-wins register); without that,
   arrival order would decide the outcome.
 - Structures that cannot always honour every register at once (the page tree, project keys) or that
-  depend on a graph (the current revision and conflict state of a page or document) are
-  **projections** computed deterministically from registers and immutable graphs, never repaired
-  in place and never stored as replicated pointers. A local repair depends on the intermediate
-  state a site passed through and makes sites diverge; a projection of converged inputs converges.
-  Tombstoned entities are excluded from every projection. Page URLs are id-based so that no slug
-  projection is needed ([ADR-0014](ADR-0014-id-based-page-urls.md)).
+  depend on a graph (the current revision, conflict state and **liveness** of a page or document)
+  are **projections** computed deterministically from registers and immutable graphs, never
+  repaired in place and never stored as replicated pointers. A delete records the revision heads
+  the deleter saw, so a concurrent unseen revision keeps the entity live and flagged rather than
+  being silently lost. A local repair depends on the intermediate state a site passed through and
+  makes sites diverge; a projection of converged inputs converges. Tombstoned entities are excluded
+  from every projection. Page URLs are id-based so that no slug projection is needed
+  ([ADR-0014](ADR-0014-id-based-page-urls.md)). Replicated cross-row references are not database
+  foreign keys.
 - Changes declare their dependencies and are buffered until those exist (live or tombstoned),
   because per-origin order does not guarantee cross-origin order even with two sites (a restored
   site replays its own stream against a peer that moved on). Buffering never stalls the stream:

@@ -41,5 +41,13 @@ only ever created or garbage-collected, never modified.
   hash referenced by any retained manifest or pinned by a backup in progress as live.
 - Tombstone retention and the sweep grace period together guarantee that late-arriving
   replication and restored backups never reference missing bytes.
-- Derived artefacts (converted HTML, extracted images) are stored in the same pool under a key
-  derived from the source hash and the renderer version, and are site-local (not replicated).
+- Rendered views (reading-view HTML, extracted images) are **not** stored in the blob pool. They
+  are site-local derived data produced on demand at whichever site displays a document, kept in a
+  separate cache directory tracked by `RenderedArtifact` with its own eviction, and never seen by
+  the blob collector, which derives liveness from replicated rows only. Storing them in the pool
+  would have had the collector delete them, and treating them as replicated would have been wasted
+  bandwidth for something every site can regenerate.
+- Backups pin exactly the set of blobs their dump references, read from the dump's own snapshot
+  (PostgreSQL: a read-only exporting transaction supplies the hashes, a second connection commits
+  the pins; SQLite: the hashes are read from the completed backup file), and the sweep grace period
+  covers the moment between snapshot and committed pins.
