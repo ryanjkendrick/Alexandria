@@ -19,18 +19,25 @@ which model answers a given prompt.
    run offline, another licence to check, and it knows nothing about Alexandria's profiles,
    permissions or conversations.
 3. **A pool of inference hosts managed by the web process.** Hosts register and heartbeat; the
-   web process routes each request to a host serving the requested profile, balances load, pins
-   streams, and prefers conversation affinity for prompt-cache reuse. Profiles remain the
-   user-facing unit.
+   web process routes each request to an instance serving the requested profile, balances load and
+   pins streams (conversation affinity for prompt-cache reuse is a later optimisation). Profiles
+   remain the user-facing unit.
 
 ## Decision
 
-Option 3. The inference host stays a simple supervisor of `llama-server` instances; the web
-process gains a pool manager and router. A **profile is one exact model identity** (model file
-hash plus generation settings). A host either serves a profile or it does not; the same profile is
-**never** served at different quantisations on different hosts, because answers would then depend
-on which host took the request. A cheaper or larger variant is its own profile. Users select a
-profile per message from those they are allowed to use.
+Option 3. The inference host supervises `llama-server` instances and owns a **per-instance
+scheduler** with priority classes, because the slots live there; the web process gains a pool
+manager and router. A **profile is one exact model identity**: model file hash, per-slot context
+length, KV-cache type and generation settings, since each of these changes answers. An instance
+either serves a profile or it does not; the same profile is **never** served at a different
+quantisation, context or KV type anywhere, because answers would then depend on which instance took
+the request. A cheaper, larger or longer-context variant is its own profile. Users select a profile
+per message from those that every project in the conversation's scope allows and that they are
+allowed to use.
+
+Hosts are trusted like the web process, because every prompt they receive contains retrieved
+passages. Registration is by **per-host client certificate** only, a new host is disabled until an
+administrator approves it (which binds its address), and a host belongs to exactly one site.
 
 ## Consequences
 
@@ -39,17 +46,23 @@ profile per message from those they are allowed to use.
   a single instance split across GPUs. The bundled `llama-server` is the dynamic-backend build so
   that one host can place instances on CUDA, Vulkan (including an integrated GPU) and CPU devices
   at once.
-- Capacity for a profile is the sum of free slots across instances serving it; admission control
-  and queue position are per profile.
-- Routing prefers the instance that served the previous turn of the conversation (prompt-cache
-  locality), then the instance with the most free slots; a stream is pinned to one instance.
-- The embedding profile may be placed on a discrete GPU, the integrated GPU or the CPU; all yield
-  the same embedding space. NPU placement through ONNX Runtime is a planned later addition and
-  needs a validated equivalence rule because the ONNX artefact is a different file.
+- Capacity for a profile is the sum of free slots across instances serving it; admission is
+  decided by each instance's scheduler (so the web process and the worker cannot overcommit a
+  slot), queues are per profile and priority class, and every embedding instance reserves a slot
+  for interactive query embeddings.
+- Routing sends a request to the least-loaded instance whose per-slot context fits the assembled
+  prompt; a stream is pinned to one instance. Conversation-affinity routing for prompt-cache reuse
+  is deferred, and the prompt layout (passages after history) is specified so it will work when
+  added.
+- The embedding profile may be placed on a discrete GPU, the CPU (the default) or, opt-in after
+  measurement, the integrated GPU. Any instance claiming an embedding space must reproduce the
+  space's probe vectors within tolerance at registration and after engine upgrades; that check,
+  not the device or file, is what makes vectors comparable, and it is the same mechanism a future
+  NPU instance kind (ONNX Runtime) would pass.
 - Hosts can differ in hardware and in which profiles they serve; the dashboard shows the matrix of
-  hosts and profiles and the health of each.
-- Embedding profiles are stricter: every host serving one must serve the same embedding space,
-  checked at registration.
+  hosts, instances and profiles and the health of each.
+- External OpenAI-compatible profiles cannot be hash-verified, are marked unverified, and are
+  excluded from project allow-lists by default.
 - Model files must be present on each host serving a profile; distribution is by the model import
   command, not automatic.
 - A host failure degrades capacity for its profiles rather than the assistant as a whole; a

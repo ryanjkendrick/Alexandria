@@ -26,8 +26,8 @@ language model that answers questions from the documents each person is allowed 
 - **Directory login.** Active Directory via Kerberos single sign-on or LDAPS, with local accounts
   for bootstrap and OpenID Connect planned.
 - **Two writable sites.** Run a site per location, each on its own address, each fully writable.
-  Sites replicate to each other and keep working when the link between them is down. (More than
-  two sites is designed for and planned.)
+  Sites replicate to each other and keep working when the link between them is down. (Version 1
+  supports two sites; the groundwork for more is in the design, with the remaining pieces deferred.)
 - **Backup and disaster recovery built in.** Consistent, incremental backups; verified restores;
   rebuild a site from a peer; portable export archives.
 - **Runs on what you have.** From a CPU-only laptop to multi-GPU servers; Windows or Linux; offline
@@ -36,8 +36,9 @@ language model that answers questions from the documents each person is allowed 
 ## Technology
 
 .NET 10 throughout: ASP.NET Core, Blazor, EF Core with PostgreSQL or SQLite. The only native
-component is the inference engine (llama.cpp, MIT). Third-party dependencies are kept to a
-minimum and must be permissively licensed; see
+component is the inference engine (llama.cpp, MIT) and the GPU vendor runtime it loads. Third-party
+dependencies are kept to a minimum and must be permissively licensed, with model weights and vendor
+runtimes as documented exceptions; see
 [docs/architecture/third-party-dependencies.md](docs/architecture/third-party-dependencies.md).
 
 ## Documentation

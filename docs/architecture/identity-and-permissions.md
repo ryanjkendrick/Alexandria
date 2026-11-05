@@ -9,8 +9,8 @@ directory groups the user belongs to.
 | Provider | Mechanism | Status |
 |----------|-----------|--------|
 | Active Directory (LDAP) | Username and password form; LDAP bind over LDAPS using `System.DirectoryServices.Protocols` (cross-platform); group membership read from `tokenGroups` (which returns SIDs, resolved to group principals and cached) for full nested expansion | Version 1 |
-| Active Directory (Kerberos single sign-on) | ASP.NET Core Negotiate authentication (`Microsoft.AspNetCore.Authentication.Negotiate`); works on Windows and on Linux with a keytab; falls back to the LDAP form when the browser cannot negotiate | Version 1 |
-| Local accounts | Password hashed with PBKDF2 (built into .NET); intended for bootstrap, break-glass administration and small installs without a directory | Version 1 |
+| Active Directory (Kerberos single sign-on) | ASP.NET Core Negotiate authentication (`Microsoft.AspNetCore.Authentication.Negotiate`) on an HTTP/1.1 endpoint; works on Windows and on Linux with a keytab; falls back to the LDAP form when the browser cannot negotiate | Version 1 |
+| Local accounts | Password hashed with the ASP.NET Core Identity hasher (PBKDF2-HMAC-SHA512); intended for bootstrap, break-glass administration and small installs without a directory | Version 1 |
 | OpenID Connect | `Microsoft.AspNetCore.Authentication.OpenIdConnect`; covers AD FS, Keycloak, Entra ID and similar | Planned |
 | SAML 2.0 | Only if required; no permissive, maintained .NET library is adopted yet | Not planned |
 
@@ -79,7 +79,7 @@ If the directory is nevertheless unreachable from a site:
 
 | Scope | Role | Capabilities |
 |-------|------|--------------|
-| System | **System Administrator** | Everything: sites, replication, models, identity configuration, all projects. |
+| System | **System Administrator** | Everything: sites, replication, models, identity configuration, inference host approval, and implicit Admin on all projects. Each access to project content under this implicit grant is audited as administrative access. |
 | System | **Project Creator** | Can create projects (becomes Admin of what they create). |
 | Project | **Admin** | Manage members and roles, project settings, archive or delete project, export. |
 | Project | **Editor** | Create, edit, move, delete any page or document in the project; restore revisions. |
@@ -117,8 +117,8 @@ assistant; nothing else decides access.
 | Page and document pages in the UI | ASP.NET Core authorisation policy before rendering. |
 | HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
 | Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
-| Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are filtered by the same predicate before scoring. |
-| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds`, evaluated at the time of each message, not when the conversation was created. A conversation over a project the user has since lost access to retrieves nothing from it, and earlier messages whose recorded scope included that project are excluded from query rewriting and prompt assembly (the user still sees them as their own record). |
+| Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are pre-filtered in memory and the top results re-checked against the database before any text is returned. |
+| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages are included only if their transitive taint (the projects whose passages fed them, directly or through earlier messages) is within that scope, so revoked or policy-excluded content never reaches the model through history. The user still sees all their own messages. Model policies are fail-closed. |
 | Moves | Moving a page or document to another project requires Editor on both; the move rewrites `ProjectId` on the item. Chunks carry no ownership, so nothing derived can lag behind the move. |
 | Replication | Not a user path; peers authenticate with mutual TLS, are trusted to replicate all data, and apply changes in replication mode without re-evaluating the actor's permissions (see the replication document). |
 | Export | Requires Admin on the project; exports are audit-logged. |
@@ -126,10 +126,10 @@ assistant; nothing else decides access.
 ### Page-level restrictions (planned)
 
 The model reserves a `PageRestriction` entity (page id, principal id, allowed role) so that a
-subtree within a project can be narrowed to a subset of members. Because chunks are denormalised
-with `ProjectId`, adding `PageId`-level filtering is a second predicate on the same queries and
-does not change the architecture. It is deferred from version 1 to keep the permission model easy
-to reason about.
+subtree within a project can be narrowed to a subset of members. Because eligibility is resolved
+through the source entity at query time, adding a page-level check is a second predicate on the
+same source lookup and does not change the architecture. It is deferred from version 1 to keep the
+permission model easy to reason about.
 
 ## Conversation privacy
 
@@ -137,14 +137,19 @@ Conversations belong to their owner. Administrators see usage metrics (counts, t
 but not conversation content. The audit log records that a user asked the assistant, the
 conversation's project scope and the sources cited, but **not** the question text or the answer.
 
-"Assistant review" lets a project's Admins read conversations about that project, for quality
-and training purposes. It is available only when **both** hold: the project has review enabled
-(audited and shown to the project's users), and the conversation is scoped to exactly that one
-project and the user opted in when starting it. Multi-project conversations are never
-reviewable, because a free-text question in a conversation spanning projects A and B may itself
-contain B's content, and filtering the cited passages cannot partition the question. The data
-model records the opt-in on the conversation and refuses to widen the scope of an opted-in
-conversation.
+"Assistant review", a **later-phase feature**, will let a project's Admins read conversations
+about that project, for quality and training purposes. It will be available only when **both**
+hold: the project has review enabled (audited and shown to the project's users), and the
+conversation is scoped to exactly that one project and the user opted in when starting it.
+Multi-project conversations are never reviewable, because a free-text question in a conversation
+spanning projects A and B may itself contain B's content, and filtering the cited passages cannot
+partition the question. The data model records the opt-in on the conversation and refuses to widen
+the scope of an opted-in conversation.
+
+Model policies are part of the permission model: a project's `ProjectModelPolicy` decides which
+model profiles may receive its content, a profile's `ModelProfileAccess` decides who may use it,
+and both are **fail-closed** (a restricted entry with an empty list allows nothing), so removing
+the last entry can never widen access.
 
 ## Administration
 

@@ -7,7 +7,7 @@
 | `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling, owner of in-memory indexes | Yes |
 | `alexandria --worker` (same binary) | Long-running jobs: chunking and publication, embedding requests, backups, retention | Separate service on PostgreSQL; runs in-process on SQLite (single-writer constraint) |
 | `alexandria extract` (same binary, short-lived child) | Parses one file and writes the extracted block model; no database or network access; killed by the parent on time or memory breach | **Always**, on both providers; this is the isolation boundary for untrusted files |
-| `alexandria-inference` (`Alexandria.Inference`), **one or more per site** | Model hosting. Each host registers with the site's web process and serves the profiles whose model files it holds; hosts may differ in hardware and in which profiles they serve | Yes for the assistant; the portal, including full-text search, works without any |
+| `alexandria-inference` (`Alexandria.Inference`), **one or more per site** | Model hosting. Each host registers with its own client certificate, is approved by an administrator, and serves the profiles whose model files it holds; hosts may differ in hardware and in which profiles they serve, and belong to exactly one site | Yes for the assistant; the portal, including full-text search, works without any |
 | PostgreSQL | Database | Recommended; SQLite built in as the alternative |
 
 Monitoring and installation describe this topology: the web service, the worker (as a service or
@@ -39,7 +39,8 @@ WindowsServices and Systemd integrations). Each is a self-contained .NET publish
 
 ### All-in-one (reference target)
 
-One machine runs everything. This matches the reference hardware (i9, 64 GB RAM, two RTX 3080s):
+One machine runs everything. This matches the reference hardware (i9, 64 GB RAM, two RTX 3080s),
+shown in the default Throughput layout:
 
 ```mermaid
 flowchart TB
@@ -49,8 +50,9 @@ flowchart TB
         I[alexandria-inference service]
         P[(PostgreSQL)]
         S[(Blob store on local disk)]
-        G0[GPU 0: chat model] --- I
-        G1[GPU 1: embeddings, reranker] --- I
+        G0[GPU 0: chat-12b instance] --- I
+        G1[GPU 1: chat-12b instance] --- I
+        C[CPU: embed-base instance] --- I
         W --> P
         K --> P
         W --> S
@@ -67,8 +69,9 @@ machines. Only the OpenAI-compatible port and the registration endpoint cross be
 may run any number of inference hosts on mixed hardware: for example two dual-GPU boxes both
 serving the standard chat profile for throughput, and a workstation-class box serving a larger
 profile. The web process routes requests by profile and balances load across hosts that serve the
-same profile ([ADR-0013](decisions/ADR-0013-inference-pool.md)). Several sites can also share one
-GPU host if desired, though each is then dependent on it for the assistant only.
+same profile ([ADR-0013](decisions/ADR-0013-inference-pool.md)). A host belongs to exactly one site:
+sharing a GPU host between sites would hand one machine both sites' prompts and put two admission
+controllers over one set of slots, so it is not supported.
 
 ```mermaid
 flowchart LR
@@ -78,11 +81,11 @@ flowchart LR
         P[(PostgreSQL)]
     end
     subgraph "GPU host A: 2 x 10 GB"
-        IA[inference host] --> MA1[chat-12b]
-        IA --> MA2[embed-base]
+        IA[inference host] --> MA1[chat-12b x2]
+        IA --> MA2[embed-base on CPU]
     end
     subgraph "GPU host B: 2 x 10 GB"
-        IB[inference host] --> MB1[chat-12b]
+        IB[inference host] --> MB1[chat-12b x2]
     end
     subgraph "GPU host C: 48 GB"
         IC[inference host] --> MC1[chat-70b]
@@ -97,7 +100,9 @@ flowchart LR
 
 Each site is an all-in-one or split deployment with its own address. Sites are peers; see
 [multi-site-replication.md](multi-site-replication.md). Nothing is shared. Version 1 supports two
-sites.
+sites. Load is spread by directing each subnet's users to their local site, either by the address
+they are given or by a split-horizon DNS name that resolves to the local site on each subnet;
+either site can take the whole population when the other is down.
 
 ### Developer laptop
 
@@ -119,7 +124,7 @@ profile**; the operator can adjust them and save named layouts.
 | `cpu-small` | 4 cores, 16 GB | CPU | Chat 1B to 4B at Q4; embeddings 100M to 300M | Portal fully usable; assistant slow but functional; corpora above about 50,000 chunks will take days to embed |
 | `cpu-large` | 16+ cores, 64 GB | CPU | Chat 7B to 12B at Q4; embeddings 300M | Acceptable for a few users |
 | `gpu-single-8` | One 8 to 12 GB GPU | CUDA or Vulkan | Chat 4B to 9B at Q4 with 8K context, 2 parallel slots; embeddings 300M on the same GPU | Most common small-team setup |
-| `gpu-dual-10` | **Two RTX 3080 (10 GB each) plus the CPU's integrated GPU** | CUDA for the discrete GPUs, Vulkan for the integrated GPU | **Throughput (default):** two instances of the standard 12B-class chat profile at Q4_K_M, one per discrete GPU (about 7.5 GB weights each, roughly 8K context with 2 slots each within the remaining headroom); embeddings 300M to 600M on the integrated GPU; optional reranker on the CPU. **Size (opt-in):** one instance of a roughly 27B-class profile at Q3 or IQ3, or the 12B profile with 32K context and 4 slots, split across both discrete GPUs; embeddings on the integrated GPU | Reference target. Throughput gives twice the slots for the standard profile; Size gives a larger model or far more context from a single instance at some cost in PCIe traffic. Embeddings may be moved to the CPU in either layout. Integrated-GPU embedding speed is in the CPU's range and should be measured by the operator (an automatic device benchmark is a later feature); its benefit is keeping both discrete GPUs free for chat |
+| `gpu-dual-10` | **Two RTX 3080 (10 GB each)**, i9 CPU; the CPU's integrated GPU if present and enabled | CUDA for the discrete GPUs, CPU backend for embeddings, Vulkan for the integrated GPU if opted in | **Throughput (default):** two instances of the standard 12B-class chat profile at Q4_K_M, one per discrete GPU, each with **2 slots of 8K context and a q8_0 KV cache** (flash attention on); embeddings 300M to 600M on the CPU, thread-capped. **Size (opt-in):** one instance of either a roughly 27B-class profile at Q3 or IQ3 with 8K per slot, or the standard 12B profile with 4 slots of 16K, split across both discrete GPUs with q8_0 KV; embeddings on the CPU. **Initial ingestion (temporary):** one chat-12b instance on GPU 0, embeddings on GPU 1, until a large backlog is cleared | Reference target. Throughput gives twice the slots for the standard profile; Size gives a larger model or more context from a single instance at some cost in PCIe traffic. The integrated GPU is an opt-in embedding device after measurement (see the assistant document for why it may be absent or hidden). The arithmetic below shows why the KV cache must be quantised on 10 GB cards |
 | `gpu-single-24` | One 24 GB GPU | CUDA or Vulkan | Chat 27B to 32B at Q4, 16K context, 4 slots; embeddings on the same GPU | Workstation |
 | `gpu-multi-pro` | 2 x 48 GB or more | CUDA | Chat 70B at Q4 or larger | Large deployments |
 | `apple-silicon` | M-series, 32 GB+ unified | Metal | Chat 12B to 27B at Q4; embeddings 300M | Development and small installs |
@@ -131,15 +136,26 @@ The profile selector computes the budget from GGUF metadata rather than from thi
 - Weights: parameters x bits per weight / 8 (12B at Q4_K_M is about 7.5 GB; 27B at Q4_K_M is about
   16.5 GB, which already fills two 10 GB cards once headroom is subtracted).
 - KV cache: `context length x parallel slots x layers x KV heads x head dim x 2 x bytes`, read from
-  the model's metadata, with sliding-window layers counted at their window size. For a 27B-class
-  model one 16K slot is on the order of 1.5 to 2 GB; four slots at 16K do not fit beside 16.5 GB
-  of weights in 18 GB usable.
+  the model's metadata, with sliding-window layers counted at their window size. For a 12B-class
+  model with a mix of global and sliding-window layers, two 8K slots are roughly 1.6 GB in f16 and
+  roughly 0.85 GB in q8_0; for a 27B-class model one 16K slot is on the order of 1.5 to 2 GB in
+  f16.
 - Compute buffers and CUDA context: about 1 to 2 GB per model instance, plus 1 GB per GPU kept
-  free for the driver and fragmentation.
+  free for the driver and fragmentation. A vision projector, if the model has one and it is
+  loaded, adds roughly another 0.8 GB.
 
-The selector caps context length and parallel slots so that the sum fits, and reports the result.
+Worked example for one 10 GB card in the Throughput layout: 10 GB (about 10.7 GB in decimal
+units) minus 1 GB driver headroom minus about 1.5 GB compute buffers minus 7.5 GB weights leaves
+under 1 GB for the KV cache. Two 8K slots fit only with a **q8_0 KV cache** (about 0.85 GB) and
+with the vision projector not loaded; with an f16 cache they do not. The Size layout's 12B profile
+at 4 slots of 16K needs about 3.4 GB of q8_0 KV across the two cards, which fits beside 7.5 GB of
+weights in roughly 18 GB usable; the same at f16 (about 6.8 GB) is marginal and is not offered.
+
+The selector computes these figures from the GGUF and caps context length, slots and KV type so
+that the sum fits, and reports the result. Because per-slot context and KV type are part of the
+profile identity, the selector proposes a profile definition rather than silently changing one.
 Figures for any particular model, Gemma 4 included, are unverified until measured on the hardware;
-the manifest's `minVramGb` is derived from the actual file at import time, not typed by hand.
+the manifest's VRAM requirement is derived from the actual file at import time, not typed by hand.
 
 ## Offline installation bundle
 
@@ -149,7 +165,9 @@ platform containing:
 - the self-contained applications (web/worker and inference host);
 - the dynamic-backend `llama-server` binary with every supported backend library for that
   platform;
-- bundled viewer assets (pdf.js, Mermaid) with their licence files;
+- bundled viewer assets (pdf.js) with their licence files;
+- the hardware vendor runtime libraries the CUDA backend loads, under the vendor's redistribution
+  terms, or an install-time step for the operator to supply them (see the dependency document);
 - database migrations for PostgreSQL and SQLite;
 - the admin CLI;
 - installation scripts (PowerShell and Bash) that create service accounts, services, data root,
@@ -160,8 +178,8 @@ platform containing:
 Models are **not** in the bundle (size and licensing); the documentation lists where to obtain
 suggested models and how to import them with `alexandria model import`.
 
-Container images (one per process) are also published for teams that prefer them, with
-`docker compose` and Podman examples. Images are importable from a tarball for offline use.
+Container images (one per process), with `docker compose` and Podman examples and importable from
+a tarball for offline use, are planned for a later phase (see the roadmap).
 
 ## Configuration
 
@@ -175,10 +193,10 @@ Container images (one per process) are also published for teams that prefer them
 
 | Port | Process | Purpose |
 |------|---------|---------|
-| 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, Mermaid, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ |
-| 8444 | alexandria | Replication endpoint (mTLS); may share 443 |
-| 9443 | alexandria-inference (each host) | OpenAI-compatible and admin API, private interface |
-| 8445 | alexandria | Inference host registration and heartbeat endpoint (mTLS or per-site key), private interface |
+| 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ. The single sign-on endpoint is served over HTTP/1.1 |
+| 8444 | alexandria | Replication endpoint (mTLS); may share 443 with client certificates requested only for the replication host name |
+| 9443 | alexandria-inference (each host) | OpenAI-compatible and admin API, mTLS, private interface |
+| 8445 | alexandria | Inference host registration and heartbeat endpoint (per-host client certificates), private interface |
 | 5432 | PostgreSQL | Database, local or private segment |
 
 ## Upgrades
@@ -202,5 +220,5 @@ Container images (one per process) are also published for teams that prefer them
 | 500+ | 16 cores, 64 GB; consider the split topology | PostgreSQL on its own host |
 
 Inference hosts are sized by the hardware profile table above; interactive chat throughput is
-the usual bottleneck. Capacity for a profile is added by placing its model file on another host,
-and the per-profile admission queue makes overload degrade gracefully.
+the usual bottleneck. Capacity for a profile is added by placing its model file on another host or
+device, and the per-profile, per-class admission queues make overload degrade gracefully.

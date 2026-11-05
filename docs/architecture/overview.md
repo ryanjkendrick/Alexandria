@@ -46,7 +46,7 @@ This document is the entry point to the architecture. Deep-dive documents cover 
 |------------|-------------|
 | Air-gapped operation | No outbound calls, no CDN assets, no telemetry, no package downloads at runtime. Everything ships in an offline bundle. |
 | .NET wherever possible | Server, UI, background jobs, CLI, replication and inference supervision are all .NET 10. The only native component is the inference engine. |
-| Minimal third-party dependencies | Prefer the .NET base class library and ASP.NET Core. Every dependency must have a permissive licence without field-of-use restrictions (MIT, BSD, Apache 2.0, PostgreSQL, public domain). No copyleft runtime dependencies. See [third-party-dependencies.md](third-party-dependencies.md). |
+| Minimal third-party dependencies | Prefer the .NET base class library and ASP.NET Core. Every dependency must have a permissive licence without field-of-use restrictions (MIT, BSD, Apache 2.0, PostgreSQL, public domain). No copyleft runtime dependencies. Two documented exception classes: model weights, and hardware vendor runtimes such as the CUDA libraries, which are governed by their own terms. See [third-party-dependencies.md](third-party-dependencies.md). |
 | Varied hardware | From a CPU-only laptop to multi-GPU servers. Reference target: one machine with an i9 CPU, 64 GB RAM and two NVIDIA RTX 3080 GPUs (10 GB each). |
 | Open source, MIT | Design and code must be useful outside the original deployment. |
 
@@ -158,7 +158,7 @@ flowchart TB
 | HTTP API | ASP.NET Core minimal APIs | Same process as the UI; also used by the CLI and by replication peers. |
 | Database | PostgreSQL (production) or SQLite (single node, small teams); accessed through EF Core | Both permissive; both have built-in full-text search; SQLite makes a laptop install trivial. [ADR-0003](decisions/ADR-0003-database.md) |
 | File storage | Content-addressed blob store on the local filesystem | Immutable, deduplicated, trivially replicable and backup-friendly. [ADR-0008](decisions/ADR-0008-content-addressed-blobs.md) |
-| Search | Database full-text search plus an in-process vector index (SIMD cosine similarity, HNSW optional) | No search server to run; ACL pre-filtering in one place. [ADR-0009](decisions/ADR-0009-hybrid-search.md) |
+| Search | Database full-text search plus an in-process exact vector index (SIMD cosine similarity), with `pgvector` for corpora that do not fit in memory | No search server to run; eligibility resolved in one place. [ADR-0009](decisions/ADR-0009-hybrid-search.md) |
 | Inference | llama.cpp `llama-server` supervised by `Alexandria.Inference`, any number of hosts per site routed by profile; any OpenAI-compatible endpoint as alternative | MIT, runs GGUF models on CPU, CUDA, Vulkan, Metal and ROCm; multi-GPU tensor split; capacity grows by adding hosts. [ADR-0005](decisions/ADR-0005-inference-engine.md), [ADR-0013](decisions/ADR-0013-inference-pool.md) |
 | Identity | Pluggable providers; AD via LDAP and Kerberos plus local accounts first; OIDC next | [ADR-0006](decisions/ADR-0006-identity-providers.md) |
 | Replication | Application-level, multi-master, change-log based, with hybrid logical clocks | Database replication cannot give two writable sites that survive partition with sane conflict handling. [ADR-0004](decisions/ADR-0004-application-level-replication.md) |
@@ -214,7 +214,7 @@ project.
 | **Blob** | Immutable bytes identified by their SHA-256 hash. |
 | **Derivation generation** | An immutable set of chunks derived from one revision or version by one extractor and chunker version. The active generation per source is chosen deterministically. |
 | **Chunk** | A passage of extracted text within a generation, with position information, used for search and retrieval. Ownership is resolved through the source at query time. |
-| **Embedding** | A vector for a chunk in a named embedding space (an immutable identity of model file and settings). |
+| **Embedding** | A vector for a chunk in a named embedding space (an immutable identity of model file and settings, verified by probe vectors on every instance that serves it). |
 | **Conversation** | A chat between a user and the assistant, scoped to a set of projects. |
 | **Change** | An entry in the site change log describing a mutation; the unit of replication. |
 
@@ -244,19 +244,21 @@ project.
 
 1. The user sends a message in a conversation scoped to one or more projects, choosing the model
    profile that should answer (or accepting the conversation's default).
-2. The assistant computes `allowedProjects = conversationScope ∩ user.accessibleProjects`.
+2. The assistant computes `allowedProjects = conversationScope ∩ user.accessibleProjects ∩
+   projects whose model policy allows the chosen profile`, and selects the conversation history
+   whose transitive taint lies within it.
 3. Hybrid retrieval runs with `allowedProjects` as a hard pre-filter: full-text search and vector
-   similarity, fused by reciprocal rank fusion.
-4. The top passages are assembled into a prompt within the model's context budget, each tagged with
-   a citation index.
-5. The router picks a healthy inference host serving that profile (preferring the one that served
-   the previous turn, then the least loaded) and the host streams tokens back; the UI renders them
-   live, with citations linking to the source page or document and highlighting the passage.
-6. The message, the answer and the citation list are persisted (and replicated like any other
-   change).
+   similarity (top results re-checked against the database), fused by reciprocal rank fusion.
+4. The top passages are assembled into a prompt within the profile's per-slot context budget, each
+   tagged with a citation index, after the history so the conversation prefix stays stable.
+5. The router picks the least-loaded approved instance serving that profile and the instance
+   streams tokens back; the UI renders them live under a policy that blocks external images and
+   links, with citations linking to the source page or document and highlighting the passage.
+6. The message, the answer, its taint and the citation list are persisted (and replicated like any
+   other change).
 
-The model never receives content outside `allowedProjects`; filtering happens before retrieval, not
-on the model's output.
+The model never receives content outside `allowedProjects`, directly or through history, and the
+rendered answer cannot send what the model saw anywhere else.
 
 ### 7.4 Replicating a change
 
@@ -284,8 +286,10 @@ on the model's output.
   skew between sites, and every mutable row stores the timestamp of its last write. NTP (or the
   domain time service) is still recommended. HLC is present from the first release even on a
   single site.
-- **Versioning.** Page revisions and document versions are immutable and append-only. "Current"
-  pointers are the only mutable part, which keeps replication conflicts small and reversible.
+- **Versioning.** Page revisions and document versions are immutable and append-only. The current
+  revision and the conflict flag are projections over the revision graph (the head with the highest
+  HLC; conflict when there is more than one head), not stored pointers, which keeps replication
+  conflicts small, reversible and order-independent.
 - **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
   avoids a separate message broker. Jobs are site-local; they are not replicated.
 - **Configuration.** Static configuration in `appsettings.json` and environment variables; runtime
@@ -304,7 +308,11 @@ on the model's output.
 - Page-level permissions within a project. (Designed for; see the permissions document.)
 - Agentic assistant features that execute tools. (Retrieval-only assistant first.)
 - OCR of scanned documents. (Extractor interface allows adding it.)
-- Load balancing or shared sessions across sites. (Each site has its own address by design.)
+- Load balancing or shared sessions across sites. (Each site has its own address by design; users
+  are directed to their local site by address or split-horizon DNS.)
+- Mermaid diagrams, assistant review, history search for Editors, conversation-affinity routing
+  and an in-tree HNSW index. (Deferred as not needed to meet the requirements; see the roadmap.)
+- More than two sites. (Dependency buffering is in; transitive forwarding is deferred.)
 
 ## 10. Roadmap
 

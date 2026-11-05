@@ -22,8 +22,8 @@ duplicated across projects.
 ## Decision
 
 Option 3. Blobs live under `<data-root>/blobs/<aa>/<bb>/<hash>` with a metadata sidecar. A `Blob`
-table indexes them and counts references. Blobs are only ever created or garbage-collected, never
-modified.
+table indexes them; references are derived by query, never stored as a replicated count. Blobs are
+only ever created or garbage-collected, never modified.
 
 ## Consequences
 
@@ -32,11 +32,14 @@ modified.
 - Backups are incremental by construction: copy hashes not already in the backup pool.
 - Deduplication is free, including across projects and sites.
 - Integrity is verifiable at any time by rehashing.
-- Garbage collection of unreferenced blobs runs as a retention job and respects the tombstone
-  retention window so that late-arriving replication never references missing bytes.
-- Immutability does not by itself make a backup consistent: a dump can reference a blob whose
-  last retaining reference expires before the copy runs. Backups therefore pin the hashes a dump
-  references until the copy is verified, the collector never deletes a pinned hash, and pruning a
-  shared backup pool treats every hash referenced by any retained manifest as live.
+- Immutability guarantees unchanged bytes only while the bytes exist, so every check-then-use path
+  (backup dump, upload dedup, replication prefetch) races with garbage collection. Collection is
+  therefore **two-phase**: unreferenced blobs are condemned first and swept only after a grace
+  period longer than the longest backup, and any new reference, dedup hit, prefetch or pin cancels
+  the condemnation. Dedup and prefetch pin in the same transaction as their check; backups pin
+  inside the dump's own snapshot. Pruning a shared backup pool holds a pool lock and treats every
+  hash referenced by any retained manifest or pinned by a backup in progress as live.
+- Tombstone retention and the sweep grace period together guarantee that late-arriving
+  replication and restored backups never reference missing bytes.
 - Derived artefacts (converted HTML, extracted images) are stored in the same pool under a key
   derived from the source hash and the renderer version, and are site-local (not replicated).

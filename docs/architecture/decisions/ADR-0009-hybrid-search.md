@@ -18,8 +18,8 @@ separate search cluster, and permissive licences only.
    and replicate, and the database already offers full-text search.
 3. **Database full-text search** (PostgreSQL `tsvector`, SQLite FTS5) for lexical matching, plus an
    **in-process vector index** loaded from the `Embedding` table (exact cosine similarity with
-   SIMD via `System.Numerics.Tensors`, with an HNSW implementation for very large corpora and an
-   optional `pgvector` backend on PostgreSQL). Results fused by reciprocal rank fusion.
+   SIMD via `System.Numerics.Tensors`) with an optional `pgvector` backend on PostgreSQL for
+   corpora that do not fit in memory. Results fused by reciprocal rank fusion.
 
 ## Decision
 
@@ -32,13 +32,15 @@ without touching callers.
 
 - Exact vector search is linear in corpus size; at 768 dimensions and one million chunks a query
   scans about 1.5 GB of float16 values, which SIMD handles in well under a second on the reference
-  hardware. HNSW reduces query latency but is still memory-resident (roughly 1.5 KB per chunk, so
-  ten million chunks need about 15 GB); `pgvector` is the only disk-resident path and is the
-  answer beyond that scale. Implementing HNSW with incremental inserts and deletes is a
-  substantial in-tree component and is scheduled after `pgvector` support, not before.
-- The vector index is loaded from the database at start-up (about a minute per million chunks over
-  the database connection) and updated incrementally afterwards. Until it is loaded, retrieval is
-  full-text only and the dashboard reports the index as warming.
+  hardware, and remains acceptable to about ten million chunks. An in-tree HNSW index was
+  considered and **dropped**: it would still be memory-resident (roughly 1.5 KB per chunk) and so
+  would not raise the ceiling, while incremental inserts and deletes make it a substantial
+  component. `pgvector` is the disk-resident path beyond the in-memory range.
+- The vector index is owned by the web process, loaded from a snapshot at start-up (about a minute
+  per million chunks) and kept current from the commit-ordered `IndexChange` feed. Until it is
+  loaded, or when no embedding instance is healthy for the query space, retrieval is full-text only
+  and the dashboard reports it. The index caches source and project per chunk for the pre-filter;
+  the top-k results are re-checked against the database before any text is returned.
 - With `pgvector`, an HNSW index scan combined with the project predicate post-filters and can
   return fewer than *k* results for a narrow scope; the implementation requires `pgvector` 0.8 or
   later for iterative scans, or falls back to exact search for small scopes.

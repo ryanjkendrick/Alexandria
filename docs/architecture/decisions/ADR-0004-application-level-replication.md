@@ -40,31 +40,43 @@ SQLite, over any link, and extends to more than two sites.
   domain operations small.
 - Every write path must go through domain handlers that append to the change log; direct table
   edits are unsupported.
-- The change sequence is allocated from a locked per-site counter so that it increases in commit
-  order; a database sequence would let a puller skip changes that commit late.
+- The change sequence **and the transaction's HLC** are allocated from one locked per-site counter
+  as the last step before commit, so both increase in commit order; a database sequence would let a
+  puller skip changes that commit late, and an HLC taken at transaction start would let a local
+  write hold a value that last-writer-wins at the peer rejects.
 - Every site has a random incarnation identifier allocated afresh on restore or re-seed, so a
   site that goes back in time never re-issues sequence numbers its peers have already applied,
-  even if the same backup is restored twice; retired incarnations are fenced.
+  even if the same backup is restored twice. Retired incarnations are fenced by a **high-water
+  mark**, not rejected outright, so a restored site's own unreplicated changes from the backup
+  still reach the peer; the retired set is grow-only; the incarnation is part of the HLC
+  tie-breaker; and a running instance that learns it is retired fences itself read-only.
 - Every mutable row stores the HLC of its last write (a last-writer-wins register); without that,
   arrival order would decide the outcome.
-- Structures that cannot always honour every register at once (the page tree, unique keys) are
-  **projections** computed deterministically from the registers, never repaired in place. A local
-  repair depends on the intermediate state a site passed through and makes sites diverge; a
-  projection of converged registers converges.
-- Changes declare their dependencies and are buffered until those exist, because per-origin
-  order does not guarantee cross-origin order even with two sites (a restored site replays its
-  own stream against a peer that moved on).
+- Structures that cannot always honour every register at once (the page tree, project keys) or that
+  depend on a graph (the current revision and conflict state of a page or document) are
+  **projections** computed deterministically from registers and immutable graphs, never repaired
+  in place and never stored as replicated pointers. A local repair depends on the intermediate
+  state a site passed through and makes sites diverge; a projection of converged inputs converges.
+  Tombstoned entities are excluded from every projection. Page URLs are id-based so that no slug
+  projection is needed ([ADR-0014](ADR-0014-id-based-page-urls.md)).
+- Changes declare their dependencies and are buffered until those exist (live or tombstoned),
+  because per-origin order does not guarantee cross-origin order even with two sites (a restored
+  site replays its own stream against a peer that moved on). Buffering never stalls the stream:
+  the pull cursor advances past durably stored changes, and a separate applied watermark drives
+  lag and retention.
 - Identifiers are UUID v7 generated at the origin, except directory principals (derived from the
   external identity so disconnected sites create the same row) and derived rows (hashes of their
   inputs, including every tool version that influences the output).
 - Consistency is eventual. Permission changes propagate with replication lag, which is documented
   for operators.
 - The change log and tombstones have retention requirements that interact with backups; seeding
-  is a snapshot plus catch-up, not a replay from the beginning of the log.
+  is a **seed export** (replicated tables only) plus catch-up, not a replay from the beginning of
+  the log and not a copy of the peer's backup, which would carry its site-local state.
 - Version 1 supports two sites. Transitive forwarding for three or more sites is deferred.
 - The convergence and recovery rules are modelled in a simulation harness before the portal
   schema is built, so that the counterexamples found in review (transient tree cycles, key
-  create-rename-reuse, restore before a cross-site dependency, double restore) are regression
-  tests rather than production incidents.
+  create-rename-reuse, a merge revision arriving before a parent, restore before a cross-site
+  dependency, double and concurrent restore, a permanently buffered change, a fenced incarnation's
+  unreplicated changes) are regression tests rather than production incidents.
 - Replicated changes are applied in a mode that skips the actor's permission checks, because
   authorisation happened at the origin and the authorising membership may arrive later.

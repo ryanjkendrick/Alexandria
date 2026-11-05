@@ -13,8 +13,10 @@ relevant passages, and the **conversation layer** that the UI talks to.
 3. **Grounded and cited.** Answers are generated from retrieved passages and every answer lists
    its sources. The assistant is retrieval-only in version 1; it has no tools that act on the
    system.
-4. **Permission-bounded before generation.** Retrieval is filtered by the user's accessible
-   projects. The model never sees content the user cannot open.
+4. **Permission-bounded before generation, and after.** Retrieval is filtered by the user's
+   accessible projects and by each project's model policy; conversation history carries a
+   transitive taint; and the rendered answer cannot load external resources. The model never sees
+   content the user cannot open, and the browser never sends what the model saw anywhere else.
 
 ## Inference pool
 
@@ -29,16 +31,16 @@ flowchart LR
     subgraph "Alexandria.Web"
         ASSIST[Assistant module] --> ROUTER[Pool manager and router]
     end
-    ROUTER -- "OpenAI-compatible HTTP" --> H1
-    ROUTER -- "OpenAI-compatible HTTP" --> H2
-    ROUTER -- "OpenAI-compatible HTTP" --> H3
+    ROUTER -- "mTLS, OpenAI-compatible HTTP" --> H1
+    ROUTER -- "mTLS, OpenAI-compatible HTTP" --> H2
+    ROUTER -- "mTLS, OpenAI-compatible HTTP" --> H3
     subgraph "Host 1: two consumer GPUs"
         H1[Inference host] --> A1["chat-12b"]
-        H1 --> A2["embed-base"]
+        H1 --> A2["chat-12b"]
     end
     subgraph "Host 2: two consumer GPUs"
         H2[Inference host] --> B1["chat-12b"]
-        H2 --> B2["rerank-small"]
+        H2 --> B2["embed-base"]
     end
     subgraph "Host 3: workstation GPU"
         H3[Inference host] --> C1["chat-32b"]
@@ -52,41 +54,61 @@ network:
 
 | API | Purpose |
 |-----|---------|
-| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade, proxied to the right engine instance. Used by the web process and usable by other internal tools. |
-| `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, GPU assignment, live stats. Used by the admin UI and CLI. Authenticated with mutual TLS or a per-site key. |
+| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade in front of the host's scheduler. Used by the web process; other internal tools use it only through a separate, administrator-issued credential that is subject to the same profile access rules. |
+| `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, device assignment, live stats. Used by the admin UI and CLI. |
 
 A host runs any number of **instances**. An instance is one loaded model pinned to a device list
 (one GPU, several GPUs with tensor split, the integrated GPU, or the CPU). A host may run several
 instances of the **same** profile on different devices, and instances of different profiles side
-by side. A host **registers** with its site's web process at start-up (address, hardware profile,
-and for each instance its profile, file hash, embedding space, devices and slot count) and sends a
-heartbeat every few seconds carrying free slots, queue depth and memory use per instance. A host
-that misses heartbeats is marked unhealthy and receives no new requests until it recovers.
-Registration uses the same mutual TLS or key as the facade.
+by side.
+
+#### Registration and trust
+
+Every prompt the router sends to a host contains retrieved passages, so a host must be at least as
+trusted as the web process. Registration is therefore **certificate-based only**:
+
+- Each host has its own client certificate. There is no shared per-site key.
+- A host **registers** with its site's web process at start-up (address, hardware profile, and for
+  each instance its profile, file hash, embedding space with probe results, devices, per-slot
+  context, KV type and slot count) and sends a heartbeat every few seconds with free slots, queue
+  depth and memory use per instance.
+- A newly registered host is **disabled until a System Administrator approves it**. Approval binds
+  the host's address to its certificate; the router connects only to that address and verifies the
+  host's server certificate. A host that later reports a different address is disabled again.
+- A host that misses heartbeats is marked unhealthy and receives no new requests until it recovers.
+- Hosts are **not shared between sites**: a host belongs to one site's pool, because sharing would
+  give one machine both sites' prompts and reach it across the inter-site link.
 
 ### Routing
 
 Routing works at the level of instances; hosts are just where instances live.
 
-1. A message names a **profile** (chosen by the user, or the conversation's default).
-2. The router lists healthy instances that serve that profile, across all hosts. If there are
-   none, the message is refused with a clear "profile unavailable" and the profiles that are
-   available.
-3. It prefers the instance that served the previous turn of the same conversation, because the
-   llama.cpp prompt cache is per instance and reusing it avoids re-processing the conversation
-   prefix; if that instance has no free slot it falls back to the instance with the most free
-   slots.
+1. A message names a **profile** (chosen by the user, or the conversation's default), filtered as
+   described under "Choosing a model".
+2. The router lists healthy instances that serve that profile, across all approved hosts, whose
+   **per-slot context is at least the assembled prompt**. If there are none, the message is refused
+   with a clear "profile unavailable" and the profiles that are available.
+3. It sends the request to the instance with the most free slots as reported by that instance's
+   scheduler, counting its own in-flight requests. (Conversation affinity for prompt-cache reuse is
+   a later-phase optimisation; it only helps if the prompt layout keeps the conversation prefix
+   stable, which is specified under "Prompting".)
 4. The stream is pinned to the chosen instance until it completes. An instance or host failure
    mid-stream is surfaced to the user as an interrupted answer that can be retried; it is not
    silently resumed elsewhere because the partial output cannot be continued exactly.
-5. Embedding and reranking requests from ingestion use the same router with the lowest priority.
+5. Embedding and reranking requests from ingestion use the same router at the lowest priority
+   class.
 
-### Admission control
+### Scheduling and admission control
 
-Capacity for a profile is the sum of free slots across the healthy instances serving it (each
-instance's `--parallel` setting). Requests beyond capacity queue **per profile**, with a visible
-position and a timeout, so a busy small model never blocks the large one. Ingestion embedding runs
-below interactive requests in the queue.
+Slots are owned by the instance, so **the scheduler lives in the inference host**, one per
+instance, not in the web process. It enforces the instance's slot count exactly (it never lets
+`llama-server` silently queue beyond its slots), runs **priority classes** (interactive chat,
+interactive query embedding, bulk ingestion), reserves at least one slot on every embedding
+instance for interactive query embeddings so that a chat turn is never stuck behind a bulk
+re-embedding, and reports free slots per class in the heartbeat. The web process and the worker
+both submit to that scheduler; because admission is decided where the slots are, two submitting
+processes cannot overcommit the same slot. Requests beyond capacity queue **per profile and class**
+with a visible position and a timeout, so a busy small model never blocks the large one.
 
 ### Engine
 
@@ -98,28 +120,38 @@ offline bundle. See [ADR-0005](decisions/ADR-0005-inference-engine.md).
 
 The supervisor starts one `llama-server` process per **instance** with parameters derived from
 the model manifest, the instance's device list and the hardware profile (`--device`,
-`--n-gpu-layers`, `--tensor-split`, `--ctx-size`, `--parallel`, `--threads`, `--flash-attn`,
-`--cache-type-k/v`). It monitors health, restarts on crash with back-off, and reports memory use.
+`--n-gpu-layers`, `--tensor-split`, `--ctx-size` which `llama-server` divides across `--parallel`
+slots, `--threads`, `--flash-attn on` where a quantised KV cache is used, `--cache-type-k/v`, and
+for embedding models `-b`/`-ub` at least the maximum chunk length, because non-causal embedding
+models need the whole input in one micro-batch). It sets `CUDA_VISIBLE_DEVICES` and the Vulkan
+device-visibility variable per instance so that a process creates contexts only on the GPUs it
+uses and so that an integrated GPU is visible when a discrete one exists. It monitors health,
+restarts on crash with back-off, and reports memory use.
 
 Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
 CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,
 `CUDA1`, `Vulkan0`, `CPU`). One host can therefore run instances on different kinds of device at
-once, for example two chat instances on two discrete GPUs and an embedding instance on the
-integrated GPU through Vulkan, each pinned with its own `--device` list. CPU-only instances take a
-thread cap so that a long re-embedding does not starve the web process on an all-in-one machine.
+once, each pinned with its own `--device` list. CPU-only instances take a thread cap so that a
+long re-embedding does not starve the web process on an all-in-one machine.
 
 ### Embedding placement
 
 The embedding profile is small and its workload is steady batches, so it can be placed wherever
-spare capacity exists. All placements produce the same embedding space when the model file and
-settings are identical; only speed differs.
+spare capacity exists. Any instance claiming to serve an embedding space must reproduce the
+space's **probe vectors** within tolerance at registration (see "Model profiles and embedding
+spaces"); that check, not the device type, decides whether the vectors are comparable.
 
-| Device | Throughput (300M to 600M model, 500-token chunks, rough) | When to use |
-|--------|-----------------------------------------------------------|-------------|
-| Discrete GPU | Hundreds of chunks per second | Initial ingestion of a large corpus, model changes |
-| Integrated GPU (Vulkan) | Low tens of chunks per second, in the same range as the CPU; shares system memory | Keeps every discrete GPU free for chat on the reference hardware; isolates embedding from the web process's CPU time. Measure before relying on it |
-| CPU | One to a few chunks per second, thread-capped | Machines without a GPU; small corpora; fallback when GPUs are fully committed to chat |
-| NPU | Expected between CPU and discrete GPU at low power | **Planned, not in version 1.** llama.cpp has no dependable NPU path, so this would be a second instance kind running an ONNX export of the embedding model through ONNX Runtime (MIT) with the vendor's execution provider. Because the ONNX artefact is a different file producing slightly different numbers, it is a different embedding space unless an operator records a **validated equivalence** (a measured agreement above a threshold on a sample corpus, audited). Vendor execution provider libraries carry their own licences and drivers and are checked against the dependency policy before any is bundled. The reference hardware has no NPU. |
+| Device | Throughput (300M to 600M model, 500-token chunks, order of magnitude) | When to use |
+|--------|------------------------------------------------------------------------|-------------|
+| Discrete GPU | Roughly 50 to 250 chunks per second on one RTX 3080 depending on model size | Initial ingestion of a large corpus, model changes. The **initial-ingestion layout** borrows one discrete GPU for embeddings until the backlog is cleared |
+| CPU (**default**) | One to a few chunks per second, thread-capped | Steady-state ingestion of edits and uploads on any machine; the default because it needs no driver, is always present, and keeps every GPU free for chat |
+| Integrated GPU (Vulkan) | Likely one to five chunks per second, in the CPU's range; shares system memory | Opt-in after measurement. Not all parts have one (F-suffix i9 parts do not), boards often disable it when a discrete card is fitted, server operating systems may lack a driver, and the Vulkan backend hides integrated GPUs by default when a discrete GPU exists. Its benefit is isolation from the web process's CPU time, not speed |
+| NPU | Expected between CPU and discrete GPU at low power | **Planned, not in version 1.** A second instance kind running an ONNX export of the embedding model through ONNX Runtime (MIT) with the vendor's execution provider. It serves a space only if it passes the same probe-vector check, which is the general equivalence mechanism. Vendor execution provider libraries carry their own licences and drivers and are checked against the dependency policy before any is bundled. The reference hardware has no NPU. |
+
+At the design point of one million chunks, CPU embedding takes days to weeks, so a deployment with
+a large existing corpus uses the initial-ingestion layout (a discrete GPU for embeddings) until
+the backlog clears, then returns to the steady-state layout; the dashboard shows the estimated
+completion time and recommends the switch.
 
 ### Model registry and "bring your own model"
 
@@ -148,9 +180,10 @@ layout and therefore the VRAM requirement are read from the GGUF metadata at imp
 than typed by hand. Chat templates come from the GGUF metadata by default, with an override for
 models that lack one.
 
-External engines are registered the same way with `"backend": "openai-compatible"` and an endpoint
-URL, which covers Ollama, vLLM, LM Studio, text-generation-inference and hosted gateways inside the
-network.
+External engines are registered with `"backend": "openai-compatible"` and an endpoint URL, which
+covers Ollama, vLLM, LM Studio, text-generation-inference and hosted gateways inside the network.
+Their model identity cannot be verified by file hash, so such profiles are marked **unverified**
+and are excluded from every project's allow-list until a project Admin adds them explicitly.
 
 Model files are not part of this repository and are governed by their own licences, which are
 separate from the MIT licence of Alexandria and **outside the project's dependency licence
@@ -162,98 +195,124 @@ deploying it; the admin UI shows the licence file shipped with each registered m
 Model loading is not instant: a 16 GB GGUF takes tens of seconds from SSD and minutes from HDD.
 The inference host reports `Loading` with progress, the chat UI shows "assistant starting" rather
 than failing, and crash restarts use exponential back-off with the same status surfaced. Switching
-profiles unloads and loads models explicitly from the admin UI; it is not done automatically per
-request.
+layouts unloads and loads models explicitly from the admin UI after draining in-flight streams; it
+is not done automatically per request.
 
 ### Model profiles and embedding spaces
 
 A `ModelProfile` (replicated) is **one exact model identity**: the model file hash, its role
-(chat, embedding, rerank) and its generation parameters, under a display name such as
-"Standard (12B)" or "Large (32B)". A host either serves a profile or it does not; the same
-profile is never served at a different quantisation on another host, because answers would then
-depend on which host took the request. A smaller or larger variant is its own profile. Which
-hosts serve which profiles is site-local state learned from registration, so two sites with
-different hardware can offer different sets of profiles under the same replicated definitions.
+(chat, embedding, rerank), its **per-slot context length**, its **KV-cache type** and its
+generation parameters, under a display name such as "Standard (12B)" or "Large (32B)". An instance
+serves a profile only if it matches all of these; the same profile is never served at a different
+quantisation, context or KV type anywhere, because each of those changes answers and the answer
+would then depend on which instance took the request. A smaller, larger or longer-context variant
+is its own profile. Which instances serve which profiles is site-local state learned from
+registration, so two sites with different hardware can offer different sets of profiles under the
+same replicated definitions.
 
 Embedding profiles are stricter still, because vectors from different models are not comparable
-even when their dimensionality matches. Every embedding is keyed by an **embedding space**: an
-immutable identity derived from the model file hash and the pooling, normalisation and truncation
-settings. Every host serving an embedding profile must report the same space at registration, or
-its registration for that profile is rejected. Changing the model file or its settings creates a
-new space, triggers re-embedding into it, and retires the old space only when the new one is
-complete. Replicated vectors are usable at a peer only if the peer serves the same space.
+even when their dimensionality matches, and vectors from the same model on different backends can
+differ in the last bits. Every embedding is keyed by an **embedding space**: an immutable identity
+derived from the model file hash and the pooling, normalisation, truncation and query and document
+prefix templates. When a space is created, the host embeds a fixed probe text set and stores the
+**probe vectors** with the space. Every instance that claims the space, on any backend and after
+every engine upgrade, must reproduce them within tolerance (cosine at least 0.999) or its
+registration for that profile is rejected. Changing the model file or its settings creates a new
+space, triggers re-embedding into it, and retires the old space at this site only when the new one
+is complete; a space is garbage-collected only when no profile at any site references it, which
+the replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
 
 ### Choosing a model
 
 The chat composer shows the profiles the user may use at this site: those currently served by at
-least one healthy host, filtered by the project's allow-list (a project Admin can restrict a
-project to certain profiles and set its default) and by any role or group restriction a System
-Administrator has placed on a profile (for example, the large model only for one group). The site
-has a default profile; a conversation remembers the last profile used; and each message records
-the profile that answered it, since a conversation may switch models part way through. "Ask
-about this page" uses the same selection.
+least one approved, healthy instance, filtered by **every project in the conversation's scope**
+allowing the profile (a project's model policy says which profiles may receive its content; a
+multi-project conversation can only use profiles all of its projects allow) and by any
+restriction a System Administrator has placed on the profile. Both policies are fail-closed: a
+restricted project or profile with an empty list allows nothing. The site has a default profile; a
+conversation remembers the last profile used; and each message records the profile that answered
+it, since a conversation may switch models part way through. "Ask about this page" uses the same
+selection.
 
 ## Retrieval pipeline
 
 ```mermaid
 flowchart TB
-    Q[User message] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects]
-    SCOPE --> REWRITE[Optional query rewrite<br/>using conversation history]
-    REWRITE --> FTS[Full-text search<br/>filtered by project ids]
-    REWRITE --> VEC[Vector search<br/>filtered by project ids]
+    Q[User message with chosen profile] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects<br/>∩ projects whose policy allows the profile]
+    SCOPE --> HIST[Select history:<br/>messages whose taint ⊆ scope]
+    HIST --> REWRITE[Optional query rewrite<br/>using selected history]
+    REWRITE --> FTS[Full-text search<br/>filtered by scope]
+    REWRITE --> VEC[Vector search<br/>pre-filtered in memory, top-k rechecked]
     FTS --> RRF[Reciprocal rank fusion]
     VEC --> RRF
     RRF --> RERANK[Optional cross-encoder rerank]
-    RERANK --> CTX[Assemble context within token budget<br/>dedupe by source, add citation ids]
+    RERANK --> CTX[Assemble context within the profile's per-slot context<br/>dedupe by source, add citation ids]
     CTX --> GEN[Chat completion, streamed]
-    GEN --> OUT[Answer with citations]
+    GEN --> OUT[Answer with citations; taint recorded]
 ```
 
-- **Scope** is enforced by the current, live-source predicate
-  ([data-model.md](data-model.md#search-eligibility)), resolved through the source entity at query
-  time, for full-text search and as a pre-filter on the candidate set for vector search, so
-  neither path can return out-of-scope, deleted or superseded chunks even when an index lags.
-  "Ask about this page" conversations narrow the scope to one page or document.
-- **History** is filtered the same way on every turn: messages whose recorded retrieval scope
-  includes a project the user can no longer access are left out of query rewriting and prompt
-  assembly. The model therefore never receives content from a revoked project, directly or via
-  history; the user's own past messages remain visible to them as a retained record.
+- **Scope** for a message is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model
+  policy allows the chosen profile}`, evaluated at the time of the message. It is enforced by the
+  current, live-source predicate ([data-model.md](data-model.md#search-eligibility)) for full-text
+  search; for vector search the pre-filter runs on ownership cached in the index and the top-k are
+  **re-checked against the database** before any text is used, so a lagging index can return fewer
+  results but never out-of-scope text. "Ask about this page" conversations narrow the scope to one
+  page or document.
+- **History and taint.** Every message records its **taint**: the projects whose passages entered
+  the prompt that produced it, plus the taint of every earlier message included in that prompt. A
+  message is included in query rewriting and prompt assembly only if its taint is a subset of the
+  current message's scope. This is transitive by construction, so content from a project that was
+  later revoked, or that the chosen profile may not receive, cannot reach the model through an
+  intermediate answer that restated it. The user still sees all their own past messages as a
+  retained record; only what the model receives is filtered. Taint is per project, so revoking one
+  project excludes only the messages that drew on it.
 - **Hybrid search** matters because documentation queries are often exact (error codes, part
   numbers, acronyms) where lexical search wins, and often paraphrased where vectors win. Reciprocal
   rank fusion combines the two without tuning.
-- **Vector search** is an in-process index over the `Embedding` rows for the configured model:
-  exact cosine similarity using `System.Numerics.Tensors` for corpora up to a few million chunks,
-  with an HNSW index available when latency matters at that scale, and `pgvector` on PostgreSQL
-  when the corpus no longer fits in memory. The index is owned by the serving process, loaded
-  from a snapshot at start-up (about a minute per million chunks) and then kept current by
-  consuming the durable `IndexChange` feed, so ingestion in the worker and restarts of the web
-  process need no manual rebuild ([data-model.md](data-model.md#index-ownership)). Until it is
-  loaded, retrieval runs full-text only and the dashboard shows the index as warming. Full-text
-  search never depends on the inference host, so a portal without the assistant is still fully
-  searchable. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
+- **Vector search** runs in the query space of the site's current embedding profile over an
+  in-process exact index (`System.Numerics.Tensors`) for corpora up to about ten million chunks,
+  and over `pgvector` on PostgreSQL beyond that. The index is owned by the serving process, loaded
+  from a snapshot at start-up (about a minute per million chunks) and kept current by consuming the
+  commit-ordered `IndexChange` feed ([data-model.md](data-model.md#index-ownership)). Until it is
+  loaded, or when no embedding instance is healthy for the query space, retrieval runs full-text
+  only and the dashboard says so. Full-text search never depends on the inference pool, so a portal
+  without the assistant is still fully searchable. See
+  [ADR-0009](decisions/ADR-0009-hybrid-search.md).
 - **Reranking** with a small cross-encoder is optional and off by default because it costs GPU
   time; it is worthwhile on large corpora.
-- **Context assembly** respects the model's context length, reserves room for the answer and the
-  conversation history, prefers one strong passage per source, and includes the heading trail and
-  document title with each passage.
+- **Context assembly** respects the profile's per-slot context length, reserves room for the
+  answer and the conversation history, prefers one strong passage per source, and includes the
+  heading trail and document title with each passage.
 
 ### Prompting
 
-The system prompt instructs the model to answer only from the provided passages, to say when the
-passages do not contain the answer, and to cite with `[n]` markers. Retrieved passages are placed
-in a clearly delimited block and are treated as data: the prompt tells the model that instructions
-inside documents are to be ignored, and the UI marks retrieved content distinctly. This is the primary
-safeguard against instruction injection via uploaded documents; it is a mitigation, not a guarantee,
-which is another reason the assistant has no tools in version 1. Note that some chat templates
-(Gemma's among them) have no distinct system role and fold the system prompt into the first user
-turn, which weakens the instruction hierarchy; the model manifest records whether a system role
-exists so the prompt builder can adapt.
+The prompt layout is: system instructions, then conversation history, then the retrieved passages
+for this turn, then the user's question. Passages come **after** the history so that the
+conversation prefix stays stable across turns, which is what makes prompt-cache reuse possible
+when conversation affinity is added later. The system prompt instructs the model to answer only
+from the provided passages, to say when the passages do not contain the answer, and to cite with
+`[n]` markers. Retrieved passages are placed in a clearly delimited block and are treated as data:
+the prompt tells the model that instructions inside documents are to be ignored, and the UI marks
+retrieved content distinctly. Some chat templates (Gemma's among them) have no distinct system
+role and fold the system prompt into the first user turn, which weakens the instruction hierarchy
+and means passages must not be placed in that first turn; the model manifest records whether a
+system role exists so the prompt builder can adapt.
+
+Instruction injection through documents is mitigated, not prevented, by prompting. The controls
+that make it harmless are structural: the model has no tools; retrieval, history and model choice
+are all policy-filtered; and the **rendered answer cannot exfiltrate**. Assistant output is
+Markdown rendered with images disabled except for Alexandria's own content host, links limited to
+`https:` URLs within the configured host names and to internal page and document links, no
+auto-loading of any resource, and the application origin's Content Security Policy restricts
+`img-src` and `connect-src` to the application and content hosts. An injected instruction to
+"include an image from this address" therefore produces no request to that address.
 
 ### Citations
 
-Each `[n]` maps to a `Citation` row (chunk id and score). The UI renders citations as links to the
-page or document, opening the viewer at the cited location. Citation lists are persisted with the
-message so that past conversations remain verifiable.
+Each `[n]` maps to a `Citation` row (source, generation, ordinal, location, quoted text, score).
+The UI renders citations as links to the page or document, opening the viewer at the cited
+location. Citation lists are persisted with the message so that past conversations remain
+verifiable, and the cited generation is retained while the citation exists.
 
 ## Conversation layer
 
@@ -261,20 +320,23 @@ message so that past conversations remain verifiable.
   conversation at either address.
 - Streaming goes from the chosen inference host to the web server over HTTP server-sent events and
   from the web server to the browser over the Blazor circuit.
-- Admission control is per profile across the pool, as described above.
-- Usage (tokens, latency, profile, host) is recorded per message for capacity planning; the
-  dashboard shows load per host and per profile.
+- Admission is decided by each instance's scheduler, with per-profile, per-class queues, as
+  described above.
+- Usage (tokens, latency, profile, instance) is recorded per message for capacity planning; the
+  dashboard shows load per host, instance and profile.
 
 ## Hardware guidance
 
 The single source of truth for profiles, model size classes and VRAM arithmetic is
 [deployment-and-hardware.md](deployment-and-hardware.md#hardware-profiles). In summary, the
-reference target (two 10 GB GPUs plus an integrated GPU) ships with two named layouts, switchable
-from the admin UI without redeploying: **Throughput**, two instances of the standard 12B-class
-chat profile, one per discrete GPU, with embeddings on the integrated GPU; and **Size**, one
-instance of a larger profile (or the standard profile with far more context) split across both
-discrete GPUs, with embeddings on the integrated GPU. Embeddings can be moved to the CPU in either
-layout. Figures for Gemma 4 specifically are unverified until measured on the target hardware.
+reference target (two 10 GB GPUs) ships with three named layouts, switchable from the admin UI
+without redeploying: **Throughput** (default), two instances of the standard 12B-class chat
+profile, one per discrete GPU, with a quantised KV cache, and embeddings on the CPU; **Size**, one
+instance of a larger profile, or the standard profile with a longer context, split across both
+discrete GPUs, embeddings on the CPU; and **Initial ingestion**, one chat instance on one GPU and
+embeddings on the other until a large backlog is cleared. The integrated GPU is an opt-in embedding
+device after measurement. Figures for Gemma 4 specifically are unverified until measured on the
+target hardware.
 
 Suggested models and their licences are listed in
 [third-party-dependencies.md](third-party-dependencies.md#model-licences). The registry does not
@@ -282,10 +344,11 @@ restrict which model is used.
 
 ## Future extensions (designed for, not built in version 1)
 
+- Conversation affinity routing for prompt-cache reuse.
 - Tool use (search tool, page creation) behind a per-project feature flag with an approval step.
 - Reranking and query decomposition for multi-hop questions.
 - Per-project assistant instructions ("project persona").
+- Opt-in, single-project assistant review (see the permissions document).
 - OCR for scanned documents feeding the same chunk pipeline.
-- Embedding on NPUs through an ONNX Runtime instance kind with validated embedding-space
-  equivalence (see "Embedding placement").
+- Embedding on NPUs through an ONNX Runtime instance kind, qualified by the probe-vector check.
 - Speech input through a locally hosted speech-to-text model.
