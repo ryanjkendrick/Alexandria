@@ -9,13 +9,16 @@ five rules that make multi-site replication tractable:
    principals**, whose identifier is derived from the provider and external identifier, and
    **derived rows** (chunk generations and chunks), whose identifiers are hashes of their inputs.
 2. **Append-only where it matters.** Page revisions, document versions, blobs, derivation
-   generations, messages and audit events are immutable once written. Only small "pointer" rows
-   (current revision, membership, metadata registers) are mutable.
+   generations, messages and audit events are immutable once written. Only small register rows
+   (membership, metadata) are mutable.
 3. **Every mutable row is a last-writer-wins register.** It stores the hybrid logical clock
    (`UpdatedHlc`) of the write that last changed it, so an applier can decide deterministically
-   whether an incoming change is newer.
-4. **Structure is a projection, not a register.** The page tree and visible keys are computed
-   deterministically from the requested-value registers; they are never repaired in place.
+   whether an incoming change is newer. Local writes use the same compare, and the HLC is taken
+   under the sequence lock so that it follows commit order.
+4. **Structure is a projection, not a register.** The page tree, project keys, the current
+   revision of a page or document, its conflict flag and the active derivation generation are
+   computed deterministically from registers and immutable graphs; they are never repaired in
+   place and never stored as replicated pointers.
 5. **Every mutation is recorded as a change.** The `Change` table is the replication log and is
    written in the same transaction as the rows it describes.
 
@@ -42,6 +45,7 @@ erDiagram
     Principal ||--o{ Conversation : owns
     Conversation ||--o{ Message : contains
     Message ||--o{ Citation : references
+    Citation }o--|| DerivationGeneration : "cites chunk in"
     Page ||--o{ Attachment : has
     Attachment }o--|| Blob : "stored as"
 ```
@@ -52,70 +56,73 @@ erDiagram
 
 | Entity | Key fields | Notes |
 |--------|-----------|-------|
-| `Principal` | `Id`, `Kind` (User, Group), `DisplayName`, `ExternalId`, `IdentityProvider`, `Realm`, `IsDisabled`, `UpdatedHlc` | A user or group. For directory principals `Id` is **derived**: a UUID v5-style hash of `(IdentityProvider, Realm, ExternalId)`, where `ExternalId` is the `objectGUID` for AD and `Realm` is the canonical domain name. Two sites that first see the same user while disconnected therefore create the same row, and memberships and conversations created at either site reference the same identifier; on reconnection the two `Create` changes are idempotent. Local principals use UUID v7. Group principals also store their SID. Replicated. |
-| `GroupMembership` | `GroupId`, `MemberId`, `Source`, `RefreshedAt` | **Site-local cache** of directory group membership, re-derived at each site at login and by the periodic sync. Not replicated. Local (non-directory) group membership is a separate replicated table, `LocalGroupMembership`. |
+| `Principal` | `Id`, `Kind` (User, Group), `DisplayName`, `ExternalId`, `IdentityProvider`, `Realm`, `IsDisabled`, `UpdatedHlc` | A user or group. For directory principals `Id` is **derived**: a UUID v5-style hash of `(IdentityProvider, Realm, ExternalId)`, where `ExternalId` is the `objectGUID` for AD and `Realm` is the canonical domain name. Two sites that first see the same user while disconnected therefore create the same row; on reconnection the two `Create` changes are idempotent. `DisplayName` and `IsDisabled` are written only when the directory value differs from the stored one, so routine syncs at both sites do not churn the change log. Local principals use UUID v7. Group principals also store their SID. Replicated. |
+| `GroupMembership` | `GroupId`, `MemberId`, `Source`, `RefreshedAt` | **Site-local cache** of directory group membership, re-derived at each site at login and by the periodic sync. Not replicated. |
+| `LocalGroupMembership` | `GroupId`, `MemberId`, `UpdatedHlc` | Replicated membership of local (non-directory) groups. |
 | `UserProfile` | `PrincipalId`, `Email`, `Preferences`, `LastSeenAt` | Site-local details that do not need to replicate. |
-| `PersonalAccessToken` | `Id`, `PrincipalId`, `Name`, `TokenHash`, `Scopes`, `ExpiresAt`, `RevokedAt` | Site-local; a token is issued by and valid at one site. |
+| `PersonalAccessToken` | `Id`, `PrincipalId`, `Name`, `TokenHash`, `Scopes`, `ExpiresAt`, `RevokedAt` | Site-local; a token is issued by and valid at one site, and is never part of a seed export. |
 
 ### Portal
 
 | Entity | Key fields | Notes |
 |--------|-----------|-------|
-| `Project` | `Id`, `RequestedKey`, `Key` (projected), `Name`, `Description`, `Visibility` (Private, Internal), `IsArchived`, `IsDeleted`, `FieldHlcs`, `UpdatedHlc` | `Internal` projects are readable by every authenticated user. `RequestedKey` is the register; `Key` is the projection (suffixed on collision by the rule in the replication document). `IsArchived` hides a project from navigation but keeps it readable to members; `IsDeleted` is a tombstone (project and all contents become inaccessible, hard-deleted by retention). |
+| `Project` | `Id`, `RequestedKey`, `Key` (projected), `Name`, `Description`, `Visibility` (Private, Internal), `IsArchived`, `IsDeleted`, `FieldHlcs`, `UpdatedHlc` | `Internal` projects are readable by every authenticated user. `RequestedKey` is the register; `Key` is the projection (suffixed on collision by the rule in the replication document; tombstoned projects do not hold keys). `IsArchived` hides a project from navigation but keeps it readable to members; `IsDeleted` is a tombstone (project and all contents become inaccessible, hard-deleted by retention). |
 | `ProjectMembership` | `ProjectId`, `PrincipalId`, `Role`, `UpdatedHlc` | Role is one of Viewer, Contributor, Editor, Admin. |
-| `Page` | `Id`, `ProjectId`, `RequestedParentId`, `ParentPageId` (projected), `RequestedSlug`, `Slug` (projected), `Title`, `CurrentRevisionId`, `Position`, `IsDeleted`, `DeletedAt`, `HasConflict`, `IsDisplaced`, `FieldHlcs`, `UpdatedHlc` | The tree node. Requested values are registers with per-field HLCs; projected values are recomputed on apply. `IsDisplaced` marks a page the cycle rule moved to the root. Moving a page to another project rewrites `ProjectId` on the page; chunks do not store project ownership (see below). |
-| `PageRevision` | `Id`, `PageId`, `ParentRevisionId`, `MergedFromRevisionId`, `AuthorId`, `CreatedAt`, `Hlc`, `Markdown`, `Summary` | Immutable. `ParentRevisionId` forms a history graph, which is how concurrent edits at two sites are detected; `MergedFromRevisionId` records the second parent of a conflict resolution. |
-| `Attachment` | `Id`, `PageId`, `BlobHash`, `FileName`, `MediaType`, `IsDeleted` | Files embedded in or attached to pages. |
-| `Document` | `Id`, `ProjectId`, `FolderPath`, `Title`, `CurrentVersionId`, `IsDeleted`, `HasConflict`, `FieldHlcs`, `UpdatedHlc` | An uploaded file with a version history. |
-| `DocumentVersion` | `Id`, `DocumentId`, `ParentVersionId`, `BlobHash`, `FileName`, `MediaType`, `SizeBytes`, `UploaderId`, `CreatedAt`, `Hlc`, `Comment` | Immutable. |
+| `Page` | `Id`, `ProjectId`, `RequestedParentId`, `ParentPageId` (projected), `Slug` (cosmetic, not unique), `Title`, `Position`, `IsDeleted`, `DeletedAt`, `IsDisplaced` (projected), `FieldHlcs`, `UpdatedHlc` | The tree node. `RequestedParentId`, `Title`, `Position` and `ProjectId` are registers with per-field HLCs; `ParentPageId` and `IsDisplaced` are projections recomputed on apply. There is no current-revision pointer and no conflict flag on the row: both are projections over the revision graph. Page URLs are id-based (`/p/{id}/{slug}`), so slugs need not be unique ([ADR-0014](decisions/ADR-0014-id-based-page-urls.md)). |
+| `PageRevision` | `Id`, `PageId`, `ParentRevisionId`, `MergedFromRevisionId`, `AuthorId`, `CreatedAt`, `Hlc`, `Markdown`, `Summary` | Immutable. The revision graph (parent and merged-from edges) is the input to the current-revision and conflict projections: heads are revisions nobody names; the current revision is the head with the highest HLC; conflict means more than one head. |
+| `Attachment` | `Id`, `PageId`, `BlobHash`, `FileName`, `MediaType`, `IsDeleted`, `UpdatedHlc` | Files embedded in or attached to pages. |
+| `Document` | `Id`, `ProjectId`, `FolderPath`, `Title`, `IsDeleted`, `FieldHlcs`, `UpdatedHlc` | An uploaded file with a version history. Current version and conflict are projections over the version graph, as for pages. |
+| `DocumentVersion` | `Id`, `DocumentId`, `ParentVersionId`, `MergedFromVersionId`, `BlobHash`, `FileName`, `MediaType`, `SizeBytes`, `UploaderId`, `CreatedAt`, `Hlc`, `Comment` | Immutable. |
 | `Label` / `LabelAssignment` | `Name`, target entity, `UpdatedHlc` | Free-form tags on pages and documents. |
 
 ### Content derived for search and retrieval
 
 | Entity | Key fields | Notes |
 |--------|-----------|-------|
-| `Blob` | `Hash` (SHA-256), `SizeBytes`, `MediaType`, `CreatedAt` | Metadata row; bytes live in the blob store. There is no replicated reference count: references are derived by query when the garbage collector runs. |
-| `DerivationGeneration` | `Id` (deterministic: SHA-256 of `SourceKind`, `SourceId`, `ExtractorVersion`, `ChunkerVersion`, `ConfigHash`), `SourceKind` (PageRevision, DocumentVersion, Attachment), `SourceId`, `ExtractorVersion`, `ChunkerVersion`, `ConfigHash`, `CreatedAt`, `Hlc`, `IsComplete` | An immutable set of chunks derived from one source by one tool chain. Replicated. The **active** generation for a source is selected deterministically: the complete generation with the highest `(ExtractorVersion, ChunkerVersion)` tuple, ties broken by lowest `Id`. Selection is a projection, not a stored pointer. |
+| `Blob` | `Hash` (SHA-256), `SizeBytes`, `MediaType`, `CreatedAt`, `CondemnedAt` | Metadata row; bytes live in the blob store. There is no replicated reference count: references are derived by query when the garbage collector runs. `CondemnedAt` is set by the first GC phase and cleared by any new reference, pin, dedup hit or prefetch (see the GC barrier in the backup document). Site-local column on a replicated row. |
+| `DerivationGeneration` | `Id` (deterministic: SHA-256 of `SourceKind`, `SourceId`, `ExtractorVersion`, `ChunkerVersion`, `ConfigHash`), `SourceKind` (PageRevision, DocumentVersion, Attachment), `SourceId`, `ExtractorVersion`, `ChunkerVersion`, `ConfigHash`, `OutputHash`, `CreatedAt`, `Hlc`, `IsComplete` | An immutable set of chunks derived from one source by one tool chain. Replicated. `ConfigHash` covers every input that influences output, including the chunk-size tokenizer. `OutputHash` is a hash of the chunk texts and locations; a receiving site that has derived the same generation compares output hashes and raises an alert on mismatch, which exposes platform-dependent extraction (ICU, normalisation) instead of silently keeping whichever copy arrived first. The **lexically active** generation for a source is the complete generation with the highest `(ExtractorVersion, ChunkerVersion)`, ties by lowest `Id`; the **semantically active** generation in a given embedding space is, site-locally, the newest complete generation that has vectors in that space. |
 | `Chunk` | `Id` (deterministic: SHA-256 of `GenerationId`, `Ordinal`), `GenerationId`, `Ordinal`, `Text`, `Heading`, `Location` (page number, block id, byte offsets), `TokenCount` | Belongs to exactly one generation. Chunks carry **no** project or page ownership; authorisation and search eligibility are resolved through the source entity at query time (see "Search eligibility"), so a move or delete never leaves stale ownership on derived rows. |
-| `Embedding` | `ChunkId`, `EmbeddingSpaceId`, `Vector` (binary: float16 or int8 array in a `bytea`/BLOB column), `Dimensions` | One row per chunk per embedding space. Replicated; a site uses only rows matching the embedding space its profile maps to. |
-| `EmbeddingSpace` | `Id` (deterministic hash of model file hash, pooling, normalisation and truncation settings), `ModelName`, `ModelFileHash`, `Dimensions`, `Settings` | Immutable identity of a vector space. Two models with the same dimensionality but different weights or pooling are different spaces. Replicated. |
-| `IngestionState` | `SourceId`, `Readable`, `LexicallyIndexed`, `SemanticallyIndexed` (per embedding space), `ActiveGenerationId`, `Error`, `UpdatedAt` | Site-local. Three independent states, because text publication must not wait for embeddings and embeddings depend on an optional service. |
-| `IndexChange` | `Sequence` (site-local monotonic), `Kind` (GenerationPublished, SourceMoved, SourceDeleted, EmbeddingAdded, SpaceRetired), `TargetId`, `CreatedAt` | Site-local durable feed consumed by every process that holds an in-memory index (see "Index ownership"). |
+| `Embedding` | `ChunkId`, `EmbeddingSpaceId`, `Vector` (binary: float16 or int8 array in a `bytea`/BLOB column), `Dimensions`, `OriginSiteId` | One row per chunk per embedding space. Replicated. If two sites embed the same chunk in the same space, the row whose `OriginSiteId` is the origin site of the chunk's source wins; the other is discarded. |
+| `EmbeddingSpace` | `Id` (deterministic hash of model file hash, pooling, normalisation, truncation, query and document prefix templates), `ModelName`, `ModelFileHash`, `Dimensions`, `Settings`, `ProbeVectors` | Immutable identity of a vector space. `ProbeVectors` are reference embeddings of a fixed probe text set, produced when the space is created; every instance that claims to serve the space, on any backend, must reproduce them within tolerance (cosine at least 0.999) at registration and after every engine upgrade. Replicated. |
+| `IngestionState` | `SourceId`, `Readable`, `LexicallyIndexed`, `SemanticallyIndexed` (per embedding space), `Error`, `UpdatedAt` | Site-local. Three independent states, because text publication must not wait for embeddings and embeddings depend on an optional service. |
+| `IndexChange` | `Sequence` (allocated from `SiteCounter.NextIndexSequence` under the same lock as the change sequence, so it is commit-ordered), `Kind` (GenerationPublished, EmbeddingsAdded, SourceMoved, SourceDeleted, SourceUndeleted, CurrentChanged, ProjectDeleted, ProjectUndeleted, VisibilityChanged, SpaceRetired), `TargetId`, `CreatedAt` | Site-local durable feed consumed by every process that holds an in-memory index (see "Index ownership"). A site-local monotonic counter would repeat the commit-order bug the change sequence avoids, so it shares the locked allocator. |
 | Full-text index | PostgreSQL `tsvector` column on `Chunk` or SQLite FTS5 virtual table | Site-local derived data. |
 
 ### Assistant
 
 | Entity | Key fields | Notes |
 |--------|-----------|-------|
-| `Conversation` | `Id`, `OwnerId`, `Title`, `ProjectScope` (list of project ids, or "all accessible"), `LastModelProfileId`, `ReviewOptIn`, `CreatedAt`, `UpdatedHlc` | Private to its owner. `ReviewOptIn` can only be true for a conversation scoped to exactly one project. `LastModelProfileId` is the default for the next message; a user may pick a different profile per message. |
-| `Message` | `Id`, `ConversationId`, `Role` (User, Assistant, System), `Content`, `CreatedAt`, `Hlc`, `TokenUsage`, `ScopeAtTime`, `ModelProfileId` | Immutable. `ScopeAtTime` records the accessible project set used for that message's retrieval, which is what later history filtering uses. `ModelProfileId` records which profile produced an assistant message, since a conversation may switch models. |
-| `ProjectModelPolicy` | `ProjectId`, `AllowedProfileIds`, `DefaultProfileId`, `UpdatedHlc` | Replicated. Restricts a project to certain profiles and sets its default; empty means "any profile the site offers". |
-| `ModelProfileAccess` | `ProfileId`, `PrincipalId`, `UpdatedHlc` | Replicated. Optional restriction of a profile to listed users or groups (for example, the large model for one team); absent means every authenticated user. |
-| `Citation` | `MessageId`, `Index`, `SourceKind`, `SourceId` (revision or version id), `Location`, `QuotedText`, `Score` | Stored by source and location rather than by chunk id, so that a new derivation generation does not leave citations dangling. `QuotedText` lets the UI highlight the passage even if the location scheme changes. |
-| `ModelProfile` | `Id`, `Name`, `Role` (Chat, Embedding, Rerank), `ModelFileHash`, `EmbeddingSpaceId` (embedding profiles), `ContextLength`, `Parameters`, `HasSystemRole`, `IsSiteDefault`, `UpdatedHlc` | Replicated. One exact model identity: the file hash is part of the profile, so the same profile is never served at a different quantisation anywhere. Which hosts serve it at a given site is learned from registration (`InferenceHost`). |
-| `InferenceHost` | `Id`, `Name`, `Address`, `HardwareProfile`, `CertificateSubject`, `IsEnabled`, `LastHeartbeatAt`, `Health`, `ServedProfiles` (profile id, instance id, slots, free slots, VRAM use) | Site-local. Written by registration and heartbeats; read by the router and the dashboard. |
+| `Conversation` | `Id`, `OwnerId`, `Title`, `ProjectScope` (list of project ids, or "all accessible"), `LastModelProfileId`, `ReviewOptIn`, `CreatedAt`, `UpdatedHlc` | Private to its owner. `ReviewOptIn` can only be true for a conversation scoped to exactly one project and is a later-phase feature. `LastModelProfileId` is the default for the next message; a user may pick a different profile per message. |
+| `Message` | `Id`, `ConversationId`, `Role` (User, Assistant, System), `Content`, `CreatedAt`, `Hlc`, `TokenUsage`, `ModelProfileId`, `Taint` | Immutable. `Taint` is the set of project ids whose passages actually entered the prompt that produced this message **plus the taint of every earlier message that was included in that prompt**. It is transitive by construction, and it is what later history filtering uses. `ModelProfileId` records which profile produced an assistant message, since a conversation may switch models. |
+| `ProjectModelPolicy` | `ProjectId`, `IsRestricted`, `AllowedProfileIds`, `DefaultProfileId`, `UpdatedHlc` | Replicated. **Fail-closed:** when `IsRestricted` is true, only the listed profiles may receive this project's content; an empty list then means no profile may. `IsRestricted` is a register that, once set, is only cleared explicitly. Also governs history: a message whose taint includes this project is sent only to profiles this policy allows. |
+| `ModelProfileAccess` | `ProfileId`, `IsRestricted`, `PrincipalIds`, `UpdatedHlc` | Replicated. **Fail-closed** in the same way: a restricted profile with an empty principal list is usable by nobody, so removing the last group never opens the profile to everyone. |
+| `Citation` | `MessageId`, `Index`, `SourceKind`, `SourceId` (revision or version id), `GenerationId`, `Ordinal`, `Location`, `QuotedText`, `Score` | One shape, used everywhere. `GenerationId` and `Ordinal` identify the cited chunk and keep its generation from being garbage-collected; `SourceId` and `Location` let the viewer open the right place even after a newer generation exists; `QuotedText` lets the UI highlight the passage if the location scheme changes. |
+| `ModelProfile` | `Id`, `Name`, `Role` (Chat, Embedding, Rerank), `Backend` (Builtin, External), `ModelFileHash` (built-in) or `EndpointIdentity` (external), `EmbeddingSpaceId` (embedding profiles), `ContextPerSlot`, `KvCacheType`, `Parameters`, `HasSystemRole`, `IsSiteDefault`, `IdentityVerified`, `UpdatedHlc` | Replicated. One exact model identity: file hash, **per-slot context length** and **KV-cache type** are all part of the profile, because each changes answers; an instance serves a profile only if it matches all three. External OpenAI-compatible profiles cannot be hash-verified, carry `IdentityVerified = false`, and are excluded from every project allow-list by default. Which instances serve a profile at a given site is learned from registration (`InferenceHost`). |
+| `InferenceHost` | `Id`, `Name`, `Address`, `HardwareProfile`, `ClientCertificateThumbprint`, `ServerCertificateThumbprint`, `IsEnabled` (default **false**), `LastHeartbeatAt`, `Health`, `Instances` (profile id, instance id, devices, slots, free slots, memory use, probe check result) | Site-local. A host is identified by its client certificate; its address is bound to that certificate at approval time and the router connects only to that address, verifying the host's server certificate. New hosts are disabled until a System Administrator approves them. |
 
 ### Platform
 
 | Entity | Key fields | Notes |
 |--------|-----------|-------|
-| `Site` | `Id`, `Name`, `PublicAddress`, `CreatedAt`, `CurrentIncarnation`, `RetiredIncarnations` | One row per site in the mesh; replicated. |
-| `SiteCounter` | `SiteId`, `Incarnation`, `NextSequence` | Site-local. The single row from which `Change.Sequence` is allocated under a row lock. |
-| `ReplicationPeer` | `SiteId`, `ReplicationUrl`, `IssuerAndSubject`, `PinnedThumbprints`, `IsEnabled`, `LastSuccessAt`, `LastError`, `LastReportedCursors` | Site-local. `LastReportedCursors` is what the peer last acknowledged, used for log retention. |
-| `ReplicationCursor` | `OriginSiteId`, `OriginIncarnation`, `LastAppliedSequence` | Site-local: how far this site has applied each origin incarnation. |
+| `Site` | `Id`, `Name`, `PublicAddress`, `CreatedAt`, `CurrentIncarnation`, `RetiredIncarnations` (grow-only set of incarnation, fence sequence, fence HLC), `ServedEmbeddingSpaces` | One row per site in the mesh; replicated. `RetiredIncarnations` merges by union, never by last-writer-wins. |
+| `SiteCounter` | `SiteId`, `Incarnation`, `NextSequence`, `NextIndexSequence`, `LastHlc` | Site-local. The single row from which `Change.Sequence`, `IndexChange.Sequence` and the transaction's HLC are allocated under one row lock. |
+| `ReplicationPeer` | `SiteId`, `ReplicationUrl`, `IssuerAndSubject`, `PinnedThumbprints`, `IsEnabled`, `LastSuccessAt`, `LastError`, `LastReportedWatermarks` | Site-local. `LastReportedWatermarks` is what the peer last acknowledged as applied, used for log retention. |
+| `ReplicationCursor` | `OriginSiteId`, `OriginIncarnation`, `ReceivedSequence`, `AppliedWatermark` | Site-local. `ReceivedSequence` drives the next pull and advances past buffered changes; `AppliedWatermark` is the highest sequence below which nothing is buffered. |
 | `BufferedChange` | `ChangeId`, `MissingDependencies`, `ReceivedAt` | Site-local: changes held until their dependencies exist. |
 | `Change` | `Id`, `OriginSiteId`, `OriginIncarnation`, `Sequence`, `Hlc`, `EntityType`, `EntityId`, `Operation`, `Payload` (JSON), `Dependencies`, `ActorId`, `BlobHashes` | The replication log. |
-| `Job` | `Id`, `Type`, `Payload`, `Status`, `LeaseOwner`, `LeaseExpiresAt`, `Attempts`, `RunAfter` | Site-local work queue. Leasing is portable across providers: `UPDATE ... WHERE Status = 'Queued' OR LeaseExpiresAt < now` with a row-count check, no provider-specific locking. |
-| `BackupPin` | `BackupId`, `BlobHash` | Site-local: blobs a running backup has pinned against garbage collection. |
+| `Job` | `Id`, `Type`, `Payload`, `Status`, `LeaseOwner`, `LeaseExpiresAt`, `Attempts`, `RunAfter` | Site-local work queue. Leasing is portable across providers: `UPDATE Job SET Status = 'Running', LeaseOwner = @me, LeaseExpiresAt = @until WHERE Id = @id AND (Status = 'Queued' OR (Status = 'Running' AND LeaseExpiresAt < @now))` with a row-count check; finished jobs are never re-leased. |
+| `BlobPin` | `Owner` (backup id, replication batch id or upload id), `BlobHash`, `ExpiresAt` | Site-local: blobs pinned against garbage collection by a running backup, a replication prefetch or an upload dedup hit. |
 | `AuditEvent` | `Id`, `Hlc`, `SiteId`, `ActorId`, `Action`, `TargetType`, `TargetId`, `Details` | Immutable, replicated. |
 | `Setting` | `Key`, `Value`, `Scope` (Site, Global), `UpdatedHlc` | Global settings replicate; site settings do not. |
-| `BackupRecord` | `Id`, `StartedAt`, `CompletedAt`, `Location`, `Manifest`, `Verified` | Site-local. |
+| `BackupRecord` | `Id`, `StartedAt`, `CompletedAt`, `Location`, `Manifest`, `Verified`, `Step` | Site-local. `Step` records progress through the backup and restore state machines. |
 
 ## Replicated versus site-local tables
 
 | Replicated | Site-local |
 |------------|------------|
-| Principal, LocalGroupMembership, Project, ProjectMembership, Page, PageRevision, Attachment, Document, DocumentVersion, Label, Blob (metadata), DerivationGeneration, Chunk, EmbeddingSpace, Embedding, Conversation, Message, Citation, ModelProfile, ProjectModelPolicy, ModelProfileAccess, Site, AuditEvent, Setting (Global) | GroupMembership (directory cache), UserProfile, PersonalAccessToken, IngestionState, IndexChange, full-text index, SiteCounter, ReplicationPeer, ReplicationCursor, BufferedChange, Job, BackupPin, BackupRecord, InferenceHost, Setting (Site) |
+| Principal, LocalGroupMembership, Project, ProjectMembership, Page, PageRevision, Attachment, Document, DocumentVersion, Label, Blob (metadata, except `CondemnedAt`), DerivationGeneration, Chunk, EmbeddingSpace, Embedding, Conversation, Message, Citation, ModelProfile, ProjectModelPolicy, ModelProfileAccess, Site, AuditEvent, Setting (Global) | GroupMembership (directory cache), UserProfile, PersonalAccessToken, IngestionState, IndexChange, full-text index, SiteCounter, ReplicationPeer, ReplicationCursor, BufferedChange, Job, BlobPin, BackupRecord, InferenceHost, Setting (Site) |
+
+A **seed export** contains only the replicated column of this table. A **backup** contains both.
 
 ## Search eligibility
 
@@ -124,50 +131,58 @@ citations must stay resolvable. Ordinary search and retrieval therefore apply an
 **current, live-source predicate**, evaluated through the source entity at query time:
 
 ```
-chunk.Generation is the active generation for its source
-AND source is the current revision/version of its page/document/attachment
+chunk.Generation is the lexically active generation for its source
+    (or, for vector search, the semantically active generation in the query space)
+AND source is the current revision/version of its page/document/attachment (projection)
 AND page/document is not deleted, its project is not deleted,
 AND project.Id IN AccessibleProjectIds
+AND (for the assistant) project.Id IN projects whose model policy allows the chosen profile
 ```
 
 Superseded revisions, losing conflict branches, deleted items and retired generations are
-excluded from ordinary search. A separate **history search** mode, available to Editors, searches
-non-current revisions of pages they can access. A citation into a non-current revision resolves to
-that revision in the history view, subject to the same project check. Because ownership is read
-from the source at query time, an index that lags behind a move or delete can at worst return a
-candidate that the predicate then rejects; it cannot return text under stale ownership.
+excluded from ordinary search. A citation into a non-current revision resolves to that revision in
+the history view, subject to the same project check. (A full history-search mode for Editors is a
+later-phase feature.)
+
+The vector index holds a cached copy of each chunk's source and project so that the pre-filter can
+run in memory; the **top-k results are then re-checked against the database** before any text is
+returned, so an index that lags behind a move, delete or revocation can at worst return fewer
+results, never text under stale ownership.
 
 ## Index ownership
 
 In-memory indexes (the vector index, and any caches over the full-text index) are owned by the
 **serving process** (`Alexandria.Web`). The worker never updates them directly. Every event that
-changes what an index should contain is written to `IndexChange` in the same transaction as the
-data; each serving process keeps a durable cursor over `IndexChange`, consumes it on a short
-interval (and on a best-effort in-process or IPC nudge), and applies the events incrementally. On
-start-up a process loads a snapshot of the index state and then replays `IndexChange` from its
-cursor, so a restart during ingestion needs no manual rebuild. A source is reported as "indexed"
-only when the serving process has consumed the corresponding event.
+changes what an index should contain is written to `IndexChange`, with a commit-ordered sequence,
+in the same transaction as the data; each serving process keeps a durable cursor over
+`IndexChange`, consumes it on a short interval (and on a best-effort in-process or IPC nudge), and
+applies the events incrementally. On start-up a process loads a snapshot of the index state and
+then replays `IndexChange` from its cursor, so a restart during ingestion needs no manual rebuild.
+A source is reported as "indexed" only when the serving process has consumed the corresponding
+event.
 
 ## Storage mapping
 
 - **EF Core** owns the schema with one model and two providers (Npgsql, SQLite). Provider-specific
   features are isolated behind small interfaces:
   - `IFullTextIndex`: `tsvector` with GIN index on PostgreSQL; FTS5 on SQLite.
-  - `IVectorStore`: in-process index loaded from the `Embedding` table on both providers; an
+  - `IVectorStore`: in-process exact index loaded from the `Embedding` table on both providers; an
     optional `pgvector` implementation when the extension is available.
-  - `ISequenceAllocator`: the `SiteCounter` update, which differs only in `RETURNING` support.
+  - `ISequenceAllocator`: the `SiteCounter` update with `RETURNING`, supported by both providers.
 - No array columns or other provider-only types in the core model; vectors and HLC maps are stored
   as binary or JSON.
 - **Migrations** are generated per provider and shipped in the bundle; the application applies them
   on start-up when configured to, otherwise the CLI applies them.
-- **JSON columns** (`Payload`, `Parameters`, `Preferences`, `FieldHlcs`, `Dependencies`) use
-  `System.Text.Json`.
+- **JSON columns** (`Payload`, `Parameters`, `Preferences`, `FieldHlcs`, `Dependencies`, `Taint`)
+  use `System.Text.Json`.
 - **Blobs** live under `<data-root>/blobs/<first 2 hex>/<next 2 hex>/<sha256>` with an adjacent
   `.meta` file. The `Blob` table is the index over them.
 - **SQLite specifics:** WAL journal mode, a `busy_timeout`, all writes funnelled through one
-  in-process writer queue, and the data root must be on a local disk (never a network share). The
-  extraction child process (see the document pipeline) does not touch the database on either
-  provider; the separate long-running worker *service* is PostgreSQL-only.
+  in-process writer queue, write transactions opened with `BEGIN IMMEDIATE` (including the CLI's
+  backup and migrate commands, so lock upgrades cannot fail with a busy error the timeout does not
+  cover), and the data root on a local disk (never a network share). The extraction child process
+  does not touch the database on either provider; the separate long-running worker *service* is
+  PostgreSQL-only.
 
 ## Sizing assumptions
 

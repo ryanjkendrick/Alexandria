@@ -42,13 +42,25 @@ Mermaid while denying access to the session and API.
 
 - Even a sanitiser bypass cannot reach the session, the circuit or the API; the damage is limited
   to the sandboxed frame, which holds only a capability for the one document being viewed.
+- The capability is a URL path prefix so that inert documents, which run no script, can reference
+  their images by relative URL; the content host sends `Referrer-Policy: no-referrer`; refresh of a
+  capability into a long-lived viewer is an origin-checked `postMessage`.
+- Viewer frames have an opaque origin, so their scripts, worker and data are cross-origin fetches:
+  the content host answers viewer assets and capability-scoped data with permissive CORS headers
+  and exposes the range headers pdf.js needs. Whether `'self'` matches inside an opaque frame and
+  whether blob-URL workers construct there is browser-dependent and is verified in Chrome, Edge and
+  Firefox by the test suite, with an explicit-origin policy as the fallback.
+- Markdown in the application DOM (pages and assistant answers) is rendered without raw HTML and
+  without generic attributes, with link and image URLs passed through a scheme and host allow-list,
+  and the application CSP restricts images and connections to Alexandria's own hosts; this is what
+  stops an injected answer from exfiltrating retrieved content.
 - Office and RTF conversion never touches input HTML: the renderer can only emit the elements
   the block model knows.
 - Inert documents run with no script permission at all; viewer frames permit only Alexandria's
   bundled viewer scripts under a policy that names them explicitly. Uploaded content never
   executes as script in either.
-- Markdown pages, rendered by Markdig with raw HTML disabled, remain in the application DOM; their
-  Mermaid blocks render in a viewer frame with Mermaid's strict security level.
+- Markdown pages remain in the application DOM under the rules above; Mermaid is a later-phase
+  feature and, when added, renders in a viewer frame with Mermaid's strict security level.
 - Deployments need the extra host name and a certificate that covers it; a single-host mode is
   not offered because it would reopen the risk silently.
 - The application origin can use a strict nonce-based Content Security Policy without exceptions

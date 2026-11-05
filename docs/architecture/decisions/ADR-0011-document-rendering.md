@@ -32,9 +32,10 @@ rendered directly. Uploaded HTML is the only input markup and is handled under
 
 ## Consequences
 
-- No external converter is spawned. Extraction and conversion run in Alexandria's own worker
-  process under a watchdog with wall-clock and memory limits, because .NET cannot bound memory
-  per task inside a process; a hostile file can only take down the disposable worker.
+- No external converter is spawned. Extraction runs in Alexandria's own short-lived **extraction
+  child process** (no database or network access) under a wall-clock limit and a memory limit
+  enforced by the parent, because .NET cannot bound memory per task inside a process; a hostile
+  file can only take down that disposable child. This holds on both database providers.
 - Rendering fidelity for complex Office layouts (text boxes, floating objects, tracked changes)
   is reduced; the design accepts this for a documentation portal.
 - The same conversion output drives text extraction for search, so what users read is what the
