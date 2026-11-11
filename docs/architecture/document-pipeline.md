@@ -114,9 +114,12 @@ flowchart LR
    one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. The project's model
    policy applies to the embedding profile as to any other: a restricted project whose allow-list
    does not include the site's embedding profile is left lexical-only, and its dashboard says so;
-   restricting a policy afterwards deletes the project's existing vectors in that space and emits
-   `IndexChange(EmbeddingsWithdrawn)`; unverified external embedding profiles are never used for
-   restricted projects. A generation with no chunks (an image, an empty page) has nothing to embed
+   the same **embeddable predicate** is evaluated when a `PublishEmbeddings` is applied (a set for
+   a source that is not embeddable here is not stored), at query time (vector search never returns
+   a source whose project forbids the active space's profile) and periodically by the reconciler,
+   which removes vectors of sources that stopped being embeddable after a policy restriction or a
+   move into a lexical-only project, so withdrawal never depends on an event having fired;
+   unverified external embedding profiles are never used for restricted projects. A generation with no chunks (an image, an empty page) has nothing to embed
    and is complete as it stands. When **every** chunk of the generation has a vector in a space,
    one `PublishEmbeddings` change (vector array as a blob, carrying the generation's `OutputHash`,
    judged by a receiver only against a generation row that holds that hash or was published by the
@@ -388,7 +391,13 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
   ([ADR-0014](decisions/ADR-0014-id-based-page-urls.md)).
 - The editor is a split view (Markdown source, live preview) built as a Blazor component with a
   plain `<textarea>` enhanced by a small amount of JavaScript interop for keyboard shortcuts and
-  image paste. No third-party editor framework is required.
+  image paste. No third-party editor framework is required. Because the editor runs over the
+  Blazor circuit, a dropped circuit would otherwise lose unsaved text, so the same interop
+  **autosaves the draft in the browser** (`localStorage` on the application origin, keyed by page
+  and base revision, every few seconds and on every pause in typing), offers to restore it when
+  the editor reopens on the same base revision, and clears it on save or discard. The draft never
+  leaves the user's machine; a site setting turns the autosave off for shared workstations, where
+  a draft left in the browser profile would be readable by the next user.
 - Saving creates a `PageRevision` whose `ParentRevisionId` is the revision the editor loaded. If
   the current revision moved meanwhile (another user, or replication), the save is rejected with a
   three-way diff (DiffPlex, Apache 2.0, for line diffs; the merge itself is in-tree) so the author

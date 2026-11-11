@@ -239,4 +239,5 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 
 Inference hosts are sized by the hardware profile table above; interactive chat throughput is
 the usual bottleneck. Capacity for a profile is added by placing its model file on another host or
-device, and the per-profile, per-class admission queues make overload degrade gracefully.
+device, and the router's per-profile, per-class queues, which drain across every instance of a
+profile, make overload degrade gracefully.

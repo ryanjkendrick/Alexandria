@@ -50,9 +50,15 @@ SQLite, over any link, and extends to more than two sites.
   change in the buffer with an alert until local time catches up. Because an HLC is monotone, a
   single write stamped during a large forward clock jump would otherwise pin the whole stream in
   the future, so the origin **refuses writes** when its wall clock runs ahead of its last HLC plus
-  elapsed monotonic time by more than the bound, until an operator confirms the time, and the
-  receiver has an audited override that accepts a deferred stream unaltered. Age-based decisions
-  use wall-clock fields, never the HLC.
+  elapsed time on a suspend-counting monotonic clock by more than the bound. That evidence
+  survives a service restart but not a reboot, so after a reboot the new time is accepted
+  automatically when the operating system's time synchronisation or the peer's clock corroborates
+  it, and an operator is needed only when nothing does. The receiver has an audited override that
+  accepts a deferred stream unaltered. Age-based decisions use wall-clock fields, never the HLC.
+- Every write passes through the one counter lock, so the lock has limits (lock, statement and
+  idle-in-transaction timeouts; nothing but local row writes while it is held; batched audit
+  events) and a write-rate target tested on PostgreSQL in phase 0, with a single-committer design
+  as the fallback if the target is missed.
 - Every site has a random incarnation identifier allocated afresh on restore or re-seed, so a
   site that goes back in time never re-issues sequence numbers its peers have already applied,
   even if the same backup is restored twice. Retired incarnations are fenced by a **high-water
@@ -98,7 +104,10 @@ SQLite, over any link, and extends to more than two sites.
   the deleter saw, so a concurrent unseen revision keeps the entity live and flagged rather than
   being silently lost. A local repair depends on the intermediate state a site passed through and
   makes sites diverge; a projection of converged inputs converges. Tombstoned entities are excluded
-  from every projection. Page URLs are id-based so that no slug projection is needed
+  from every projection except key allocation (a deleted project keeps its key until purged), and
+  hard deletion is a replicated, final `Purge` in a grow-only set
+  ([ADR-0016](ADR-0016-replicated-purge.md)), so retention timing never makes sites diverge. Page
+  URLs are id-based so that no slug projection is needed
   ([ADR-0014](ADR-0014-id-based-page-urls.md)). Replicated cross-row references are not database
   foreign keys.
 - Changes declare their dependencies and are buffered until those exist (live or tombstoned),
@@ -111,7 +120,8 @@ SQLite, over any link, and extends to more than two sites.
   inputs, including every tool version that influences the output).
 - Consistency is eventual. Permission changes propagate with replication lag, which is documented
   for operators.
-- The change log and tombstones have retention requirements that interact with backups; seeding
+- The change log and tombstones are both kept until the peer has acknowledged them and a minimum
+  age has passed; the pruned-history check is what ties them to backups. Seeding
   is a **seed export** (replicated tables only) plus catch-up, not a replay from the beginning of
   the log and not a copy of the peer's backup, which would carry its site-local state.
 - Version 1 supports two sites. Transitive forwarding for three or more sites is deferred.

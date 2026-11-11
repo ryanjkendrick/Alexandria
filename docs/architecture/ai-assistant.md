@@ -93,7 +93,9 @@ Routing works at the level of instances; hosts are just where instances live.
    are none, the message is refused with a clear "profile unavailable" and the profiles that are
    available.
 3. It sends the request to the instance with the most free slots as reported by that instance's
-   scheduler, counting its own in-flight requests. (Conversation affinity for prompt-cache reuse is
+   scheduler, counting its own in-flight requests; when no instance of the profile has a free slot
+   for the request's class, the request waits in the **router's queue for that profile** (below)
+   and goes to whichever instance frees a slot first. (Conversation affinity for prompt-cache reuse is
    a later-phase optimisation; it only helps if the prompt layout keeps the conversation prefix
    stable, which is specified under "Prompting".)
 4. The stream is pinned to the chosen instance until it completes. An instance or host failure
@@ -109,10 +111,20 @@ instance, not in the web process. It enforces the instance's slot count exactly 
 `llama-server` silently queue beyond its slots), runs **priority classes** (interactive chat,
 interactive query embedding, bulk ingestion), reserves at least one slot on every embedding
 instance for interactive query embeddings so that a chat turn is never stuck behind a bulk
-re-embedding, and reports free slots per class in the heartbeat. The web process and the worker
-both submit to that scheduler; because admission is decided where the slots are, two submitting
-processes cannot overcommit the same slot. Requests beyond capacity queue **per profile and class**
-with a visible position and a timeout, so a busy small model never blocks the large one.
+re-embedding, and reports free slots per class in the heartbeat and on every completion. An
+instance **admits or refuses; it does not hold a waiting line**, because a line behind one instance
+would keep a request waiting there while another instance of the same profile freed a slot.
+
+The waiting line has one owner: the **router in the web process keeps one queue per profile and
+priority class** for the site. A request that finds no free slot waits there with a visible
+position and a timeout, and is dispatched to the first instance of the profile that reports a free
+slot for its class, so a profile served by several hosts drains as one pool and a busy small model
+never blocks the large one. The web process is the only submitter (it holds the only client
+certificate a host accepts): the worker sends its embedding and rerank batches through the web
+process's internal router endpoint at the bulk class rather than to hosts directly, so no second
+process can overcommit a slot or jump the queue. Admission stays authoritative at the instance: if
+a dispatch races a heartbeat and the slot is gone, the instance refuses and the request returns to
+the head of its queue.
 
 ### Engine
 
@@ -247,9 +259,12 @@ replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
 
 Project model policies apply to embedding and rerank profiles exactly as to chat profiles: a
 restricted project must list its embedding profile or it is indexed lexically only, which the
-project dashboard shows; restricting a policy afterwards withdraws the project's existing vectors
-from that space and from every in-memory index. Unverified external profiles are never used to
-embed a restricted project's content. The policy protects the project's **stored text**, not the
+project dashboard shows. Whether a source may have vectors is a predicate, not an event: it is
+checked when an embedding set is applied, at query time (vector search never returns a source whose
+project forbids the active space's profile, whether or not its vectors have been removed yet) and
+periodically by the reconciler, which removes vectors after a policy restriction or a move into a
+lexical-only project. Unverified external profiles are never used to embed a restricted project's
+content. The policy protects the project's **stored text**, not the
 user's own words: a user's typed query is embedded into the active space whenever at least one
 project in scope allows that profile, just as the question itself goes to whichever chat profile the
 user chose, and the composer shows which projects in scope are lexical-only so the user knows those
@@ -328,9 +343,14 @@ flowchart TB
   rank fusion combines the two without tuning. Content whose current revision is not yet embedded
   is found through the lexical branch alone until it is ([document-pipeline.md](document-pipeline.md#what-a-user-sees-after-an-edit)).
 - **Vector search** runs in the site's active embedding space over an in-process exact index
-  (`System.Numerics.Tensors`) for corpora up to about ten million chunks, and over `pgvector` on
-  PostgreSQL beyond that. The index is owned by the serving process, loaded from a snapshot at
-  start-up (about a minute per million chunks) and kept current by consuming the commit-ordered
+  (`System.Numerics.Tensors`) for corpora up to **one million chunks until measured**, and over
+  `pgvector` on PostgreSQL beyond the measured ceiling. The earlier ten-million figure is withdrawn:
+  at about 1.5 KB per chunk in float16 it means 15 GB inside the web process and a start-up of
+  roughly ten minutes with lexical-only search. Phase 2 benchmarks query latency, memory and load
+  time at one and ten million chunks, the int8 representation first (half the memory, and integer
+  dot products are the better-trodden SIMD path) and float16 second, and the ceiling is restated
+  from those numbers. The index is owned by the serving process, loaded from a snapshot at
+  start-up (estimated at a minute per million chunks) and kept current by consuming the commit-ordered
   `IndexChange` feed ([data-model.md](data-model.md#index-ownership)). Until it is loaded, or when
   no embedding instance is healthy for the active space, retrieval runs full-text only and the
   dashboard says so. Full-text search never depends on the inference pool, so a portal without the

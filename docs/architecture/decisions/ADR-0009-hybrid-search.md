@@ -32,7 +32,10 @@ without touching callers.
 
 - Exact vector search is linear in corpus size; at 768 dimensions and one million chunks a query
   scans about 1.5 GB of float16 values, which SIMD handles in well under a second on the reference
-  hardware, and remains acceptable to about ten million chunks. An in-tree HNSW index was
+  hardware by estimate. **One million chunks is the in-process ceiling until measured**: ten
+  million would be 15 GB of float16 inside the web process and about ten minutes of lexical-only
+  start-up, so phase 2 benchmarks latency, memory and load time at one and ten million chunks,
+  int8 first and float16 second, and the ceiling is restated from the result. An in-tree HNSW index was
   considered and **dropped**: it would still be memory-resident (roughly 1.5 KB per chunk) and so
   would not raise the ceiling, while incremental inserts and deletes make it a substantial
   component. `pgvector` is the disk-resident path beyond the in-memory range.

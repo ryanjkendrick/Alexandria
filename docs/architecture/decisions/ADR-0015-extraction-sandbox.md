@@ -101,6 +101,23 @@ user namespaces), the installer offers the fallback: a **systemd template unit**
 D-Bus under a polkit rule that lets the worker account start and stop exactly that template. If
 neither mechanism is available, extraction refuses to run.
 
+### Containers
+
+Neither Linux mechanism can be assumed inside a container: a default container runtime usually
+forbids creating user namespaces and runs no systemd, so an application container built naively
+would refuse to extract. The container images planned for a later phase therefore use the
+**container boundary itself as the sandbox**. Extraction runs in a dedicated container, separate
+from the application container, started with no network (`--network none`), a read-only root
+filesystem, every capability dropped, `no-new-privileges`, a memory limit, and one volume: a
+scratch volume shared with the worker and nothing else (no data root, no secrets, no database
+socket). The worker places a job directory on the scratch volume and the extraction container
+runs one child per file and writes the result back; there is no network path between them. Each
+extraction container processes **one job at a time** and the scratch volume holds only that job,
+so a compromised child cannot read another file in flight; throughput is added with replicas, each
+with its own volume. The contract and the adversarial self-test are unchanged, and the worker
+still refuses to extract if the self-test fails. This pattern is validated when the images are
+built; until then containers are not a supported deployment.
+
 ## Consequences
 
 - The "no database or network access" promise is enforced by the kernel, not by the absence of
