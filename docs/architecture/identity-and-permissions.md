@@ -95,7 +95,9 @@ user without explicit membership. `Private` projects require membership.
 
 Project lifecycle: **archive** hides a project from navigation and search defaults while keeping it
 readable to members; **delete** is a tombstone that makes the project and all its contents
-inaccessible, reversible by a System Administrator until the retention job hard-deletes it.
+inaccessible, reversible by a System Administrator until it is purged. A purge is a replicated,
+final operation issued by retention once the peer has acknowledged the delete and the minimum age
+has passed, or at once by an explicit, audited expunge. A deleted project keeps its key until then.
 
 ### Resolution
 

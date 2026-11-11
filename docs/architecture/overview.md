@@ -292,8 +292,10 @@ rendered answer cannot send what the model saw anywhere else.
 - **Time.** Every change carries a hybrid logical clock timestamp, which is robust to modest clock
   skew between sites, and every mutable row stores the timestamp of its last write. Timestamps are
   never altered after assignment; a change from a site whose clock is too far ahead is held, not
-  rewritten, a site whose own clock jumps forward refuses writes until an operator confirms the
-  time, and an operator can accept a held stream unaltered. Nothing interprets the clock's physical
+  rewritten, a site whose own clock jumps forward refuses writes (after a reboot it accepts the
+  new time by itself when the operating system's time synchronisation or the peer corroborates
+  it, and waits for an operator only when nothing does), and an operator can accept a held stream
+  unaltered. Nothing interprets the clock's physical
   part as a date; ages use wall-clock fields. NTP (or the domain time service) is still
   recommended. HLC is present from the first release even on a single site.
 - **Versioning.** Page revisions and document versions are immutable and append-only. The current

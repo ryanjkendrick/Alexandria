@@ -11,8 +11,8 @@
 | Accidental deletion or bad edit | Minutes: restore from page revision or document version history, no backup needed |
 
 Backup tooling, including the nightly scheduler and prune, is part of the first release, not a
-later phase: the change log, tombstone retention and blob garbage collection are all specified
-relative to backup retention, so none of them can ship without it.
+later phase: blob garbage collection, the pruned-history check and audit retention are all
+specified relative to backups, so none of them can ship without it.
 
 ## What must be protected
 
@@ -39,7 +39,14 @@ alexandria restore         <backup-id> [--to <data-root>] [--database <connectio
 alexandria site seed       --from <peer>
 alexandria site export     --seed <path>    # replicated tables only, for seeding
 alexandria replication accept-skew --origin <site>   # apply a stream deferred for clock skew, unaltered
+alexandria content restore --project <key-or-id> --before <timestamp>   # prints the resolved project id and name, then asks for confirmation
+alexandria content expunge --id <entity-id> --reason <text>             # replicated, audited hard deletion; by id only, never by key
+alexandria audit export    --before <date> --to <path>
 ```
+
+Commands that change or remove content resolve a project **by id**. A key is accepted as a
+convenience, but the command prints the id and name it resolved to and waits for confirmation,
+and `content expunge` accepts an id only.
 
 A backup target holds many backups that share one content-addressed pool. Per-backup files live
 in their own directory so that no backup overwrites another's manifest, keys or configuration:
@@ -267,9 +274,28 @@ created after the last backup is lost.
 ### Accidental mass deletion or malicious edits
 
 Deletions are soft, revisions are immutable, and both replicate. Restore from history in the UI or
-with `alexandria content restore --project <key> --before <timestamp>`, which creates new revisions
+with `alexandria content restore --project <key-or-id> --before <timestamp>`, which creates new revisions
 restoring state as of a time. Replication propagates the restoration like any edit. Only if
 tombstones have been purged by retention is a backup needed.
+
+### Content that must be removed promptly
+
+A document shared by mistake cannot wait for retention. `alexandria content expunge --id <id>`
+(System Administrator, with a reason, audited) issues a replicated `Purge` at once, on a live or a
+deleted page, document, attachment or project, without waiting for the peer's acknowledgement or
+the minimum age ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). At every site that applies it
+the entity, its revisions or versions, attachments, chunks, vectors and rendered views are removed;
+citations to it lose their quoted text; every message whose prompt drew on it is redacted; the
+payloads of its change-log rows are replaced by stubs; and its blobs, where nothing else references
+them, are condemned and swept without the usual grace period once no running backup pins them.
+Three limits are stated to the operator rather than hidden:
+
+- A partitioned peer applies the purge when the link returns; until then the content is still
+  there, and the dashboard says which sites have applied it.
+- **Backups are immutable and are not rewritten.** The command reports every backup in the pool
+  that still contains the content; the operator prunes those backups or keeps them under separate
+  custody, and restoring one brings the content back only until replay re-applies the purge.
+- Purged is final. The only way back is a backup taken before the expunge.
 
 ### Corrupted or compromised content replicated to all sites
 
@@ -281,7 +307,7 @@ they descend linearly from the clean heads they are not conflicts at all; they w
 current again, with malicious deletes and register writes winning by last-writer-wins.
 
 1. **Revert from history** (preferred when tombstones and revisions are intact): run
-   `alexandria content restore --project <key> --before <timestamp>` at either site. It creates new
+   `alexandria content restore --project <key-or-id> --before <timestamp>` at either site. It creates new
    revisions and registers restoring the state as of the time, which replicate like any edit and
    keep every good change made since. Revoke the credentials used in the incident first.
 2. **Restore and reseed** (when history itself is damaged or purged): restore the earliest clean

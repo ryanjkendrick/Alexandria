@@ -5,21 +5,28 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed seven times.
+- Architecture documents and ADRs, reviewed eight times.
 - Solution skeleton with project boundaries and an empty test suite per module.
 - **Convergence and recovery model first:** registers, projections (tree, project key, revision
   heads, liveness and the delete-conflict banner over a grow-only set of delete records with
   observed heads, project liveness and the unseen-content flag over delete records with observed
   watermarks compared with membership coordinates including moves and attachments, project keys
-  allocated sequentially over the whole keyspace), dependency buffering with separate received and
-  applied cursors and buffered-change blob liveness, clock-skew deferral with the origin-side
-  clock-jump guard and the receiver override, incarnations with maximum-merged fences, "retired is
+  allocated sequentially over the whole keyspace and held by deleted projects until purged), hard
+  deletion as a replicated, final purge in a grow-only set with orphaned content by projection,
+  dependency buffering with separate received and applied cursors and buffered-change blob
+  liveness, clock-skew deferral with the origin-side clock-jump guard (boot-scoped monotonic
+  evidence, corroboration after a reboot) and the receiver override, incarnations with maximum-merged fences, "retired is
   final" with the fixed evaluation order and never-pruned cursors, content-addressed chunking
   configurations named by a replicated register, derivation generations with the origin-wins
   output-hash rule and embedding sets judged against generation state (never a change identifier,
   so seeded sites converge), and the two-phase blob collector are implemented against
   in-memory SQLite in `Alexandria.Replication.Tests` with every review counterexample as a test,
   before the portal schema is built. The rules shape the schema, not the reverse.
+- **Counter load test on PostgreSQL.** The in-memory harness cannot show flush cost or a lock
+  convoy, so the sequence counter is driven on a real PostgreSQL instance at its target (200
+  stamped commits per second, 99th-percentile wait under 50 milliseconds) and with a frozen lock
+  holder that the timeouts must clear. The result decides between the row lock and the
+  single-committer fallback before any schema depends on either.
 
 ## Phase 1: One proven portal slice, then the single-site portal
 
@@ -36,8 +43,10 @@ documentation portal on one machine, no assistant yet.
 - PostgreSQL and SQLite providers, migrations, portable job leasing, SQLite single-writer mode with
   `BEGIN IMMEDIATE`.
 - **Hybrid logical clock and sequence from one locked counter (taken as late as possible in the
-  transaction), site incarnation, clock-jump guard, dependency-declaring change log written on
-  every mutation**, so that every row created in phase 1 is orderable and replicable in phase 3.
+  transaction, with lock, statement and idle-in-transaction timeouts and batched audit events),
+  site incarnation, clock-jump guard with automatic acceptance after a corroborated reboot,
+  dependency-declaring change log written on every mutation**, so that every row created in
+  phase 1 is orderable and replicable in phase 3.
 - Derivation generations with output hashes and content-addressed chunking configurations,
   source-structure block ids with a versioned location scheme and the quoted-text fallback,
   commit-ordered `IndexChange` feed and the four ingestion states (downloadable, viewable,
@@ -46,8 +55,10 @@ documentation portal on one machine, no assistant yet.
 - Local accounts, Active Directory (LDAPS form and Kerberos single sign-on, with the application
   host name on HTTP/1.1 per SNI), site-local group cache, role assignments and group-to-role
   mappings, personal access tokens, per-action access evaluation with the full invalidation set.
-- Projects, page tree with id-based URLs, Markdown editor with preview, revisions with merge
-  revisions and the heads projection, attachments, labels, archive and delete.
+- Projects, page tree with id-based URLs, Markdown editor with preview and browser-local draft
+  autosave, revisions with merge revisions and the heads projection, attachments, labels, archive
+  and delete; retention purge and on-demand expunge (ADR-0016), with destructive commands resolving
+  projects by id.
 - Document upload (multipart endpoint), versioning, content-addressed blob store with two-phase
   garbage collection; site-local on-demand render job and rendered-view cache outside the pool.
 - Extractors and viewers: PDF (pdf.js), DOCX, RTF, Markdown, text, CSV, HTML and SVG (AngleSharp
@@ -61,9 +72,10 @@ documentation portal on one machine, no assistant yet.
   explicit rejoin run via service stop and maintenance mode, the site-local credential reset on
   restore with peer registrations kept and confirmed on the console (`--reset-peers` to clear
   them), fresh incarnation adopted after merging the peer's clocks, and dependency-aware replay;
-  seed export including the exporter's own counter; tombstone and blob retention tied to backup
-  retention.
-- Admin UI: users, projects, settings, audit log, backup status, directory reachability.
+  seed export including the exporter's own counter; blob retention tied to backup retention, and
+  the expunge report of backups that still hold purged content.
+- Admin UI: users, projects, settings, audit log with class-based retention and export, backup
+  status, directory reachability, orphaned content.
 - Offline bundle for Windows and Linux with install scripts, content-host setup, vendor runtime
   option and prerequisite checks.
 
@@ -77,16 +89,21 @@ documentation portal on one machine, no assistant yet.
   registration and heartbeat.
 - Inference pool in the web process: any number of approved hosts per site, each with any number
   of instances pinned to device lists (dynamic-backend `llama-server`), routing by profile across
-  instances to the least-loaded instance, host and instance dashboard, per-message model selection
-  with fail-closed project and profile policies.
+  instances to the least-loaded instance, **one router-owned queue per profile and class** that
+  drains across every instance of the profile (instances admit or refuse; the worker submits
+  through the web process), host and instance dashboard, per-message model selection with
+  fail-closed project and profile policies.
 - Embedding spaces as immutable identities with probe vectors checked by the web process; active
   and warming space roles with explicit cut-over and the embedding reconciler, both over the
-  embeddable-source predicate; project model policy applied to embedding profiles, withdrawing
-  vectors when restricted; embedding jobs retried independently of text publication at the bulk
-  priority class, completing per generation with the output hash and a dependency on the
-  generation's change; in-process exact vector index owned by the web process with
-  snapshot-plus-catch-up from the `IndexChange` feed, attachment-aware ownership updates, bounded
-  over-fetch and database re-check of results; hybrid retrieval with reciprocal rank fusion;
+  embeddable-source predicate; project model policy applied to embedding profiles, with the
+  embeddable predicate evaluated at apply time, at query time and by the reconciler rather than on
+  an event; embedding jobs retried independently of text publication at the bulk priority class,
+  completing per generation with the output hash and judged against generation state; in-process
+  exact vector index owned by the web process with snapshot-plus-catch-up from the `IndexChange`
+  feed, attachment-aware ownership updates, bounded over-fetch and database re-check of results;
+  **a benchmark of that index at one and ten million chunks, int8 first and float16 second, which
+  sets the supported ceiling (one million until then) and decides whether `pgvector` moves
+  earlier**; hybrid retrieval with reciprocal rank fusion;
   prompt-source history taint on user and assistant messages, resolved fail-closed and
   re-evaluated against current ownership, with the longest-eligible-prefix history rule; query
   rewriting on the chosen profile, with the rewrite's provenance checked against every destination
@@ -116,7 +133,10 @@ documentation portal on one machine, no assistant yet.
   keys `ops`, `ops` and `ops-2` in different orders, concurrent chunking-configuration changes,
   restore before a cross-site dependency, seed cursor for the exporter's own stream, generations
   and losing-text embeddings in opposite orders, winning-text embeddings replayed before their
-  generation, embedding catch-up at a seeded site after the generation's change was pruned).
+  generation, embedding catch-up at a seeded site after the generation's change was pruned, a purge
+  before and after a late edit, restore or move, a move into a project purged meanwhile, key
+  allocation across delete, restore and purge, a reboot longer than the skew bound with and
+  without corroboration).
 
 ## Phase 4: Operations maturity
 
@@ -135,7 +155,9 @@ documentation portal on one machine, no assistant yet.
   Editors; conversation-affinity routing.
 - Transitive forwarding and multi-peer retention for three or more sites.
 - OpenTelemetry exporter.
-- Container images and compose examples.
+- Container images and compose examples, with extraction in its own network-less, read-only
+  container per ADR-0015, since the namespace and systemd sandboxes are not available inside a
+  default container.
 
 ## Later ideas (not committed)
 

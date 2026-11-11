@@ -182,9 +182,19 @@ creation, archive and deletion, page and document deletions, moves between proje
 replication peer changes, incarnation changes (restore, seed, fence, self-fence), clock-skew
 overrides, the credential reset performed by a restore, inference host registration, approval and
 disabling, model and policy changes, embedding-space cut-overs, token revocations, administrative
-access to project content, and assistant queries (scope, profile and cited sources). Audit entries
-are visible to System Administrators and exportable, and because the log replicates, revocations
-and host disables recorded in it are re-applied at a site restored from an older backup.
+access to project content, purges and expunges, and assistant queries (scope, profile and cited
+sources). Audit entries are visible to System Administrators and exportable, and because the log
+replicates, revocations and host disables recorded in it are re-applied at a site restored from an
+older backup.
+
+The log has a **retention rule**, since it records every login and every assistant query and would
+otherwise grow without bound at both sites. Events carry a wall-clock `CreatedAt` and a class.
+**Administrative** events (permissions, roles, policies, restores, incarnation changes, purges,
+host and peer changes) are kept indefinitely by default. **Activity** events (logins and failures,
+assistant queries, administrative reads) are kept for a configurable period, two years by default
+and never shorter than the backup retention period, then removed at each site once the peer has
+acknowledged them; `alexandria audit export` writes them to a file first where an organisation
+must keep them longer. Changing the retention period is itself an administrative audit event.
 
 ## Supply chain
 

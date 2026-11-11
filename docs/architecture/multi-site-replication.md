@@ -56,9 +56,9 @@ Every write transaction appends a `Change`:
 | `Hlc` | Hybrid logical clock timestamp (48-bit physical milliseconds, 32-bit logical counter, site id, incarnation) taken under the same lock as `Sequence` |
 | `CreatedAt` | Wall-clock time at the origin, informational only; every age-based decision (retention, lag, buffer age) uses this or the receiver's own clock, never the HLC |
 | `EntityType`, `EntityId` | What was changed |
-| `Operation` | `Create`, `Update`, `Delete` (tombstone, with observed heads), `Restore`, `AddRevision`, `AddMember`, `PublishGeneration`, `PublishEmbeddings` and similar domain operations |
+| `Operation` | `Create`, `Update`, `Delete` (tombstone, with observed heads), `Restore`, `AddRevision`, `AddMember`, `PublishGeneration`, `PublishEmbeddings`, `Purge` (hard deletion, final) and similar domain operations |
 | `Payload` | JSON with the new state (for `Update`, the changed fields each with its own HLC) |
-| `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the parents of a revision, the heads a delete observed, the source version of a chunk generation), and, for `PublishEmbeddings`, the identifier of the `PublishGeneration` change whose output it embedded |
+| `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the parents of a revision, the heads a delete observed, the source version of a chunk generation). Dependencies always name entities, never changes: a `PublishEmbeddings` is judged against the state of its generation row (see "Dependencies and apply order") |
 | `ActorId` | Who did it |
 | `BlobHashes` | Blobs the change references (document bytes, and the vector arrays of `PublishEmbeddings`); must be present before the change is applied, and are treated as live by the collector while the change sits in the buffer |
 
@@ -103,6 +103,33 @@ rows under one change where the domain allows it. Lock wait time is a metric on 
 simulation harness includes a test that commits transactions out of allocation order to guard the
 invariant.
 
+Every write on a site passes through this one lock, so it has **limits and a budget**, not only a
+metric:
+
+- **Nothing but local row writes** happens between taking the counter and commit: no call to an
+  inference host, a peer, the directory or the blob store, and no wait on a user.
+- **A stalled holder is removed by the database, not waited for.** On PostgreSQL the counter
+  statement runs under `lock_timeout` (default 5 seconds; a request that cannot take the counter
+  fails with a retryable error instead of hanging), the application role has
+  `idle_in_transaction_session_timeout` (default 30 seconds) and writer transactions a
+  `statement_timeout`, and connections use TCP keepalives with `tcp_user_timeout`, so a worker that
+  loses its connection or freezes mid-transaction is terminated and its lock released within
+  seconds rather than at the operating system's default of hours. On SQLite the single writer
+  queue already bounds this, with `busy_timeout` as the limit.
+- **High-volume events are batched.** Audit events that accompany no other write (logins,
+  assistant queries, administrative reads) go through a batching writer that commits many events
+  in one transaction under one acquisition; the request completes when its batch commits, so
+  nothing is acknowledged before it is durable. Replication apply batches in the same way.
+- **The budget is tested on PostgreSQL in phase 0**, because the in-memory SQLite harness can show
+  neither the cost of a disk flush per commit nor a lock convoy. The target is a sustained 200
+  stamped commits per second with a 99th-percentile counter wait under 50 milliseconds on the
+  reference hardware with `synchronous_commit` on, roughly twenty times the write rate expected at
+  the 500-user ceiling (an estimate, to be replaced by the measurement), plus a fault test in which
+  a holder is frozen and writes must resume within the timeouts above. If the target is missed, the
+  fallback is a **single committer**: write sets are queued to one writer that applies several per
+  transaction, which is group commit at the application level and keeps the same ordering
+  invariant. That choice is made on phase 0 numbers, before the schema hardens.
+
 ### Hybrid logical clocks
 
 Each site keeps an HLC that advances with the local clock and with every timestamp it receives.
@@ -129,10 +156,22 @@ physical component at least that far ahead, however quickly the clock is correct
 would defer that site's entire stream for thirty days. Two further rules therefore apply:
 
 - **Origin-side guard.** Before stamping, a site compares its wall clock with its last committed
-  HLC plus the elapsed monotonic time (`Stopwatch`) since that commit. If the wall clock is ahead of
-  that expectation by more than the skew bound, the site refuses the write, goes **read-only** and
-  raises an alert; an operator who has confirmed the clock is right (the machine was off for the
-  interval, for instance) acknowledges the alert and writes resume at the new time. A backward
+  HLC plus the time elapsed since that commit on a **monotonic clock that counts suspend**
+  (`CLOCK_BOOTTIME` on Linux, biased interrupt time on Windows; `Stopwatch` alone stops during
+  suspend on Linux). If the wall clock is ahead of that expectation by more than the skew bound,
+  the site refuses the write, goes **read-only** and raises an alert. The elapsed-time evidence is
+  stored beside `LastHlc` as the boot identifier and the boot-clock reading, so it survives a
+  **service restart** within one boot and a plain restart needs nothing. It cannot survive a
+  **reboot**, a power-off or a virtual-machine migration, and after one the wall clock is
+  legitimately ahead of the last HLC by the length of the outage. Demanding an operator after every
+  patch reboot would turn routine maintenance into a manual step, so when the monotonic evidence is
+  gone the site accepts the new time **automatically if a second source corroborates it**: the
+  operating system reports its clock synchronised (the kernel's synchronised flag on Linux, the
+  Windows Time service status), or the peer's clock, returned on the replication handshake, agrees
+  with the local wall clock within the skew bound. A site with no registered peer accepts the time
+  with an audit event, since there is no stream to pin. Only when nothing corroborates (an
+  unsynchronised clock and an unreachable peer) does the site stay read-only, until corroboration
+  arrives, which clears the alert by itself, or an operator acknowledges it. A backward
   jump needs no guard: the HLC simply continues from its last value with the logical counter until
   wall time catches up. The 32-bit logical counter cannot overflow in practice (it allows four
   billion writes within one millisecond of physical time); if it ever does, the site stops writing
@@ -232,12 +271,15 @@ depend on the intermediate state a site happened to pass through and would make 
 Instead each site keeps the registers and graphs as written and computes **materialised
 projections** from them with deterministic rules. Because the inputs converge and each rule is a
 pure function of the inputs, the projections converge too. Tombstoned entities are excluded from
-every projection, so site-local purge timing cannot change a projection.
+every projection except key allocation (a deleted project keeps its key until it is purged), and
+hard deletion is itself a **replicated, final `Purge`** recorded in a grow-only set
+([ADR-0016](decisions/ADR-0016-replicated-purge.md)), so the moment at which a site's retention
+job runs can never make projections diverge.
 
 | Projection | Inputs | Rule |
 |------------|--------|------|
 | **Page tree** (`Page.ParentPageId`) | `Page.RequestedParentId` registers, page liveness, page `ProjectId` | A requested parent is *effective* only if it exists, is live and is in the same project as the page; otherwise the page is materialised at its own project's root and flagged. Walk from each page up effective parents. If the walk enters a cycle, the cycle member whose parent register has the **highest HLC** (ties by lowest page id) is materialised at the root and flagged, and the walk is repeated. Each page has exactly one parent register, so cycles are disjoint and the rule terminates. A flagged page keeps its register; an editor re-parents it by writing a new register value. |
-| **Project key** (`Project.Key`) | `Project.RequestedKey` registers, project liveness | Keys are allocated **sequentially over the whole keyspace** in the order of the key registers' HLCs: each live project, taken in that order, receives its requested key if no earlier allocation holds it, otherwise the first of `<key>-2`, `<key>-3`, ... that no earlier allocation holds. A project that explicitly requests `ops-2` after two projects requested `ops` therefore becomes `ops-2-2`, so generated suffixes never collide with requested keys and the projection is both deterministic and unique. The owner of a suffixed project is told only that the key was taken. Project keys are the only unique natural key in the system. |
+| **Project key** (`Project.Key`) | `Project.RequestedKey` registers of every project that has not been purged, live or deleted | Keys are allocated **sequentially over the whole keyspace** in the order of the key registers' HLCs: each project that has not been purged, **live or deleted**, taken in that order, receives its requested key if no earlier allocation holds it, otherwise the first of `<key>-2`, `<key>-3`, ... that no earlier allocation holds. A project that explicitly requests `ops-2` after two projects requested `ops` therefore becomes `ops-2-2`, so generated suffixes never collide with requested keys and the projection is both deterministic and unique. A deleted project **keeps its key until it is purged**, so deleting the first `ops` does not promote `ops-2` and restoring it does not demote anything: a key never moves between projects because of a delete or a restore, only when the holder is purged or renamed, both of which are replicated and ordered. The owner of a suffixed project is told only that the key was taken. Project keys are the only unique natural key in the system. |
 | **Current revision** (`Page.CurrentRevisionId`, `Document.CurrentVersionId`) and **conflict flag** | The revision graph: every `PageRevision` with its `ParentRevisionId` and `MergedFromRevisionIds` | *Heads* are revisions that no other revision names as a parent or merged-from. The current revision is the head with the highest HLC; the page is in conflict when there is more than one head. A merge revision that names all current heads as parents (one parent plus any number of merged-from) resolves the conflict at every site by construction, regardless of the order in which revisions arrive. The same rule applies to document versions. Neither the current pointer nor the flag is a stored register. |
 | **Liveness** (`Page.IsDeleted`, `Document.IsDeleted`) | The **grow-only set** of delete records `Deletes = {(DeletedHlc, DeletedHeads)}`, the restore register `RestoreHlc`, and the revision graph | Each `Delete` adds a record with its HLC and the set of revision heads the deleting site could see (`DeletedHeads`); those heads are dependencies of the `Delete` change, so the rule is never evaluated over a graph that lacks them. Let *D* be the records with `DeletedHlc > RestoreHlc`. Two projections follow. `IsDeleted`: *D* is non-empty **and** every current head is in the union of the `DeletedHeads` of *D*. `IsDeleteConflicted` (the "deleted while someone was editing" banner): *D* is non-empty and the entity is **not** deleted. Records are unioned, not last-writer-wins, so two users who delete concurrently at the two sites (each observing a different concurrent head) together cover both heads and the page is deleted, as both intended. A revision no deleter saw (a concurrent edit during a partition) is never silently destroyed: the entity stays live and carries the banner, and the editor may delete again (observing the new head) or keep it. **Only `Restore` writes `RestoreHlc`.** An `AddRevision` that arrives by replication never touches it, so a concurrent partition edit always produces `IsDeleted = false, IsDeleteConflicted = true` rather than silently emptying *D*; the banner's "keep" action, and a save made through the UI on an entity the user can see is deleted or conflicted, write `RestoreHlc` in the same transaction as the revision, which empties *D* and clears both projections. Metadata changes (position, labels, title) never affect liveness, so a concurrent drag-reorder cannot resurrect a deleted page. The rule is a pure function of the set, the register and the graph, so it is independent of arrival order and of clock skew between the deleter and the editor. |
 | **Project liveness** (`Project.IsDeleted`) and **unseen-content flag** (`Project.HasUnseenContent`) | The grow-only set `Project.Deletes = {(DeletedHlc, ObservedWatermarks)}`, the restore register `RestoreHlc`, the origin coordinates `(OriginSiteId, OriginIncarnation, Sequence)` that every replicated row records for the change that created it, and the coordinates each page's and document's `ProjectId` register records for the change that last wrote it | A project has no revision graph, so each `DeleteProject` records instead the deleting site's **applied watermark per origin incarnation** at the moment of deletion (its own sequence for its own stream). Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty. `HasUnseenContent`: *D* is non-empty and some live content of the project has **membership coordinates** above the highest watermark in *D* for that origin incarnation, meaning no deleter had seen it in this project. Membership coordinates are: for a page or document, the coordinates of the change that last wrote its `ProjectId` register, so a **move into the project** counts as unseen content exactly like a creation; for a revision, version or attachment, its own creation coordinates, so a revision or attachment added during the partition to a page that already lived in the project is unseen too. Both projections are pure functions of the records and the rows, so the two sites agree whichever arrived first; the earlier rule ("content that *arrives into* a deleted project") depended on arrival order, and a rule over creation coordinates alone would have let a project deletion consume a page moved into it concurrently, since the page's creation preceded the deleter's watermark. While `HasUnseenContent` stands, hard deletion by retention is withheld and the dashboard shows the project; an Admin either restores it (writes `RestoreHlc`) or confirms the deletion, which appends a new record whose watermarks cover the content. Watermarks for an incarnation the record does not name are treated as zero, so content from an incarnation the deleter never heard of is unseen by definition. |
@@ -285,10 +327,19 @@ placeholder.
   closes the replay case: a restored site replaying the peer's stream before its own holds the
   peer's (non-origin) losing generation when the peer's embeddings of the *winning* text arrive,
   buffers them, replays its own winning generation and then applies them.
+- A **purged** entity satisfies a dependency too: its entry in the replicated purge set proves it
+  existed, so a change is never buffered waiting for something that was hard-deleted. A change
+  whose own entity, or the entity that owns it (the page of a revision or attachment, the document
+  of a version, the source of a generation), is purged is a recorded no-op, because purged is
+  final. A change that merely *refers* to a purged entity (a page moved into a purged project, a
+  requested parent that was purged) is applied, and the projections treat the reference as
+  ineffective: the page goes to the root, and content whose project is purged is **orphaned**,
+  visible only to System Administrators on the dashboard until one moves it to a project or
+  expunges it. Both outcomes are functions of replicated state, so both sites reach them.
 - Buffered changes are retried as further changes arrive. A change buffered longer than a bound
-  (default 24 hours) is reported on the dashboard with the missing identifiers; if the dependency
-  has been purged at every site that could hold it, the operator is told to reseed the lagging
-  site, which is the give-up outcome.
+  (default 24 hours) is reported on the dashboard with the missing identifiers; with purged
+  entities handled above, a dependency that never arrives means lost history, and the operator is
+  told to reseed the lagging site, which is the give-up outcome.
 - Changes with an unknown `EntityType` or `Operation` (a peer on a newer minor version), and
   changes deferred for clock skew, are buffered the same way.
 - The blobs a buffered change names are **live** to the garbage collector for as long as the change
@@ -415,6 +466,7 @@ other's change. The rules, per entity kind:
 | Membership and roles | Last-writer-wins by HLC per (project, principal). | Audit log retains both changes. |
 | Conversations and messages | Append-only; messages interleave by HLC. | Never conflicts. |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
+| Purge versus anything | `Purge` adds the entity to a grow-only set; **purged is final**, whatever the HLCs. | A restore, edit or late change to a purged entity is a recorded no-op at both sites; a reference to one is ineffective by projection. Two sites purging the same entity is idempotent. |
 | Derivation generations and embeddings | Immutable and identified by their inputs; origin-wins rules for output-hash mismatch and duplicate vectors. | Converges without arrival-order dependence. |
 | Global settings | Last-writer-wins by HLC per key. | - |
 
@@ -432,7 +484,7 @@ a count is derived by query at each site.
 |-----------|-----------|
 | Link down | Each site serves all reads and writes from its own data. The dashboard shows the peer as unreachable and lag growing. Users with a session are unaffected. New logins depend on directory availability at that site (see below). |
 | Directory unreachable from a site | Kerberos and LDAPS logins at that site fail with a clear message; existing sessions continue with their cached group membership; local break-glass accounts still work. A domain controller on each site's subnet is a deployment prerequisite precisely so that this does not coincide with a link failure. See [identity-and-permissions.md](identity-and-permissions.md#directory-availability). |
-| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. A site whose own clock jumps forward refuses writes until an operator confirms the time; an operator can accept a deferred stream unaltered with `replication accept-skew`. |
+| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. A site whose own clock jumps forward while running refuses writes; after a reboot it accepts the new time by itself when the operating system's time synchronisation or the peer's clock corroborates it, and waits for an operator only when nothing does. An operator can accept a deferred stream unaltered with `replication accept-skew`. |
 | Link restored | Sites exchange the backlog and merge incarnation fences; flagged conflicts appear for the pages involved (typically few: both sites had to edit the same page during the outage). |
 | Site completely lost | Users switch to the other site's address (they must be told the address; sessions and unsaved edits at the lost site are gone). Restore the lost site from backup or seed it from the surviving peer. The surviving peer holds every change the lost site had replicated before failure; changes made at the lost site after its last successful sync and before its failure are lost unless they are in a backup (this is the replication-lag RPO). |
 | Site restored while the link is down | The restore can open the site in **degraded** mode with replay pending, on operator acknowledgement; with a fresh incarnation and LWW this behaves like an ordinary partition, and the fence for the retired incarnation rises to cover whatever the peer received when the link returns. |
@@ -464,8 +516,23 @@ sites.
   the change naming it was still being served to a peer or a restoring site, which would then fail
   to fetch it. The cost is bounded by change retention and is small: vectors are kilobytes per
   chunk against documents of megabytes.
-- Tombstones are retained for the same window plus the backup retention period so that restored
-  backups cannot resurrect deleted content.
+- **Tombstones follow the same two conditions as the log, and hard deletion is a replicated
+  operation.** A deleted entity is purged only when every registered peer's applied watermark has
+  passed its latest delete record **and** the minimum age has passed since that delete (default 90
+  days, by `CreatedAt`); it must also be deleted by projection, not delete-conflicted and, for a
+  project, without unseen content. Age alone would not do: a peer back from a long partition passes
+  the pruned-history check because the log was kept for it, and its changes must still find the
+  entities they touch. When the conditions hold, the retention job at either site issues a
+  **`Purge` change** naming the entity (for a project, each page and document in it and then the
+  project), which replicates and is final; see [ADR-0016](decisions/ADR-0016-replicated-purge.md).
+  The earlier "plus the backup retention period" term is dropped: a backup older than the peer's
+  retained log cannot rejoin by replay anyway (restore step 3), a backup inside the window
+  receives the delete and the purge from the log, and with monthly backups kept for a year the term
+  held deleted content on disk for about fifteen months. Deleted content does remain inside
+  **backups** until they are pruned, which is stated to the operator.
+- **Expunge** is the same `Purge` issued on demand by a System Administrator, without waiting for
+  acknowledgement or age, for content that must be removed promptly; it is described in the backup
+  document.
 
 ## Compatibility between versions
 
@@ -519,5 +586,11 @@ and a document moved into a concurrently deleted project, and an attachment adde
 in both delivery orders; the chunking configuration changed differently at both sites during a
 partition, with both derivations kept distinct and activation following the winning configuration;
 and requested keys `ops`, `ops` and `ops-2` with creation, rename, deletion and restoration in
-different delivery orders. This harness is built **before** the portal schema hardens, so that
+different delivery orders, including deleting and restoring the first holder, which must move no
+key; a purge delivered before and after a late edit, a restore and a move that touch the purged
+entity, with identical results; a page moved into a project that is purged meanwhile, orphaned at
+both sites; the same entity purged at both sites; a reboot longer than the skew bound with and
+without corroboration of the new time, and a service restart within one boot. A separate
+PostgreSQL test drives the sequence counter at its target write rate and freezes a lock holder.
+This harness is built **before** the portal schema hardens, so that
 the replication rules shape the schema rather than the reverse.

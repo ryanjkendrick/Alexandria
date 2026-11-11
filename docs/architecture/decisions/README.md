@@ -21,6 +21,7 @@ replacement.
 | [0013](ADR-0013-inference-pool.md) | Any number of inference hosts per site, routed by profile | Accepted |
 | [0014](ADR-0014-id-based-page-urls.md) | Id-based page URLs; no slug uniqueness | Accepted |
 | [0015](ADR-0015-extraction-sandbox.md) | Extraction runs in an operating-system sandbox, or not at all | Accepted |
+| [0016](ADR-0016-replicated-purge.md) | Hard deletion is a replicated, final purge; expunge on demand | Accepted |
 
 ## Template
 

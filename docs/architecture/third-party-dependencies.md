@@ -97,7 +97,8 @@ exhaustive.
 - Three-way merge of Markdown revisions (on top of DiffPlex line diffs).
 - Background job runner with portable leasing.
 - Vector index: exact search with SIMD. (An in-tree HNSW index was considered and dropped; exact
-  search to about ten million chunks plus `pgvector` beyond that covers the range.)
+  search up to a ceiling to be measured in phase 2, taken as one million chunks until then, plus
+  `pgvector` beyond it covers the range.)
 - Markdown editor component.
 - Backup, restore, seed export and import tooling, two-phase blob garbage collection.
 - Hardware detection and `llama-server` parameter selection; instance scheduler with priority
