@@ -44,6 +44,23 @@ with a small HTTP contract (OpenAI-compatible plus admin).
   process.
 - In-memory indexes are owned by the web process and kept current through a durable change feed,
   because the worker cannot update another process's memory.
+- **A site runs exactly one web process.** The in-memory vector index, the router's per-profile
+  queues, the per-process `IndexChange` cursor and the invalidation of cached access decisions in
+  open circuits all assume it, and nothing in version 1 coordinates two. The process takes a
+  site-wide instance lock in the database at start-up and refuses to start while another holds it,
+  so a second instance started by mistake cannot split the queues or serve from a second index.
+  What follows from this is accepted and stated to operators:
+  - there is no web-tier redundancy inside a site; the second site is the redundancy, reached by
+    its own address;
+  - a restart or upgrade of the web service is an outage for that site's interactive users for
+    as long as it takes (circuits drop and reconnect; unsaved editor text is kept by the browser's
+    draft autosave);
+  - requests waiting in the router's queue live in memory and are lost on restart, to be retried
+    by the client; ingestion work is in the durable job table and resumes;
+  - the number of users a site can hold is what one process can hold. The figure of 500 concurrent
+    users is an estimate, to be measured.
+  Running several web processes behind one address would need a shared index, a shared queue and
+  cross-process invalidation, and is out of scope.
 - Native inference failures are isolated; the portal degrades to "assistant unavailable" while
   remaining fully searchable through full-text search.
 - The inference contract allows any OpenAI-compatible engine to be substituted.

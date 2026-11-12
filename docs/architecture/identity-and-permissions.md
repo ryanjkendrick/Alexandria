@@ -74,7 +74,8 @@ If the directory is nevertheless unreachable from a site:
   default 24 hours), after which the session is signed out;
 - new Kerberos and LDAPS logins fail with a clear "directory unavailable" message; no directory
   password is ever cached by Alexandria;
-- local accounts flagged break-glass continue to work;
+- local accounts flagged break-glass continue to work, at both sites: local credentials
+  replicate, so the account and its current password exist wherever the link last carried them;
 - the directory sync job skips its cycle and the dashboard shows the directory as unreachable.
 
 ## Authorisation model
@@ -133,7 +134,7 @@ search and the assistant; nothing else decides access.
 | HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
 | Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
 | Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are pre-filtered in memory, over-fetched, and re-checked against the database until *k* verified results (or a bound) before any text is returned. |
-| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages, the user's as well as the assistant's, are included only if their effective taint (the **current** projects of every source that entered their prompt or any earlier prompt in the conversation, cited or not, resolved fail-closed so that a purged or missing prompt source excludes the message) is within that scope; because taint grows along the conversation, the model receives the longest eligible prefix, so revoked or policy-excluded content never reaches it through history or through a follow-up that quoted an answer. The user still sees all their own messages. Model policies are fail-closed and apply to embedding and rerank profiles as well as chat. |
+| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages, the user's as well as the assistant's, are included only if their effective taint (the **current** projects of every source that entered their prompt or any earlier prompt in the conversation, cited or not, resolved fail-closed so that a purged or missing prompt source excludes the message) is within that scope; every message is checked on its own and the model receives the longest eligible prefix, so revoked or policy-excluded content never reaches it through history or through a follow-up that quoted an answer. The user still sees all their own messages. Model policies are fail-closed and apply to embedding and rerank profiles as well as chat. |
 | Moves | Moving a page or document to another project requires Editor on both; the move rewrites `ProjectId` on the item. Chunks carry no ownership, so nothing derived can lag behind the move. |
 | Replication | Not a user path; peers authenticate with mutual TLS, are trusted to replicate all data, and apply changes in replication mode without re-evaluating the actor's permissions (see the replication document). |
 | Export | Requires Admin on the project; exports are audit-logged. |
@@ -173,10 +174,16 @@ the last entry can never widen access.
   accounts flagged as such.
 - Admins see effective permissions per user ("why can this person see this project?") including
   the group chain that granted it.
+- Removing a member, a local group member, a label or a role writes a removed value and keeps the
+  row (rule R-3 in [convergence-rules.md](convergence-rules.md#registers-and-sets)). The view can
+  therefore show who removed whom and when, and a removal is never undone by an older addition
+  that arrives late.
 - All permission changes, logins, failed logins, token creation and token revocation are written to
   the audit log; revocations are replicated audit events so that a restored site re-applies them.
 - Restoring a site from a backup revokes every personal access token and ends every session at
-  that site (see the backup document), because the backup may predate a revocation.
+  that site (see the backup document), because the backup may predate a revocation. Unless the
+  restore rejoins a peer, which brings the replicated passwords up to date, it also blocks every
+  local account other than the break-glass ones until its password is reset.
 
 ## Permission consistency across sites
 
@@ -185,5 +192,7 @@ During a link outage, a revocation made at one site is not visible at the other 
 returns; the window is the replication lag. This is inherent to two independently writable sites
 and is documented for operators in [multi-site-replication.md](multi-site-replication.md).
 Membership changes are last-writer-wins by hybrid logical clock, with the audit log preserving
-both sides. Directory group removals, by contrast, take effect at each site independently as soon
+both sides. A removal is a value in the same register, not a deleted row, so a removal at one site
+and a re-add or role change at the other are decided by the later write, identically at both
+sites; neither can be lost or resurrected by the order in which the changes arrive. Directory group removals, by contrast, take effect at each site independently as soon
 as that site's sync job sees them.

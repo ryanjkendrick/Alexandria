@@ -113,18 +113,17 @@ flowchart LR
    the bulk priority class, into the site's **active** embedding space (and into a warming space if
    one is being backfilled), and stores vectors keyed by `EmbeddingSpaceId`. The project's model
    policy applies to the embedding profile as to any other: a restricted project whose allow-list
-   does not include the site's embedding profile is left lexical-only, and its dashboard says so;
-   the same **embeddable predicate** is evaluated when a `PublishEmbeddings` is applied (a set for
-   a source that is not embeddable here is not stored), at query time (vector search never returns
-   a source whose project forbids the active space's profile) and periodically by the reconciler,
-   which removes vectors of sources that stopped being embeddable after a policy restriction or a
-   move into a lexical-only project, so withdrawal never depends on an event having fired;
-   unverified external embedding profiles are never used for restricted projects. A generation with no chunks (an image, an empty page) has nothing to embed
-   and is complete as it stands. When **every** chunk of the generation has a vector in a space,
-   one `PublishEmbeddings` change (vector array as a blob, carrying the generation's `OutputHash`,
-   judged by a receiver only against a generation row that holds that hash or was published by the
-   source's origin site and buffered otherwise, so vectors of a losing text are rejected and vectors
-   of the winning text are never judged before their generation has arrived)
+   does not include the site's embedding profile is left lexical-only, and its dashboard says so.
+   Whether a source may have vectors is the **embeddable predicate** (rule G-5 in
+   [convergence-rules.md](convergence-rules.md#derived-data)), applied when a set arrives, at query
+   time and by the reconciler, so withdrawal never depends on an event having fired; unverified
+   external embedding profiles are never used for restricted projects. Only current sources are
+   embedded: a revision that was superseded before its turn came is skipped. A generation with no
+   chunks (an image, an empty page) has nothing to embed and is complete as it stands. When
+   **every** chunk of the generation has a vector in a space, the vectors are written to the
+   `Embedding` rows, the only place they are stored, and one `PublishEmbeddings` change (the
+   vector array as a transport blob, carrying the generation's `OutputHash`, which a receiver
+   judges by rule D-4)
    and one `IndexChange(EmbeddingsComplete)` event are committed together; nothing is emitted per
    batch, so a partially embedded generation never serves vector queries. This stage is retried
    independently with back-off; if no embedding instance exists (a portal without the assistant,
@@ -152,50 +151,60 @@ different extractor versions would otherwise write different text under the same
 "idempotent" replacement would silently depend on arrival order.
 
 A **generation** is therefore identified by `(SourceKind, SourceId, ExtractorVersion,
-ChunkerVersion, ConfigId)`, is immutable once complete, and owns its chunks (chunk id = hash of
-generation id and ordinal). `ConfigId` is the content hash of the immutable `ChunkingConfiguration`
-the chunks were cut under, so a configuration change is an upgrade like any other and activates the
-same new generation at both sites, and two configurations created concurrently during a partition
-yield two distinguishable generations rather than one identity with two contents. (A monotone
-version number in the identity was the earlier design; both sites could raise it to the same value
-with different settings.) Which configuration is active is a replicated last-writer-wins register,
-`Setting(ActiveChunkingConfigurationId)`. Each generation also records an **output hash**
-over its chunk texts and locations. Two sites that derive the same generation should produce
-identical rows and the second `PublishGeneration` is a no-op. If the output hashes differ, the
-sites must still converge, so the publication from the **origin site of the source** wins (ties by
-lowest site id): the losing site replaces its chunks with the winner's, discards any embeddings it
-derived from the losing text, re-embeds, and raises an alert naming the source so the
-platform-dependent extraction (text normalisation, for instance) is fixed rather than hidden.
-Because a `PublishEmbeddings` carries the output hash of the text it embedded, a set the losing
-site published **before** it learned it had lost is discarded at the winner too, and the losing
-site's re-embedding of the winning text replaces it; without that, the winner could keep vectors of
-one text against chunks of another for ever. The check runs only against a generation row that
-holds the set's hash or was published by the source's origin site, whose publication is final;
-otherwise the set is buffered. A restoring site that replays the peer's stream ahead of its own
-may hold the peer's losing generation when the peer's vectors of the winning text arrive, and
-buffers them for its own generation rather than discarding them as a mismatch. The condition is
-over rows, not over the change log, so a seeded site, which receives rows but no log, can satisfy
-it after the originating changes have long been pruned.
+ChunkerVersion, ConfigId)`, is immutable once published, and owns its chunks (rule G-1 in
+[convergence-rules.md](convergence-rules.md#derived-data)). `ConfigId` is the content hash of the
+immutable `ChunkingConfiguration` the chunks were cut under (G-2), so a configuration change is an
+upgrade like any other and activates the same new generation at both sites, and two
+configurations created concurrently during a partition yield two distinguishable generations
+rather than one identity with two contents. (A monotone version number in the identity was the
+earlier design; both sites could raise it to the same value with different settings.)
+
+Each generation also records an **output hash** over its chunk texts and locations. Two sites that
+derive the same generation should produce identical rows, and the second `PublishGeneration` is
+then a no-op. If the hashes differ the sites must still converge, so one publication wins by rule
+G-3: the losing site replaces its chunks, discards the embeddings it derived from the losing text
+and re-embeds, and an alert names the source so the platform-dependent extraction (text
+normalisation, for instance) is fixed rather than hidden. An embedding set carries the output hash
+of the text it embedded and is judged by rule D-4. That rule is what stops a set the losing site
+published before it learned it had lost from being kept against the winner's chunks, and what
+makes a restoring site that replays the peer's stream ahead of its own buffer the peer's vectors
+of the winning text instead of discarding them as a mismatch.
 
 During a rolling upgrade, two sites can hold two generations for one revision; both are kept.
 Activation has two parts:
 
-- The **lexically active** generation of a revision is a global projection: the complete
-  generation ranking highest by `(ConfigId == active configuration, ExtractorVersion,
-  ChunkerVersion, ConfigId)`. Generations under the active configuration win; among the rest a
-  newer tool chain wins and the configuration hash is a deterministic final tie-break. The tuple is
-  unique per source, and every site activates the same one once both have arrived. When two sites
-  activated different configurations during a partition, the register picks one; the loser's
-  generations stay as rows, are never active once the winner's complete, and are collected by
-  retention.
+- The **lexically active** generation of a revision is a projection (P-8), the same at every site
+  once both generations have arrived: generations under the active configuration win, among the
+  rest a newer tool chain wins, and the configuration hash is a final tie-break. When two sites
+  activated different configurations during a partition, the register picks one, and the loser's
+  generations are never active once the winner's are published.
 - The **semantically active** generation of a revision in a given embedding space is site-local:
   the newest complete generation **of that same revision** that is fully embedded in that space.
   An extractor or chunker upgrade therefore does not drop a revision out of vector search; the
   previous generation keeps serving vector queries until the new one is embedded. (This does not
   extend across revisions: a new revision has no vectors until embedded, as described above.)
 
-Retired generations are kept while any `Citation` references them (citations record the
-generation and ordinal) and while the retention window runs, then garbage-collected.
+#### What is kept for superseded revisions
+
+History is kept as text: every revision and every version stays until it is purged. Derived data
+is not history. It is a cache that can be recomputed (rule G-6), and keeping all of it would make
+storage and index size grow with the number of edits instead of with the content: a page edited
+five hundred times would sit in the full-text index five hundred times.
+
+- **Full-text entries and vectors** exist only for the active generation of a current, live
+  source. They are removed when a revision is superseded, and the vector index loads nothing else.
+- **Chunks** of a generation that is no longer active are kept while a `Citation` held at this
+  site refers to the generation, and otherwise until the minimum age (90 days, measured by rule
+  K-2) has passed since it stopped being active, so a recent answer can still highlight its
+  passage and a quick revert costs nothing. After that the collector removes them; a citation
+  that arrives later still opens the right place through its `SourceId`, `Location` and
+  `QuotedText`.
+- **The generation row** (identity, output hash, publisher) is kept until the source is purged, so
+  the rules that compare publications never lose their inputs.
+
+Collection is site-local, so the two sites may hold different chunks for old revisions. What the
+rules claim is that both select the same generation for every current source. If an expunge makes
+an older revision current again, ingestion derives it again under the same identifiers.
 
 Ownership and eligibility are never written onto chunks: they are resolved from the current source
 entity at query time ([data-model.md](data-model.md#search-eligibility)). A delayed ingestion
@@ -223,14 +232,29 @@ cannot block a cut-over for ever. See
 [ai-assistant.md](ai-assistant.md#model-profiles-and-embedding-spaces).
 
 Whether a site waits for vectors from the origin or embeds locally is **not** decided once at
-arrival, because the origin may cut over, retire the space, or be restored to a state from before
-it served it, and content would then stay lexical-only here for ever. Instead an **embedding
-reconciler** runs periodically at each site: every embeddable source lacking a complete
-embedding in this site's active (or warming) space, whose origin site does not currently serve that
-space or has not published vectors for it within a timeout (default one hour after the generation
-arrived), is queued for local embedding; the same predicate keeps it from retrying sources that can
-never be embedded. The duplicate-vector rule makes a race between the reconciler and a late
-publication harmless.
+arrival (rule G-7), because the origin may cut over, retire the space, or be restored to a state
+from before it served it, and content would then stay lexical-only here for ever. An **embedding
+reconciler** runs periodically at each site over the embeddable predicate, in both directions. It
+removes the vectors of sources that are no longer embeddable, and it queues for local embedding
+every embeddable source that lacks vectors in this site's active (or warming) space when waiting
+for the origin is pointless: the source originated here; or the origin does not serve the space;
+or the origin has been unreachable for longer than the timeout (default one hour); or the origin
+reports a backlog that is not moving.
+
+A fixed timer on its own was the earlier rule, and it was wrong for a backlog. On CPU an initial
+ingestion takes days, every source would time out at the peer after an hour, and both sites would
+then embed the whole corpus in parallel on the scarcest hardware they have. Each site therefore
+reports its **embedding backlog** per space on every replication exchange: how many sources are
+queued, and the publication time of the oldest one still waiting. A source younger than the
+origin's oldest waiting one is simply still in the origin's queue, and the reconciler leaves it
+alone for as long as that queue keeps moving. The duplicate-vector rule (G-4) makes a race between
+the reconciler and a late publication harmless.
+
+The arrangement only pays if the two sites embed into the **same space**, since a vector answers
+queries only in the space it was computed for. Running the same embedding profile at both sites is
+the recommended configuration, a warming space is created at both before either cuts over, and
+the dashboard warns while the sites' active spaces differ, because until they agree each site
+embeds everything itself.
 
 Expected throughput for a 300M to 600M parameter embedding model at about 500 tokens per chunk is
 roughly 50 to 250 chunks per second on a single RTX 3080 and roughly one to a few chunks per second

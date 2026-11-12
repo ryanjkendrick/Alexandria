@@ -55,9 +55,13 @@ administrator approves it (which binds its address), and a host belongs to exact
   context is part of the profile identity, every instance fits the same prompt, and a stream is
   pinned to one instance. Conversation-affinity routing for prompt-cache reuse is deferred, and the
   prompt layout (passages after history) is specified so it will work when added.
+- Class and profile do not make the pool fair between people. Within a profile and class the
+  router serves principals in turn and caps what one principal may have in flight and waiting, so
+  one script holding a token cannot occupy every slot of a profile.
 - Each site has one **active** embedding space; a model change creates a **warming** space that is
   backfilled while an instance keeps serving the active space for query embeddings, and cut-over is
-  an explicit step once every current source is embedded in the new space.
+  an explicit step once every embeddable source (rule G-5 in
+  [convergence-rules.md](../convergence-rules.md#derived-data)) is embedded in the new space.
 - The embedding profile may be placed on a discrete GPU, the CPU (the default) or, opt-in after
   measurement, the integrated GPU. Any instance claiming an embedding space must reproduce the
   space's probe vectors within tolerance at registration and after engine upgrades, in a check the
