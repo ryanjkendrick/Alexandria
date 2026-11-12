@@ -4,7 +4,7 @@
 
 | Process | Role | Required |
 |---------|------|----------|
-| `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling, owner of in-memory indexes | Yes |
+| `alexandria` (`Alexandria.Web`) | UI, API, replication, job scheduling, owner of in-memory indexes and of the inference router's queues | Yes, **exactly one per site** |
 | `alexandria --worker` (same binary) | Long-running jobs: chunking and publication, embedding requests, backups, retention | Separate service on PostgreSQL; runs in-process on SQLite (single-writer constraint) |
 | `alexandria extract` (same binary, short-lived child) | Parses one file and writes the extracted block model inside the operating-system sandbox of ADR-0015 (AppContainer and job object on Windows; namespaces or a sandboxed systemd unit on Linux): no database, no network including loopback, no files beyond the runtime and a per-job scratch directory; killed by the parent on time or memory breach | **Always**, on both providers; this is the isolation boundary for untrusted files, and the worker refuses to extract without it |
 | `alexandria-inference` (`Alexandria.Inference`), **one or more per site** | Model hosting. Each host registers with its own client certificate, is approved by an administrator, and serves the profiles whose model files it holds; hosts may differ in hardware and in which profiles they serve, and belong to exactly one site | Yes for the assistant; the portal, including full-text search, works without any |
@@ -13,6 +13,15 @@
 Monitoring and installation describe this topology: the web service, the worker (as a service or
 as a thread pool inside the web service on SQLite), the extraction child processes it spawns, and
 the inference host. Each has its own health signal on the dashboard.
+
+**One web process per site.** The in-memory vector index, the router's queues, the `IndexChange`
+cursor and the invalidation of cached access decisions in open circuits all assume a single
+`Alexandria.Web` process, which takes a site-wide instance lock in the database at start-up and
+refuses to start while another holds it. What follows is recorded in
+[ADR-0001](decisions/ADR-0001-dotnet-modular-monolith.md): there is no web-tier redundancy inside
+a site (the other site is the redundancy), a restart or upgrade of the web service is a short
+outage for that site's users, requests waiting in the router's queue are lost on restart and
+retried by the client, and the per-site user ceiling is what one process can hold.
 
 All Alexandria processes run as Windows services or systemd units (`Microsoft.Extensions.Hosting`
 WindowsServices and Systemd integrations). Each is a self-contained .NET publish for `win-x64`,
@@ -109,7 +118,11 @@ Kerberos service principal names are each bound to one site.
 ### Developer laptop
 
 SQLite, local blob directory, CPU-only inference with a small model, Kerberos disabled, local
-account. `dotnet run` on the two projects.
+account. `dotnet run` on the two projects. Extraction needs the sandbox of ADR-0015 here as
+anywhere else: on Linux, `tools/dev/install-extract-sandbox.sh` installs the systemd template unit
+for the developer's own account with one `sudo`, which is the only route on distributions that
+restrict unprivileged user namespaces by default (Ubuntu from 23.10). Without it, uploads are
+stored and downloadable but not extracted, and nothing else is affected.
 
 ## Hardware profiles
 
@@ -228,6 +241,12 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
   a **warming** space that is backfilled in the background; the switch to it is an explicit,
   audited cut-over by an administrator, not automatic (see the assistant document).
 - A backup is taken automatically before migrating.
+- Upgrading the web service is an outage for that site's interactive users, because a site runs
+  one web process: circuits drop and reconnect, and requests waiting for a model are retried.
+  Sites are upgraded one at a time, and users can be pointed at the other site's address.
+- A release that changes a projection rule raises the rule version and runs a re-projection step
+  at start-up (rule P-9 in [convergence-rules.md](convergence-rules.md#projections)); its release
+  notes say whether the two versions may replicate with each other in the meantime.
 
 ## Capacity planning
 

@@ -126,6 +126,17 @@ process can overcommit a slot or jump the queue. Admission stays authoritative a
 a dispatch races a heartbeat and the slot is gone, the instance refuses and the request returns to
 the head of its queue.
 
+**Fairness between principals.** Class and profile are not enough: one script holding a personal
+access token could otherwise fill every slot of a profile and the queue behind it, on hardware
+that a whole site shares. Within a profile and class the router therefore serves **principals in
+turn**, round-robin over the principals that have requests waiting rather than first-come over
+the requests, and it caps what one principal may have **in flight** on a profile (default two
+generations; configurable per profile, and per principal by an administrator) and **waiting**
+(default eight; a further request is refused at once with a retryable error). A token counts as
+the principal that owns it. The worker's bulk class is exempt from the per-principal cap, being
+one system principal by design, and is held back by its class instead. The dashboard lists the
+principals using most of each profile.
+
 ### Engine
 
 The built-in engine is **llama.cpp** (`llama-server`), chosen because it is MIT-licensed, runs GGUF
@@ -255,11 +266,15 @@ in the same transaction. The peer is never stranded by a cut-over here: its embe
 embeds locally whatever this site stops providing, under the same predicate
 ([document-pipeline.md](document-pipeline.md#re-ingestion-and-embedding-space-migration)).
 A space is garbage-collected only when no site's active or warming role references it, which the
-replicated `Site.ServedEmbeddingSpaces` attribute makes checkable.
+replicated `Site.ServedEmbeddingSpaces` attribute makes checkable. Both sites should run the same
+embedding profile and so the same active space: vectors are only useful to a peer within one
+space, a warming space is created at both sites before either cuts over, and the dashboard warns
+while the two active spaces differ.
 
 Project model policies apply to embedding and rerank profiles exactly as to chat profiles: a
 restricted project must list its embedding profile or it is indexed lexically only, which the
-project dashboard shows. Whether a source may have vectors is a predicate, not an event: it is
+project dashboard shows. Whether a source may have vectors is a predicate, not an event (rule G-5
+in [convergence-rules.md](convergence-rules.md#derived-data)): it is
 checked when an embedding set is applied, at query time (vector search never returns a source whose
 project forbids the active space's profile, whether or not its vectors have been removed yet) and
 periodically by the reconciler, which removes vectors after a policy restriction or a move into a
@@ -292,7 +307,7 @@ records the profile that answered it, since a conversation may switch models par
 ```mermaid
 flowchart TB
     Q[User message with chosen profile] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects<br/>∩ projects whose policy allows the profile]
-    SCOPE --> HIST[Select history:<br/>longest prefix whose effective taint ⊆ scope]
+    SCOPE --> HIST[Select history:<br/>longest prefix whose messages are each eligible]
     HIST --> REWRITE[Optional query rewrite on the same profile<br/>using selected history; carries its taint]
     REWRITE --> FTS[Full-text search<br/>filtered by scope]
     REWRITE --> VEC[Vector search in the active space<br/>pre-filtered in memory, over-fetched, rechecked]
@@ -313,21 +328,29 @@ flowchart TB
   result set. "Ask about this page" conversations narrow the scope to one page or document.
 - **History and taint.** Every message records its **prompt sources**: every revision, version or
   attachment whose passage entered the prompt that produced it, **cited or not**, plus the prompt
-  sources of every earlier message in the conversation. User messages carry this set too, because
-  the user has read every earlier answer and a follow-up question may quote one; taint is therefore
-  monotone along the conversation. Its **effective taint** at query time is the set of *current*
-  projects of those sources, resolved **fail-closed**: every id must resolve to an existing, live
-  source in a live project within scope, and the count of resolved sources must equal the size of
-  the set, so a source that was purged, or has not yet arrived from the peer, excludes the message
-  instead of disappearing from a join. A document moved to a restricted project or deleted after
-  being wrongly shared therefore immediately taints every answer that drew on it, including answers
-  that paraphrased it without citing it, and every message after them. Because taint is monotone,
-  the history given to query rewriting and prompt assembly is the **longest prefix** of the
-  conversation whose messages are all eligible; the model never sees a later turn without the
-  earlier ones it may refer to. This is transitive by construction, so content from a project that
-  was later revoked, or that the chosen profile may not receive, cannot reach the model through an
-  intermediate answer that restated it or a follow-up that quoted it. The user still sees all their
-  own past messages as a retained record; only what the model receives is filtered.
+  sources of every earlier message of the conversation that the writing site held. User messages
+  carry this set too, because the user has read every earlier answer and a follow-up question may
+  quote one. Its **effective taint** at query time is the set of *current* projects of those
+  sources, resolved **fail-closed**: every id must resolve to a source that exists and has not
+  been purged, whose page or document is live, in a live project within scope, and the count of
+  resolved sources must equal the size of the set, so a source that was purged, or has not yet
+  arrived from the peer, excludes the message instead of disappearing from a join. A source
+  resolves **whether or not it is still the current revision**: a cited page that has since been
+  edited still belongs to its project, and requiring currency would cut every conversation at the
+  first message that drew on a page anyone edited afterwards. A document moved to a restricted
+  project or deleted after being wrongly shared therefore immediately taints every answer that
+  drew on it, including answers that paraphrased it without citing it, and every later message
+  written with them in view. **Every message is checked on its own**, and the history given to
+  query rewriting and prompt assembly is the **longest prefix** of the conversation, in HLC order,
+  whose messages are all eligible; the model never sees a later turn without the earlier ones it
+  may refer to. The check is not shortened by assuming that taint only grows along the
+  conversation: messages appended at the two sites during a partition interleave by HLC, and one
+  written at a site that had not yet received an earlier message does not carry that message's
+  sources. Checking each message and cutting at the first ineligible one is safe either way.
+  Content from a project that was later revoked, or that the chosen profile may not receive,
+  therefore cannot reach the model through an intermediate answer that restated it or a follow-up
+  that quoted it. The user still sees all their own past messages as a retained record; only what
+  the model receives is filtered.
 - **Query rewriting**, when enabled, runs on the **same chosen profile** as the answer, never on a
   default or unrestricted model, because the selected history it reads is governed by the same
   policies. Its output is **model-generated text with provenance**, not the user's own words: the

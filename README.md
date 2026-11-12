@@ -50,7 +50,8 @@ runtimes as documented exceptions; see
 | [Document pipeline](docs/architecture/document-pipeline.md) | Ingestion, supported formats, in-browser viewing, editor |
 | [AI assistant](docs/architecture/ai-assistant.md) | Inference host, bring-your-own-model, retrieval, prompting |
 | [Identity and permissions](docs/architecture/identity-and-permissions.md) | Providers, roles, enforcement |
-| [Multi-site replication](docs/architecture/multi-site-replication.md) | Change log, peer protocol, conflict rules, partitions |
+| [Multi-site replication](docs/architecture/multi-site-replication.md) | Change log, peer protocol, conflict outcomes, partitions |
+| [Convergence rules](docs/architecture/convergence-rules.md) | The numbered, normative rules that make two writable sites converge |
 | [Backup and disaster recovery](docs/architecture/backup-and-disaster-recovery.md) | Objectives, backup sets, restore scenarios, runbook |
 | [Deployment and hardware](docs/architecture/deployment-and-hardware.md) | Topologies, hardware profiles, offline bundle |
 | [Security](docs/architecture/security.md) | Transport, content safety, assistant controls, auditing |

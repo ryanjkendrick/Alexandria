@@ -18,7 +18,7 @@ specified relative to backups, so none of them can ship without it.
 
 | Asset | Location | Backup method |
 |-------|----------|---------------|
-| Database | PostgreSQL or SQLite | Logical dump (`pg_dump` custom format, or the SQLite online backup API) taken by Alexandria; or the operator's own database backup tooling |
+| Database | PostgreSQL or SQLite | Logical dump (`pg_dump` custom format, or the SQLite online backup API) taken by Alexandria; or the operator's own database backup tooling. The dump includes the `Change` table, which a restored site needs in order to hand its unreplicated changes to the peer (rule I-2) |
 | Blob store | `<data-root>/blobs` | Incremental copy: because blobs are immutable and content-addressed, a backup only copies hashes not already present in the backup set |
 | Data-protection key ring | `<data-root>/keys` | Copied with the backup. Keys are certificate-protected, so they are usable on other hardware if the certificate's private key is available. PKIs do not usually escrow private keys, so the data-protection certificate is exported (PFX) and stored with the operator's secrets, not merely "obtainable from the PKI". Losing the ring costs only active sessions and outstanding content capabilities. |
 | Site certificate and key | Operator-managed | Backed up by the operator's PKI process; not included in Alexandria backups |
@@ -37,10 +37,12 @@ alexandria backup verify   <backup-id>      # checksums and a trial restore into
 alexandria backup prune    [--keep-daily 14 --keep-weekly 8 --keep-monthly 12]
 alexandria restore         <backup-id> [--to <data-root>] [--database <connection>] [--rejoin] [--keep-site-credentials] [--reset-peers]
 alexandria site seed       --from <peer>
-alexandria site export     --seed <path>    # replicated tables only, for seeding
+alexandria site export     --seed <path> [--with-blobs <directory>]   # replicated tables only, for seeding; blobs pinned, optionally copied to media
 alexandria replication accept-skew --origin <site>   # apply a stream deferred for clock skew, unaltered
+alexandria replication deregister  --peer <site>     # release a decommissioned peer's hold on the log and tombstones
 alexandria content restore --project <key-or-id> --before <timestamp>   # prints the resolved project id and name, then asks for confirmation
-alexandria content expunge --id <entity-id> --reason <text>             # replicated, audited hard deletion; by id only, never by key
+alexandria content expunge --id <entity-id> [--id ...] --reason <text>  # replicated, audited hard deletion of entities or single revisions; by id only
+alexandria account set-password <name>                                  # console only: reset a local password, clear a restore's reset requirement
 alexandria audit export    --before <date> --to <path>
 ```
 
@@ -95,9 +97,10 @@ pins:
    Upload dedup and replication prefetch write a short-lived `BlobPin` in the same transaction as
    the check, so there is no window at all for those paths.
 
-The collector derives liveness from the rows that reference blobs (`DocumentVersion`, `Attachment`,
-`Embedding` for the vector blobs of `PublishEmbeddings`) **and from the `BlobHashes` of every
-`BufferedChange`**: a change can wait in the buffer for a day or more, far longer than a prefetch
+The collector derives liveness (rule K-5) from the rows that reference blobs (`DocumentVersion`,
+`Attachment`), from the `BlobHashes` of every unpruned `Change` row, which is what keeps the
+transport blob of a `PublishEmbeddings` until its change is pruned, from pins, **and from the
+`BlobHashes` of every `BufferedChange`**: a change can wait in the buffer for a day or more, far longer than a prefetch
 pin lives, and its bytes must still be present when it finally applies. The applier re-checks
 presence at every apply, including retries from the buffer, and re-fetches under a pin if a blob
 is missing anyway. The **rendered-view cache** is a separate store under
@@ -186,7 +189,16 @@ old database. In general the backup's configuration is **merged** into the live 
    revoked or a host that was disabled *because of* the incident the restore is recovering from;
    none of these tables replicate, so no peer can correct them. `--keep-site-credentials` skips this
    reset for the "lost database, intact blobs" case where no revocation has happened since the
-   backup. **Peer registrations and pinned thumbprints are kept**, because a pin can only narrow
+   backup. **Local passwords** are replicated registers (`LocalCredential`), so the hashes in the
+   backup may predate a password change or a disable. With `--rejoin`, step 4 brings them up to
+   date before the site opens. Until then, and for good in an isolated or single-site restore,
+   which has no peer to correct them, step 1 sets `RequireReset` on every local account except
+   those flagged break-glass: such an account cannot log in until an administrator resets its
+   password or `alexandria account set-password` does so at the console. Break-glass accounts are
+   exempt because they are the way in when nothing else works; the tool lists them, states that
+   their passwords are those of the backup date, and tells the operator to rotate them. The
+   requirement is cleared when a rejoin's replay reaches its high-water mark, and
+   `--keep-site-credentials` skips it. **Peer registrations and pinned thumbprints are kept**, because a pin can only narrow
    what the site accepts, and steps 2 to 4 of a `--rejoin` restore connect to the peer before any
    admin screen is open, so clearing the pins would either make those steps connect unpinned or
    make them fail. With `--rejoin` the tool prints the peer's registered issuer, subject and
@@ -243,9 +255,11 @@ step 3 fails.
 
 A **seed** uses the same machine with a seed export in place of a backup: the export contains
 replicated tables only, so the new or rebuilt site starts with empty site-local tables and its own
-key ring and configuration (see the replication document). A rebuilt site therefore loses its
-previous personal access tokens, user preferences, inference host registrations and rendered
-cache, and the tool reports this. After either a restore or a seed the site **re-asserts its own
+key ring and configuration (see the replication document). Its blobs are pinned at the exporter
+and transferred over the link or on removable media, resumably, and the site opens when they are
+all present and verified. A rebuilt site therefore loses its previous personal access tokens, user
+preferences, inference host registrations and rendered cache, and the tool reports this; local
+accounts and their passwords arrive with the export, since they replicate. After either a restore or a seed the site **re-asserts its own
 `Site` row** (served embedding spaces, address) from its local state with a fresh HLC, because the
 peer may hold a newer register value describing what the site served before it went back in time.
 
@@ -288,6 +302,15 @@ the entity, its revisions or versions, attachments, chunks, vectors and rendered
 citations to it lose their quoted text; every message whose prompt drew on it is redacted; the
 payloads of its change-log rows are replaced by stubs; and its blobs, where nothing else references
 them, are condemned and swept without the usual grace period once no running backup pins them.
+
+The commonest case is narrower: a password or a key pasted into **one revision** of an otherwise
+good page. An expunge can name single revisions, versions or attachments (rule X-6), several at
+once. The revision keeps its place in the history as an empty stub, so the graph stays connected:
+if it was the head, its parent becomes the current revision at both sites, and if it was in the
+middle nothing visible changes except that its text is gone. A secret usually survives into the
+revisions saved after it, so the history view marks every revision of the page whose text contains
+a string the administrator supplies, and all of them are named in one command.
+
 Three limits are stated to the operator rather than hidden:
 
 - A partitioned peer applies the purge when the link returns; until then the content is still

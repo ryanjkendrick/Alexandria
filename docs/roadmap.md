@@ -5,23 +5,17 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed eight times.
+- Architecture documents and ADRs, reviewed nine times.
+- **One normative rules document.** [convergence-rules.md](architecture/convergence-rules.md)
+  states every convergence rule once, numbered; the other documents refer to it by identifier.
 - Solution skeleton with project boundaries and an empty test suite per module.
-- **Convergence and recovery model first:** registers, projections (tree, project key, revision
-  heads, liveness and the delete-conflict banner over a grow-only set of delete records with
-  observed heads, project liveness and the unseen-content flag over delete records with observed
-  watermarks compared with membership coordinates including moves and attachments, project keys
-  allocated sequentially over the whole keyspace and held by deleted projects until purged), hard
-  deletion as a replicated, final purge in a grow-only set with orphaned content by projection,
-  dependency buffering with separate received and applied cursors and buffered-change blob
-  liveness, clock-skew deferral with the origin-side clock-jump guard (boot-scoped monotonic
-  evidence, corroboration after a reboot) and the receiver override, incarnations with maximum-merged fences, "retired is
-  final" with the fixed evaluation order and never-pruned cursors, content-addressed chunking
-  configurations named by a replicated register, derivation generations with the origin-wins
-  output-hash rule and embedding sets judged against generation state (never a change identifier,
-  so seeded sites converge), and the two-phase blob collector are implemented against
-  in-memory SQLite in `Alexandria.Replication.Tests` with every review counterexample as a test,
-  before the portal schema is built. The rules shape the schema, not the reverse.
+- **Convergence and recovery model first:** every rule in that document (identity, time and
+  order, incarnations, registers and sets with removal as a value, projections, dependencies and
+  apply, purge down to a single revision, derived data, retention) is implemented against
+  in-memory SQLite in `Alexandria.Replication.Tests`. Every case in the document's case table is
+  a test that names the rules it covers, a meta-test fails when a rule has no test, and a full
+  re-projection is the oracle for the incremental one. This is built before the portal schema is.
+  The rules shape the schema, not the reverse.
 - **Counter load test on PostgreSQL.** The in-memory harness cannot show flush cost or a lock
   convoy, so the sequence counter is driven on a real PostgreSQL instance at its target (200
   stamped commits per second, 99th-percentile wait under 50 milliseconds) and with a frozen lock
@@ -52,27 +46,33 @@ documentation portal on one machine, no assistant yet.
   commit-ordered `IndexChange` feed and the four ingestion states (downloadable, viewable,
   lexically searchable, semantically searchable) from the start, even though embeddings arrive in
   phase 2.
-- Local accounts, Active Directory (LDAPS form and Kerberos single sign-on, with the application
+- Local accounts with replicated credentials and site-local lockout, Active Directory (LDAPS form
+  and Kerberos single sign-on, with the application
   host name on HTTP/1.1 per SNI), site-local group cache, role assignments and group-to-role
-  mappings, personal access tokens, per-action access evaluation with the full invalidation set.
+  mappings, removal of members, group members and labels as register values on kept rows, personal access tokens, per-action access evaluation with the full invalidation set.
 - Projects, page tree with id-based URLs, Markdown editor with preview and browser-local draft
   autosave, revisions with merge revisions and the heads projection, attachments, labels, archive
-  and delete; retention purge and on-demand expunge (ADR-0016), with destructive commands resolving
-  projects by id.
+  and delete; retention purge and on-demand expunge (ADR-0016), down to a single revision or
+  version, with destructive commands resolving projects by id.
 - Document upload (multipart endpoint), versioning, content-addressed blob store with two-phase
   garbage collection; site-local on-demand render job and rendered-view cache outside the pool.
 - Extractors and viewers: PDF (pdf.js), DOCX, RTF, Markdown, text, CSV, HTML and SVG (AngleSharp
   and HtmlSanitizer), images; separate content host name, path-prefixed capabilities with
-  message-channel refresh, hardened download headers, the two frame policies verified in Chrome,
-  Edge and Firefox.
-- Full-text search with the current, live-source predicate.
+  message-channel refresh, capabilities redacted from every recorded request path, hardened
+  download headers, the two frame policies verified in Chrome, Edge and Firefox.
+- Full-text search with the current, live-source predicate; full-text entries kept for current
+  sources only, and site-local collection of the chunks of superseded revisions once uncited and
+  past the minimum age.
+- A site-wide instance lock so that exactly one web process runs per site.
 - **Backup create, verify, prune, scheduling and restore** as state machines with snapshot-scoped
   pinning per database engine, per-backup directories over a shared pool with shared and exclusive
   pool locks, isolated-by-default restore that opens isolated (and so works for a single site) with
   explicit rejoin run via service stop and maintenance mode, the site-local credential reset on
   restore with peer registrations kept and confirmed on the console (`--reset-peers` to clear
   them), fresh incarnation adopted after merging the peer's clocks, and dependency-aware replay;
-  seed export including the exporter's own counter; blob retention tied to backup retention, and
+  seed export including the exporter's own counter, with blobs pinned at the exporter and
+  transferred resumably over the link or on removable media; blob retention tied to backup
+  retention, the reset requirement on local passwords after a restore that does not rejoin, and
   the expunge report of backups that still hold purged content.
 - Admin UI: users, projects, settings, audit log with class-based retention and export, backup
   status, directory reachability, orphaned content.
@@ -91,11 +91,13 @@ documentation portal on one machine, no assistant yet.
   of instances pinned to device lists (dynamic-backend `llama-server`), routing by profile across
   instances to the least-loaded instance, **one router-owned queue per profile and class** that
   drains across every instance of the profile (instances admit or refuse; the worker submits
-  through the web process), host and instance dashboard, per-message model selection with
+  through the web process), fairness between principals (served in turn within a class, with caps
+  on what one principal has in flight and waiting), host and instance dashboard, per-message model selection with
   fail-closed project and profile policies.
 - Embedding spaces as immutable identities with probe vectors checked by the web process; active
   and warming space roles with explicit cut-over and the embedding reconciler, both over the
-  embeddable-source predicate; project model policy applied to embedding profiles, with the
+  embeddable-source predicate, the reconciler guided by the backlog each site reports rather than
+  by a fixed timer; vectors stored once, in rows, with the blob as transport only; project model policy applied to embedding profiles, with the
   embeddable predicate evaluated at apply time, at query time and by the reconciler rather than on
   an event; embedding jobs retried independently of text publication at the bulk priority class,
   completing per generation with the output hash and judged against generation state; in-process
@@ -121,28 +123,18 @@ documentation portal on one machine, no assistant yet.
   self-fencing, the `accept-skew` override.
 - Site registration, seed export and seeding, replication dashboard, certificate rotation,
   per-SNI client certificates on shared ports.
-- The phase 0 simulation harness extended to the real protocol, with the full regression set
-  (out-of-order commit and HLC, forward clock jump and override, double and concurrent restore
-  including a slow-clock second restore that explicitly retires the first, fenced incarnation's
-  unreplicated changes, a fence rising after a cursor completed and a complete retired stream not
-  re-pulled, stale instance self-fencing, reverse-order LWW delivery, permanently buffered change
-  and its condemned blob, transient tree cycles, deleted and cross-project parents, key
-  create-rename-reuse, merge revision before its parent, concurrent deletes with different heads,
-  a replicated revision after a delete raising rather than clearing the banner, a project deleted
-  with content created at, moved to or attached within it at the peer in both orders, requested
-  keys `ops`, `ops` and `ops-2` in different orders, concurrent chunking-configuration changes,
-  restore before a cross-site dependency, seed cursor for the exporter's own stream, generations
-  and losing-text embeddings in opposite orders, winning-text embeddings replayed before their
-  generation, embedding catch-up at a seeded site after the generation's change was pruned, a purge
-  before and after a late edit, restore or move, a move into a project purged meanwhile, key
-  allocation across delete, restore and purge, a reboot longer than the skew bound with and
-  without corroboration).
+- Peer deregistration, releasing a decommissioned peer's retention hold; the rule version and
+  the embedding backlog on the replication exchange.
+- The phase 0 simulation harness extended to the real protocol, with the
+  [case table](architecture/convergence-rules.md#cases) of the rules document as its regression
+  set.
 
 ## Phase 4: Operations maturity
 
 - `alexandria export` and `import` portable archives.
 - Content restore to a point in time from revision history.
-- Mixed-version replication rules and upgrade tooling.
+- Mixed-version replication rules and upgrade tooling, including the re-projection step and the
+  rule-version compatibility declaration of rule P-9.
 - Documented restore drills with the isolated restore mode.
 
 ## Phase 5: Breadth

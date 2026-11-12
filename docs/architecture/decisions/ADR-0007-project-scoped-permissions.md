@@ -43,7 +43,8 @@ external resources or link where the model chooses.
 - Each message, user or assistant, records its prompt sources (every source whose passage fed it,
   cited or not, plus those of every earlier message in the conversation); their current projects,
   resolved fail-closed so a missing source excludes the message, are the message's effective taint,
-  and the model receives the longest eligible prefix of the conversation. Model policies per
+  each message is checked on its own, and the model receives the longest eligible prefix of the
+  conversation. Model policies per
   project and per profile are fail-closed and cover embedding and rerank profiles as well as chat;
   restricting a policy withdraws vectors already computed, and the policy governs the project's
   stored text rather than the user's own typed question. Model-generated intermediate text (a

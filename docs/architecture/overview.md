@@ -13,6 +13,7 @@ This document is the entry point to the architecture. Deep-dive documents cover 
 | AI assistant, model hosting and retrieval | [ai-assistant.md](ai-assistant.md) |
 | Identity and permissions | [identity-and-permissions.md](identity-and-permissions.md) |
 | Multi-site replication | [multi-site-replication.md](multi-site-replication.md) |
+| Convergence rules (normative, numbered) | [convergence-rules.md](convergence-rules.md) |
 | Backup and disaster recovery | [backup-and-disaster-recovery.md](backup-and-disaster-recovery.md) |
 | Deployment topologies and hardware profiles | [deployment-and-hardware.md](deployment-and-hardware.md) |
 | Security | [security.md](security.md) |
@@ -99,7 +100,8 @@ thread pool inside the web process on SQLite); and the short-lived **extraction 
 untrusted file at a time with no database or network access, so that a hostile file can only take
 down a disposable process. Modules are separate projects with clear boundaries, so any of them
 can be split further later, but a default install is one binary, one database and one data
-directory to back up.
+directory to back up. A site runs **exactly one** web process; what that costs is recorded in
+[ADR-0001](decisions/ADR-0001-dotnet-modular-monolith.md).
 
 The one deliberate exception is the **inference host** (`Alexandria.Inference`), a separate .NET
 process that supervises the native model runtime. A site runs **one or more** of them, on mixed
@@ -177,8 +179,9 @@ src/
   Alexandria.Assistant/       Retrieval pipeline, prompt assembly, conversation management,
                               citation tracking, inference client.
   Alexandria.Replication/     Change log, peer protocol, conflict resolution, blob transfer.
+                              Its puller is hosted by the web role; it is not a job.
   Alexandria.Jobs/            Background job runner and the jobs themselves (ingestion,
-                              indexing, replication cycles, backups, retention).
+                              indexing, backups, retention).
   Alexandria.Web/             Blazor UI, HTTP API, SignalR hubs, host composition root.
   Alexandria.Inference/       Separate process: model registry, llama-server supervision,
                               OpenAI-compatible facade, admin API.
@@ -286,26 +289,22 @@ rendered answer cannot send what the model saw anywhere else.
   because the same thing can be created independently at two sites: directory principals derive
   their identifier from the directory identity, derived rows hash their inputs, and embedding
   spaces hash their model and settings.
-- **Registers and projections.** Mutable fields are last-writer-wins registers. Structures that
-  cannot always honour every register at once (the page tree, unique keys) are deterministic
-  projections of the registers, never repaired in place.
-- **Time.** Every change carries a hybrid logical clock timestamp, which is robust to modest clock
-  skew between sites, and every mutable row stores the timestamp of its last write. Timestamps are
-  never altered after assignment; a change from a site whose clock is too far ahead is held, not
-  rewritten, a site whose own clock jumps forward refuses writes (after a reboot it accepts the
-  new time by itself when the operating system's time synchronisation or the peer corroborates
-  it, and waits for an operator only when nothing does), and an operator can accept a held stream
-  unaltered. Nothing interprets the clock's physical
-  part as a date; ages use wall-clock fields. NTP (or the domain time service) is still
-  recommended. HLC is present from the first release even on a single site.
-- **Versioning.** Page revisions and document versions are immutable and append-only. The current
-  revision, the conflict flag, liveness and the delete-conflict banner are projections over the
-  revision graph, the grow-only set of delete records and the restore register (the head with the
-  highest HLC is current; conflict when there is more than one head; deleted only when the deletes
-  together saw every head; only an explicit restore or keep clears a delete record), not stored
-  pointers, which keeps replication conflicts small, reversible and order-independent. Project
-  deletion follows the same pattern with observed replication watermarks in place of heads, so
-  "deleted with unseen content" is computed identically at both sites.
+- **Convergence rules.** The rules that make two writable sites converge (registers, grow-only
+  sets, projections, dependencies, incarnations, purge, derived data, retention) are stated once,
+  numbered, in [convergence-rules.md](convergence-rules.md). Every other document refers to them by
+  identifier, and every harness test names the rules it covers.
+- **Registers and projections.** Mutable fields are last-writer-wins registers, a removal is a
+  value on a row that is kept, and structures that cannot always honour every register at once
+  (the page tree, unique keys, the current revision, liveness) are deterministic projections,
+  never repaired in place.
+- **Time.** Every change carries a hybrid logical clock timestamp, robust to modest clock skew
+  between sites, and every mutable row stores the timestamp of its last write. Timestamps are
+  never altered; skew and clock jumps are handled by holding changes and refusing writes, not by
+  rewriting (rules T-3 to T-7). NTP (or the domain time service) is still recommended. HLC is
+  present from the first release even on a single site.
+- **Versioning.** Page revisions and document versions are immutable and append-only. What is
+  current, what is in conflict and what is deleted are projections over the revision graph, which
+  keeps replication conflicts small, reversible and order-independent (rules P-4 to P-6).
 - **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
   avoids a separate message broker. Jobs are site-local; they are not replicated.
 - **Configuration.** Static configuration in `appsettings.json` and environment variables; runtime
@@ -329,6 +328,8 @@ rendered answer cannot send what the model saw anywhere else.
 - Mermaid diagrams, assistant review, history search for Editors, conversation-affinity routing
   and an in-tree HNSW index. (Deferred as not needed to meet the requirements; see the roadmap.)
 - More than two sites. (Dependency buffering is in; transitive forwarding is deferred.)
+- More than one web process within a site. (The in-memory index and the router's queues assume
+  one; the second site is the redundancy.)
 
 ## 10. Roadmap
 

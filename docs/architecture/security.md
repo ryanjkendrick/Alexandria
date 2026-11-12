@@ -48,12 +48,22 @@ This document lists the controls built into the design.
   without the key ring therefore costs only active sessions. Secrets on disk (database password,
   directory service account) live in a secrets file with filesystem permissions restricted to the
   service account, and are not encrypted with data-protection keys.
-- Brute-force protection: progressive delays and lockout on local accounts; directory lockout
-  policies apply to directory accounts.
+- Local credentials are **replicated registers** (`LocalCredential`): a password change or a
+  disable made at one site takes effect at the other with replication lag, and the bootstrap and
+  break-glass accounts exist at both sites. The hash is in seed exports and backups, which are
+  already as sensitive as the content they hold.
+- Brute-force protection: progressive delays and lockout on local accounts, counted **per site**
+  (`LocalLoginState`; counters do not replicate), so a guesser has the attempt budget once at each
+  site. Break-glass accounts are delayed but never locked out, and every failed attempt on one
+  raises an alert. Directory lockout policies apply to directory accounts.
 - **Restore resets site-local credentials.** A backup may predate the revocation of a token, the
   disabling of an inference host or the removal of a peer thumbprint, and none of those tables
   replicate. Restoring a backup therefore revokes every personal access token, ends every session
   and disables every inference host pending re-approval, unless the operator explicitly keeps them.
+  Local passwords are replicated, so a `--rejoin` restore receives any change made since the
+  backup before it opens; an isolated or single-site restore has no peer to correct it, so every
+  local account except the break-glass ones is blocked until its password is reset, and the tool
+  names the break-glass accounts, whose passwords are now those of the backup date.
   Peer registrations and pinned thumbprints are kept, because a pin only tightens what the site
   accepts and a rejoin must verify the peer before any admin screen is open; a `--rejoin` restore
   prints the peer's registered identity and thumbprint for the operator to confirm on the console,
@@ -94,6 +104,10 @@ document pipeline.
   frame's `contentWindow`, accepts one port per frame load bound to the document it opened, refuses
   a second handshake from a navigated frame, and re-runs the access policy on every refresh); the
   content host sends `Referrer-Policy: no-referrer`; a blob hash on its own grants nothing.
+  Because a capability is part of the URL path, it is **redacted wherever a request path is
+  recorded**: request logging on the content host, error logs, metric tags and any OpenTelemetry
+  span attribute carry the route template with the capability segment replaced by a short
+  non-reversible identifier, and a test asserts that no log sink receives a live capability.
 - **Original-file downloads** from the application host carry `Content-Disposition: attachment`,
   `X-Content-Type-Options: nosniff` and `Content-Security-Policy: default-src 'none'; sandbox`, so
   an uploaded HTML or SVG file can never render or execute on the application origin. Images in
@@ -138,8 +152,9 @@ following controls make it harmless even when prompting fails.
   prompt sources of every earlier message in the conversation, so taint only grows along a
   conversation and a follow-up that quotes an answer carries the answer's taint. At query time the
   effective taint is the *current* project of each of those sources, resolved fail-closed: every
-  recorded source must resolve to a live source in a live project within scope, counted against the
-  set, so a purged or missing source excludes the message instead of slipping out of a join. A
+  recorded source must resolve to an unpurged source, current or superseded, of a live page or
+  document in a live project within scope, counted against the set and checked for every message
+  on its own, so a purged or missing source excludes the message instead of slipping out of a join. A
   document moved to a restricted project or deleted after being wrongly shared therefore taints
   every answer that drew on it, including one that paraphrased it without citing it. The model is
   given the longest prefix of the conversation whose messages are all within the current scope

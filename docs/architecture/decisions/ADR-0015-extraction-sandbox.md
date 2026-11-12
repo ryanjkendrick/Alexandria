@@ -101,6 +101,25 @@ user namespaces), the installer offers the fallback: a **systemd template unit**
 D-Bus under a polkit rule that lets the worker account start and stop exactly that template. If
 neither mechanism is available, extraction refuses to run.
 
+**Distributions that restrict unprivileged user namespaces by default.** Ubuntu from 23.10 applies
+an AppArmor restriction to unprivileged user namespaces, on desktop and server installs alike, so
+on a stock install the namespace launcher fails and the "fallback" above is the normal path. The
+installer detects the restriction and installs the systemd template unit and its polkit rule,
+which needs root once, at install time, as the service units themselves do. The alternative it
+offers is an AppArmor profile for the launcher that grants `userns`, which keeps the namespace
+mechanism. Which of the two is the default on such distributions is decided when both have been
+validated; both are unverified today.
+
+**Development machines.** `dotnet run` on a developer's Linux machine has no installer, so the
+repository carries `tools/dev/install-extract-sandbox.sh`, which installs the same template unit
+and polkit rule for the developer's own account with one `sudo`. Without it, on a machine where
+namespaces are restricted, extraction refuses to run: uploads are stored, downloadable and shown
+as "not extracted: sandbox unavailable", and everything that does not need extraction works. There
+is deliberately no switch that runs the extractor unsandboxed, in development or anywhere else,
+because a switch that exists is a switch that ends up set in production. macOS has neither
+mechanism, so there extraction does not run at all; it is a platform for developing everything
+else.
+
 ### Containers
 
 Neither Linux mechanism can be assumed inside a container: a default container runtime usually
