@@ -35,7 +35,7 @@ language model that answers questions from the documents each person is allowed 
 
 ## Technology
 
-.NET 10 throughout: ASP.NET Core, Blazor, EF Core with PostgreSQL or SQLite. The only native
+.NET 11 throughout: ASP.NET Core, Blazor, EF Core with PostgreSQL or SQLite. The only native
 component is the inference engine (llama.cpp, MIT) and the GPU vendor runtime it loads. Third-party
 dependencies are kept to a minimum and must be permissively licensed, with model weights and vendor
 runtimes as documented exceptions; see

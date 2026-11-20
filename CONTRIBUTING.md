@@ -38,7 +38,8 @@ git push -u origin feature/page-history-diff
 
 ## Code conventions
 
-- .NET 10, C# with nullable reference types and implicit usings enabled, warnings as errors.
+- .NET 11 and C# 15, with nullable reference types and implicit usings enabled, warnings as
+  errors. No preview language or runtime features, and no prerelease packages.
 - `dotnet format` clean; an `.editorconfig` in the repository defines the style.
 - Projects depend inwards only (see the solution layout in the architecture overview).
 - Every write to replicated data goes through a domain handler that records a `Change`.

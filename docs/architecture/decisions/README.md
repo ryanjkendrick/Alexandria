@@ -6,7 +6,7 @@ replacement.
 
 | ADR | Title | Status |
 |-----|-------|--------|
-| [0001](ADR-0001-dotnet-modular-monolith.md) | .NET 10 modular monolith with a separate inference host | Accepted |
+| [0001](ADR-0001-dotnet-modular-monolith.md) | .NET modular monolith with a separate inference host | Accepted; runtime version amended by 0017 |
 | [0002](ADR-0002-blazor-ui.md) | Blazor for the web UI | Accepted |
 | [0003](ADR-0003-database.md) | PostgreSQL for production, SQLite for single-node, through EF Core | Accepted |
 | [0004](ADR-0004-application-level-replication.md) | Application-level multi-master replication | Accepted |
@@ -22,6 +22,7 @@ replacement.
 | [0014](ADR-0014-id-based-page-urls.md) | Id-based page URLs; no slug uniqueness | Accepted |
 | [0015](ADR-0015-extraction-sandbox.md) | Extraction runs in an operating-system sandbox, or not at all | Accepted |
 | [0016](ADR-0016-replicated-purge.md) | Hard deletion is a replicated, final purge; expunge on demand | Accepted |
+| [0017](ADR-0017-target-dotnet-11.md) | Target .NET 11 | Accepted |
 
 ## Template
 

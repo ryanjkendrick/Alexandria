@@ -242,7 +242,8 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
   audited cut-over by an administrator, not automatic (see the assistant document).
 - A backup is taken automatically before migrating.
 - Upgrading the web service is an outage for that site's interactive users, because a site runs
-  one web process: circuits drop and reconnect, and requests waiting for a model are retried.
+  one web process. The service first asks open sessions to pause and they resume when it is back
+  (a .NET 11 capability, to be confirmed in phase 1); requests waiting for a model are retried.
   Sites are upgraded one at a time, and users can be pointed at the other site's address.
 - A release that changes a projection rule raises the rule version and runs a re-projection step
   at start-up (rule P-9 in [convergence-rules.md](convergence-rules.md#projections)); its release

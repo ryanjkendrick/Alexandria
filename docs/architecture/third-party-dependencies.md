@@ -14,7 +14,9 @@
 3. Dependencies are pinned to exact versions. Every addition is reviewed against this list and
    recorded here with its licence. No package manager restore happens at runtime; the build output
    is self-contained. Bundled JavaScript is audited with its full transitive licence set at the
-   pinned version.
+   pinned version. **No prerelease package ships in a release**: a package that has no stable
+   version for the current runtime is used at its last stable version until it has one (the
+   Npgsql provider for EF Core 11 is the present case).
 4. **Exception class: model weights.** Models are not dependencies of the software and are governed
    by their own licences, which may be more restrictive than this policy (see "Model licences").
    Operators choose models and are responsible for checking the model licence against their use.
@@ -34,7 +36,7 @@ with proprietary or non-commercial clauses, other than the two exception classes
 
 | Component | Purpose | Licence | Alternative considered |
 |-----------|---------|---------|------------------------|
-| .NET 10 runtime, ASP.NET Core, Blazor, EF Core, SignalR | Platform | MIT | - |
+| .NET 11 runtime, ASP.NET Core, Blazor, EF Core, SignalR | Platform | MIT | .NET 10 (same end of support; see [ADR-0017](decisions/ADR-0017-target-dotnet-11.md)) |
 | `Microsoft.AspNetCore.Authentication.Negotiate` | Kerberos single sign-on | MIT | Part of ASP.NET Core |
 | `System.DirectoryServices.Protocols` | LDAP | MIT | Part of .NET (needs `libldap` on Linux) |
 | `Microsoft.Extensions.Hosting.WindowsServices`, `Microsoft.Extensions.Hosting.Systemd` | Service integration | MIT | - |

@@ -46,7 +46,7 @@ This document is the entry point to the architecture. Deep-dive documents cover 
 | Constraint | Consequence |
 |------------|-------------|
 | Air-gapped operation | No outbound calls, no CDN assets, no telemetry, no package downloads at runtime. Everything ships in an offline bundle. |
-| .NET wherever possible | Server, UI, background jobs, CLI, replication and inference supervision are all .NET 10. The only native component is the inference engine. |
+| .NET wherever possible | Server, UI, background jobs, CLI, replication and inference supervision are all .NET 11. The only native component is the inference engine. |
 | Minimal third-party dependencies | Prefer the .NET base class library and ASP.NET Core. Every dependency must have a permissive licence without field-of-use restrictions (MIT, BSD, Apache 2.0, PostgreSQL, public domain). No copyleft runtime dependencies. Two documented exception classes: model weights, and hardware vendor runtimes such as the CUDA libraries, which are governed by their own terms. See [third-party-dependencies.md](third-party-dependencies.md). |
 | Varied hardware | From a CPU-only laptop to multi-GPU servers. Reference target: one machine with an i9 CPU, 64 GB RAM and two NVIDIA RTX 3080 GPUs (10 GB each). |
 | Open source, MIT | Design and code must be useful outside the original deployment. |
@@ -155,7 +155,7 @@ flowchart TB
 
 | Concern | Choice | Why |
 |---------|--------|-----|
-| Runtime | .NET 10 (LTS) | Required stack; long support window; cross-platform. |
+| Runtime | .NET 11, C# 15 | Required stack; cross-platform; same end of support as .NET 10, with a planned move to the next long-term release ([ADR-0017](decisions/ADR-0017-target-dotnet-11.md)). |
 | Web UI | Blazor (interactive server rendering, with WebAssembly available for selected components) | Stays in .NET, no JavaScript toolchain, streaming chat over the existing SignalR circuit. [ADR-0002](decisions/ADR-0002-blazor-ui.md) |
 | HTTP API | ASP.NET Core minimal APIs | Same process as the UI; also used by the CLI and by replication peers. |
 | Database | PostgreSQL (production) or SQLite (single node, small teams); accessed through EF Core | Both permissive; both have built-in full-text search; SQLite makes a laptop install trivial. [ADR-0003](decisions/ADR-0003-database.md) |

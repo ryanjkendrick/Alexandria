@@ -8,7 +8,9 @@ absent; the phases describe scope and dependencies.
 - Architecture documents and ADRs, reviewed nine times.
 - **One normative rules document.** [convergence-rules.md](architecture/convergence-rules.md)
   states every convergence rule once, numbered; the other documents refer to it by identifier.
-- Solution skeleton with project boundaries and an empty test suite per module.
+- Solution skeleton on .NET 11 ([ADR-0017](architecture/decisions/ADR-0017-target-dotnet-11.md))
+  with project boundaries and an empty test suite per module. Phase 0 uses the version 10 data
+  packages until the PostgreSQL provider for EF Core 11 has a stable release.
 - **Convergence and recovery model first:** every rule in that document (identity, time and
   order, incarnations, registers and sets with removal as a value, projections, dependencies and
   apply, purge down to a single revision, derived data, retention) is implemented against
@@ -63,7 +65,9 @@ documentation portal on one machine, no assistant yet.
 - Full-text search with the current, live-source predicate; full-text entries kept for current
   sources only, and site-local collection of the chunks of superseded revisions once uncited and
   past the minimum age.
-- A site-wide instance lock so that exactly one web process runs per site.
+- A site-wide instance lock so that exactly one web process runs per site; a graceful pause of
+  open sessions before a planned restart, and the pause of inactive tabs measured against the
+  per-site user ceiling (both .NET 11 capabilities, confirmed here before anything relies on them).
 - **Backup create, verify, prune, scheduling and restore** as state machines with snapshot-scoped
   pinning per database engine, per-backup directories over a shared pool with shared and exclusive
   pool locks, isolated-by-default restore that opens isolated (and so works for a single site) with
@@ -133,6 +137,8 @@ documentation portal on one machine, no assistant yet.
 
 - `alexandria export` and `import` portable archives.
 - Content restore to a point in time from revision history.
+- The move to the next long-term support release of .NET, inside the year in which it overlaps
+  with .NET 11.
 - Mixed-version replication rules and upgrade tooling, including the re-projection step and the
   rule-version compatibility declaration of rule P-9.
 - Documented restore drills with the isolated restore mode.
