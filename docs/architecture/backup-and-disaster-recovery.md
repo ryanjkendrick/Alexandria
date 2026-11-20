@@ -194,9 +194,14 @@ old database. In general the backup's configuration is **merged** into the live 
    date before the site opens. Until then, and for good in an isolated or single-site restore,
    which has no peer to correct them, step 1 sets `RequireReset` on every local account except
    those flagged break-glass: such an account cannot log in until an administrator resets its
-   password or `alexandria account set-password` does so at the console. Break-glass accounts are
-   exempt because they are the way in when nothing else works; the tool lists them, states that
-   their passwords are those of the backup date, and tells the operator to rotate them. The
+   password or `alexandria account set-password` does so at the console. Break-glass accounts
+   cannot wait for an administrator, because they are the way in when nothing else works, and
+   cannot be left as they are either: the restore may be recovering from the very incident in
+   which one of their passwords leaked and was rotated after the backup. The tool lists them, and
+   **the site does not open until `alexandria account set-password` has been run for each at the
+   console**, which the operator performing a restore already has. A password set this way is a
+   new write with a fresh HLC: it replicates when the site rejoins and, like any register,
+   replaces an older change made at the peer. The
    requirement is cleared when a rejoin's replay reaches its high-water mark, and
    `--keep-site-credentials` skips it. **Peer registrations and pinned thumbprints are kept**, because a pin can only narrow
    what the site accepts, and steps 2 to 4 of a `--rejoin` restore connect to the peer before any

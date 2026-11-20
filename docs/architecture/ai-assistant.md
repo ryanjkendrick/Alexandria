@@ -130,12 +130,16 @@ the head of its queue.
 access token could otherwise fill every slot of a profile and the queue behind it, on hardware
 that a whole site shares. Within a profile and class the router therefore serves **principals in
 turn**, round-robin over the principals that have requests waiting rather than first-come over
-the requests, and it caps what one principal may have **in flight** on a profile (default two
-generations; configurable per profile, and per principal by an administrator) and **waiting**
-(default eight; a further request is refused at once with a retryable error). A token counts as
-the principal that owns it. The worker's bulk class is exempt from the per-principal cap, being
-one system principal by design, and is held back by its class instead. The dashboard lists the
-principals using most of each profile.
+the requests, and it caps what one principal may have **in flight** (default two generations) and
+**waiting** (default eight; a further request is refused at once with a retryable error). The caps
+are counted **per principal across every profile and interactive class**, not per profile, so they
+do not multiply with the number of profiles a site offers; an administrator may set them per
+principal. A token counts as the principal that owns it. The worker's bulk class is exempt from
+the per-principal cap, being one system principal by design, and is held back by its class
+instead. A user reaches the bulk class only by uploading or editing content, so ingestion applies
+the same idea one step earlier: embedding jobs are taken in turn across the principals whose
+content is waiting, and one large import cannot hold everyone else's new pages out of the semantic
+index. The dashboard lists the principals using most of each profile.
 
 ### Engine
 

@@ -73,9 +73,10 @@ Unchanged from earlier rounds: everything specific to Gemma 4; embedding through
 and integrated GPU; the counter's write-rate target on PostgreSQL; the suspend-counting clocks and
 boot identifiers per platform; both sandbox mechanisms of ADR-0015; the per-SNI ALPN mechanism in
 Kestrel; `BackupDatabase` under a held `BEGIN IMMEDIATE`; CSP `'self'` in opaque-origin frames
-per browser. Nothing in this round adds a new unverified platform claim.
+per browser. Nothing in the review itself adds a new unverified platform claim; the fixes did, and
+those are listed below.
 
-## Unverified claims, and what changed
+## Unverified claims introduced by the fixes
 
 - New and unverified: the AppArmor restriction on unprivileged user namespaces as it applies to
   each supported Ubuntu release, and both ways round it (the systemd template unit as the default
@@ -84,9 +85,4 @@ per browser. Nothing in this round adds a new unverified platform claim.
 - Changed in kind: the purge of a single revision is a design that the harness must prove (five
   cases in the case table), since the reviewer's premise that the heads projection survives a
   removed parent did not hold as stated.
-- Still unverified from earlier rounds: everything specific to Gemma 4; embedding throughput on
-  CPU, GPU and integrated GPU; the counter's write-rate target on PostgreSQL; the suspend-counting
-  clocks and time-synchronisation status from .NET; `System.Numerics.Tensors` throughput on
-  `Half`; Vulkan hiding integrated GPUs; cgroup delegation needing `Delegate=yes`; CSP `'self'` in
-  opaque-origin frames per browser; the per-SNI ALPN mechanism in Kestrel; `BackupDatabase` under a
-  held `BEGIN IMMEDIATE`; both sandbox mechanisms of ADR-0015 and the container pattern.
+- The list carried over from earlier rounds is in the reviewer's section above and is unchanged.

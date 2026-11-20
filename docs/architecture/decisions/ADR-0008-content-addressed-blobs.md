@@ -49,7 +49,7 @@ only ever created or garbage-collected, never modified.
 - Rendered views (reading-view HTML, extracted images) are **not** stored in the blob pool. They
   are site-local derived data produced on demand at whichever site displays a document, kept in a
   separate cache directory tracked by `RenderedArtifact` with its own eviction, and never seen by
-  the blob collector, which derives liveness from replicated rows only. Storing them in the pool
+  the blob collector, which never looks outside the pool (what keeps a blob there is rule K-5). Storing them in the pool
   would have had the collector delete them, and treating them as replicated would have been wasted
   bandwidth for something every site can regenerate.
 - Backups pin exactly the set of blobs their dump references, read from the dump's own snapshot

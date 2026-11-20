@@ -48,9 +48,17 @@ long-term support; [ADR-0017](ADR-0017-target-dotnet-11.md) records why that rea
   because the worker cannot update another process's memory.
 - **A site runs exactly one web process.** The in-memory vector index, the router's per-profile
   queues, the per-process `IndexChange` cursor and the invalidation of cached access decisions in
-  open circuits all assume it, and nothing in version 1 coordinates two. The process takes a
-  site-wide instance lock in the database at start-up and refuses to start while another holds it,
-  so a second instance started by mistake cannot split the queues or serve from a second index.
+  open circuits all assume it, and nothing in version 1 coordinates two. Two mechanisms enforce
+  it, because either alone has a gap. A **start-up lock** makes a second process refuse to start:
+  a session advisory lock held on a dedicated connection on PostgreSQL, an exclusively locked file
+  in the data root on SQLite. Both are released by the database or the operating system when the
+  holder dies, so a crash never blocks a restart. A lock of that kind can be lost silently when
+  its connection drops, so a **fencing token** covers the rest: a process that takes the lock
+  writes a fresh instance identifier to `SiteCounter.WebInstanceId`, and every web process checks
+  that the identifier is still its own in each write transaction it makes (under the counter lock
+  it already takes) and on each cycle of its `IndexChange` consumer. A process that finds another
+  identifier stops serving at once and exits. The worker and the CLI are not web processes and do
+  not take the lock. One test starts a second instance, and another drops the lock connection.
   What follows from this is accepted and stated to operators:
   - there is no web-tier redundancy inside a site; the second site is the redundancy, reached by
     its own address;
