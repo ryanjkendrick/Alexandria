@@ -5,12 +5,12 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed nine times.
+- Architecture documents and ADRs, reviewed ten times.
 - **One normative rules document.** [convergence-rules.md](architecture/convergence-rules.md)
   states every convergence rule once, numbered; the other documents refer to it by identifier.
 - Solution skeleton on .NET 11 ([ADR-0017](architecture/decisions/ADR-0017-target-dotnet-11.md))
-  with project boundaries and an empty test suite per module. Phase 0 uses the version 10 data
-  packages until the PostgreSQL provider for EF Core 11 has a stable release.
+  with project boundaries and an empty test suite per module, on EF Core 11 and the stable
+  PostgreSQL provider for it.
 - **Convergence and recovery model first:** every rule in that document (identity, time and
   order, incarnations, registers and sets with removal as a value, projections, dependencies and
   apply, purge down to a single revision, derived data, retention) is implemented against
@@ -48,7 +48,11 @@ documentation portal on one machine, no assistant yet.
   commit-ordered `IndexChange` feed and the four ingestion states (downloadable, viewable,
   lexically searchable, semantically searchable) from the start, even though embeddings arrive in
   phase 2.
-- Local accounts with replicated credentials and site-local lockout, Active Directory (LDAPS form
+- Relation rows with derived identifiers and allow-lists stored as one row per member (rules
+  R-3 and R-8); the running-time counter that destructive ages must also pass (K-2); the drift
+  alert (T-8); the processor-baseline check in the install scripts.
+- Local accounts with replicated credentials and site-local lockout, break-glass passwords set at
+  the console before a restored site opens, Active Directory (LDAPS form
   and Kerberos single sign-on, with the application
   host name on HTTP/1.1 per SNI), site-local group cache, role assignments and group-to-role
   mappings, removal of members, group members and labels as register values on kept rows, personal access tokens, per-action access evaluation with the full invalidation set.
@@ -65,7 +69,7 @@ documentation portal on one machine, no assistant yet.
 - Full-text search with the current, live-source predicate; full-text entries kept for current
   sources only, and site-local collection of the chunks of superseded revisions once uncited and
   past the minimum age.
-- A site-wide instance lock so that exactly one web process runs per site; a graceful pause of
+- A start-up lock and a fencing token so that exactly one web process runs per site; a graceful pause of
   open sessions before a planned restart, and the pause of inactive tabs measured against the
   per-site user ceiling (both .NET 11 capabilities, confirmed here before anything relies on them).
 - **Backup create, verify, prune, scheduling and restore** as state machines with snapshot-scoped
@@ -127,8 +131,10 @@ documentation portal on one machine, no assistant yet.
   self-fencing, the `accept-skew` override.
 - Site registration, seed export and seeding, replication dashboard, certificate rotation,
   per-SNI client certificates on shared ports.
-- Peer deregistration, releasing a decommissioned peer's retention hold; the rule version and
-  the embedding backlog on the replication exchange.
+- Peer deregistration, releasing a decommissioned peer's retention hold and fencing that peer;
+  the rule version, the minimum compatible rule version and the embedding backlog on the
+  replication exchange, with retention suspended while rule versions differ; the chunk-set
+  endpoint of rule G-8.
 - The phase 0 simulation harness extended to the real protocol, with the
   [case table](architecture/convergence-rules.md#cases) of the rules document as its regression
   set.

@@ -191,8 +191,10 @@ is not history. It is a cache that can be recomputed (rule G-6), and keeping all
 storage and index size grow with the number of edits instead of with the content: a page edited
 five hundred times would sit in the full-text index five hundred times.
 
-- **Full-text entries and vectors** exist only for the active generation of a current, live
-  source. They are removed when a revision is superseded, and the vector index loads nothing else.
+- **Full-text entries** exist only for the lexically active generation of a current, live source,
+  and **vectors** only for its semantically active generation in each space the site serves,
+  which during an extractor upgrade is still the older generation until the newer one is embedded.
+  Both go when a revision is superseded, and the vector index loads nothing else.
 - **Chunks** of a generation that is no longer active are kept while a `Citation` held at this
   site refers to the generation, and otherwise until the minimum age (90 days, measured by rule
   K-2) has passed since it stopped being active, so a recent answer can still highlight its
@@ -204,7 +206,10 @@ five hundred times would sit in the full-text index five hundred times.
 
 Collection is site-local, so the two sites may hold different chunks for old revisions. What the
 rules claim is that both select the same generation for every current source. If an expunge makes
-an older revision current again, ingestion derives it again under the same identifiers.
+an older revision current again, ingestion derives it again under the same identifiers, and
+stores the chunks only if their hash equals the one the generation row records. If it differs
+(the platform-dependent extraction that G-3 exists for), nothing is stored under that generation
+and the chunk set is fetched from the peer (rule G-8).
 
 Ownership and eligibility are never written onto chunks: they are resolved from the current source
 entity at query time ([data-model.md](data-model.md#search-eligibility)). A delayed ingestion
@@ -239,7 +244,11 @@ removes the vectors of sources that are no longer embeddable, and it queues for 
 every embeddable source that lacks vectors in this site's active (or warming) space when waiting
 for the origin is pointless: the source originated here; or the origin does not serve the space;
 or the origin has been unreachable for longer than the timeout (default one hour); or the origin
-reports a backlog that is not moving.
+reports a backlog that is not moving; or the origin's backlog has already passed this source (the
+source is older than the origin's oldest waiting one, or the origin's queue is empty) and no set
+has been applied here within a grace period (default one hour). The last case covers vectors that
+were discarded on arrival because the source was briefly deleted, or its project briefly
+restricted: the origin still holds them and has no reason to publish them again.
 
 A fixed timer on its own was the earlier rule, and it was wrong for a backlog. On CPU an initial
 ingestion takes days, every source would time out at the peer after an hour, and both sites would
@@ -425,8 +434,9 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
 - Saving creates a `PageRevision` whose `ParentRevisionId` is the revision the editor loaded. If
   the current revision moved meanwhile (another user, or replication), the save is rejected with a
   three-way diff (DiffPlex, Apache 2.0, for line diffs; the merge itself is in-tree) so the author
-  can merge. A merge revision names every current head (one as parent, the rest as merged-from),
-  which resolves the conflict at every site by the projection rule in the replication document; a
+  can merge. A merge revision names every effective head (one as parent, the rest as merged-from),
+  which resolves the conflict at every site by rule P-4 in
+  [convergence-rules.md](convergence-rules.md#projections); a
   conflict with three or more heads resolves in one merge.
 - Deleting a page records the revision heads the deleter could see; a revision written elsewhere
   during a partition that the deleter never saw keeps the page live and flagged, rather than being

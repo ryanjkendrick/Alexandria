@@ -39,8 +39,10 @@ The normative wording of what follows is now rules X-1 to X-7, K-2 and P-3 in
 [convergence-rules.md](../convergence-rules.md); this record keeps the decision as it was taken
 and its reasons. Two refinements from the ninth review are stated there and only noted here: an
 expunge may name a **single revision, version or attachment**, which keeps a stub so that the
-revision graph stays connected (X-6), and the minimum age is measured from the latest timestamp
-available, so that a clock error can delay a purge but never hasten it (K-2).
+revision graph stays connected, the purge itself carrying the stub (X-6), and the minimum age
+must pass on two clocks, so that a clock error at either site cannot hasten a purge (K-2). The
+tenth review added that retention issues no purge while the two sites run different rule versions
+(P-9).
 
 **The purge set.** `Purge(entity)` is a replicated change that adds a `PurgedEntity` row: entity
 id, type, reason, HLC and actor. The set only grows, is never pruned, and travels in seed exports.
@@ -59,7 +61,8 @@ id, type, reason, HLC and actor. The set only grows, is never pruned, and travel
 **Retention.** The retention job at either site issues a purge for an entity when all of these
 hold: it is deleted by projection and not delete-conflicted; for a project, it has no unseen
 content; every registered peer's applied watermark has passed its latest delete record; and the
-minimum age (default 90 days, measured by `CreatedAt`) has passed since that delete. A purge names
+minimum age (default 90 days; measured by `CreatedAt` when this record was written, and on the
+two clocks of rule K-2 now) has passed since that delete. A purge names
 entities explicitly: for a project, one purge per page and document it holds, then the project. An
 item that reaches a purged project afterwards was not named and becomes orphaned at both sites
 rather than disappearing at one. Two sites issuing the same purge is idempotent.

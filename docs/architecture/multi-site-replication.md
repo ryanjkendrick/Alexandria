@@ -147,7 +147,12 @@ later change from that origin is at least as far ahead and in practice the rest 
 waits. Nothing is lost and nothing is rewritten. The reference time includes the receiver's own
 last HLC because a receiver whose clock is already that far ahead, through an earlier override or
 its own history, loses nothing by accepting. Without that term an override at one site left the
-other site deferring the first one's writes, and the operator had to run it at both.
+other site deferring the first one's writes, and the operator had to run it at both. The price is
+that both comparisons are now made step by step, so a clock that gains a little at a time is
+accepted at every step and the two sites can ratchet each other ahead of real time. Rule T-8
+therefore reports, without refusing anything, whenever an HLC is ahead of the wall clock by more
+than the bound, or the wall clock has parted from the monotonic clock since it was last
+corroborated.
 
 **Why deferral is not enough (T-5, T-6).** Once a site has stamped a write while its clock was
 thirty days ahead, every later write from it carries a physical component at least that far ahead,
@@ -276,7 +281,7 @@ only needs outbound access), resumable, and works across firewalls that allow on
    response lists every incarnation the origin knows for each site, with `CurrentIncarnationHlc`
    and the fence map, so the puller learns about new, superseded and retired incarnations and
    merges the fences by maximum. Each exchange also carries the protocol version, the rule
-   version (P-9), the responder's wall clock (the corroboration of T-5) and its embedding backlog
+   version and the minimum compatible rule version (P-9), the responder's wall clock (the corroboration of T-5) and its embedding backlog
    per space (see the reconciler in the pipeline document). A separate, read-only `GET /replication/incarnations` returns the
    same incarnation list **without** recording anything about the caller; it is what an isolated
    restore uses, so that asking does not announce a new incarnation or acknowledge anything.
@@ -292,6 +297,10 @@ only needs outbound access), resumable, and works across firewalls that allow on
 
 Hints are a best-effort `POST /replication/hint` from the writer to its peers, so the usual
 inter-site latency is a few seconds rather than the polling interval.
+
+`GET /replication/generations/{id}/chunks` returns a generation's chunk set when the responder
+holds it under the hash the generation row records, and nothing otherwise. It serves the rare case
+of rule G-8: a site whose own re-derivation of a collected generation gives a different text.
 
 #### Apply mode
 
@@ -332,8 +341,9 @@ same care as a backup's:
 
 - **Pinned at the exporter.** `alexandria site export --seed` records a seed-export id and pins
   every blob the export references (`BlobPin`, owner: the seed export) until the seeding site
-  reports completion or the pin expires (default 14 days, extended by each fetch and shown on the
-  dashboard). An expunge is not held up by this pin: it releases the pin on the blobs it condemns
+  reports completion or the pin expires (default 14 days, shown on the dashboard, and extended
+  by each fetch and by each catch-up pull from the seeding site, so a slow journey on removable
+  media does not let it lapse). An expunge is not held up by this pin: it releases the pin on the blobs it condemns
   (X-7), and the purge reaches the seeding site through catch-up.
 - **Two transports.** Over the link, the seeding site fetches with the ordinary
   `GET /replication/blobs/{hash}`, resumable by `Range`, verified by hash and rate-limited like any
@@ -391,7 +401,7 @@ other's change. The outcomes, per entity kind, with the rule that produces each:
 | Delete versus edit | Liveness projection (P-5). | A delete that never saw a concurrent revision leaves the entity live and flagged; deletes that together saw every head delete; metadata changes never undelete. Deletions are soft and reversible from the history view. |
 | Project delete versus concurrent content | Project liveness and unseen content (P-6). | The content is **not** destroyed: at both sites, whichever change arrived first, the project is flagged as "deleted with unseen content", purge is withheld while the flag stands, and an Admin either restores the project or confirms the deletion with a record that covers the content. |
 | Cross-project page move | The moved page's `ProjectId` register records the coordinates of the moving change (N-3), so the destination's unseen-content projection sees the move; descendants keep their own registers. | Descendants whose requested parent is now in another project become displaced roots in the old project and are flagged (P-2). The UI moves a subtree by writing every descendant's register in one transaction, so the flag appears only when a concurrent edit at the peer added a child during the move. |
-| Membership, roles, labels, local credentials | Registers per relation (R-1), with removal as a value on a row that is kept (R-3). | A removal and a concurrent re-add are decided by HLC at both sites, and neither is lost for want of a row. The audit log retains both changes. |
+| Membership, roles, labels, allow-lists, local credentials | One register per relation, on a row whose identifier is derived from what it relates (R-1, N-2), with removal as a value on a row that is kept (R-3); a collection that grants is rows, never a list (R-8). | A removal and a concurrent re-add are decided by HLC at both sites, and neither is lost for want of a row. The audit log retains both changes. |
 | Conversations and messages | Append-only; messages interleave by HLC. | Never conflicts. Because a message written at one site may not have seen one written at the other, the assistant's history rule checks every message on its own ([ai-assistant.md](ai-assistant.md#retrieval-pipeline)). |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
 | Purge versus anything | Purged is final, whatever the HLCs (X-1, X-2). | A restore, edit or late change to a purged entity is a recorded no-op at both sites; a reference to one is ineffective by projection. |
@@ -432,10 +442,13 @@ sites.
 - **The change log** is kept until the peer has acknowledged it and a minimum age has passed
   (K-1). A peer that is unreachable for longer than the retention window must be re-seeded, which
   the dashboard warns about well in advance.
-- **Ages** for anything that removes data are measured from the latest of three timestamps (K-2),
-  so a clock that was wrong at either site can delay a removal but cannot hasten it. Measured by
-  the origin's wall clock alone, a delete stamped while that clock had jumped backward would look
-  ninety days old at once, and a purge could follow the peer's acknowledgement with no undo window.
+- **Ages** for anything that removes data must pass on two clocks (K-2). On the wall clock the
+  age is measured from the latest of three timestamps, so a wrong timestamp can only delay a
+  removal: by the origin's wall clock alone, a delete stamped while that clock had jumped backward
+  would look ninety days old at once. On the site's own running-time counter the same window must
+  have passed since the site stored the record, so a site that comes back from a reboot with its
+  clock months fast, and accepts that time, still removes nothing until it has actually run for
+  the window.
 - **Blobs** are live while a row, an unpruned change, a buffered change or a pin names them (K-5).
   For the vector arrays of `PublishEmbeddings` the blob is transport only: the vectors are stored
   once, in the `Embedding` rows, and the blob goes when its change row is pruned. Keeping it that
@@ -453,7 +466,11 @@ sites.
 - **A decommissioned peer must be deregistered** (K-4). `alexandria replication deregister --peer
   <site>` is audited and releases that peer's hold on the log and on tombstones. A peer that is
   merely disabled or unreachable keeps holding, and the dashboard shows the age of the oldest
-  change each peer is holding back. A deregistered site returns only by being seeded.
+  change each peer is holding back. The command reports how many of the peer's changes have not
+  been received and asks for confirmation. Afterwards the peer's replication requests are refused
+  with a distinct answer, on which the peer fences itself read-only and alerts, so that its users
+  do not go on writing into a stream nobody pulls. It returns by re-registration while the
+  pruned-history check still passes, and otherwise only by being seeded.
 
 ## Compatibility between versions
 
@@ -469,8 +486,10 @@ Projections are materialised on apply, so a release that changes a projection ru
 possible because projections are pure functions, and it is the same full recomputation the harness
 uses as its oracle. While the two sites run different rule versions the registers, sets and graphs
 still replicate, the dashboards at both sites say that projections may differ until the second
-site is upgraded, and a release whose rule change touches anything an access decision reads
-declares the versions incompatible, which pauses replication until both sites are upgraded.
+site is upgraded, and **retention issues no purge at either site** until the versions agree,
+since a purge is final and its conditions are projections. A release whose rule change touches
+anything an access decision reads raises its minimum compatible rule version, and the handshake
+then refuses a peer below it, which pauses replication until both sites are upgraded.
 
 ## Peer authentication and certificate rotation
 

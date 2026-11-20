@@ -174,8 +174,9 @@ the last entry can never widen access.
   accounts flagged as such.
 - Admins see effective permissions per user ("why can this person see this project?") including
   the group chain that granted it.
-- Removing a member, a local group member, a label or a role writes a removed value and keeps the
-  row (rule R-3 in [convergence-rules.md](convergence-rules.md#registers-and-sets)). The view can
+- Removing a member, a local group member, a label, a role or an allow-list entry writes a
+  removed value and keeps the row, and there is exactly one row per relation however many sites
+  created it (rules R-3 and R-8 in [convergence-rules.md](convergence-rules.md#registers-and-sets)). The view can
   therefore show who removed whom and when, and a removal is never undone by an older addition
   that arrives late.
 - All permission changes, logins, failed logins, token creation and token revocation are written to
@@ -183,7 +184,8 @@ the last entry can never widen access.
 - Restoring a site from a backup revokes every personal access token and ends every session at
   that site (see the backup document), because the backup may predate a revocation. Unless the
   restore rejoins a peer, which brings the replicated passwords up to date, it also blocks every
-  local account other than the break-glass ones until its password is reset.
+  local account other than the break-glass ones until its password is reset, and does not open
+  until each break-glass password has been set afresh at the console.
 
 ## Permission consistency across sites
 

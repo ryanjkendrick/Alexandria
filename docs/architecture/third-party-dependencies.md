@@ -15,8 +15,7 @@
    recorded here with its licence. No package manager restore happens at runtime; the build output
    is self-contained. Bundled JavaScript is audited with its full transitive licence set at the
    pinned version. **No prerelease package ships in a release**: a package that has no stable
-   version for the current runtime is used at its last stable version until it has one (the
-   Npgsql provider for EF Core 11 is the present case).
+   version for the current runtime is used at its last stable version until it has one.
 4. **Exception class: model weights.** Models are not dependencies of the software and are governed
    by their own licences, which may be more restrictive than this policy (see "Model licences").
    Operators choose models and are responsible for checking the model licence against their use.
@@ -61,6 +60,7 @@ with proprietary or non-commercial clauses, other than the two exception classes
 |-----------|---------|---------|
 | `pgvector` PostgreSQL extension | Disk-resident vector index for corpora that do not fit in memory | PostgreSQL Licence |
 | OpenTelemetry .NET exporter | Metrics and traces to an internal collector | Apache 2.0 |
+| `Microsoft.AspNetCore.Components.Server.AutoPause` | Pauses the circuit of an inactive browser tab to free server memory; adopted only if phase 1 measurement shows it pays ([ADR-0017](decisions/ADR-0017-target-dotnet-11.md)) | MIT |
 | Tesseract (via a thin P/Invoke wrapper) | OCR for scanned documents (planned) | Apache 2.0 |
 | Mermaid (bundled JavaScript) | Client-side diagram rendering in pages, inside a sandboxed viewer frame (later phase) | MIT (core). Transitive packages must be audited at the pinned version: DOMPurify is dual-licensed MPL-2.0 OR Apache-2.0 and the **Apache-2.0 election is recorded**; the ELK layout package (EPL) is excluded |
 | ONNX Runtime (`Microsoft.ML.OnnxRuntime`) | Embedding instances on NPUs via vendor execution providers (planned, not version 1) | MIT. Vendor execution providers differ: OpenVINO is Apache 2.0; DirectML and the Qualcomm and AMD providers are under vendor terms and would fall under exception class 5 only after explicit review |

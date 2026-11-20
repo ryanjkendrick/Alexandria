@@ -16,8 +16,8 @@ the inference host. Each has its own health signal on the dashboard.
 
 **One web process per site.** The in-memory vector index, the router's queues, the `IndexChange`
 cursor and the invalidation of cached access decisions in open circuits all assume a single
-`Alexandria.Web` process, which takes a site-wide instance lock in the database at start-up and
-refuses to start while another holds it. What follows is recorded in
+`Alexandria.Web` process. A start-up lock makes a second one refuse to start, and a fencing token
+checked in every write makes one that has lost the lock stop serving (both described in ADR-0001). What follows is recorded in
 [ADR-0001](decisions/ADR-0001-dotnet-modular-monolith.md): there is no web-tier redundancy inside
 a site (the other site is the redundancy), a restart or upgrade of the web service is a short
 outage for that site's users, requests waiting in the router's queue are lost on restart and
@@ -26,6 +26,13 @@ retried by the client, and the per-site user ceiling is what one process can hol
 All Alexandria processes run as Windows services or systemd units (`Microsoft.Extensions.Hosting`
 WindowsServices and Systemd integrations). Each is a self-contained .NET publish for `win-x64`,
 `linux-x64` and `linux-arm64`, with `osx-arm64` for development and small installs.
+
+**Processor baseline.** .NET 11 does not start on an x86-64 processor without the x86-64-v2
+instruction set (SSE4.2 and POPCNT), which excludes only processors that left vendor support
+around 2013. Its precompiled code targets x86-64-v3 on Windows and Linux, so a processor without
+AVX2 runs Alexandria but compiles more at start-up and starts more slowly. The Arm64 minimum on
+Linux is unchanged. The install scripts check the processor and say which case applies
+([ADR-0017](decisions/ADR-0017-target-dotnet-11.md)).
 
 ### Operating system prerequisites
 
@@ -120,8 +127,9 @@ Kerberos service principal names are each bound to one site.
 SQLite, local blob directory, CPU-only inference with a small model, Kerberos disabled, local
 account. `dotnet run` on the two projects. Extraction needs the sandbox of ADR-0015 here as
 anywhere else: on Linux, `tools/dev/install-extract-sandbox.sh` installs the systemd template unit
-for the developer's own account with one `sudo`, which is the only route on distributions that
-restrict unprivileged user namespaces by default (Ubuntu from 23.10). Without it, uploads are
+for the developer's own account with one `sudo`, which is the simplest route on distributions
+that restrict unprivileged user namespaces by default (Ubuntu from 23.10; the AppArmor profile of
+ADR-0015 is the alternative). Without it, uploads are
 stored and downloadable but not extracted, and nothing else is affected.
 
 ## Hardware profiles
