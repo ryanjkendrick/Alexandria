@@ -34,7 +34,10 @@ no `'wasm-unsafe-eval'`.
 - Each active browser tab holds a server circuit; memory per user is modest but the application
   server should be sized for the number of concurrent sessions (see capacity planning).
 - Sessions are tied to one site, which matches the "separate addresses per site" model.
-- A persistent connection is required; a brief network blip reconnects automatically.
+- A persistent connection is required; a brief network blip reconnects automatically. On .NET 11
+  ([ADR-0017](ADR-0017-target-dotnet-11.md)) the server can also ask browsers to pause their
+  circuits before a planned restart, and can pause the circuit of an inactive tab to free its
+  memory; both are confirmed and measured in phase 1 before anything relies on them.
 - The HTTP API exists independently for the CLI, replication and third-party integrations; the
   UI calls services directly in-process.
 - Large uploads use a plain multipart HTTP endpoint rather than the circuit, which is slow and

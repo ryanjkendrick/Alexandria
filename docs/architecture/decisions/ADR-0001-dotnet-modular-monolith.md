@@ -1,6 +1,7 @@
-# ADR-0001: .NET 10 modular monolith with a separate inference host
+# ADR-0001: .NET modular monolith with a separate inference host
 
-**Status:** Accepted
+**Status:** Accepted; the runtime version was changed from .NET 10 to .NET 11 by
+[ADR-0017](ADR-0017-target-dotnet-11.md)
 **Date:** 2026-10-29
 
 ## Context
@@ -29,7 +30,8 @@ Option 3. `Alexandria.Web` hosts UI, API, jobs and replication as separate proje
 dependencies, so any module can be extracted later. `Alexandria.Inference` is a separate process
 with a small HTTP contract (OpenAI-compatible plus admin).
 
-.NET 10 (LTS) is the runtime for every process.
+.NET 11 is the runtime for every process. This record originally chose .NET 10 for its
+long-term support; [ADR-0017](ADR-0017-target-dotnet-11.md) records why that reason lapsed.
 
 ## Consequences
 
@@ -53,8 +55,9 @@ with a small HTTP contract (OpenAI-compatible plus admin).
   - there is no web-tier redundancy inside a site; the second site is the redundancy, reached by
     its own address;
   - a restart or upgrade of the web service is an outage for that site's interactive users for
-    as long as it takes (circuits drop and reconnect; unsaved editor text is kept by the browser's
-    draft autosave);
+    as long as it takes. The service first asks open sessions to pause, and they resume when it
+    is back (ADR-0017, to be confirmed in phase 1); a session that cannot resume reconnects, and
+    unsaved editor text is kept by the browser's draft autosave;
   - requests waiting in the router's queue live in memory and are lost on restart, to be retried
     by the client; ingestion work is in the durable job table and resumes;
   - the number of users a site can hold is what one process can hold. The figure of 500 concurrent
