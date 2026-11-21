@@ -1,7 +1,7 @@
 # ADR-0019: A conversation is deleted by purge, at once
 
 **Status:** Accepted
-**Date:** 2026-11-21 (revised the same day after the twelfth review)
+**Date:** 2026-11-21 (revised the same day after the twelfth and thirteenth reviews)
 
 ## Context
 
@@ -63,7 +63,7 @@ available while the two sites run different rule versions.
 
 The UI asks for confirmation and says that the deletion cannot be undone. A delete needs a
 signed-in session: **no personal access token can delete a conversation in version 1**, so a
-leaked token cannot destroy anything.
+leaked token cannot delete one.
 
 ### What it removes
 
@@ -71,7 +71,9 @@ leaked token cannot destroy anything.
 - every message of the conversation, and every citation of those messages, with their quoted
   text. Citations are written in the same change as their message;
 - the payloads of the change-log rows of the conversation, its messages and their citations,
-  which become stubs, so that no peer and no seed is sent the text again;
+  which become stubs, so that no peer and no seed is sent the text again. The purge's own
+  change is the exception: it keeps its payload, which holds no text, so that a restored site
+  can replay it;
 - changes buffered for the conversation, which become stubs too.
 
 Nothing is kept as a stub row. A revision keeps a stub because other revisions hang from it in a
@@ -84,7 +86,7 @@ another, at either site, is waiting for an answer.
 
 - **A local write to a purged conversation is refused.** The handler checks the purge set in the
   transaction that would store the message, so an answer that finishes after the purge was
-  applied stores nothing.
+  applied stores nothing. No purge can commit between that check and the write (rule X-2).
 - **Applying a conversation purge cancels the generations in flight for it** at that site. The
   usage of a cancelled generation is still recorded.
 - A conversation view that is open shows that the conversation was deleted.
@@ -118,50 +120,71 @@ conversation; the reason is in the audit log.
 conversation the site holds**. A purge names what it removes (rule X-4), so a conversation that
 is at the other site and has not arrived yet is not removed.
 
-Each such request is recorded as an audit event carrying the principal, the time of the request
-as an HLC, and any limits. From then on, at either site, a conversation of that principal that
-exists, was created before the request and falls within its limits is **flagged**: to
-administrators on the dashboard, by identifier, for a further expunge; and to the owner, in the
-conversation list, after a "delete all". The flag is a query over replicated rows, so both sites
-show the same thing for as long as both hold the event. Nothing is purged without a new request, and the owner may dismiss the
-notice.
+Each such request is recorded as an audit event carrying the principal, the HLC of the request and
+any limits. A conversation of that principal that exists, whose creation HLC
+(`Conversation.CreatedHlc`) is below the request's, and that falls within the limits, is
+**flagged**:
+
+- **after an administrator's expunge**, to administrators on the dashboard, by identifier, for a
+  further expunge. The event is administrative and is kept, so both sites flag the same
+  conversations;
+- **after an owner's "delete all", to the owner only**, in the conversation list. Administrators
+  are not shown that a user deleted their conversations. The event is an activity event, which
+  each site removes on its own schedule, so the notice can end at one site before the other; and
+  the owner may dismiss it, which is remembered at that site only.
+
+Nothing is purged without a new request.
 
 ### What it does not remove
 
-Stated to the person deleting, not left to be discovered:
+The owner is told, when deleting, that copies may remain in backups and exports until those
+expire. The inventory is an administrator's: it is in the report of an expunge and on the
+dashboard, for this site's backups and exports; the peer's are on the peer's.
 
-- **The purge record**: the conversation's identifier, the reason and the time. It is never
-  pruned, and it is what makes the deletion final. For an owner's delete it does not record who
-  deleted; for an expunge it records the administrator.
+- **The purge record**: the conversation's identifier, the reason, the time and the coordinates
+  of the purge. It is never pruned, and it is what makes the deletion final. For an owner's
+  delete neither the record nor the change that carried it says who deleted; for an expunge both
+  name the administrator.
 - **Audit events.** The log already records that the user asked the assistant, the kind, the
   scope, the profile and the sources cited, never the text. An owner's delete is itself an
   **activity** event and expires with the others; an expunge is an administrative event and is
   kept.
-- **Backups and seed exports made before the deletion.** Both are immutable. The deletion's
-  report lists the backups in the pool and the seed exports this site wrote that still hold the
-  conversation; the operator prunes or destroys them. Restoring such a backup brings the
-  conversation back until replay re-applies the purge.
-- **Archived database logs**, where point-in-time recovery is enabled for PostgreSQL, until the
-  archive window has passed. They are reported with the backups.
+- **Backups and seed exports made before the deletion.** Both are immutable. The operator prunes
+  or destroys them. Restoring such a backup brings the conversation back until replay re-applies
+  the purge.
+- **PostgreSQL's own files.** A deleted row stays in its table's file as dead space until the
+  space is reused, and in the write-ahead log until those segments are recycled. The vacuum that
+  follows a purge makes the space reusable; it does not overwrite it. A standby or a log archive
+  holds the row for as long as it is kept. Alexandria does not manage an archive enabled for
+  point-in-time recovery and cannot report what is in it.
+- **Memory, and what the operating system does with it.** The engine keeps a prompt in the slot
+  that served it until the slot is used again, and a disconnected session stays in the web
+  process's memory until Blazor releases it. Swap, hibernation files and crash dumps can hold
+  either. They are the operator's to configure.
 - **Anything already copied out** of the application.
 
-### What is closed by configuration
+### What is closed by configuration or by rule
 
-- **Deleted bytes in the database file.** SQLite runs with secure delete on, so freed content is
-  overwritten. On PostgreSQL the purge is followed by a vacuum of the tables it touched.
-- **The engine's memory.** The host starts the engine with no on-disk prompt cache or slot save
-  path, and with its in-memory cache of earlier prompts turned off, so a prompt lives only in the
-  slot that served it until that slot is used again, and never outlives the engine process. The
-  cache would only pay with conversation affinity, which is deferred.
-- **Engine and host logs.** The engine runs at a verbosity that does not log prompt text and
-  writes no log file of its own.
+- **SQLite's files.** SQLite runs with secure delete on, for the full-text index as well, so
+  freed content is overwritten, and a purge is followed by a checkpoint that truncates the
+  write-ahead log.
+- **The engine's cache.** The host starts the engine with no on-disk prompt cache or slot save
+  path, and with its in-memory cache of earlier prompts turned off. The cache would only pay with
+  conversation affinity, which is deferred.
+- **Logs.** The engine runs at a verbosity that does not log prompt text and writes no log file
+  of its own, and the host does not keep the engine's output. The web process, the worker and
+  the host never write message text, questions, search text or document text to a log or a
+  trace; they write identifiers. The recommended PostgreSQL settings do not log statement
+  parameters.
+- **Jobs and temporary files.** A job carries identifiers, never text, and no temporary file
+  holds message text.
 - **Session state.** A conversation view keeps no message text in the state Blazor persists for
   a paused or disconnected session. On resume it reloads from the database, so a deleted
   conversation does not reappear on screen.
 
-The option names, the engine's default cache and what each verbosity logs were read from
-llama.cpp's and Microsoft's documentation by the twelfth review and are confirmed against the
-bundled builds in phase 2.
+The engine's options and defaults, what each verbosity logs, SQLite's behaviour and Blazor's
+persistence were read from their documentation by the twelfth and thirteenth reviews and are
+confirmed against the bundled builds in phase 2.
 
 ### What an administrator may see
 
@@ -175,8 +198,10 @@ matter of custody, not of the application's permissions.
 
 Capacity planning must not change when users tidy up, so usage is not read from message rows.
 Each site keeps a site-local `UsageRecord` **per hour, principal, profile, instance and kind**:
-the number of answers, the tokens in and out, and the total and longest latency. It holds no
-conversation or message identifier.
+the number of answers completed and cancelled, the tokens in and out, and the latency of
+completed answers as a total, a maximum and counts in fixed ranges, from which percentiles are
+estimated. A cancelled generation counts its tokens and is left out of the latency figures. The
+record holds no conversation or message identifier.
 
 It is not anonymous. It is a history of each principal's use by the hour, and read beside the
 audit log, which records each query with its conversation, an hour's figures can usually be
@@ -192,14 +217,18 @@ are.
 - A restored site that receives the purge before the conversation and its messages holds no row
   of it.
 - **A marker string**, sent as a question and then deleted, is found afterwards in no row, no
-  change payload, no buffered change, no seed taken later, no engine or host log and, on SQLite,
-  nowhere in the database file.
+  change payload, no buffered change, no seed taken later, no log or trace of the web process,
+  the worker, the host or the engine and, on SQLite, nowhere in the database file, its
+  write-ahead log or its journal.
 - A session paused with a conversation open and resumed after the conversation was deleted shows
   no message.
 - Usage figures for the period are the same before and after a deletion.
 - The administrator's listing and the expunge command show no title and no text.
 - After an expunge for a principal, a conversation of that principal arriving from the peer is
-  flagged at both sites and not purged.
+  flagged to administrators at both sites and not purged; after an owner's "delete all" it is
+  flagged to the owner and to no administrator.
+- A site restored from a backup taken before a deletion, replaying its peer's copy of the
+  purge, removes the conversation.
 - A personal access token cannot delete a conversation.
 
 ## Not in version 1
@@ -226,9 +255,10 @@ are.
 - The purge set gains one row for every deleted conversation, for the life of the deployment.
   With its index a row is on the order of a hundred bytes, so a hundred thousand deleted
   conversations cost some tens of megabytes, in the database and in every seed.
-- The text remains in older backups, seed exports and archived database logs until they are
-  pruned. A site restored alone from such a backup has the conversation again until it rejoins a
-  peer that holds the purge, or for good if it has no peer.
+- The text remains in older backups and seed exports until they are pruned, and on PostgreSQL
+  in the database's own files and any log archive until that space is reused or expires. A site
+  restored alone from such a backup has the conversation again until it rejoins a peer that
+  holds the purge, or for good if it has no peer.
 - The usage record is a new per-principal history that administrators can read in aggregate.
 - An administrator can remove a user's conversations without the user's consent. It is audited,
   with a reason, and it cannot be done quietly. An administrator who expunges their own

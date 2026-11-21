@@ -56,11 +56,13 @@ Every write transaction appends a `Change`:
 | `Hlc` | Hybrid logical clock timestamp (48-bit physical milliseconds, 32-bit logical counter, site id, incarnation) taken under the same lock as `Sequence` |
 | `CreatedAt` | Wall-clock time at the origin. A receiver also records its own `StoredAt` when it stores the change. Lag and buffer age use these; the age of anything about to be removed is measured by rule K-2 |
 | `EntityType`, `EntityId` | What was changed |
+| `PurgeScope` | The purgeable entities the change belongs to (rule X-9): for a revision, itself and its page. Checked against the purge set before the dependencies |
 | `Operation` | `Create`, `Update`, `Delete` (tombstone, with observed heads), `Restore`, `AddRevision`, `SetMember` (a role, or the removed value), `PublishGeneration`, `PublishEmbeddings`, `Purge` (hard deletion, final) and similar domain operations |
 | `Payload` | JSON with the new state (for `Update`, the changed fields each with its own HLC) |
 | `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the parents of a revision, the heads a delete observed, the source version of a chunk generation). Dependencies always name entities, never changes (N-4): a `PublishEmbeddings` is judged against the state of rows (D-4) |
-| `ActorId` | Who did it |
+| `ActorId` | Who did it; empty on the purge that is an owner's deletion of their own conversation |
 | `BlobHashes` | Blobs the change references (document bytes, and the vector arrays of `PublishEmbeddings`); must be present before the change is applied, and are treated as live by the collector while the change sits in the buffer |
+| `IsStub` | Set when the payload was removed because an entity in the scope is purged (rule X-2). A stub is a no-op wherever it is received; a `Purge` is never one |
 
 The log is the outbox: it is written in the same transaction as the domain rows, so a change is
 never logged without its data or vice versa. Changes are **domain operations, not row diffs**, which
@@ -263,9 +265,24 @@ has caught up on B's stream. Rules D-1 to D-10 in
 - Buffering never stalls a stream, because the received cursor and the applied watermark are
   separate (D-5), and a buffered change keeps its blobs (D-6): a prefetch pin alone is too
   short-lived to protect a change buffered for a day.
-- A change to a purged entity is a recorded no-op and a reference to one is ineffective by
-  projection (X-2), so nothing waits for something that was hard-deleted.
-- A change buffered beyond 24 hours is reported on the dashboard with what it is missing (D-10).
+- A change with a purged entity in its purge scope is a recorded no-op, checked before its
+  dependencies, and a reference to a purged entity is ineffective by projection (X-2, X-9), so
+  nothing waits for something that was hard-deleted. A purge also turns the buffered changes in
+  its scope into stubs (X-5).
+- **A local write is refused on the same test**, and the rule requires the check and the write
+  to be atomic with respect to a purge. The mechanism: a local writer and the application of a
+  purge both take a transaction-scoped lock on each root entity in the scope (an advisory lock
+  keyed by its identifier on PostgreSQL; SQLite has one writer), and the writer reads the purge
+  set after taking it. What each writer does when refused: an editor is told the page was
+  permanently removed and keeps the unsaved text on screen for the user to copy; an ingestion
+  or embedding job finishes as "source purged" and is not retried; the assistant stores
+  nothing and cancels the generation; the retention job, finding its entity already purged,
+  counts the work as done; an API call receives a "gone" result. Creating content in a purged
+  project is refused by ordinary validation, because the project is not there; orphaning (X-2)
+  is what happens to content that arrives by replication.
+- A change buffered beyond 24 hours for a missing dependency is reported on the dashboard with
+  what it is missing (D-10). One buffered as unknown, such as a purge whose removal version
+  this release does not implement (D-9), or for clock skew, is reported as that.
 
 ### Peer protocol
 

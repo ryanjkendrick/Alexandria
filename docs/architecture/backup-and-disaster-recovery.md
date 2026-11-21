@@ -328,16 +328,23 @@ principal is named by identifier, and the command prints the name it resolved be
 confirmation. A conversation of that principal that arrives from the other site afterwards was
 not named; it is flagged on the dashboard at both sites for a further expunge.
 
-Three limits are stated to the operator rather than hidden:
+These limits are stated to the operator rather than hidden:
 
 - A partitioned peer applies the purge when the link returns; until then the content is still
   there, and the dashboard says which sites have applied it.
 - **Backups are immutable and are not rewritten.** The command reports every backup in the pool
   that still contains the content; the operator prunes those backups or keeps them under separate
   custody, and restoring one brings the content back only until replay re-applies the purge.
-- **Seed exports and archived database logs are not rewritten either.** The report lists the
-  seed exports this site wrote that still hold the content, and, where point-in-time recovery
-  is enabled, the archive window that does.
+- **Seed exports are not rewritten either.** The report lists the seed exports this site wrote
+  that still hold the content.
+- **PostgreSQL's own files and any log archive are outside the purge.** A purged row stays in
+  its table's file as dead space until the space is reused, and in the write-ahead log until
+  those segments are recycled. An archive kept for point-in-time recovery holds it for as long
+  as the operator keeps the archive, and Alexandria, which does not manage that archive, cannot
+  report it. SQLite is configured so that purged content is overwritten in its files.
+- **So is the operating system.** Swap, hibernation files and crash dumps can hold what was in
+  a process's memory. Encrypted or disabled swap, and no crash dumps for the service accounts,
+  are recommended where content must be removable.
 - Purged is final. The only way back is a backup taken before the expunge.
 
 ### Corrupted or compromised content replicated to all sites

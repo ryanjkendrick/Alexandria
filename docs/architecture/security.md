@@ -227,12 +227,19 @@ backup.
 
 The log has a **retention rule**, since it records every login and every assistant query and would
 otherwise grow without bound at both sites. Events carry a wall-clock `CreatedAt` and a class.
-**Administrative** events (permissions, roles, policies, restores, incarnation changes, purges,
-host and peer changes) are kept indefinitely by default. **Activity** events (logins and failures,
-assistant queries, administrative reads) are kept for a configurable period, two years by default
+**Administrative** events (permissions, roles, policies, restores, incarnation changes, purges by
+retention, expunges, host and peer changes) are kept indefinitely by default. **Activity** events
+(logins and failures, assistant queries, an owner's deletion of their own conversations,
+administrative reads) are kept for a configurable period, two years by default
 and never shorter than the backup retention period, then removed at each site once the peer has
 acknowledged them; `alexandria audit export` writes them to a file first where an organisation
 must keep them longer. Changing the retention period is itself an administrative audit event.
+
+**Logs carry identifiers, not content.** The web process, the worker and the inference host never
+write message text, questions, search text or document text to a log, a trace or a metric tag.
+The engine runs at a verbosity that does not log prompts and the host does not keep its output.
+The recommended PostgreSQL settings do not log statement parameters; an operator who turns that
+on has put such text in the database server's log, which no purge reaches.
 
 ## Supply chain
 
