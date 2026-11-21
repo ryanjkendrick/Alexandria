@@ -47,7 +47,8 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   deletes the directory.
 - **Network.** No network access of any kind, including loopback, so the child cannot reach the
   replication, inference, registration or database ports on the same machine.
-- **Inheritance.** The child inherits only its stdout and stderr pipes (stdin closed), an explicit
+- **Inheritance.** The child inherits only its stdout and stderr (stdin closed), as pipes or, where
+  the service manager is the launcher, as size-limited files in the scratch directory, an explicit
   minimal environment block (runtime settings such as `DOTNET_GCHeapHardLimit`, nothing from the
   worker's environment), and no credentials, tokens or connection strings. The `extract` verb is a
   separate minimal entry point that never loads configuration, data-protection keys or a database
@@ -93,12 +94,29 @@ caller, which is why the launcher is an external tool rather than a P/Invoke.
 Where unprivileged user namespaces are disabled (`user.max_user_namespaces` of zero, the
 `kernel.unprivileged_userns_clone` sysctl, or a distribution's AppArmor restriction on unprivileged
 user namespaces), the installer offers the fallback: a **systemd template unit**
-`alexandria-extract@.service` with `DynamicUser=yes`, `PrivateNetwork=yes`, `ProtectSystem=strict`,
-`ProtectHome=yes`, `PrivateTmp=yes`, `InaccessiblePaths=` for the data root,
-`BindReadOnlyPaths=` for the installation directory, `BindPaths=` for the scratch directory,
-`NoNewPrivileges=yes`, an empty `CapabilityBoundingSet=`, `RestrictAddressFamilies=AF_UNIX`,
-`SystemCallFilter=@system-service`, `MemoryMax=` and `RuntimeMaxSec=`, started by the worker over
-D-Bus under a polkit rule that lets the worker account start and stop exactly that template. If
+`alexandria-extract@.service`, started by the worker over D-Bus under a polkit rule that lets the
+worker account start and stop exactly that template. The unit:
+
+- runs as a dedicated unprivileged account, `alexandria-extract`, that owns nothing.
+  `DynamicUser=` is not used: the worker cannot grant an unpredictable user access to a per-job
+  directory without making it writable by everyone. The worker creates the scratch directory
+  with a group the extraction account belongs to and no access for others;
+- sets `TemporaryFileSystem=/:ro` with `BindReadOnlyPaths=` for the runtime and the
+  installation directory and `BindPaths=` for the one scratch directory, so the rest of the
+  host's file system, the sockets under `/run` included, is not there at all. `ProtectSystem=`
+  alone would leave it readable;
+- sets `PrivateNetwork=yes` and `RestrictAddressFamilies=none`, with `DOTNET_EnableDiagnostics=0`
+  in the child so that the runtime opens no diagnostic socket. A private network does not
+  isolate a Unix socket reachable through the file system, such as the database's;
+- sets `ProtectProc=invisible`, `ProtectHome=yes`, `PrivateTmp=yes`, `NoNewPrivileges=yes`, an
+  empty `CapabilityBoundingSet=`, `SystemCallFilter=@system-service`, `MemoryMax=` and
+  `RuntimeMaxSec=`;
+- sets `StandardInput=null` and directs `StandardOutput=` and `StandardError=` to size-limited
+  files in the scratch directory, never to the journal, since a parser may print fragments of
+  a document when it fails.
+
+The option names and their behaviour on the supported distributions are confirmed by the
+adversarial self-test in phase 1. If
 neither mechanism is available, extraction refuses to run.
 
 **Distributions that restrict unprivileged user namespaces by default.** Ubuntu from 23.10 applies

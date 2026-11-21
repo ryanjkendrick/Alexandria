@@ -72,6 +72,9 @@ If the directory is nevertheless unreachable from a site:
 
 - existing sessions continue, using the cached group membership until it expires (configurable;
   default 24 hours), after which the session is signed out;
+- personal access tokens of directory users stop working at the same point: a token is evaluated
+  with its principal's cached groups, and once those have expired it is refused, not evaluated
+  on direct grants alone;
 - new Kerberos and LDAPS logins fail with a clear "directory unavailable" message; no directory
   password is ever cached by Alexandria;
 - local accounts flagged break-glass continue to work, at both sites: local credentials
@@ -132,7 +135,7 @@ search and the assistant; nothing else decides access.
 | Path | Enforcement |
 |------|-------------|
 | Page and document pages in the UI | ASP.NET Core authorisation policy before rendering. |
-| HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
+| HTTP API | Same policy via endpoint filters. A caller who is not a member receives `404`, so that a project's existence is not revealed; `403` goes only to a member who lacks the role. |
 | Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
 | Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are pre-filtered in memory, over-fetched, and re-checked against the database until *k* verified results (or a bound) before any text is returned. |
 | Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages, the user's as well as the assistant's, are included only if their effective taint (the **current** projects of every source that entered their prompt or any earlier prompt in the conversation, cited or not, resolved fail-closed so that a purged or missing prompt source excludes the message) is within that scope; every message is checked on its own and the model receives the longest eligible prefix (its most recent whole turns when it does not all fit the context), so revoked or policy-excluded content never reaches it through history or through a follow-up that quoted an answer. The user still sees all their own messages. Model policies are fail-closed and apply to embedding and rerank profiles as well as chat. A general conversation's scope is the empty set because of its kind, and it retrieves nothing; it may use only built-in, verified profiles that the site lists for general chat and that are not withheld from the user, who needs no project membership for it ([ADR-0018](decisions/ADR-0018-general-chat.md)). |

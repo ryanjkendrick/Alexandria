@@ -18,7 +18,9 @@ This document lists the controls built into the design.
   so it is trusted exactly like the web process and is never shared between sites. The web process
   holds the only client certificate a host accepts; internal tools that want model access call the
   web process's API with a personal access token, where profile access and project policy are
-  enforced, since a host has no copy of the policy tables. Each `llama-server` behind a host binds
+  enforced, since a host has no copy of the policy tables. The worker submits its embedding
+  batches through the web process as well, over mutual TLS with a client certificate of its own
+  on the private listener, and only at the bulk class. Each `llama-server` behind a host binds
   to loopback with a per-instance API key and its slot-inspection endpoint disabled.
 - The application makes **no outbound network calls** except to configured peers, the directory,
   approved inference hosts and the database. There is no telemetry, update check, CDN or font
@@ -153,22 +155,21 @@ following controls make it harmless even when prompting fails.
 - **Scope before retrieval.** Retrieval scope is the conversation's projects, intersected with the
   user's current access, intersected with the projects whose model policy allows the chosen
   profile. Vector results are re-checked against the database before use.
-- **Transitive history taint, re-evaluated.** Every message, the user's as well as the
-  assistant's, records every source whose passage entered its prompt, **cited or not**, plus the
-  prompt sources of every earlier message in the conversation, so a follow-up
-  that quotes an answer carries the answer's taint. At query time the
-  effective taint is the *current* project of each of those sources, resolved fail-closed: every
-  recorded source must resolve to an unpurged source, current or superseded, of a live page or
-  document in a live project within scope, counted against the set and checked for every message
-  on its own, so a purged or missing source excludes the message instead of slipping out of a join. A
-  document moved to a restricted project or deleted after being wrongly shared therefore taints
-  every answer that drew on it, including one that paraphrased it without citing it. The model is
-  given the longest prefix of the conversation whose messages are all within the current scope,
-  or the most recent whole turns of it when it does not all fit the model's context
-  (including for query rewriting, which runs on the same chosen profile), so revoked or
-  policy-excluded content cannot reach it through an answer that restated it or a question that
-  quoted one, and switching to a profile that one project forbids cuts the history at the first
-  message that drew on that project.
+- **Transitive history taint, re-evaluated.** Every message, the user's as well as the assistant's,
+  records every source whose passage entered its prompt, **cited or not**, plus the prompt sources
+  of every earlier message in the conversation, so a follow-up that quotes an answer carries the
+  answer's taint. At query time the effective taint is the *current* project of each of those
+  sources, resolved fail-closed: every recorded source must resolve to an unpurged source, current
+  or superseded and itself live where it is an attachment, of a live page or document in a live
+  project within scope, counted against the set and checked for every message on its own, so a
+  purged or missing source excludes the message instead of slipping out of a join. A document moved
+  to a restricted project or deleted after being wrongly shared therefore taints every answer that
+  drew on it, including one that paraphrased it without citing it. The model is given the longest
+  prefix of the conversation whose messages are all within the current scope, or the most recent
+  whole turns of it when it does not all fit the model's context (including for query rewriting,
+  which runs on the same chosen profile), so revoked or policy-excluded content cannot reach it
+  through an answer that restated it or a question that quoted one, and switching to a profile that
+  one project forbids cuts the history at the first message that drew on that project.
 - **No exfiltration or request forgery through the answer.** Assistant output is rendered with
   image syntax not rendered at all, **no link built from model-written URL text** (the only links
   are citation markers resolved from the persisted citation rows, because even an internal path

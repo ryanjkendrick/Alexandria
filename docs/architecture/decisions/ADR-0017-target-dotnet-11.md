@@ -65,7 +65,7 @@ on it.
 | Request-forgery protection on by default; the `Virtualize` component without inline styles | Fits the strict content security policy. The notes show the inline-style change for that one component only, so no wider claim is made | In the notes; exercised in phase 1 |
 | Zstandard in `System.IO.Compression` | Seed exports and SQLite backup files, with no third-party library; adopted where measurement shows it pays | Read in Microsoft's announcement |
 | Request tracing emitted by ASP.NET Core itself | The optional OpenTelemetry exporter needs one package fewer | In the notes; exercised when the exporter is built |
-| Union types in C# 15 | Change operations and rule outcomes (the six outcomes of rule D-4, for instance) are closed sets the compiler checks for completeness | Read in Microsoft's announcement |
+| Union types in C# 15 | Change operations and rule outcomes (the outcomes of rule D-4, for instance) are closed sets the compiler checks for completeness | Read in Microsoft's announcement |
 
 ### What it does not change
 

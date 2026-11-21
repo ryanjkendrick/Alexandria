@@ -54,7 +54,7 @@ Every write transaction appends a `Change`:
 | `OriginIncarnation` | Random 128-bit identifier of the origin site's current incarnation; a new one is allocated on every restore or seed |
 | `Sequence` | Per-origin, per-incarnation, gap-free integer that increases in **commit order** |
 | `Hlc` | Hybrid logical clock timestamp (48-bit physical milliseconds, 32-bit logical counter, site id, incarnation) taken under the same lock as `Sequence` |
-| `CreatedAt` | Wall-clock time at the origin. A receiver also records its own `StoredAt` when it stores the change. Lag and buffer age use these; the age of anything about to be removed is measured by rule K-2 |
+| `CreatedAt` | Wall-clock time at the origin. A receiver also records its own `StoredAt` and `StoredRunTime` when it stores the change. Lag and buffer age use these; the age of anything about to be removed is measured by rule K-2 |
 | `EntityType`, `EntityId` | What was changed |
 | `PurgeScope` | The purgeable entities the change belongs to (rule X-9): for a revision, itself and its page. Checked against the purge set before the dependencies |
 | `Operation` | `Create`, `Update`, `Delete` (tombstone, with observed heads), `Restore`, `AddRevision`, `SetMember` (a role, or the removed value), `PublishGeneration`, `PublishEmbeddings`, `Purge` (hard deletion, final) and similar domain operations |
@@ -136,7 +136,7 @@ metric:
 
 Each site keeps an HLC that advances with the local clock and with every timestamp it receives,
 which gives a total order of changes that respects causality while tolerating skew between site
-clocks. The rules are T-3 to T-7 in [convergence-rules.md](convergence-rules.md#time-and-order);
+clocks. The rules are T-3 to T-8 in [convergence-rules.md](convergence-rules.md#time-and-order);
 this section gives the reasons and the mechanisms.
 
 **Why an HLC is never altered (T-3).** Altering one on a change or a row would make two sites hold
@@ -270,23 +270,35 @@ has caught up on B's stream. Rules D-1 to D-10 in
   nothing waits for something that was hard-deleted. A purge also turns the buffered changes in
   its scope into stubs (X-5).
 - **Every write is atomic with a purge** (X-2). On PostgreSQL the mechanism is a
-  transaction-scoped advisory lock on the **root** of each entity in a write's scope: the page,
-  document, project or conversation at the top of that scope. A write that is not a purge,
-  whether a local handler or the applier applying a replicated change, takes the lock **shared**,
-  at the start of its transaction and before it writes any domain row, and reads the purge set in
-  a statement issued after the lock is granted. The application of a purge takes the lock on the
-  root of the entity it purges **exclusive**. Writers therefore do not wait for one another, a
-  purge waits for the writers in flight on its root, and a writer that starts later sees the
-  purge. These transactions run at **read committed**: under a snapshot taken before the wait, a
-  writer would miss a purge that committed meanwhile. The backup's snapshot is a reader and takes
-  no such lock. A publication that writes thousands of chunk rows holds its shared lock for that
-  one transaction, so a purge of the same page, and the serial applier behind it, waits for at
-  most one such transaction. Locks are taken in key order and a transaction that loses a deadlock
-  is retried; each purge is applied in its own transaction (X-4), so purging a project of ten
-  thousand pages never holds ten thousand locks; and the key is the two-integer form with a
-  namespace of its own, apart from the start-up lock of ADR-0001, so that a collision of hashed
-  keys costs a wait and nothing else. SQLite has one writer and needs none of this. The cost of
-  the lock, and that deadlock detection covers it, are measured in phase 0.
+  transaction-scoped advisory lock on a **root**: a page, document, project or conversation. A
+  write that is not a purge, whether a local handler or the applier applying a replicated change,
+  takes a **shared** lock on the root of each entity in its scope and on each of its purge
+  references: for a message, the page or document of every prompt source and citation it
+  carries; for the creation of a page or document or its move, the project it goes into. It takes
+  them at the start of its transaction, before it writes any domain row, and reads the purge set
+  in a statement issued after they are granted. The application of a purge takes an
+  **exclusive** lock on the root of the entity it purges, which the `Purge` change names so that
+  no lookup is needed first. Writers therefore do not wait for one another, a purge waits for the
+  writers in flight on its root, and a writer that starts later sees the purge.
+
+  The order is fixed: **advisory locks first, in key order, then the site counter**. A purge does
+  its removals, redactions and stubs under its advisory lock and takes the counter only for the
+  purge row, its change and the index events, so it neither waits for the counter while holding
+  rows nor holds the counter across a bulk removal. The applier commits its batch before a
+  `Purge` and starts another after it, so each purge is a transaction of its own (X-4) and
+  purging a project of ten thousand pages never holds ten thousand locks. A project's own purge
+  is written under the project's exclusive lock only once the project holds nothing more at the
+  issuing site; until then the site purges what it finds and looks again.
+
+  These transactions run at **read committed**: under a snapshot taken before the wait, a writer
+  would miss a purge that committed meanwhile. The backup's snapshot is a reader and takes no
+  such lock. A publication that writes thousands of chunk rows holds its shared lock for that one
+  transaction, so a purge of the same page, and the serial applier behind it, waits for at most
+  one such transaction. A transaction that loses a deadlock is retried, and the key is the
+  two-integer form with a namespace of its own, apart from the start-up lock of ADR-0001, so that
+  a collision of hashed keys costs a wait and nothing else. SQLite has one writer and needs none
+  of this. The cost of the locks, and that deadlock detection covers them, are measured in
+  phase 0.
 - **What a writer does when the check fails.** A replicated change is the no-op of X-2. A local
   write is refused and its transaction rolled back, so no domain row it wrote is kept; a job
   records its outcome in a transaction of its own. An editor is told the page was permanently
@@ -309,23 +321,29 @@ only needs outbound access), resumable, and works across firewalls that allow on
 1. A site keeps a `ReplicationCursor` per `(OriginSiteId, OriginIncarnation)` with the received
    cursor and the applied watermark, for current and retired incarnations alike.
 2. On each cycle (default every 10 seconds, plus immediately on a "changes available" hint from a
-   peer) it calls `GET /replication/changes?origin={site}&incarnation={id}&after={received}&limit=N`
-   on its peer for every incarnation it knows. The request also carries the puller's applied
-   watermarks, which the origin stores as the peer's acknowledgement for retention purposes. The
-   response lists every incarnation the origin knows for each site, with `CurrentIncarnationHlc`
-   and the fence map, so the puller learns about new, superseded and retired incarnations and
-   merges the fences by maximum. Each exchange also carries the protocol version, the rule
-   version and the minimum compatible rule version (P-9), the responder's wall clock (the corroboration of T-5) and its embedding backlog
-   per space (see the reconciler in the pipeline document). A separate, read-only `GET /replication/incarnations` returns the
-   same incarnation list **without** recording anything about the caller; it is what an isolated
-   restore uses, so that asking does not announce a new incarnation or acknowledge anything.
+   peer) it calls `POST /replication/pull` on its peer for every incarnation it knows, with the
+   origin, the incarnation, the received cursor and a limit in the body. The body also carries the
+   puller's applied watermarks, which the origin stores as the peer's acknowledgement for retention
+   purposes. It is a `POST` because it records something, and because the map of watermarks for
+   retired incarnations only grows and would outgrow a query string. The response lists every
+   incarnation the origin knows for each site, with its head sequence, `CurrentIncarnationHlc` and
+   the fence map, so the puller learns about new, superseded and retired incarnations and merges
+   the fences by maximum. Each exchange also carries the protocol version, the rule version and the
+   minimum compatible rule version (P-9), the responder's wall clock (the corroboration of T-5) and
+   its embedding backlog per space (see the reconciler in the pipeline document). A separate,
+   read-only `GET /replication/incarnations` returns the same incarnation list **without**
+   recording anything about the caller; it is what an isolated restore uses, so that asking does
+   not announce a new incarnation or acknowledge anything.
 3. For each batch, it fetches missing blobs with `GET /replication/blobs/{hash}` (resumable with
    `Range`), verifies the hash, and stores them under a **prefetch pin** so that garbage collection
    cannot remove a blob between the presence check and the apply (see the blob store rules in
    [backup-and-disaster-recovery.md](backup-and-disaster-recovery.md#garbage-collection-barrier)).
 4. It applies the changes in `Sequence` order per origin inside a transaction, buffering those with
-   unmet dependencies or excessive clock skew, and advances the received cursor. Application is
-   idempotent (changes already seen by `Id` are skipped), so a crash mid-batch is safe.
+   unmet dependencies or excessive clock skew, and advances the received cursor. A `Purge` is
+   applied in a transaction of its own: the applier commits the batch before it and starts
+   another after it (X-4). Application is idempotent (a change already seen by `Id`, and the
+   creation of an immutable row a seed already delivered, are skipped; D-7), so a crash
+   mid-batch is safe.
 5. It records lag per origin (`now - CreatedAt of the change at the applied watermark`) for the
    dashboard.
 
@@ -364,7 +382,11 @@ retention). A seed is:
    rebuilt site therefore loses its previous personal access tokens, user preferences, host
    registrations and rendered-document cache, and the tool says so.
 3. Incremental catch-up from the export's watermarks using the normal pull protocol, with
-   dependency buffering, followed by site-local rendering of documents on demand.
+   dependency buffering, followed by site-local rendering of documents on demand. Where the
+   export was taken while a change was buffered at the exporter, catch-up replays changes whose
+   rows the export already holds, and the seeded site has no log to recognise them by.
+   Registers and sets absorb them, and the creation of an immutable row that is already present
+   with the same coordinates is skipped (D-7).
 
 `alexandria site seed --from <peer>` performs all three steps. The full restore state machine,
 including what happens when required history has been pruned, is in
@@ -491,7 +513,12 @@ sites.
 - **Tombstones** become purges under X-3, issued as a replicated `Purge` by the retention job at
   either site ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). Age alone would not do: a peer
   back from a long partition passes the pruned-history check because the log was kept for it, and
-  its changes must still find the entities they touch. Deleted content does remain inside
+  its changes must still find the entities they touch. The peer's acknowledgement would not do
+  either: it shows that the peer saw the delete, not that it has left the entity deleted. So
+  retention also requires every registered peer to be **current** (a pull completed within the
+  freshness window and nothing from it unapplied), and a site that cannot reach its peer, or
+  was restored and opened isolated, purges nothing until it is. Deleted content does remain
+  inside
   **backups** until they are pruned, which is stated to the operator.
 - **Expunge** is the same purge issued on demand (X-7), for a whole entity or for a single
   revision, version or attachment (X-6); it is described in the backup document.

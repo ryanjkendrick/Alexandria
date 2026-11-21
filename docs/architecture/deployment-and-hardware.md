@@ -74,7 +74,7 @@ flowchart TB
         W --> S
         K --> S
         W --> I
-        K --> I
+        K -- "embedding batches" --> W
     end
 ```
 
@@ -109,7 +109,7 @@ flowchart LR
     W -- "routes by profile" --> IA
     W --> IB
     W --> IC
-    K --> IA
+    K -- "embedding batches" --> W
 ```
 
 ### Multi-site
@@ -232,7 +232,7 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 | 443 | alexandria | HTTPS for users and API on the application host name, and for the content host name (converted documents, pdf.js, capability-authenticated, no session cookie). Kestrel serves both names on one port; the names must differ. Protocols are configured **per SNI host name** (Kestrel cannot set them per path): the application host name is HTTP/1.1 only, which Negotiate single sign-on requires and which the Blazor WebSocket circuit uses anyway; the content host name allows HTTP/2 for its many small sub-resources. The mechanism is not `ListenOptions.Protocols`, which is per listener: the listener's TLS handshake callback (`UseHttps` with a `ServerOptionsSelectionCallback`) returns `SslServerAuthenticationOptions` per host name whose `ApplicationProtocols` list offers only HTTP/1.1 for the application name and HTTP/2 then HTTP/1.1 for the content name, and ALPN decides the protocol per connection. To be confirmed against the pinned .NET version in phase 1 |
 | 8444 | alexandria | Replication endpoint (mTLS); may share 443 with client certificates requested only for the replication host name |
 | 9443 | alexandria-inference (each host) | OpenAI-compatible and admin API, mTLS, private interface |
-| 8445 | alexandria | Inference host registration and heartbeat endpoint (per-host client certificates), private interface |
+| 8445 | alexandria | Inference host registration and heartbeat endpoint (per-host client certificates), and the internal router endpoint through which the worker submits embedding and rerank batches (the worker's own client certificate, bulk class only); private interface |
 | 5432 | PostgreSQL | Database, local or private segment |
 
 ## Upgrades
