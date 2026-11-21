@@ -179,7 +179,7 @@ bundled build in phase 2. No on-disk prompt cache or slot save path is configure
 engine's in-memory cache of earlier prompts is turned off, so a prompt lives only in the slot that
 served it until that slot is used again and never outlives the engine process. That cache pays
 only with conversation affinity and returns with it. The engine runs at a verbosity that does not
-log prompt text and writes no log file of its own.
+log prompt text, writes no log file of its own and is given no directory to log prompts to.
 
 Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
 CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,

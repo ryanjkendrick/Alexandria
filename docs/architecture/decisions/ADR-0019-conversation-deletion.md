@@ -1,7 +1,7 @@
 # ADR-0019: A conversation is deleted by purge, at once
 
 **Status:** Accepted
-**Date:** 2026-11-21 (revised the same day after the twelfth and thirteenth reviews)
+**Date:** 2026-11-21 (revised the same day after the twelfth to fourteenth reviews)
 
 ## Context
 
@@ -128,10 +128,15 @@ any limits. A conversation of that principal that exists, whose creation HLC
 - **after an administrator's expunge**, to administrators on the dashboard, by identifier, for a
   further expunge. The event is administrative and is kept, so both sites flag the same
   conversations;
-- **after an owner's "delete all", to the owner only**, in the conversation list. Administrators
-  are not shown that a user deleted their conversations. The event is an activity event, which
-  each site removes on its own schedule, so the notice can end at one site before the other; and
-  the owner may dismiss it, which is remembered at that site only.
+- **after an owner's "delete all", to the owner only**, in the conversation list. The dashboard
+  does not put it in front of administrators. The audit log, which System Administrators can
+  read, does record the request, as an activity event like every other use of the assistant.
+  Each site removes activity events on its own schedule, so the notice can end at one site
+  before the other; and the owner may dismiss it, which is remembered in their site-local
+  profile.
+
+The comparison is by HLC, so a conversation created within the clock-skew bound of the request
+can fall on either side of it.
 
 Nothing is purged without a new request.
 
@@ -148,7 +153,8 @@ dashboard, for this site's backups and exports; the peer's are on the peer's.
 - **Audit events.** The log already records that the user asked the assistant, the kind, the
   scope, the profile and the sources cited, never the text. An owner's delete is itself an
   **activity** event and expires with the others; an expunge is an administrative event and is
-  kept.
+  kept. Audit details hold identifiers, never a title or text; the reason typed for an expunge
+  is the one free text, and it is kept as written.
 - **Backups and seed exports made before the deletion.** Both are immutable. The operator prunes
   or destroys them. Restoring such a backup brings the conversation back until replay re-applies
   the purge.
@@ -157,6 +163,9 @@ dashboard, for this site's backups and exports; the peer's are on the peer's.
   follows a purge makes the space reusable; it does not overwrite it. A standby or a log archive
   holds the row for as long as it is kept. Alexandria does not manage an archive enabled for
   point-in-time recovery and cannot report what is in it.
+- **The database server's log**, where the operator has turned on statement logging with
+  parameter values, or where an error message quotes a row. It is the operator's, and no purge
+  reaches it.
 - **Memory, and what the operating system does with it.** The engine keeps a prompt in the slot
   that served it until the slot is used again, and a disconnected session stays in the web
   process's memory until Blazor releases it. Swap, hibernation files and crash dumps can hold
@@ -165,17 +174,20 @@ dashboard, for this site's backups and exports; the peer's are on the peer's.
 
 ### What is closed by configuration or by rule
 
-- **SQLite's files.** SQLite runs with secure delete on, for the full-text index as well, so
-  freed content is overwritten, and a purge is followed by a checkpoint that truncates the
-  write-ahead log.
+- **SQLite's files.** SQLite runs with secure delete on, so freed content in its tables is
+  overwritten, and the full-text index is created with its own secure-delete option, which the
+  pragma does not cover. A purge is followed by a checkpoint that truncates the write-ahead
+  log, retried while a reader blocks it, with the log's size limit set to zero. Truncation
+  releases the log's blocks to the file system; it does not overwrite them.
 - **The engine's cache.** The host starts the engine with no on-disk prompt cache or slot save
   path, and with its in-memory cache of earlier prompts turned off. The cache would only pay with
   conversation affinity, which is deferred.
-- **Logs.** The engine runs at a verbosity that does not log prompt text and writes no log file
-  of its own, and the host does not keep the engine's output. The web process, the worker and
-  the host never write message text, questions, search text or document text to a log or a
-  trace; they write identifiers. The recommended PostgreSQL settings do not log statement
-  parameters.
+- **Logs.** The engine runs at a verbosity that does not log prompt text, writes no log file of
+  its own and is given no directory to log prompts to, and the host does not keep the engine's
+  output. The web process, the worker and the host never write message text, questions, search
+  text, document text, titles or file names to a log or a trace; they write identifiers. The
+  PostgreSQL settings that keep such text out of the server's log are listed in
+  [security.md](../security.md#auditing).
 - **Jobs and temporary files.** A job carries identifiers, never text, and no temporary file
   holds message text.
 - **Session state.** A conversation view keeps no message text in the state Blazor persists for
@@ -235,8 +247,10 @@ are.
 
 - **An undo** (option 2).
 - **Reaching backups and seed media** (option 7).
-- **Deleting or redacting a single message.** History is built from turns, so removing one
-  message is a different operation from removing a conversation, with its own rule to write.
+- **Deleting a single message, or redacting one at its owner's request.** History is built from
+  turns, so removing one message is a different operation from removing a conversation, with
+  its own rule to write. An expunge already redacts the messages that drew on its source (rule
+  X-7), and the history rule leaves those out.
 - **Retention by age**, which would purge conversations nobody has touched for a configured
   period. It needs a condition that no site holds a newer message the purging site has not seen,
   which the owner's own delete does not need.

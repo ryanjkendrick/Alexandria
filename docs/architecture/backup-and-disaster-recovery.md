@@ -341,7 +341,11 @@ These limits are stated to the operator rather than hidden:
   its table's file as dead space until the space is reused, and in the write-ahead log until
   those segments are recycled. An archive kept for point-in-time recovery holds it for as long
   as the operator keeps the archive, and Alexandria, which does not manage that archive, cannot
-  report it. SQLite is configured so that purged content is overwritten in its files.
+  report it. The database server's log is the operator's too. On SQLite purged content is
+  overwritten in the database file and the write-ahead log is truncated after a purge; the
+  blocks that frees are released to the file system, not overwritten.
+- **Audit entries about the content are kept.** They hold identifiers, not titles or text, but
+  the reason typed for the expunge is kept as written, so it should not quote the content.
 - **So is the operating system.** Swap, hibernation files and crash dumps can hold what was in
   a process's memory. Encrypted or disabled swap, and no crash dumps for the service accounts,
   are recommended where content must be removable.

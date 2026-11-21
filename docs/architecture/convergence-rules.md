@@ -328,12 +328,17 @@ is buffered without stalling the received cursor and applied once the site is up
 carries the **removal version** its origin implements for the entity type, and a receiver that
 implements a lower one treats it as an unknown operation: it is buffered whole and never applied in
 part. Writes the receiver accepts to that entity meanwhile are removed when the purge is applied.
+The purge-scope check (X-2) comes before this one, and the origin's stubs for the entity are no-ops
+as usual, so the entity's other changes may fall silent before the purge can be applied; what the
+receiver holds of the entity stays until then. A newer receiver applies a purge of a lower removal
+version by its own procedure.
 
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers.
 With purged entities settled by X-2 and D-2, the only cause left is lost history, and the outcome
 is to reseed the lagging site. A change buffered as unknown (D-9) or for clock skew (T-4) is
-reported as that, with its own remedy, and never as lost history.
+reported as that, with its own remedy, and never as lost history. So is a change waiting for an
+entity named by a purge that is buffered as unknown: it is reported with that purge.
 
 ## Purge
 
@@ -346,8 +351,10 @@ The set is keyed by entity, and the other fields of a row merge the same way in 
 order. `PurgedHlc` is the lowest among the purges of the entity that the site has seen, with that
 purge's reason and actor. `Expunged` is true once any of them was an expunge (X-7) and then stays
 true, with the reason and actor of the lowest-HLC expunge. Two sites that purge the same entity,
-for the same reason or for different ones, therefore end with the same row. A `Purge` is never a
-no-op (X-2): each one is merged.
+for the same reason or for different ones, therefore end with the same row. The row's origin
+coordinates and, for a revision or version, its stub fields are those of the lowest-HLC purge;
+the stub fields of two purges of one revision are equal, being taken from the revision. A `Purge`
+is never a no-op (X-2): each one is merged.
 
 **X-2. What happens to later changes.** A change is a recorded no-op when any entity in its
 **purge scope** (X-9) is in the purge set, `Restore` included. The purge check comes before the
@@ -366,9 +373,11 @@ it there is never itself a stub, so the purge follows.
 as the row is in the log, whatever X-5 and X-8 do to the entity's other changes. A purge of an
 entity that is already purged is merged under X-1 and has its effects under X-7.
 
-**A local write is held to the same rule.** A handler refuses a write when an entity in its purge
-scope is in the purge set, and the check and the write are atomic with respect to the application
-of a purge: no purge of an entity in the scope commits between them. A refusal is an outcome, not a
+**Every write is atomic with a purge.** For a write that is not itself a purge, local or
+replicated, the purge check and the write are atomic with respect to the application of a purge of
+any entity in its scope: no such purge commits between the check and the write's commit. A
+replicated write that fails the check is the no-op above. A local write that fails it is
+**refused**, and nothing it wrote in that transaction is kept. A refusal is an outcome, not a
 failure, and a background job that is refused has finished.
 
 A dependency on a purged entity is satisfied (D-2). A reference to a purged entity is ineffective
@@ -384,14 +393,18 @@ it has no unseen content (P-6); every peer's applied watermark has passed its la
 record; and the two sites run the same rule version (P-9).
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
-purge per page and document it holds, then the project. An item that reaches a purged project
-afterwards was not named and is orphaned at both sites (X-2).
+purge per page and document it holds, then the project, each applied in its own transaction. When
+the project's purge is an expunge, so is each of those (X-7). A page that the other site moved
+out of the project meanwhile was named, and is purged at both. An item that reaches a purged
+project afterwards was not named and is orphaned at both sites (X-2).
 
-**X-5. What a purge removes.** The entity's rows, its revisions or versions, attachments, the
+**X-5. What a purge removes.** The entity's rows, its revisions or versions with any stub rows
+among them (X-6), attachments, the
 memberships and policies of a project, derivation generations, chunks, embeddings and rendered
 views. A citation of it keeps its row and loses its quoted text, **whenever the citation arrives**:
 a citation's quoted text is blank at a site exactly when its source, or the page or document the
-source belongs to, is in the purge set there. The payloads of the entity's remaining change-log
+source belongs to, is in the purge set there, and the payload of a change that carries such a
+citation loses that quoted text too. The payloads of the entity's remaining change-log
 rows, the purge's own excepted (X-2), are replaced by stubs, so sequences stay gap-free (T-1) and
 no peer or seed is sent the content again. A change in the buffer that has the entity in its purge
 scope becomes a stub and leaves the buffer, so nothing waits for what the purge removed and the
@@ -408,7 +421,10 @@ graph as one that received them the other way round; the revision's own `AddRevi
 later, is the no-op of X-2. The revision's text, summary, author, file name, blob reference and
 derived data are removed as in X-5, and the stub that replaces its `AddRevision` payload keeps the
 same fields as the stub row. The stub keeps the graph connected, so P-4 treats the revision as
-transparent and P-5 still finds its ancestors.
+transparent and P-5 still finds its ancestors. A stub row exists only while its page or document
+is not purged: the purge of a revision whose page is already purged is merged into the purge set
+(X-1) and creates nothing, and the page's purge removes stub rows with the rest (X-5), so a page
+purge and the purge of one of its revisions leave the same rows in either order.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator may purge a live or deleted
 page, document, revision, version, attachment or project without waiting for X-3, and a
@@ -419,8 +435,10 @@ An expunge sets `Expunged` on the entity's purge row (X-1). The following hold a
 
 - every message with a prompt source that is the entity, or belongs to it, is **redacted**,
   whether the message was there when the flag was set or arrives afterwards. The payload of its
-  change is replaced by the redacted form, with the content removed and everything else kept, so
-  that a site sent the change stores the redacted message;
+  change is replaced by the redacted form, with the content and the quoted text of its citations
+  removed and everything else kept, so that a site sent the change stores the redacted message.
+  A redaction is a state each site derives from the message and the purge set, not a change of
+  its own;
 - any seed-export pin on the entity's blobs is released;
 - those blobs, where nothing else references them, are condemned for sweeping without the grace
   period once no running backup pins them.
@@ -462,11 +480,12 @@ belongs to, carried on the change itself so that it can be judged when their row
 | A label assignment | the page or document it labels |
 | A conversation, or a message with its citations | the conversation |
 | A purge | empty: a purge is never a no-op (X-2) |
-| An audit event, principal, credential, group membership, role assignment, label, model profile, profile access entry, chunking configuration, embedding space, site row or global setting | empty |
+| An audit event, principal, credential, group membership, role assignment, label, model profile, profile access restriction or entry, chunking configuration, embedding space, site row or global setting | empty |
 
 A page's or document's project is **not** in its scope. A page can move between projects, and
 content of a purged project is orphaned, not removed (X-2). An audit event has an empty scope
-even when it concerns a purged entity, so the audit log is the same at both sites.
+even when it concerns a purged entity, so the audit log is the same at both sites; this is why
+an audit event's details hold identifiers and never a title, a file name or content.
 
 ## Derived data
 
@@ -640,7 +659,7 @@ named after the rules it exercises.
 | Incremental projections compared with a full recomputation after every random run | P-1 |
 | A rule-version change: both sites re-project and agree | P-9 |
 | Identifiers generated at two disconnected sites never collide; the same directory principal, chunking configuration and embedding space created at both are one row, with the probe vectors of the lowest site id | N-1, N-2 |
-| A change stored before the row it references exists, and a referenced row purged; no constraint fails and no referring row is touched | N-5, D-1 |
+| A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1 |
 | A batch delivered twice, and a crash in the middle of a batch followed by a replay; every change is applied once | D-7 |
 | A change applied before the membership that authorised it arrives | D-8 |
 | A change with an operation the receiver does not know, buffered and applied after the upgrade | D-9 |
@@ -685,3 +704,9 @@ named after the rules it exercises.
 | A local writer and the application of a purge run against each other repeatedly; no row is ever left in a purged entity | X-2 |
 | A purge carrying a removal version the receiver does not implement; it is buffered as unknown and applied whole after the upgrade, writes accepted meanwhile are removed with it, and it is never reported as lost history | D-9, D-10, X-8 |
 | A citation's quoted text and a redaction are the only changes a purge makes to a row that refers to the purged entity; no purge fails because of a reference | N-5, X-5 |
+| A replicated revision applied at a site at the moment an administrator there expunges its page, run repeatedly; no row and no payload of the page is left | X-2 |
+| A page purged at one site while one of its revisions is expunged at the other; both sites hold both purge rows and no stub row | X-6, X-5, X-1 |
+| A project expunged: the purge of each of its pages is an expunge, the messages that drew on them are redacted at both sites, and a page moved out at the other site meanwhile is purged at both | X-4, X-7 |
+| A change that depends on an entity whose purge is buffered as unknown; it is reported with that purge and not as lost history, and applies after the upgrade | D-9, D-10 |
+| A page orphaned by the purge of its project: its later edits and derived data apply, a late membership of the project is a no-op, and both sites agree | X-2, X-9, X-4 |
+| A cited source purged by retention: the citation's quoted text is blank in its row and in the payload of the message's change, at both sites | X-5 |

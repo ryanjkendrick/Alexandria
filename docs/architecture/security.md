@@ -220,10 +220,12 @@ replication peer changes, incarnation changes (restore, seed, fence, self-fence)
 overrides, the credential reset performed by a restore, inference host registration, approval and
 disabling, model and policy changes, changes to the general-chat list, embedding-space cut-overs,
 token revocations, administrative access to project content, purges and expunges, conversation
-deletions, and assistant queries (kind, scope, profile and cited sources). Audit entries are
-visible to System Administrators and exportable, and because the log replicates, revocations, host disables and
-removals from the general-chat list recorded in it are re-applied at a site restored from an older
-backup.
+deletions, and assistant queries (kind, scope, profile and cited sources). An entry's details hold
+identifiers and enumerated values, never a title, a file name or content, since an entry outlives
+the purge of what it concerns; the reason typed for an expunge is the one free text, and the form
+says it is kept. Audit entries are visible to System Administrators and exportable, and because the
+log replicates, revocations, host disables and removals from the general-chat list recorded in it
+are re-applied at a site restored from an older backup.
 
 The log has a **retention rule**, since it records every login and every assistant query and would
 otherwise grow without bound at both sites. Events carry a wall-clock `CreatedAt` and a class.
@@ -236,10 +238,26 @@ acknowledged them; `alexandria audit export` writes them to a file first where a
 must keep them longer. Changing the retention period is itself an administrative audit event.
 
 **Logs carry identifiers, not content.** The web process, the worker and the inference host never
-write message text, questions, search text or document text to a log, a trace or a metric tag.
-The engine runs at a verbosity that does not log prompts and the host does not keep its output.
-The recommended PostgreSQL settings do not log statement parameters; an operator who turns that
-on has put such text in the database server's log, which no purge reaches.
+write message text, questions, search text, document text, titles or file names to a log, a
+trace or a metric tag. Search text and questions travel in a request body or over the session,
+never in a path or a query string, so request logging does not capture them. A job carries
+identifiers, never text, and no temporary file holds message text. The engine runs at a
+verbosity that does not log prompts, writes no log file of its own and is given no directory to
+log prompts to, and the host does not keep its output.
+
+The database server's log is the operator's, and no purge reaches it. The settings that keep
+content out of it on PostgreSQL are part of the installation's prerequisites:
+
+- `log_statement = none`;
+- `log_min_duration_statement = -1`, or, where slow statements must be logged,
+  `log_parameter_max_length = 0` with it;
+- `log_parameter_max_length_on_error = 0`;
+- `log_error_verbosity = terse`, so that an error's detail line does not print the values of a
+  row;
+- no extension that logs statement parameters.
+
+The text of a failing statement is still logged, with placeholders where the values were. That
+these settings keep every value out of the log is confirmed in phase 1 with a marker string.
 
 ## Supply chain
 

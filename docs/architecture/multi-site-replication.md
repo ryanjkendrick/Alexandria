@@ -269,20 +269,37 @@ has caught up on B's stream. Rules D-1 to D-10 in
   dependencies, and a reference to a purged entity is ineffective by projection (X-2, X-9), so
   nothing waits for something that was hard-deleted. A purge also turns the buffered changes in
   its scope into stubs (X-5).
-- **A local write is refused on the same test**, and the rule requires the check and the write
-  to be atomic with respect to a purge. The mechanism: a local writer and the application of a
-  purge both take a transaction-scoped lock on each root entity in the scope (an advisory lock
-  keyed by its identifier on PostgreSQL; SQLite has one writer), and the writer reads the purge
-  set after taking it. What each writer does when refused: an editor is told the page was
-  permanently removed and keeps the unsaved text on screen for the user to copy; an ingestion
-  or embedding job finishes as "source purged" and is not retried; the assistant stores
-  nothing and cancels the generation; the retention job, finding its entity already purged,
-  counts the work as done; an API call receives a "gone" result. Creating content in a purged
-  project is refused by ordinary validation, because the project is not there; orphaning (X-2)
-  is what happens to content that arrives by replication.
+- **Every write is atomic with a purge** (X-2). On PostgreSQL the mechanism is a
+  transaction-scoped advisory lock on the **root** of each entity in a write's scope: the page,
+  document, project or conversation at the top of that scope. A write that is not a purge,
+  whether a local handler or the applier applying a replicated change, takes the lock **shared**,
+  at the start of its transaction and before it writes any domain row, and reads the purge set in
+  a statement issued after the lock is granted. The application of a purge takes the lock on the
+  root of the entity it purges **exclusive**. Writers therefore do not wait for one another, a
+  purge waits for the writers in flight on its root, and a writer that starts later sees the
+  purge. These transactions run at **read committed**: under a snapshot taken before the wait, a
+  writer would miss a purge that committed meanwhile. The backup's snapshot is a reader and takes
+  no such lock. A publication that writes thousands of chunk rows holds its shared lock for that
+  one transaction, so a purge of the same page, and the serial applier behind it, waits for at
+  most one such transaction. Locks are taken in key order and a transaction that loses a deadlock
+  is retried; each purge is applied in its own transaction (X-4), so purging a project of ten
+  thousand pages never holds ten thousand locks; and the key is the two-integer form with a
+  namespace of its own, apart from the start-up lock of ADR-0001, so that a collision of hashed
+  keys costs a wait and nothing else. SQLite has one writer and needs none of this. The cost of
+  the lock, and that deadlock detection covers it, are measured in phase 0.
+- **What a writer does when the check fails.** A replicated change is the no-op of X-2. A local
+  write is refused and its transaction rolled back, so no domain row it wrote is kept; a job
+  records its outcome in a transaction of its own. An editor is told the page was permanently
+  removed and keeps the unsaved text on screen for the user to copy; an ingestion or embedding
+  job finishes as "source purged" and is not retried; the assistant stores nothing and cancels
+  the generation; an API call receives a "gone" result. The retention job does not issue a purge
+  for an entity already in the purge set. Creating content in a purged project is refused by
+  ordinary validation, because the project is not there; orphaning (X-2) is what happens to
+  content that arrives by replication.
 - A change buffered beyond 24 hours for a missing dependency is reported on the dashboard with
   what it is missing (D-10). One buffered as unknown, such as a purge whose removal version
-  this release does not implement (D-9), or for clock skew, is reported as that.
+  this release does not implement (D-9), or for clock skew, is reported as that, and so is a
+  change waiting for an entity such a purge names.
 
 ### Peer protocol
 
