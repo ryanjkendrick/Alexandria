@@ -134,7 +134,7 @@ search and the assistant; nothing else decides access.
 | HTTP API | Same policy via endpoint filters; `403` or `404` (not revealing existence) by project setting. |
 | Blob download | Blob URLs are never public and never keyed by hash alone: a download is authorised against the referencing document, attachment or page, then streamed. Because blobs are deduplicated across projects, the hash is not evidence of access. The upload path never reveals whether a hash already exists to the uploader beyond "stored". |
 | Search | The current, live-source predicate in [data-model.md](data-model.md#search-eligibility): active generation, current revision or version, not deleted, and `project.Id IN AccessibleProjectIds`, all resolved through the source entity at query time; vector candidates are pre-filtered in memory, over-fetched, and re-checked against the database until *k* verified results (or a bound) before any text is returned. |
-| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages, the user's as well as the assistant's, are included only if their effective taint (the **current** projects of every source that entered their prompt or any earlier prompt in the conversation, cited or not, resolved fail-closed so that a purged or missing prompt source excludes the message) is within that scope; every message is checked on its own and the model receives the longest eligible prefix, so revoked or policy-excluded content never reaches it through history or through a follow-up that quoted an answer. The user still sees all their own messages. Model policies are fail-closed and apply to embedding and rerank profiles as well as chat. |
+| Assistant | Retrieval scope is `conversationScope ∩ AccessibleProjectIds ∩ {projects whose model policy allows the chosen profile}`, evaluated at the time of each message. Earlier messages, the user's as well as the assistant's, are included only if their effective taint (the **current** projects of every source that entered their prompt or any earlier prompt in the conversation, cited or not, resolved fail-closed so that a purged or missing prompt source excludes the message) is within that scope; every message is checked on its own and the model receives the longest eligible prefix, so revoked or policy-excluded content never reaches it through history or through a follow-up that quoted an answer. The user still sees all their own messages. Model policies are fail-closed and apply to embedding and rerank profiles as well as chat. A general conversation has an empty scope and retrieves nothing; it may use only the profiles the site lists for general chat that are not withheld from the user ([ADR-0018](decisions/ADR-0018-general-chat.md)). |
 | Moves | Moving a page or document to another project requires Editor on both; the move rewrites `ProjectId` on the item. Chunks carry no ownership, so nothing derived can lag behind the move. |
 | Replication | Not a user path; peers authenticate with mutual TLS, are trusted to replicate all data, and apply changes in replication mode without re-evaluating the actor's permissions (see the replication document). |
 | Export | Requires Admin on the project; exports are audit-logged. |
@@ -151,7 +151,8 @@ permission model easy to reason about.
 
 Conversations belong to their owner. Administrators see usage metrics (counts, tokens, latency)
 but not conversation content. The audit log records that a user asked the assistant, the
-conversation's project scope and the sources cited, but **not** the question text or the answer.
+conversation's kind and project scope and the sources cited, but **not** the question text or the
+answer.
 
 "Assistant review", a **later-phase feature**, will let a project's Admins read conversations
 about that project, for quality and training purposes. It will be available only when **both**
@@ -160,7 +161,8 @@ conversation is scoped to exactly that one project and the user opted in when st
 Multi-project conversations are never reviewable, because a free-text question in a conversation
 spanning projects A and B may itself contain B's content, and filtering the cited passages cannot
 partition the question. The data model records the opt-in on the conversation and refuses to widen
-the scope of an opted-in conversation.
+the scope of an opted-in conversation. A general conversation belongs to no project and is never
+reviewable.
 
 Model policies are part of the permission model: a project's `ProjectModelPolicy` decides which
 model profiles may receive its content, a profile's `ModelProfileAccess` decides who may use it,

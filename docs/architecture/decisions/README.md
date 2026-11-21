@@ -23,6 +23,7 @@ replacement.
 | [0015](ADR-0015-extraction-sandbox.md) | Extraction runs in an operating-system sandbox, or not at all | Accepted |
 | [0016](ADR-0016-replicated-purge.md) | Hard deletion is a replicated, final purge; expunge on demand | Accepted |
 | [0017](ADR-0017-target-dotnet-11.md) | Target .NET 11 | Accepted |
+| [0018](ADR-0018-general-chat.md) | General chat is a separate kind of conversation, offered per site | Accepted |
 
 ## Template
 

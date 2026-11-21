@@ -31,7 +31,9 @@ This document is the entry point to the architecture. Deep-dive documents cover 
    application.
 3. **AI assistant.** A chat assistant answers questions grounded in the documents the user is
    allowed to see, with citations. It is backed by a locally hosted model. Gemma 4 is the suggested
-   default; any model in a supported format can be used instead ("bring your own model").
+   default; any model in a supported format can be used instead ("bring your own model"). Where
+   an administrator offers it, a user can also chat with the model alone, in a conversation
+   labelled as not drawn from the documents.
 4. **Project-scoped permissions.** People, and the assistant acting on their behalf, only see
    content from projects they are members of.
 5. **Directory login.** Active Directory (LDAP and Kerberos) is the first identity provider. Others
@@ -218,7 +220,7 @@ project.
 | **Derivation generation** | An immutable set of chunks derived from one revision or version by one extractor and chunker version. The active generation per source is chosen deterministically. |
 | **Chunk** | A passage of extracted text within a generation, with position information, used for search and retrieval. Ownership is resolved through the source at query time. |
 | **Embedding** | A vector for a chunk in a named embedding space (an immutable identity of model file and settings, verified by probe vectors on every instance that serves it). |
-| **Conversation** | A chat between a user and the assistant, scoped to a set of projects. |
+| **Conversation** | A chat between a user and the assistant. A documents conversation is scoped to a set of projects; a general conversation uses a model without the documents. |
 | **Change** | An entry in the site change log describing a mutation; the unit of replication. |
 
 ## 7. Key request flows
@@ -264,6 +266,11 @@ project.
    citation rows to the source page or document and highlighting the passage.
 6. The message, the answer, their prompt sources (the user's message inherits every earlier
    message's) and the citation list are persisted (and replicated like any other change).
+
+In a general conversation, where the site offers one, the scope in step 2 is empty and steps 3
+and 4 do not run: nothing is retrieved, the prompt is the history and the question, and the
+answer is labelled as not drawn from the documents
+([ai-assistant.md](ai-assistant.md#general-chat)).
 
 The model never receives content outside `allowedProjects`, directly or through history, and the
 rendered answer cannot send what the model saw anywhere else.
@@ -321,7 +328,7 @@ rendered answer cannot send what the model saw anywhere else.
 
 - Real-time collaborative editing of a single page. (Revisions plus conflict detection instead.)
 - Page-level permissions within a project. (Designed for; see the permissions document.)
-- Agentic assistant features that execute tools. (Retrieval-only assistant first.)
+- Agentic assistant features that execute tools. (An assistant with no tools first.)
 - OCR of scanned documents. (Extractor interface allows adding it.)
 - Load balancing or shared sessions across sites. (Each site has its own address, host names and
   service principal name by design; users are directed to their local site by address.)

@@ -1,8 +1,10 @@
 # AI Assistant and Model Hosting
 
-The assistant answers questions using the documents a user is allowed to read. It is built from
-three parts: the **inference pool** of hosts that run models, the **retrieval pipeline** that finds
-relevant passages, and the **conversation layer** that the UI talks to.
+The assistant answers questions using the documents a user is allowed to read. Where a site's
+administrator offers it, a user may also open a **general conversation**, which uses a model
+without the documents ([General chat](#general-chat)). The assistant is built from three parts:
+the **inference pool** of hosts that run models, the **retrieval pipeline** that finds relevant
+passages, and the **conversation layer** that the UI talks to.
 
 ## Design principles
 
@@ -10,9 +12,10 @@ relevant passages, and the **conversation layer** that the UI talks to.
 2. **Model-agnostic.** Gemma 4 is the suggested default, but the system only assumes an
    OpenAI-compatible chat and embeddings API. Any model in GGUF format runs on the built-in engine;
    any external OpenAI-compatible server can be used instead.
-3. **Grounded and cited.** Answers are generated from retrieved passages and every answer lists
-   its sources. The assistant is retrieval-only in version 1; it has no tools that act on the
-   system.
+3. **Grounded and cited.** In a documents conversation, answers are generated from retrieved
+   passages and every answer lists its sources. A general conversation retrieves nothing, cites
+   nothing and says so on every answer; the two kinds are never mixed. The assistant has no
+   tools that act on the system in version 1.
 4. **Permission-bounded before generation, and after.** Retrieval is filtered by the user's
    accessible projects and by each project's model policy; conversation history records every
    source that entered each prompt and is re-evaluated against current ownership; and the rendered
@@ -65,8 +68,8 @@ by side.
 
 #### Registration and trust
 
-Every prompt the router sends to a host contains retrieved passages, so a host must be at least as
-trusted as the web process. Registration is therefore **certificate-based only**:
+Almost every prompt the router sends to a host contains retrieved passages, so a host must be at
+least as trusted as the web process. Registration is therefore **certificate-based only**:
 
 - Each host has its own client certificate. There is no shared per-site key.
 - A host **registers** with its site's web process at start-up (address, hardware profile, and for
@@ -108,9 +111,9 @@ Routing works at the level of instances; hosts are just where instances live.
 
 Slots are owned by the instance, so **the scheduler lives in the inference host**, one per
 instance, not in the web process. It enforces the instance's slot count exactly (it never lets
-`llama-server` silently queue beyond its slots), runs **priority classes** (interactive chat,
-interactive query embedding, bulk ingestion), reserves at least one slot on every embedding
-instance for interactive query embeddings so that a chat turn is never stuck behind a bulk
+`llama-server` silently queue beyond its slots), runs **priority classes** (document chat,
+general chat, interactive query embedding, bulk ingestion), reserves at least one slot on every
+embedding instance for interactive query embeddings so that a chat turn is never stuck behind a bulk
 re-embedding, and reports free slots per class in the heartbeat and on every completion. An
 instance **admits or refuses; it does not hold a waiting line**, because a line behind one instance
 would keep a request waiting there while another instance of the same profile freed a slot.
@@ -119,7 +122,9 @@ The waiting line has one owner: the **router in the web process keeps one queue 
 priority class** for the site. A request that finds no free slot waits there with a visible
 position and a timeout, and is dispatched to the first instance of the profile that reports a free
 slot for its class, so a profile served by several hosts drains as one pool and a busy small model
-never blocks the large one. The web process is the only submitter (it holds the only client
+never blocks the large one. General chat shares the chat slots with document questions and is
+dispatched only when no document question is waiting for the profile
+([General chat](#general-chat)). The web process is the only submitter (it holds the only client
 certificate a host accepts): the worker sends its embedding and rerank batches through the web
 process's internal router endpoint at the bulk class rather than to hosts directly, so no second
 process can overcommit a slot or jump the queue. Admission stays authoritative at the instance: if
@@ -132,7 +137,8 @@ that a whole site shares. Within a profile and class the router therefore serves
 turn**, round-robin over the principals that have requests waiting rather than first-come over
 the requests, and it caps what one principal may have **in flight** (default two generations) and
 **waiting** (default eight; a further request is refused at once with a retryable error). The caps
-are counted **per principal across every profile and interactive class**, not per profile, so they
+are counted **per principal across every profile and interactive class**, general chat included,
+and not per profile, so they
 do not multiply with the number of profiles a site offers; an administrator may set them per
 principal. A token counts as the principal that owns it. The worker's bulk class is exempt from
 the per-principal cap, being one system principal by design, and is held back by its class
@@ -306,6 +312,10 @@ The site has a default profile; a conversation remembers the last profile used; 
 records the profile that answered it, since a conversation may switch models part way through.
 "Ask about this page" uses the same selection.
 
+A general conversation has no project scope, so its list is built differently: the profiles the
+site offers for general chat, served here by an approved, healthy instance and not withheld from
+the user ([General chat](#general-chat)).
+
 ## Retrieval pipeline
 
 ```mermaid
@@ -420,8 +430,57 @@ The UI renders citations as links to the page or document, opening the viewer at
 location. Citation lists are persisted with the message so that past conversations remain
 verifiable, and the cited generation is retained while the citation exists.
 
+## General chat
+
+A conversation is one of two kinds, fixed when it is created: a **documents** conversation, which
+is everything described above, or a **general** conversation, which uses a model without the
+documents. A user opens one for work the corpus does not cover, such as explaining a term,
+rewording a paragraph or drafting a script. See
+[ADR-0018](decisions/ADR-0018-general-chat.md).
+
+- **Offered per site, off by default.** The site setting `GeneralChatProfileIds` lists the chat
+  profiles a site offers for general chat. It is empty by default, and while it is empty the site
+  offers none: the option is not shown and the API refuses it. Only a System Administrator changes
+  the list, and each change is audited. A user may choose a profile that is in the list, is served
+  here by an approved, healthy instance, and is not withheld from them by a profile restriction.
+  Project model policies are not consulted, since no project's stored text enters the prompt, and
+  an unverified external profile is offered only when an administrator has listed it. The setting
+  is site-local because spare capacity and the profiles served are facts about one site (rule R-7
+  in [convergence-rules.md](convergence-rules.md#registers-and-sets)).
+- **No retrieval.** A general message runs no full-text or vector search, no query rewriting and
+  no reranking, and the question is not embedded. The prompt is general system instructions, the
+  history and the question. The instructions tell the model that it cannot see Alexandria's
+  documents in this conversation, must not present anything as quoted from them, and should send
+  questions about stored content to a documents conversation.
+- **No citations, and a fixed label.** A general answer has no citation rows, so it contains no
+  links at all; the other rendering rules under "Prompting" apply unchanged. Every general answer
+  is labelled "General answer, not drawn from your documents", as are the conversation in the
+  list and anything printed or exported. The label comes from the conversation's kind, never from
+  the model's output.
+- **The kind does not change.** A general conversation has an empty project scope that cannot be
+  widened, and a documents conversation cannot become general. "Ask about this page" always
+  starts a documents conversation. A message written with passages in view therefore never enters
+  a prompt that project policies do not filter.
+- **The history rule still runs**, against the empty scope: a message that carries any prompt
+  source is excluded. Nothing written in a general conversation carries one; the rule is what
+  keeps that true for whatever arrives by replication. When the eligible history no longer fits
+  the profile's per-slot context, the oldest turns are left out and the composer shows the message
+  from which the model is reading.
+- **Lower priority.** General chat is its own class below document questions, on the same slots,
+  and counts towards the same per-principal caps. A stream that has started is not interrupted,
+  so a document question can wait behind a general answer; phase 2 measures whether a slot must
+  be kept back for document questions.
+- **At the other site.** General conversations replicate like any other. Where a site offers no
+  general profile the user may use, the conversation can be read but not continued, and the
+  composer says why. A conversation's last profile, if not offered here, is replaced by the first
+  one in this site's list.
+- **Audit and review.** The audit log records that a user sent a general message and the profile,
+  not the text. Usage is reported by kind. A general conversation belongs to no project and is
+  never open to assistant review.
+
 ## Conversation layer
 
+- A conversation is a documents conversation or a general one, as described above.
 - Conversations are private to their owner and replicated between sites so a user can continue a
   conversation at either address.
 - Streaming goes from the chosen inference host to the web server over HTTP server-sent events and
@@ -461,3 +520,5 @@ restrict which model is used.
 - OCR for scanned documents feeding the same chunk pipeline.
 - Embedding on NPUs through an ONNX Runtime instance kind, qualified by the probe-vector check.
 - Speech input through a locally hosted speech-to-text model.
+- Mixing the two kinds in one conversation, files attached to a general conversation, and a
+  permission for general chat separate from profile access.

@@ -121,6 +121,10 @@ documentation portal on one machine, no assistant yet.
 - Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules (no
   images, no model-written links), citations by source, generation, ordinal and location linked to
   viewer positions, "ask about this page".
+- General chat ([ADR-0018](architecture/decisions/ADR-0018-general-chat.md)): the conversation
+  kind fixed at creation, the per-site list of profiles (empty by default), the general prompt with no
+  retrieval, the fixed label, the priority class below document questions, and a measurement
+  of whether document questions wait behind general answers.
 - Model import tooling and documentation for obtaining suggested models, with their licences.
 
 ## Phase 3: Two-site replication
