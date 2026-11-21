@@ -133,18 +133,18 @@ document pipeline.
 - Upload limits, media-type allow-lists and a pluggable scanning hook (`IUploadScanner`) are
   applied before storage.
 - Extraction runs in a **disposable child process** inside an operating-system sandbox
-  ([ADR-0015](decisions/ADR-0015-extraction-sandbox.md)), on both database providers. The
-  contract, enforced by the platform rather than promised by the code: the child can read only the
-  runtime, the extractor binaries and a per-job scratch directory holding a copy of the input, can
-  write only to that directory, has no network access including loopback, inherits no handles
-  beyond its output pipes, no credentials and no environment beyond an explicit minimal block, and
-  runs under a wall-clock limit and a memory limit (AppContainer plus job object on Windows;
-  user, network, mount and PID namespaces with a private root plus cgroup `memory.max` on Linux,
-  or a sandboxed systemd template unit where unprivileged namespaces are disabled, with
-  `DOTNET_GCHeapHardLimit` in the child on both). A file that breaches the limits kills only that
-  child and is quarantined. The worker proves the sandbox with an adversarial self-test at
-  start-up and **refuses to extract** if it cannot be established. ZIP containers have entry and
-  decompression-ratio limits; XML parsing prohibits DTDs and external entities.
+  ([ADR-0015](decisions/ADR-0015-extraction-sandbox.md)), on both database providers. The contract,
+  enforced by the platform rather than promised by the code: the child can read only the runtime,
+  the extractor binaries and a per-job scratch directory holding a copy of the input, can write
+  only to that directory, has no network access including loopback, inherits no handles beyond its
+  output pipes, no credentials and no environment beyond an explicit minimal block, and runs under
+  a wall-clock limit and a memory limit (an AppContainer identity of its own for each job, plus a
+  job object, on Windows; user, network, mount and PID namespaces with a private root plus cgroup
+  `memory.max` on Linux, or a sandboxed systemd template unit where unprivileged namespaces are
+  disabled, with `DOTNET_GCHeapHardLimit` in the child on both). A file that breaches the limits
+  kills only that child and is quarantined. The worker proves the sandbox with an adversarial
+  self-test at start-up and **refuses to extract** if it cannot be established. ZIP containers have
+  entry and decompression-ratio limits; XML parsing prohibits DTDs and external entities.
 
 ## Assistant-specific controls
 
