@@ -42,7 +42,7 @@ alexandria replication accept-skew --origin <site>   # apply a stream deferred f
 alexandria replication deregister  --peer <site>     # release a decommissioned peer's hold on the log and tombstones
 alexandria content restore --project <key-or-id> --before <timestamp>   # prints the resolved project id and name, then asks for confirmation
 alexandria content expunge --id <entity-id> [--id ...] --reason <text>  # replicated, audited hard deletion of entities, single revisions or conversations; by id only
-alexandria content expunge --conversations-of <principal> [--kind <kind>] [--active-from <date> --active-to <date>] --reason <text>
+alexandria content expunge --conversations-of <principal-id> [--kind <kind>] [--active-from <date> --active-to <date>] --reason <text>
 alexandria account set-password <name>                                  # console only: reset a local password, clear a restore's reset requirement
 alexandria audit export    --before <date> --to <path>
 ```
@@ -323,9 +323,10 @@ from does not find it. The conversation's owner deletes it, which is a purge iss
 (rule X-8, [ADR-0019](decisions/ADR-0019-conversation-deletion.md)); where the owner cannot or will
 not, an administrator expunges it with `--id`, or every conversation of a principal with
 `--conversations-of`, optionally limited to one kind or to a period. The command lists what it
-will remove by identifier, kind, dates and message count, never by title or text, and reports
-whether replication was up to date, because a conversation that arrives afterwards was not
-named.
+will remove by identifier, kind, dates and message count, never by title or text. The
+principal is named by identifier, and the command prints the name it resolved before asking for
+confirmation. A conversation of that principal that arrives from the other site afterwards was
+not named; it is flagged on the dashboard at both sites for a further expunge.
 
 Three limits are stated to the operator rather than hidden:
 
@@ -334,6 +335,9 @@ Three limits are stated to the operator rather than hidden:
 - **Backups are immutable and are not rewritten.** The command reports every backup in the pool
   that still contains the content; the operator prunes those backups or keeps them under separate
   custody, and restoring one brings the content back only until replay re-applies the purge.
+- **Seed exports and archived database logs are not rewritten either.** The report lists the
+  seed exports this site wrote that still hold the content, and, where point-in-time recovery
+  is enabled, the archive window that does.
 - Purged is final. The only way back is a backup taken before the expunge.
 
 ### Corrupted or compromised content replicated to all sites

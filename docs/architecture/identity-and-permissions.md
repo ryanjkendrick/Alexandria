@@ -150,8 +150,11 @@ permission model easy to reason about.
 
 ## Conversation privacy
 
-Conversations belong to their owner. Administrators see usage metrics (counts, tokens, latency)
-but not conversation content. The audit log records that a user asked the assistant, the
+Conversations belong to their owner. Through the application, administrators see usage figures
+(answers, tokens and latency per principal and hour) and a listing of conversations by
+identifier, owner, kind, dates and message count, but not conversation content or titles. Whoever
+holds a backup, a seed export or the database itself holds the text; that is custody, not a
+permission. The audit log records that a user asked the assistant, the
 conversation's kind and project scope and the sources cited, but **not** the question text or the
 answer.
 
@@ -159,7 +162,9 @@ The owner may delete a conversation. The deletion is a purge, final at once and 
 (rule X-8, [ADR-0019](decisions/ADR-0019-conversation-deletion.md)). A System Administrator may
 expunge a conversation by its identifier, or every conversation of a principal, without reading
 any: the listing shows identifier, owner, kind, dates and message count, never a title or text.
-The expunge carries a reason and is an administrative audit event.
+The expunge carries a reason and is an administrative audit event. A delete needs a signed-in
+session: no personal access token can delete a conversation. An owner's delete is an activity
+event and its purge record does not name the owner.
 
 "Assistant review", a **later-phase feature**, will let a project's Admins read conversations
 about that project, for quality and training purposes. It will be available only when **both**

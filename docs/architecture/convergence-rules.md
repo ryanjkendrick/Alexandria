@@ -274,7 +274,8 @@ minimum, as for a protocol mismatch. The check is made in the handshake, not lef
 (`Dependencies`): the project of a new page, a requested parent, the parents of a revision, the
 heads a delete observed, the source of a generation, the conversation of a message. The applier
 buffers a change whose dependencies are absent; it never fails the change and never applies it
-against a placeholder.
+against a placeholder. A change whose own or owning entity is purged is not buffered: X-2 is checked
+first.
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
@@ -320,7 +321,9 @@ permissions are not re-evaluated, because the membership that authorised the cha
 later.
 
 **D-9. Unknown is buffered, never dropped.** A change with an unknown `EntityType` or `Operation`
-is buffered without stalling the received cursor and applied once the site is upgraded.
+is buffered without stalling the received cursor and applied once the site is upgraded. A `Purge` of
+an entity type whose removal the receiver's release does not implement in full is unknown in the
+same sense: it is buffered whole and never applied in part.
 
 **D-10. A dependency that never arrives is lost history.** A change buffered longer than a bound
 (default 24 hours) is reported with the missing identifiers. With purged entities satisfied by
@@ -331,17 +334,31 @@ D-2, the only cause left is lost history, and the outcome is to reseed the laggi
 **X-1. Purged is final.** `Purge(entity)` is a replicated change that adds a row to the grow-only
 `PurgedEntity` set, which is never pruned and travels in seeds. No HLC comparison applies to it:
 once an entity is in the set, it is purged at every site that has the row, for good. Two sites
-purging the same entity is idempotent.
+purging the same entity is idempotent: the set is keyed by entity, and the row with the lowest
+`PurgedHlc` is kept at both, so the reason and actor on record are the same everywhere.
 
 **X-2. What happens to later changes.** A change whose own entity is purged, or whose owning entity
 is purged (the page of a revision or attachment, the document of a version, the source of a
 generation, the project of a membership, the conversation of a message or citation), is a recorded
-no-op, `Restore` included, and is stored as a stub without its payload, so that content purged
-before it arrived is not kept in the log. A dependency on
-a purged entity is satisfied (D-2). A reference to a purged entity is ineffective by projection: a
-page whose requested parent is purged goes to the root (P-2), and content whose project is purged
-is **orphaned**, visible only to System Administrators until one moves it to a project or expunges
-it, and never purged by retention. The only thing a purge creates is the stub of X-6.
+no-op, `Restore` included. Every change names its owning entity, and **the purge check comes
+before the dependency check** (D-1): such a change is a no-op whatever else it names, and is never
+buffered for something that was removed with its entity.
+
+It is stored as a **stub**, so that content purged before it arrived is not kept in the log. A stub
+keeps the change's identifier, coordinates, HLC, entity type, entity, owning entity and operation,
+and for a revision the graph fields of X-6; it has no payload and names no blob, so it keeps none
+live (K-5). **A stub is a recorded no-op at every site that receives it**, whether or not the purge
+has reached that site yet: a stub exists only because its entity is in the purge set somewhere,
+and the set is never pruned, so the purge follows.
+
+**A local write is held to the same rule.** The handler checks the purge set in the transaction
+that would write, and refuses.
+
+A dependency on a purged entity is satisfied (D-2). A reference to a purged entity is ineffective
+by projection: a page whose requested parent is purged goes to the root (P-2), and content whose
+project is purged is **orphaned**, visible only to System Administrators until one moves it to a
+project or expunges it, and never purged by retention. The only thing a purge creates is the stub
+row of X-6.
 
 **X-3. When retention purges.** The retention job at either site issues a purge for an entity when
 all of these hold: it is deleted by projection and not delete-conflicted (P-5, P-7); for a project,
@@ -356,7 +373,7 @@ afterwards was not named and is orphaned at both sites (X-2).
 **X-5. What a purge removes.** The entity's rows, its revisions or versions, attachments, the
 memberships and policies of a project, derivation generations, chunks, embeddings and rendered
 views. Citations to it keep their row and lose their quoted text. The payloads of its remaining
-change-log rows are replaced by stubs, so sequences stay gap-free (T-1) and no peer or seed is
+change-log rows are replaced by stubs (X-2), so sequences stay gap-free (T-1) and no peer or seed is
 sent the content again. Its blobs become unreferenced and pass through the collector (K-5).
 
 **X-6. A single revision, version or attachment may be purged.** Only an expunge does this;
@@ -383,14 +400,21 @@ the grace period once no running backup pins them.
 deleted by projection, and retention (X-3) never purges one. Its owner's delete, and a System
 Administrator's expunge of it, are each a `Purge` of the conversation, final under X-1 as soon as
 it is issued. It waits for no acknowledgement and no age and reads no projection, so it stays
-available while rule versions differ (P-9). Besides the conversation row it removes every message
-of the conversation and every citation of those messages, replaces the payloads of their
-change-log rows by stubs as in X-5, and discards changes buffered for it. No stub row is kept,
-because nothing depends on a message's place in a graph. A message or citation that arrives for a
-purged conversation is the no-op of X-2. A message sent at one site while the other deletes the
-conversation is therefore removed at both, whichever arrives first. An expunge that names a
-principal purges, one by one, the conversations the site holds for that principal (X-4); one that
-arrives afterwards was not named and stays.
+available while rule versions differ (P-9).
+
+Besides the conversation row it removes every message of the conversation and every citation of
+those messages. The change-log rows of the conversation, its messages and their citations become
+stubs (X-2, X-5), and a change buffered for the conversation becomes a stub and leaves the buffer,
+so no stream is left with a gap. No stub *row* is kept, because nothing depends on a message's
+place in a graph. A citation is written in the change that writes its message.
+
+A message that arrives for a purged conversation is the no-op of X-2, so a message sent at one site
+while the other deletes the conversation is removed at both, whichever arrives first. A local
+write is refused under X-2, and applying the purge cancels any generation in flight for the
+conversation, so an answer that finishes afterwards stores nothing.
+
+A request for every conversation of a principal purges, one by one, those the site holds (X-4). One
+that arrives afterwards was not named: it stays, and is flagged for a further request.
 
 ## Derived data
 
@@ -590,6 +614,12 @@ named after the rules it exercises.
 | An embedding set that arrives before its embedding space row, and one for a space this site does not serve | D-4 |
 | A deregistered peer that keeps running; it is refused, fences itself and alerts | K-4, I-8 |
 | A conversation deleted at one site while a message is sent in it at the other, in both delivery orders; it is gone at both, and the late message's change is stored without its payload | X-8, X-2 |
-| A restored site that receives the purge of a conversation before its creation and its messages; nothing of it is stored | X-8, X-1, D-2 |
-| A conversation purged: its row, messages and citations are gone, change payloads are stubs with sequences still gap-free, buffered changes are discarded, and a seed taken afterwards carries none of its text | X-8, X-5 |
-| An expunge of every conversation of a principal; the conversations held are purged, and one that arrives from the peer afterwards stays and is reported | X-8, X-4, X-7 |
+| A restored site that receives the purge of a conversation before its creation and its messages; no row of it is stored and the late changes are stubs | X-8, X-1, D-2 |
+| A conversation purged: its row, messages and citations are gone, change payloads are stubs with sequences still gap-free, buffered changes have become stubs, and a seed taken afterwards carries none of its text | X-8, X-5 |
+| A request to purge every conversation of a principal; those held are purged, and one that arrives from the peer afterwards stays and is flagged at both sites | X-8, X-4, X-7 |
+| A purge applied while the site is generating an answer in the conversation, and a question sent from a view opened before the purge; nothing is stored at either site | X-8, X-2 |
+| An answer that arrives after its conversation's purge and whose question was never received; it is a no-op at once, is not buffered and is never reported as lost history | X-2, D-1, D-10 |
+| A restored site that meets a stubbed change before the purge that caused it; the stub is a no-op and the purge then removes the entity | X-2, X-1 |
+| A late change for a purged page that names a blob; it is stored as a stub, the blob is not kept live by it and is not fetched | X-2, K-5 |
+| A purge of an entity type that the receiver's release cannot remove in full; it is buffered and applied whole after the upgrade | D-9, X-8 |
+| The same conversation purged by its owner at one site and expunged by an administrator at the other; both sites keep the record with the lower HLC | X-1, X-8 |

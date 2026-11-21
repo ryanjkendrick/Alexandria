@@ -91,7 +91,8 @@ still contains the content.
 - Deleted content leaves the live system after the peer has acknowledged the delete and 90 days
   have passed, not after fifteen months, and promptly when expunged.
 - Hard deletion converges like every other operation: it is a set union, not a timer.
-- The purge set grows for the life of the deployment. Each row is a few dozen bytes.
+- The purge set grows for the life of the deployment. Each row is on the order of a hundred bytes
+  with its index.
 - An edit made in the unreplicated tail of a restored backup, to an entity purged in the meantime,
   is dropped and recorded on the dashboard. This is the accepted cost of "purged is final".
 - **Backups are immutable and are not rewritten by an expunge.** Content remains in older backups
