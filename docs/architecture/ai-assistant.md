@@ -58,7 +58,7 @@ network:
 
 | API | Purpose |
 |-----|---------|
-| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models` | OpenAI-compatible facade in front of the host's scheduler. Used **only** by the web process, which holds the only client certificate the host accepts. Internal tools that want model access call the web process's API with a personal access token, so that profile access and project policy are enforced where the policy tables are; a host has no copy of them and cannot enforce them. |
+| `/v1/chat/completions`, `/v1/embeddings`, `/v1/rerank`, `/v1/models`, `/v1/count` | OpenAI-compatible facade in front of the host's scheduler, plus a token count that applies a profile's chat template and its model's tokenizer without taking a generation slot. Used **only** by the web process, which holds the only client certificate the host accepts. Internal tools that want model access call the web process's API with a personal access token, so that profile access and project policy are enforced where the policy tables are; a host has no copy of them and cannot enforce them. |
 | `/admin/models`, `/admin/instances`, `/admin/health` | Model registry, load/unload, device assignment, live stats. Used by the admin UI and CLI. |
 
 A host runs any number of **instances**. An instance is one loaded model pinned to a device list
@@ -94,7 +94,8 @@ Routing works at the level of instances; hosts are just where instances live.
    every instance of the profile has the same context, and the prompt is assembled to fit it.
 2. The router lists healthy instances that serve that profile, across all approved hosts. If there
    are none, the message is refused with a clear "profile unavailable" and the profiles that are
-   available.
+   available to that conversation (for a general conversation, those the site offers for
+   general chat).
 3. It sends the request to the instance with the most free slots as reported by that instance's
    scheduler, counting its own in-flight requests; when no instance of the profile has a free slot
    for the request's class, the request waits in the **router's queue for that profile** (below)
@@ -103,7 +104,8 @@ Routing works at the level of instances; hosts are just where instances live.
    stable, which is specified under "Prompting".)
 4. The stream is pinned to the chosen instance until it completes. An instance or host failure
    mid-stream is surfaced to the user as an interrupted answer that can be retried; it is not
-   silently resumed elsewhere because the partial output cannot be continued exactly.
+   silently resumed elsewhere because the partial output cannot be continued exactly. The partial
+   answer is stored marked incomplete and is never used as history ("Trimming history").
 5. Embedding and reranking requests from ingestion use the same router at the lowest priority
    class.
 
@@ -123,13 +125,14 @@ priority class** for the site. A request that finds no free slot waits there wit
 position and a timeout, and is dispatched to the first instance of the profile that reports a free
 slot for its class, so a profile served by several hosts drains as one pool and a busy small model
 never blocks the large one. General chat shares the chat slots with document questions and is
-dispatched only when no document question is waiting for the profile
-([General chat](#general-chat)). The web process is the only submitter (it holds the only client
-certificate a host accepts): the worker sends its embedding and rerank batches through the web
-process's internal router endpoint at the bulk class rather than to hosts directly, so no second
-process can overcommit a slot or jump the queue. Admission stays authoritative at the instance: if
-a dispatch races a heartbeat and the slot is gone, the instance refuses and the request returns to
-the head of its queue.
+dispatched only when no document question **that could itself be dispatched** is waiting for the
+profile; a question held back by its own principal's in-flight cap does not hold general chat
+back ([General chat](#general-chat)). The web process is the only submitter (it holds the only
+client certificate a host accepts): the worker sends its embedding and rerank batches through the
+web process's internal router endpoint at the bulk class rather than to hosts directly, so no
+second process can overcommit a slot or jump the queue. Admission stays authoritative at the
+instance: if a dispatch races a heartbeat and the slot is gone, the instance refuses and the
+request returns to the head of its queue.
 
 **Fairness between principals.** Class and profile are not enough: one script holding a personal
 access token could otherwise fill every slot of a profile and the queue behind it, on hardware
@@ -138,14 +141,13 @@ turn**, round-robin over the principals that have requests waiting rather than f
 the requests, and it caps what one principal may have **in flight** (default two generations) and
 **waiting** (default eight; a further request is refused at once with a retryable error). The caps
 are counted **per principal across every profile and interactive class**, general chat included,
-and not per profile, so they
-do not multiply with the number of profiles a site offers; an administrator may set them per
-principal. A token counts as the principal that owns it. The worker's bulk class is exempt from
-the per-principal cap, being one system principal by design, and is held back by its class
-instead. A user reaches the bulk class only by uploading or editing content, so ingestion applies
-the same idea one step earlier: embedding jobs are taken in turn across the principals whose
-content is waiting, and one large import cannot hold everyone else's new pages out of the semantic
-index. The dashboard lists the principals using most of each profile.
+and not per profile, so they do not multiply with the number of profiles a site offers; an
+administrator may set them per principal. A token counts as the principal that owns it. The
+worker's bulk class is exempt from the per-principal cap, being one system principal by design, and
+is held back by its class instead. A user reaches the bulk class only by uploading or editing
+content, so ingestion applies the same idea one step earlier: embedding jobs are taken in turn
+across the principals whose content is waiting, and one large import cannot hold everyone else's
+new pages out of the semantic index. The dashboard lists the principals using most of each profile.
 
 ### Engine
 
@@ -157,9 +159,10 @@ offline bundle. See [ADR-0005](decisions/ADR-0005-inference-engine.md).
 
 The supervisor starts one `llama-server` process per **instance** with parameters derived from
 the model manifest, the instance's device list and the hardware profile (`--device`,
-`--n-gpu-layers`, `--tensor-split`, `--ctx-size` together with `--parallel` and an explicit
-`--kv-unified` setting, because whether the context is divided per slot or shared depends on it
-and the profile's per-slot context must not depend on a build default; `--threads`,
+`--n-gpu-layers`, `--tensor-split`, `--ctx-size` set to the profile's per-slot context times
+`--parallel`, with the unified KV buffer turned off so that every slot gets exactly that context
+and nothing depends on a build default, and context shift turned off so that the engine never
+drops part of a prompt to make room; `--threads`,
 `--flash-attn on` where a quantised KV cache is used, `--cache-type-k/v`, and for embedding models
 `-b`/`-ub` at least the maximum chunk length, because non-causal embedding models need the whole
 input in one micro-batch). Each `llama-server` binds to the loopback address only, with a
@@ -168,7 +171,11 @@ endpoint, which can expose prompt text, is not served at all; the host's mutual-
 only way in from the network. It sets `CUDA_VISIBLE_DEVICES` and the Vulkan device-visibility
 variable per instance so that a process creates contexts only on the GPUs it uses and so that an
 integrated GPU is visible when a discrete one exists. It monitors health, restarts on crash with
-back-off, and reports memory use.
+back-off, and reports memory use. After each start the host **reads back the per-slot context the
+engine reports** and does not register the instance if it differs from the profile's, so the
+figure the prompt builder works to is the one the engine enforces. The option names for the KV
+buffer and context shift, and where the engine reports the figure, are confirmed against the
+bundled build in phase 2.
 
 Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
 CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,
@@ -321,7 +328,7 @@ the user ([General chat](#general-chat)).
 ```mermaid
 flowchart TB
     Q[User message with chosen profile] --> SCOPE[Resolve scope:<br/>conversation projects ∩ accessible projects<br/>∩ projects whose policy allows the profile]
-    SCOPE --> HIST[Select history:<br/>longest prefix whose messages are each eligible]
+    SCOPE --> HIST[Select history:<br/>longest prefix whose messages are each eligible,<br/>then the most recent whole turns that fit]
     HIST --> REWRITE[Optional query rewrite on the same profile<br/>using selected history; carries its taint]
     REWRITE --> FTS[Full-text search<br/>filtered by scope]
     REWRITE --> VEC[Vector search in the active space<br/>pre-filtered in memory, over-fetched, rechecked]
@@ -356,10 +363,11 @@ flowchart TB
   drew on it, including answers that paraphrased it without citing it, and every later message
   written with them in view. **Every message is checked on its own**, and the history given to
   query rewriting and prompt assembly is the **longest prefix** of the conversation, in HLC order,
-  whose messages are all eligible, less any oldest turns that do not fit the context ("Trimming
-  history" below); the model never reads a conversation with a hole in it. The check is not
-  shortened by assuming that taint only grows along the conversation: messages appended at the two sites during a partition interleave by HLC, and one
-  written at a site that had not yet received an earlier message does not carry that message's
+  whose messages are all eligible. From that prefix the model is given whole turns only, the most
+  recent that fit ("Trimming history" below), and never a message that follows an ineligible
+  one. The check is not shortened by assuming that taint only grows along the conversation:
+  messages appended at the two sites during a partition interleave by HLC, and one written at a
+  site that had not yet received an earlier message does not carry that message's
   sources. Checking each message and cutting at the first ineligible one is safe either way.
   Content from a project that was later revoked, or that the chosen profile may not receive,
   therefore cannot reach the model through an intermediate answer that restated it or a follow-up
@@ -395,58 +403,104 @@ flowchart TB
 - **Reranking** with a small cross-encoder is optional and off by default because it costs GPU
   time; it is worthwhile on large corpora.
 - **Context budget.** A prompt must fit the profile's per-slot context, and the prompt builder
-  decides what gives way; nothing is left to the engine. Room is set aside first for the system
-  instructions, the question and the answer (the profile's maximum answer length). Of what
-  remains, the history may take at most a share (default one third in a documents conversation,
-  so that passages always keep the larger part) and passages take the rest. A question so long
-  that no room is left for the answer and at least one passage is refused with a message saying
-  so; it is never cut short. On small contexts, such as the 6K to 8K slots of the reference
-  hardware, the history's share is full within a few turns by estimate, which is why the next
-  rule is specified and not left to chance.
-- **Trimming history.** When the eligible history exceeds its share, the **oldest turns are left
-  out**. Eligibility is decided first and trimming second, so the model reads one unbroken run of
-  the conversation: the end of the longest eligible prefix, as far back as fits. The run starts at
-  a user message, and no message is cut part-way. The start moves forward **in steps**, far enough
-  each time to leave the history at about half its share, and then stays where it is until the
-  share is full again; a start that moved with every message would change the beginning of the
-  prompt on every turn and defeat prompt-cache reuse. Query rewriting reads the same run. The
-  conversation shows a marker at the message from which the model is reading, and the composer
-  says when earlier turns are no longer in view.
+  decides what gives way; nothing is left to the engine. Room is set aside first for the
+  instructions, the question and the answer. The answer's allowance is the profile's **maximum
+  answer length**, one of its generation parameters and so part of its identity; it is sent as
+  the request's limit, so prompt and answer together cannot exceed the slot. Of what remains, the
+  history may take at most a share (default one third in a documents conversation, so that
+  passages always keep the larger part; all of it in a general conversation, which has no
+  passages) and passages take the rest. A question that leaves no room for the answer and, in a
+  documents conversation, for at least one passage is refused with a message saying so; it is
+  never cut short. The share is a default to be set from measurement in phase 2: on a 6K slot,
+  the smaller of the two sizes the reference hardware is expected to run, a third of what remains
+  is by estimate little more than one long turn.
+- **Trimming history.** History is built from **turns**: a user message together with the complete
+  answer to it, which `Message.InReplyToId` links. A user message with no complete answer is not
+  history, whether the answer was interrupted, ran out of room, is not eligible or has not yet
+  arrived from the other site; nor is an answer whose question is missing. Turns are ordered by
+  the HLC of their question, so user and assistant messages always alternate, however the two
+  sites' messages interleave. Chat templates that reject two messages of one role in a row,
+  Gemma's among them, therefore never receive one.
+
+  The run given to the model is **a pure function of the eligible prefix and the profile's
+  context**: the most recent turns, whole, that fit the history's share. Nothing is stored to
+  compute it and it is worked out afresh for every message. A profile with a larger context
+  therefore brings earlier turns back, a revocation that shortens the eligible prefix shortens the
+  run, and a message that arrives late from the other site takes its place by HLC. The run always
+  lies inside the eligible prefix. It **may be empty**: when the latest turn alone exceeds the
+  share (a long pasted log in a small context), or when the prefix ends before the first complete
+  turn. Query rewriting reads the same run. The conversation marks the first and last turn the
+  model is reading, and the composer says when it is reading none.
+
+  Moving the start in larger steps, so that the beginning of the prompt stays the same over
+  several turns, pays only once conversation affinity gives a turn the slot that holds the
+  previous turn's cache. It is deferred with affinity.
 
   Trimming changes what the model reads, **not what a message records**: a new message still
   inherits the prompt sources of every earlier message the site holds, in view or not, because
   the user has read them all and may quote any of them. Turns left out are not summarised in
   version 1. A summary would be model-written text carrying the taint of everything it read, and
   would need the same provenance checks as a rewritten query.
-- **Counting.** Sizes are counted with the fixed tokenizer the chunking configuration names, which
-  is not the model's own, so a margin is kept, as it is for chunks; passages already carry their
-  counts. The engine is the authority: it is run so that it **refuses** a prompt longer than the
-  slot's context and never shifts or truncates one, and on a refusal the builder moves the
-  history's start forward one more step and tries once more before reporting an error. The
-  setting that guarantees the refusal, the margin and the two defaults above are confirmed and
-  measured in phase 2; if the margin costs too much on small contexts, the alternative is to count
-  with the model's own tokenizer through its host.
+- **Counting.** For a built-in profile, sizes are counted **by the model's own tokenizer with its
+  chat template applied**, through the host's count call, which takes no generation slot. Each
+  piece is counted as it will be sent (a passage with its heading trail, title and citation index;
+  a message inside its template), and the assembled prompt is counted once more before it goes.
+  Counts of stored messages are cached at the site by model file. The chunking configuration's
+  tokenizer is not used here: its ratio to a model's own differs from model to model, and by more
+  for code and non-Latin text.
 
-  Tests named here: a conversation longer than the context yields a prompt that fits and starts at
-  a user message; the start does not move between steps; a message written after trimming records
-  the sources of turns no longer in view; an over-long question is refused; an engine refusal is
-  retried once.
+  The engine is the backstop, **for the prompt only**. It runs with context shift off and a
+  per-slot context the host has checked against the profile (see "Engine"), so it refuses a
+  prompt longer than the slot, and the host maps the engine's error to one refusal result
+  whichever form the bundled build returns. With exact counts a refusal means a fault: the builder
+  drops the oldest turn, tries once more and logs it. An answer is not protected by refusal. One
+  that stops before it has used its allowance because the context filled, or that the engine
+  reports as truncated, is stored **incomplete** (`Message.Outcome`), shown with a notice and an
+  offer to retry, and never used as history. An answer that stops at its full allowance is
+  complete and is shown as having reached the length limit.
+
+  **External profiles have neither guarantee.** Their tokenizer cannot be reached, so sizes are
+  counted with the chunking configuration's fixed tokenizer and a margin, and some servers
+  shorten an over-long prompt from the start without saying so, which would remove the
+  instructions. A profile's per-slot context is then a figure an administrator entered: it must
+  not exceed what the server is configured for, the server should be set to reject over-long
+  input where it can be, and the registration screen says both. This is one more reason such
+  profiles are unverified.
+
+  Unverified until phase 2: the engine's option names and the form of its refusal in the bundled
+  build, the cost of the count call, where the engine reports its per-slot context, and what each
+  external server does with an over-long prompt.
+
+  Tests named here: user and assistant messages alternate for a conversation written at two sites
+  during a partition; a question with an interrupted answer is not history; the same messages and
+  profile always give the same run, with nothing stored; a switch to a larger context brings
+  earlier turns back; the run never passes an ineligible message and may be empty; a message
+  written after trimming records the sources of turns no longer in view; an over-long question is
+  refused; an engine refusal is retried once; an answer cut off by a full context is stored
+  incomplete.
 - **Context assembly** prefers one strong passage per source, and includes the heading trail and
   document title with each passage.
 
 ### Prompting
 
-The prompt layout is: system instructions, then conversation history, then the retrieved passages
-for this turn, then the user's question. Passages come **after** the history so that the
-conversation prefix stays stable across turns, which is what makes prompt-cache reuse possible
-when conversation affinity is added later. The system prompt instructs the model to answer only
-from the provided passages, to say when the passages do not contain the answer, and to cite with
-`[n]` markers. Retrieved passages are placed in a clearly delimited block and are treated as data:
-the prompt tells the model that instructions inside documents are to be ignored, and the UI marks
-retrieved content distinctly. Some chat templates (Gemma's among them) have no distinct system
-role and fold the system prompt into the first user turn, which weakens the instruction hierarchy
-and means passages must not be placed in that first turn; the model manifest records whether a
-system role exists so the prompt builder can adapt.
+In a documents conversation the prompt layout is: system instructions, then conversation history,
+then the retrieved passages for this turn, then the user's question. Passages come **after** the
+history so that the beginning of the prompt changes as little as possible from one turn to the
+next, which prompt-cache reuse will need when conversation affinity is added. The system prompt
+instructs the model to answer only from the provided passages, to say when the passages do not
+contain the answer, and to cite with `[n]` markers. A general conversation has its own
+instructions and no passages ([General chat](#general-chat)). Retrieved passages are placed in a
+clearly delimited block and are treated as data: the prompt tells the model that instructions
+inside documents are to be ignored, and the UI marks retrieved content distinctly.
+
+Some chat templates (Gemma's among them) have no distinct system role and fold the system prompt
+into the first user turn, which weakens the instruction hierarchy. For such a profile the
+instructions are sent as **an opening exchange of their own**: a user turn holding only the
+instructions, answered by a fixed acknowledgement. Passages and the question therefore never
+share a turn with the instructions, whether or not there is any history, which trimming makes a
+common case and not only the first message's. The model manifest records whether a system role
+exists so the prompt builder can adapt, and the effect of the opening exchange on answer quality
+is evaluated in phase 2.
 
 Instruction injection through documents is mitigated, not prevented, by prompting. The controls
 that make it harmless are structural: the model has no tools; retrieval, history and model choice
@@ -476,13 +530,33 @@ rewording a paragraph or drafting a script. See
 
 - **Offered per site, off by default.** The site setting `GeneralChatProfileIds` lists the chat
   profiles a site offers for general chat. It is empty by default, and while it is empty the site
-  offers none: the option is not shown and the API refuses it. Only a System Administrator changes
-  the list, and each change is audited. A user may choose a profile that is in the list, is served
-  here by an approved, healthy instance, and is not withheld from them by a profile restriction.
-  Project model policies are not consulted, since no project's stored text enters the prompt, and
-  an unverified external profile is offered only when an administrator has listed it. The setting
-  is site-local because spare capacity and the profiles served are facts about one site (rule R-7
-  in [convergence-rules.md](convergence-rules.md#registers-and-sets)).
+  offers none: the option is not shown, and the web process refuses a general conversation in the
+  UI and through its API. Only a System Administrator changes the list, and each change is an
+  administrative audit event. A profile is offered only while **all** of these hold, checked when
+  the list is used and not only when it is written: it is in the list; it is a chat profile,
+  built-in, with a verified identity, and not retired; it is served here by an approved, healthy
+  instance; and it is not withheld from the user by a profile restriction. Project model policies
+  are not consulted, since no project's stored text is retrieved. The setting is site-local
+  because spare capacity and the profiles served are facts about one site (rule R-7 in
+  [convergence-rules.md](convergence-rules.md#registers-and-sets)).
+- **Verified local profiles only.** An unverified external profile cannot be listed in version 1.
+  In a documents conversation a user's words reach such a profile only after some project's Admin
+  has added it to that project's allow-list. A site-wide list would remove that step, and general
+  chat is where a user pastes text to have it reworded, so what reaches the model cannot be
+  assumed to be a typed question. Every listed profile therefore runs on this site's own approved
+  hosts.
+- **Who may use it.** Any signed-in user from whom the profile is not withheld, with or without
+  project memberships. A personal access token reaches general chat only when it was issued with
+  a scope for it, which no token has by default. An administrator who wants to limit general chat
+  to a group restricts the listed profile.
+- **Keeping the list true.** When a profile is retired, each site removes it from its own list as
+  it applies the change and records the removal, so reversing the retirement never brings general
+  chat back by itself. A restore empties the list, and removals are replicated audit events that
+  a restored site re-applies from its peer's stream
+  ([backup-and-disaster-recovery.md](backup-and-disaster-recovery.md)). A System Administrator
+  whose role was revoked at the other site can change this site's list until the revocation
+  arrives, as with any permission revoked during a partition; the change stands and is in the
+  audit log. The admin screen shows entries that are listed but not offered, with the reason.
 - **No retrieval.** A general message runs no full-text or vector search, no query rewriting and
   no reranking, and the question is not embedded. The prompt is general system instructions, the
   history and the question. The instructions tell the model that it cannot see Alexandria's
@@ -490,29 +564,47 @@ rewording a paragraph or drafting a script. See
   questions about stored content to a documents conversation.
 - **No citations, and a fixed label.** A general answer has no citation rows, so it contains no
   links at all; the other rendering rules under "Prompting" apply unchanged. Every general answer
-  is labelled "General answer, not drawn from your documents", as are the conversation in the
-  list and anything printed or exported. The label comes from the conversation's kind, never from
-  the model's output.
-- **The kind does not change.** A general conversation has an empty project scope that cannot be
-  widened, and a documents conversation cannot become general. "Ask about this page" always
-  starts a documents conversation. A message written with passages in view therefore never enters
-  a prompt that project policies do not filter.
+  is labelled "General answer, not drawn from your documents", and so is the conversation in the
+  list. The label comes from the conversation's kind, never from the model's output. Text copied
+  out of the application carries no label.
+- **The kind does not change.** A documents conversation cannot become general, nor the reverse,
+  and "Ask about this page" always starts a documents conversation. A general conversation's
+  scope is **the empty set because of its kind, whatever `ProjectScope` holds**; the empty set
+  never means "all accessible", which is a value of its own. The rule is applied where the scope
+  is read and not where a change is applied, so nothing a peer sends can alter it.
 - **The history rule still runs**, against the empty scope: a message that carries any prompt
-  source is excluded. Nothing written in a general conversation carries one; the rule is what
-  keeps that true for whatever arrives by replication. History is trimmed as in a documents
-  conversation ("Trimming history" above); with no passages to make room for, it may use all
-  the room the question and the answer leave.
-- **Lower priority.** General chat is its own class below document questions, on the same slots,
-  and counts towards the same per-principal caps. A stream that has started is not interrupted,
-  so a document question can wait behind a general answer; phase 2 measures whether a slot must
-  be kept back for document questions.
+  source is excluded, and so is everything after it. Nothing written in a general conversation
+  has a source of its own; the rule is what keeps a sourced message out whatever arrives by
+  replication. History is built from turns and trimmed as in a documents conversation ("Trimming
+  history" above); with no passages to make room for, it may use all the room the question and
+  the answer leave.
+- **Lower priority, and what that costs.** General chat is its own class below document
+  questions, on the same slots, and counts towards the same per-principal caps. It **can starve**:
+  under sustained document load a general request waits, with its position and the reason shown,
+  and times out like any other request. A stream that has started is not interrupted, so a
+  document question can wait behind general answers for as long as one answer of the maximum
+  length takes to generate; the per-principal caps do not shorten that, since several users can
+  hold every slot between them. Where a profile has **one slot** at a site, as the large profile
+  of the Size layout does, a single general answer holds back every document question for that
+  profile, and the admin screen warns when such a profile is listed. Phase 2 measures the wait.
+  If it matters, the remedy is per instance, as admission is: an instance with two or more slots
+  keeps one that general chat may not take, and an instance with one slot does not serve general
+  chat.
 - **At the other site.** General conversations replicate like any other. Where a site offers no
   general profile the user may use, the conversation can be read but not continued, and the
-  composer says why. A conversation's last profile, if not offered here, is replaced by the first
-  one in this site's list.
-- **Audit and review.** The audit log records that a user sent a general message and the profile,
-  not the text. Usage is reported by kind. A general conversation belongs to no project and is
-  never open to assistant review.
+  composer says "General chat is not offered at this site"; a site that lists nothing therefore
+  still shows general conversations begun at its peer. The composer proposes a conversation's
+  last profile only when this site offers it for general chat. Otherwise the user chooses, and is
+  told that the conversation was last answered by a model this site does not offer.
+  `LastModelProfileId` is written only when a message is sent, so opening a conversation at each
+  site in turn writes nothing.
+- **Audit and review.** The audit log records that a user sent a general message, the kind and
+  the profile, not the text. The usage recorded for each message includes the kind. A general
+  conversation belongs to no project and is never open to assistant review.
+- **What an expunge does not reach.** An expunge finds messages through their recorded sources,
+  and a general message has none, so text a user pasted is not found. Nothing in the design
+  deletes or expunges a conversation; that is an open item on the roadmap, and until it is closed
+  such text stays, at both sites.
 
 ## Conversation layer
 
@@ -523,8 +615,8 @@ rewording a paragraph or drafting a script. See
   from the web server to the browser over the Blazor circuit.
 - Admission is decided by each instance's scheduler, with per-profile, per-class queues, as
   described above.
-- Usage (tokens, latency, profile, instance) is recorded per message for capacity planning; the
-  dashboard shows load per host, instance and profile.
+- Usage (tokens, latency, profile, instance, conversation kind) is recorded per message for
+  capacity planning; the dashboard shows load per host, instance, profile and kind.
 
 ## Hardware guidance
 
@@ -558,3 +650,6 @@ restrict which model is used.
 - Speech input through a locally hosted speech-to-text model.
 - Mixing the two kinds in one conversation, files attached to a general conversation, and a
   permission for general chat separate from profile access.
+- External profiles for general chat, with something a project's Admins can see and refuse.
+- Moving the start of the history in steps for prompt-cache reuse, together with affinity.
+- Deleting or expunging a conversation.

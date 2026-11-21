@@ -5,7 +5,7 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed ten times.
+- Architecture documents and ADRs, reviewed eleven times.
 - **One normative rules document.** [convergence-rules.md](architecture/convergence-rules.md)
   states every convergence rule once, numbered; the other documents refer to it by identifier.
 - Solution skeleton on .NET 11 ([ADR-0017](architecture/decisions/ADR-0017-target-dotnet-11.md))
@@ -118,16 +118,20 @@ documentation portal on one machine, no assistant yet.
   re-evaluated against current ownership, with the longest-eligible-prefix history rule; query
   rewriting on the chosen profile, with the rewrite's provenance checked against every destination
   profile.
-- Context budget: room set aside for instructions, question and answer, a share for history,
-  the oldest turns trimmed in steps, sizes counted by the fixed tokenizer with a margin and the
-  engine refusing an over-long prompt; the margin and the defaults measured.
+- Context budget: room set aside for instructions, question and answer, a share for history;
+  history built from complete turns and trimmed by a stateless rule; sizes counted by the
+  model's own tokenizer and template through the host's count call; the engine run with context
+  shift off and its per-slot context read back, refusing an over-long prompt; answers cut off
+  by a full context stored incomplete; the opening exchange for models with no system role;
+  the share and the engine's options measured and confirmed.
 - Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules (no
   images, no model-written links), citations by source, generation, ordinal and location linked to
   viewer positions, "ask about this page".
 - General chat ([ADR-0018](architecture/decisions/ADR-0018-general-chat.md)): the conversation
-  kind fixed at creation, the per-site list of profiles (empty by default), the general prompt with no
-  retrieval, the fixed label, the priority class below document questions, and a measurement
-  of whether document questions wait behind general answers.
+  kind fixed at creation, the per-site list of built-in, verified profiles (empty by default,
+  emptied by a restore, pruned on retirement), the token scope, the general prompt with no
+  retrieval, the fixed label, the priority class below document questions with its dispatch
+  rule, and a measurement of how long document questions wait behind general answers.
 - Model import tooling and documentation for obtaining suggested models, with their licences.
 
 ## Phase 3: Two-site replication
@@ -169,6 +173,12 @@ documentation portal on one machine, no assistant yet.
 - Container images and compose examples, with extraction in its own network-less, read-only
   container per ADR-0015, since the namespace and systemd sandboxes are not available inside a
   default container.
+
+## Open design items
+
+- Deleting and expunging a conversation. It is a removal of replicated rows and needs a rule
+  beside X-7 and K-3 in the convergence rules. Until it exists, text a user pasted into a
+  question stays at both sites, in either kind of conversation.
 
 ## Later ideas (not committed)
 

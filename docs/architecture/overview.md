@@ -32,8 +32,8 @@ This document is the entry point to the architecture. Deep-dive documents cover 
 3. **AI assistant.** A chat assistant answers questions grounded in the documents the user is
    allowed to see, with citations. It is backed by a locally hosted model. Gemma 4 is the suggested
    default; any model in a supported format can be used instead ("bring your own model"). Where
-   an administrator offers it, a user can also chat with the model alone, in a conversation
-   labelled as not drawn from the documents.
+   an administrator offers it, a user can also chat with a locally hosted model alone, in a
+   conversation labelled as not drawn from the documents.
 4. **Project-scoped permissions.** People, and the assistant acting on their behalf, only see
    content from projects they are members of.
 5. **Directory login.** Active Directory (LDAP and Kerberos) is the first identity provider. Others
@@ -260,7 +260,8 @@ project.
    by reciprocal rank fusion.
 4. The top passages are assembled into a prompt within the profile's per-slot context budget, each
    tagged with a citation index, after the history so the conversation prefix stays stable.
-   History that does not fit its share of the budget loses its oldest turns.
+   History is built from whole turns, a question with its complete answer, and those that do
+   not fit its share of the budget are left out, oldest first.
 5. The router picks the least-loaded approved instance serving that profile and the instance
    streams tokens back; the UI renders them live with image syntax shown as text and no link built
    from model-written URLs, the citation markers being the only links, resolved from the persisted
