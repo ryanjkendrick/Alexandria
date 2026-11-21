@@ -35,7 +35,7 @@ a timer ("the same window plus the backup retention period"). Review found four 
 
 Option 3.
 
-The normative wording of what follows is now rules X-1 to X-8, K-2 and P-3 in
+The normative wording of what follows is now rules X-1 to X-9, K-2 and P-3 in
 [convergence-rules.md](../convergence-rules.md); this record keeps the decision as it was taken
 and its reasons. Two refinements from the ninth review are stated there and only noted here: an
 expunge may name a **single revision, version or attachment**, which keeps a stub so that the
@@ -50,7 +50,8 @@ id, type, reason, HLC and actor. The set only grows, is never pruned, and travel
 
 - A change whose entity is purged, or whose owning entity is purged (the page of a revision or
   attachment, the document of a version, the source of a generation), is a recorded no-op. That
-  includes `Restore`.
+  includes `Restore`. (As first decided. Rule X-9 now gives every change a purge scope, which
+  for derived data reaches the page or document of its source.)
 - A dependency on a purged entity is **satisfied**: the row in the set proves the entity existed,
   so nothing buffers waiting for it.
 - A reference to a purged entity is **ineffective by projection**. A page whose requested parent
