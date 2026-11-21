@@ -244,8 +244,9 @@ removes the vectors of sources that are no longer embeddable, and it queues for 
 every embeddable source that lacks vectors in this site's active (or warming) space when waiting
 for the origin is pointless: the source originated here; or the origin does not serve the space;
 or the origin has been unreachable for longer than the timeout (default one hour); or the origin
-reports a backlog that is not moving; or the origin's backlog has already passed this source (the
-source is older than the origin's oldest waiting one, or the origin's queue is empty) and no set
+reports a backlog that is not moving; or the origin's backlog has already passed this source (its
+publication precedes the origin's oldest waiting one in the origin's own sequence, or the origin's
+queue is empty) and no set
 has been applied here within a grace period (default one hour). The last case covers vectors that
 were discarded on arrival because the source was briefly deleted, or its project briefly
 restricted: the origin still holds them and has no reason to publish them again.
@@ -254,10 +255,14 @@ A fixed timer on its own was the earlier rule, and it was wrong for a backlog. O
 ingestion takes days, every source would time out at the peer after an hour, and both sites would
 then embed the whole corpus in parallel on the scarcest hardware they have. Each site therefore
 reports its **embedding backlog** per space on every replication exchange: how many sources are
-queued, and the publication time of the oldest one still waiting. A source younger than the
-origin's oldest waiting one is simply still in the origin's queue, and the reconciler leaves it
+queued, and the sequence of the oldest publication still waiting. That is a value the origin
+assigned, so no clock is compared across sites. A source published after that one is simply
+still in the origin's queue, and the reconciler leaves it
 alone for as long as that queue keeps moving. The duplicate-vector rule (G-4) makes a race between
-the reconciler and a late publication harmless.
+the reconciler and a late publication harmless. Because the origin takes embedding jobs in turn
+across principals, one large import can hold its oldest-waiting figure back for days; a younger
+source whose vectors were discarded on arrival waits that long for its local fallback and is
+found lexically meanwhile.
 
 The arrangement only pays if the two sites embed into the **same space**, since a vector answers
 queries only in the space it was computed for. Running the same embedding profile at both sites is
@@ -409,7 +414,8 @@ an `<iframe sandbox>`. See [ADR-0012](decisions/ADR-0012-content-isolation.md).
 - The application origin sends a strict Content Security Policy: `script-src 'self'` plus a nonce
   for the inline import map and any inline script (the Blazor script file itself loads under
   `'self'`; version 1 ships no WebAssembly on the application origin, and a component that needed
-  it would add `'wasm-unsafe-eval'` explicitly), `img-src 'self' <content host>` (`'self'` for the
+  it would add `'wasm-unsafe-eval'` explicitly), `style-src 'self'` (syntax highlighting emits CSS
+  classes, never inline styles), `img-src 'self' <content host>` (`'self'` for the
   application's own branding and icons, the content host for every content image),
   `connect-src 'self'` (the application's own circuit and API; frames talk to the content host from
   inside their own policy), `frame-src <content host>`, `object-src 'none'`.

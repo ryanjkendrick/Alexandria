@@ -175,10 +175,12 @@ state). `alexandria restore` therefore stops the `alexandria` web and worker ser
 step 1, and starts the web service in **maintenance mode** (no user traffic, no jobs, replication
 puller, serving endpoint and hints all off) to run the remaining steps; the service opens for users
 only at step 5 or at the "open isolated" step. On PostgreSQL the database is restored into a fresh
-database name, so no live connections are disturbed; the connection string in the restored
-configuration is then overwritten with the new name, because the backup's configuration names the
-old database. In general the backup's configuration is **merged** into the live configuration
-(secrets and connection strings from the live machine win), not copied over it.
+database name, so no live connections are disturbed. The backup's configuration is **merged**
+into the live configuration, not copied over it: secrets and connection strings from the live
+machine win, whether they come from the configuration file or from environment variables. The one
+value the restore then changes is the database name in that live connection string, to the name
+of the freshly restored database. Where the connection string comes from an environment variable
+the tool cannot rewrite, it prints the new name and waits until the operator has set it.
 
 1. **Restore the consistent cut.** Load the dump, place the blobs, place the key ring and
    configuration. The site is closed to users. **All jobs are paused**: retention purge, garbage
@@ -232,6 +234,9 @@ old database. In general the backup's configuration is **merged** into the live 
    received. Fencing is a high-water mark: changes under a retired incarnation at or below its fence
    are still accepted, so the restored site's own unreplicated changes from the backup are not
    lost; a stale instance that is still running self-fences when it learns of the retirement.
+   The site also records a cursor for each incarnation of its own that it has just retired, at
+   the sequence the backup had reached, so that its own earlier changes count as applied (rule
+   I-7). Without it, a project deleted later would report all of its older content as unseen.
 3. **Check for pruned history** (before any replay). If the peer reports that the snapshot's
    watermark for any stream is older than its retained log, replay cannot make the site coherent.
    The tool stops and says so; the operator runs `alexandria site seed --from <peer>` instead. This
@@ -257,8 +262,20 @@ hints), so the peer cannot learn of the new incarnation by pulling from the rest
 retire the production incarnation by accident. This is the mode for drills, for a single-site
 deployment (which has no peer, so every restore is isolated and ends here) and for deliberately
 restoring clean content after an incident. `alexandria replication enable` later runs steps 3 to 5
-against a high-water mark captured at that moment, with users still admitted; it is refused while
-step 3 fails.
+against a high-water mark captured at that moment. It puts the site back into **maintenance
+mode** first and reopens it at step 5, as `--rejoin` does: step 4 is where the revocations,
+disabled accounts, changed passwords and removals made at the peer since the backup arrive, and
+users admitted before it finishes would be using access the peer has since withdrawn. It is
+refused while step 3 fails.
+
+A restore that could not reach its peer at step 2 adopted its incarnation without merging the
+peer's HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call.
+If the peer holds an incarnation of this site with a higher adoption HLC, enabling as things
+stand would retire the isolated incarnation with a fence of zero and lose everything written
+while isolated. The command instead adopts a fresh incarnation as step 2 does, with the peer's
+HLCs merged, which retires the isolated incarnation **at its own counter**, so that its changes
+travel as a retired stream and are kept. While a site is isolated its retention job issues no
+purge, because its registered peer is not current (rule X-3).
 
 A **seed** uses the same machine with a seed export in place of a backup: the export contains
 replicated tables only, so the new or rebuilt site starts with empty site-local tables and its own

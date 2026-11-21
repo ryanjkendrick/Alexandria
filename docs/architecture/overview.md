@@ -147,7 +147,7 @@ flowchart TB
     JOBS --> SEARCH
     ASSIST --> SEARCH
     ASSIST -- "OpenAI-compatible HTTP" --> SUP
-    JOBS -- "embeddings" --> SUP
+    JOBS -- "embeddings, through the router" --> ASSIST
     REPL --> PERSIST
     REPL --> BLOB
     SEARCH --> PERSIST
@@ -309,7 +309,7 @@ rendered answer cannot send what the model saw anywhere else.
 - **Time.** Every change carries a hybrid logical clock timestamp, robust to modest clock skew
   between sites, and every mutable row stores the timestamp of its last write. Timestamps are
   never altered; skew and clock jumps are handled by holding changes and refusing writes, not by
-  rewriting (rules T-3 to T-7). NTP (or the domain time service) is still recommended. HLC is
+  rewriting (rules T-3 to T-8). NTP (or the domain time service) is still recommended. HLC is
   present from the first release even on a single site.
 - **Versioning.** Page revisions and document versions are immutable and append-only. What is
   current, what is in conflict and what is deleted are projections over the revision graph, which

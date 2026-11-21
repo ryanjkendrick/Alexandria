@@ -136,7 +136,9 @@ incarnation.
 
 **I-7. Retired streams are ordinary streams.** Every cycle pulls every known incarnation of every
 site up to its fence, including the puller's own retired incarnations held by the peer. A cursor
-is never pruned: a complete retired stream is a no-op until its fence rises.
+is never pruned: a complete retired stream is a no-op until its fence rises. A site keeps a cursor
+for an incarnation of its own that it has retired as well, starting at the sequence that incarnation
+had reached, so that its own earlier changes count as applied (P-6).
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is
 retired goes read-only, stops publishing changes and raises an alert.
@@ -171,7 +173,8 @@ is purged.
 
 **R-5. History is immutable.** Page revisions, document versions, derivation generations, messages,
 audit events, purge records and changes are never modified once written, except as a purge defines
-(X-5, X-6, X-8) and as an expunge redacts messages (X-7).
+(X-5, X-6, X-8) and as an expunge redacts messages (X-7). A second write to such a row is rejected;
+the replay of its own creation is skipped (D-7).
 
 **R-6. Counters do not replicate.** Nothing that is a count is replicated as a value; counts are
 derived by query at each site, and per-site counters (failed logins) are site-local.
@@ -207,7 +210,9 @@ page id) is placed at the root and flagged, and the walk is repeated. A flagged 
 register; an editor re-parents it by writing a new value.
 
 **P-3. Project key** (`Project.Key`). Inputs: the `RequestedKey` registers of every project that
-has not been purged, live or deleted. Projects are taken in the order of their key registers' HLCs;
+has not been purged, live or deleted. Keys are compared in their normalised form, which is the form
+stored. Projects are taken in the order of their key registers' HLCs, which is total because no two
+writes share an HLC (T-3);
 each receives its requested key if no earlier allocation holds it, otherwise the first of
 `<key>-2`, `<key>-3`, ... that no earlier allocation holds. A deleted project keeps its key until
 it is purged. A key therefore moves only when its holder is purged or renamed, never on a delete or
@@ -235,16 +240,23 @@ transaction as the revision). A replicated `AddRevision` never writes it. Metada
 affect liveness.
 
 **P-6. Liveness of a project** (`IsDeleted`, `HasUnseenContent`). Inputs: the grow-only set
-`Deletes = {(DeletedHlc, ObservedWatermarks)}`, the register `RestoreHlc`, and the membership
-coordinates of the project's content. Each `DeleteProject` records the deleting site's applied
-watermark per origin incarnation (its own sequence for its own stream). Let *D* be the records
-with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty. `HasUnseenContent`: *D* is non-empty
-and some live content of the project has membership coordinates above the highest watermark in *D*
-for its origin incarnation. Membership coordinates are, for a page or document, the coordinates of
-the change that last wrote its `ProjectId` (N-3), so a move in counts like a creation; for a
-revision, version or attachment, its own creation coordinates. A watermark for an incarnation a
-record does not name is zero. While `HasUnseenContent` stands the project is not purged (X-3); an
-Admin restores it or confirms the deletion with a new record whose watermarks cover the content.
+`Deletes = {(DeletedHlc, ObservedWatermarks, ObservedAbove)}`, the register `RestoreHlc`, and the
+membership coordinates of the project's content. Each `DeleteProject` records the deleting site's
+applied watermark per origin incarnation: its own sequence for its own stream, and for an
+incarnation of its own that it has retired, the sequence that incarnation had reached (I-7). It
+also records, in `ObservedAbove`, the membership coordinates of the live content of the project
+that the site holds **above** those watermarks, which is empty unless an unrelated change in a
+stream is buffered. A record *covers* coordinates that are at or below its watermark for their
+origin incarnation, or that it lists.
+
+Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty.
+`HasUnseenContent`: *D* is non-empty and some live content of the project has membership
+coordinates that no record in *D* covers. Membership coordinates are, for a page or document, the
+coordinates of the change that last wrote its `ProjectId` (N-3), so a move in counts like a
+creation; for a revision, version or attachment, its own creation coordinates. A watermark for an
+incarnation a record does not name is zero. While `HasUnseenContent` stands the project is not
+purged (X-3); an Admin restores it or confirms the deletion with a new record, which covers
+everything the confirming site holds, whatever else is buffered there.
 
 **P-7. Liveness of an attachment.** An attachment has no revision graph, so `DeletedHlc` and
 `RestoreHlc` are two registers that each keep their maximum, and the attachment is deleted when
@@ -291,20 +303,30 @@ the graph until it does, and the projections are recomputed then.
 **D-4. An embedding set is judged against rows, in a fixed order.** For a `PublishEmbeddings` of
 one generation in one space, carrying the output hash *h* of the text it embedded:
 
-1. the source, or the page or document it belongs to, is purged: recorded no-op (X-2,
-   X-9);
+1. the source, or the page or document it belongs to, is purged: recorded no-op (X-2, X-9);
 2. the source row or the `EmbeddingSpace` row is absent: buffered (D-1);
 3. the space is neither active nor warming at this site: discarded and recorded, since no query
    here could use the vectors;
-4. the source is superseded, deleted, or forbidden to every profile of the space by its project's
-   policy: discarded and recorded. If it becomes embeddable later, the reconciler supplies the vectors
-   (G-5, G-7);
-5. the generation row exists and holds *h*, and this site holds the generation's chunks (G-8):
+4. the source is superseded, deleted, or not embeddable under its project's policy (G-5):
+   discarded and recorded. If it becomes embeddable later, the reconciler supplies the vectors
+   (G-7);
+5. a higher-ranked generation of the same source (P-8) is already fully embedded in the space at
+   this site: discarded and recorded, since the set could never be selected here (G-6);
+6. the generation row exists and holds *h*, and this site holds the generation's chunks (G-8):
    applied, replacing any stored set computed from another hash;
-6. the generation row exists, holds another hash, and was published by the origin site of the
+7. the generation row exists, holds another hash, and was published by the origin site of the
    source: discarded, because that publication is final (G-3) and *h* is a losing text;
-7. otherwise (no generation row, a row from a non-origin site with another hash, or chunks not yet
-   held here): buffered until that changes.
+8. the generation row exists and holds *h*, this site does not hold its chunks, and the generation
+   is not the lexically active one (P-8): discarded and recorded. A site keeps chunks only for the
+   lexically active generation and for cited ones (G-6), so it will never hold these;
+9. otherwise (no generation row yet, a row from a non-origin site with another hash, or the
+   chunks of the lexically active generation not yet held here): buffered until that changes.
+
+Buffering under step 9 is never passive. A set that waits for the chunks of the lexically active
+generation makes the site derive them or fetch them (G-8), and every set buffered for a source is
+judged again whenever a generation of that source is published, embedded or collected at the
+site. A set for a generation that a tool-chain upgrade, a seed or the remedy of G-8 has left
+behind therefore ends at step 5 or step 8, and does not hold the applied watermark (D-5).
 
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
@@ -316,7 +338,11 @@ collector while it is buffered, and every apply, including a retry from the buff
 they are present and re-fetches any that are missing under a pin.
 
 **D-7. Apply is idempotent and ordered per origin.** Changes are applied in sequence order per
-origin incarnation; a change already seen by `Id` is skipped.
+origin incarnation; a change already seen by `Id` is skipped. So is a change that creates an
+immutable row which is already present with the same origin coordinates: a seed taken while an
+earlier change in a stream was buffered holds rows that catch-up then replays, and a seeded site
+has no log to recognise them by. A change that names an existing immutable row with other
+coordinates or other content is rejected and reported.
 
 **D-8. Apply runs the rules, not the permissions.** Replicated changes go through the domain
 handlers in replication mode: structure, registers and projections are enforced, the actor's
@@ -375,10 +401,18 @@ entity that is already purged is merged under X-1 and has its effects under X-7.
 
 **Every write is atomic with a purge.** For a write that is not itself a purge, local or
 replicated, the purge check and the write are atomic with respect to the application of a purge of
-any entity in its scope: no such purge commits between the check and the write's commit. A
-replicated write that fails the check is the no-op above. A local write that fails it is
-**refused**, and nothing it wrote in that transaction is kept. A refusal is an outcome, not a
-failure, and a background job that is refused has finished.
+any entity in its scope or among its **purge references**: no such purge commits between the
+check and the write's commit. A replicated write with a purged entity in its scope is the no-op
+above. A local one is **refused**, and nothing it wrote in that transaction is kept. A refusal is
+an outcome, not a failure, and a background job that is refused has finished.
+
+A purge reference is an entity outside a write's scope whose purge changes what the write stores.
+There are two kinds. The first is the page or document of each prompt source and each citation of
+a message: a message written or applied after such a purge is stored as X-5 and X-7 require,
+with the citation's quoted text blank and, after an expunge, the message redacted, in its row and
+in its change. The second is the project a page or document is created in or moved into: after
+that project's purge a local creation or move is refused, and a replicated one leaves the
+content orphaned as below.
 
 A dependency on a purged entity is satisfied (D-2). A reference to a purged entity is ineffective
 by projection: a page whose requested parent is purged goes to the root (P-2), and content whose
@@ -387,29 +421,45 @@ project or expunges it, and never purged by retention. The only thing a purge cr
 row of X-6.
 
 **X-3. When retention purges.** The retention job at either site issues a purge for an entity when
-all of these hold: it is deleted by projection and not delete-conflicted (P-5, P-7); for a project,
-it has no unseen content (P-6); every peer's applied watermark has passed its latest delete record
-(K-4); the minimum age (default 90 days, measured on both clocks of K-2) has passed since that
-record; and the two sites run the same rule version (P-9).
+all of these hold:
+
+- it is deleted by projection and not delete-conflicted (P-5, P-7), and for a project it has no
+  unseen content (P-6);
+- every peer's applied watermark has passed its latest delete record (K-4);
+- the minimum age (default 90 days, measured on both clocks of K-2) has passed since that record;
+- **every registered peer is current**: replication with it is enabled, a pull from it has
+  completed within the freshness window (default five minutes), this site's applied watermarks
+  cover the head sequences the peer reported in that pull, and nothing from that peer is buffered;
+- the two sites run the same rule version (P-9).
+
+The acknowledgement shows that the peer saw the delete. It does not show that the peer has left
+the entity deleted: during a partition the peer may have restored it and worked on it for months,
+and a purge issued here would destroy that work for good (X-1). The freshness condition is what
+closes this. A site that cannot reach a registered peer, or that was restored and opened isolated,
+therefore purges nothing by retention until it is current again. A restore made at the peer inside
+the freshness window can still lose to the purge, as one made a moment after the purge would.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
 purge per page and document it holds, then the project, each applied in its own transaction. When
-the project's purge is an expunge, so is each of those (X-7). A page that the other site moved
+the project's purge is an expunge, so is each of those (X-7). The site that issues them writes the
+project's own purge only when the project holds nothing more there, looking again under the
+atomicity of X-2 until that is so, so that nothing created in or moved into the project at that
+site meanwhile is left behind. A page that the other site moved
 out of the project meanwhile was named, and is purged at both. An item that reaches a purged
 project afterwards was not named and is orphaned at both sites (X-2).
 
 **X-5. What a purge removes.** The entity's rows, its revisions or versions with any stub rows
-among them (X-6), attachments, the
-memberships and policies of a project, derivation generations, chunks, embeddings and rendered
-views. A citation of it keeps its row and loses its quoted text, **whenever the citation arrives**:
-a citation's quoted text is blank at a site exactly when its source, or the page or document the
-source belongs to, is in the purge set there, and the payload of a change that carries such a
-citation loses that quoted text too. The payloads of the entity's remaining change-log
-rows, the purge's own excepted (X-2), are replaced by stubs, so sequences stay gap-free (T-1) and
-no peer or seed is sent the content again. A change in the buffer that has the entity in its purge
-scope becomes a stub and leaves the buffer, so nothing waits for what the purge removed and the
-applied watermark is not held back (D-5). Its blobs become unreferenced and pass through the
-collector (K-5).
+among them (X-6), attachments and label assignments, the memberships, model policy and policy
+entries of a project, derivation generations, chunks, embeddings, rendered views, and the
+site-local rows kept about any of these (generation stores, ingestion state). A citation of it
+keeps its row and loses its quoted text, **whenever the citation arrives**: a citation's quoted
+text is blank at a site exactly when its source, or the page or document the source belongs to, is
+in the purge set there, and the payload of a change that carries such a citation loses that quoted
+text too. The payloads of the entity's remaining change-log rows, the purge's own excepted (X-2),
+are replaced by stubs, so sequences stay gap-free (T-1) and no peer or seed is sent the content
+again. A change in the buffer that has the entity in its purge scope becomes a stub and leaves the
+buffer, so nothing waits for what the purge removed and the applied watermark is not held back
+(D-5). Its blobs become unreferenced and pass through the collector (K-5).
 
 **X-6. A single revision, version or attachment may be purged.** Only an expunge does this;
 retention purges whole pages and documents. A purged revision or version leaves a **stub**: its
@@ -509,12 +559,22 @@ site id.
 
 **G-5. Embeddable is a predicate, never an event.** A source is *embeddable* in a space when it is
 current (P-4) and live (P-5, P-6, P-7), its lexically active generation (P-8) has at least one
-chunk, and its project's model policy allows a profile whose embedding space it is. Profiles are
+chunk, and its project's model policy allows an **eligible** profile whose embedding space it is:
+one that is not retired and, for a restricted project, has a verified identity. Profiles are
 replicated rows, so the predicate is defined at every site whatever that site serves. It is applied
 in four places: when an embedding set is applied (D-4); at query time, where vector search returns
 only embeddable sources; periodically by the embedding reconciler, which embeds embeddable sources
 that lack vectors and removes the vectors of sources that are no longer embeddable; and at
 cut-over, which waits only for embeddable sources.
+
+The predicate says whether a site may **hold** vectors of a source in a space, whoever computed
+them. Whether a site may **compute** them is narrower and is decided where the text would be sent:
+a site sends a source's text only to the exact profile it runs for the space, and only if the
+project's policy allows that profile. Where it does not, the site embeds nothing for the source,
+waits for another site's vectors, and finds the source lexically meanwhile. An external profile
+never shares a space with a built-in one: its space is derived from its endpoint identity, because
+its file cannot be verified, so text allowed to a verified profile is never sent to an unverified
+one on the strength of a shared space.
 
 **G-6. Derived rows are a cache of a deterministic function.** Chunks, full-text entries and
 embeddings can be recomputed from a source, a tool chain and a configuration (G-1), so each site
@@ -710,3 +770,10 @@ named after the rules it exercises.
 | A change that depends on an entity whose purge is buffered as unknown; it is reported with that purge and not as lost history, and applies after the upgrade | D-9, D-10 |
 | A page orphaned by the purge of its project: its later edits and derived data apply, a late membership of the project is a no-op, and both sites agree | X-2, X-9, X-4 |
 | A cited source purged by retention: the citation's quoted text is blank in its row and in the payload of the message's change, at both sites | X-5 |
+| A delete acknowledged by the peer, then a partition during which the peer restores the entity and the minimum age passes; the deleting site issues no purge until it is current again, receives the restore and purges nothing. The same for a site restored and opened isolated | X-3, X-1 |
+| An assistant's answer stored locally, and a replicated message applied, each raced repeatedly against an expunge and a retention purge of a page it cites; no unredacted message, quoted text or change payload survives at either site | X-2, X-5, X-7 |
+| An embedding set for a generation that a tool-chain upgrade or a seed has left behind, and one for a generation whose chunks no site can supply and that a newer generation replaces; each is discarded, nothing stays buffered and the applied watermark advances | D-4, G-6, G-8 |
+| Two embedding profiles of one space, one allowed by a restricted project and one not, and the allowed one retired; a site running the other never sends that project's text to it, and an external profile never has a built-in profile's space | G-5 |
+| A project deleted while an unrelated change in the same stream is buffered, and after the deleting site retired an incarnation of its own; confirming the deletion clears the unseen-content flag, and content that arrives later still raises it | P-6, I-7 |
+| A seed taken while a change is buffered at the exporter; catch-up replays revisions, messages and audit events the seed already holds and completes, and a conflicting write to an existing immutable row is rejected | D-7, R-5 |
+| A local page creation and a move into a project, each raced against an expunge of that project; the write is refused or the page is purged with the project, and no orphan is left at the expunging site | X-2, X-4 |

@@ -126,13 +126,14 @@ position and a timeout, and is dispatched to the first instance of the profile t
 slot for its class, so a profile served by several hosts drains as one pool and a busy small model
 never blocks the large one. General chat shares the chat slots with document questions and is
 dispatched only when no document question **that could itself be dispatched** is waiting for the
-profile; a question held back by its own principal's in-flight cap does not hold general chat
-back ([General chat](#general-chat)). The web process is the only submitter (it holds the only
-client certificate a host accepts): the worker sends its embedding and rerank batches through the
-web process's internal router endpoint at the bulk class rather than to hosts directly, so no
-second process can overcommit a slot or jump the queue. Admission stays authoritative at the
-instance: if a dispatch races a heartbeat and the slot is gone, the instance refuses and the
-request returns to the head of its queue.
+profile; a question held back by its own principal's in-flight cap does not hold general chat back
+([General chat](#general-chat)). The web process is the only submitter (it holds the only client
+certificate a host accepts): the worker sends its embedding and rerank batches through the web
+process's internal router endpoint at the bulk class rather than to hosts directly, so no second
+process can overcommit a slot or jump the queue. That endpoint is on the private listener that also
+takes host registrations; it accepts only the worker's own client certificate and only the bulk
+class. Admission stays authoritative at the instance: if a dispatch races a heartbeat and the slot
+is gone, the instance refuses and the request returns to the head of its queue.
 
 **Fairness between principals.** Class and profile are not enough: one script holding a personal
 access token could otherwise fill every slot of a profile and the queue behind it, on hardware
@@ -297,10 +298,13 @@ restricted project must list its embedding profile or it is indexed lexically on
 project dashboard shows. Whether a source may have vectors is a predicate, not an event (rule G-5
 in [convergence-rules.md](convergence-rules.md#derived-data)): it is
 checked when an embedding set is applied, at query time (vector search never returns a source whose
-project forbids the active space's profile, whether or not its vectors have been removed yet) and
+project allows no eligible profile of the active space, whether or not its vectors have been
+removed yet) and
 periodically by the reconciler, which removes vectors after a policy restriction or a move into a
 lexical-only project. Unverified external profiles are never used to embed a restricted project's
-content. The policy protects the project's **stored text**, not the
+content. A site sends a project's text only to the exact embedding profile it runs, and only where
+that project's policy allows that profile; an external profile never shares a space with a
+built-in one (G-5). The policy protects the project's **stored text**, not the
 user's own words: a user's typed query is embedded into the active space whenever at least one
 project in scope allows that profile, just as the question itself goes to whichever chat profile the
 user chose, and the composer shows which projects in scope are lexical-only so the user knows those
@@ -357,7 +361,8 @@ flowchart TB
   carry this set too, because the user has read every earlier answer and a follow-up question may
   quote one. Its **effective taint** at query time is the set of *current* projects of those
   sources, resolved **fail-closed**: every id must resolve to a source that exists and has not
-  been purged, whose page or document is live, in a live project within scope, and the count of
+  been purged, that is itself live where it is an attachment (P-7), whose page or document is
+  live, in a live project within scope, and the count of
   resolved sources must equal the size of the set, so a source that was purged, or has not yet
   arrived from the peer, excludes the message instead of disappearing from a join. A source
   resolves **whether or not it is still the current revision**: a cited page that has since been
@@ -449,9 +454,10 @@ flowchart TB
   chat template applied**, through the host's count call, which takes no generation slot. Each
   piece is counted as it will be sent (a passage with its heading trail, title and citation index;
   a message inside its template), and the assembled prompt is counted once more before it goes.
-  Counts of stored messages are cached at the site by model file. The chunking configuration's
-  tokenizer is not used here: its ratio to a model's own differs from model to model, and by more
-  for code and non-Latin text.
+  Counts of stored messages are cached at the site by model file, chat template and whether the
+  profile has a system role, so a manifest override never serves a stale count. The chunking
+  configuration's tokenizer is not used here: its ratio to a model's own differs from model to
+  model, and by more for code and non-Latin text.
 
   The engine is the backstop, **for the prompt only**. It runs with context shift off and a
   per-slot context the host has checked against the profile (see "Engine"), so it refuses a

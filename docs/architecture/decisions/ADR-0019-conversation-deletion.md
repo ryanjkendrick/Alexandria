@@ -1,7 +1,7 @@
 # ADR-0019: A conversation is deleted by purge, at once
 
 **Status:** Accepted
-**Date:** 2026-11-21 (revised the same day after the twelfth to fourteenth reviews)
+**Date:** 2026-11-21 (revised the same day after the twelfth to fifteenth reviews)
 
 ## Context
 
@@ -127,7 +127,9 @@ any limits. A conversation of that principal that exists, whose creation HLC
 
 - **after an administrator's expunge**, to administrators on the dashboard, by identifier, for a
   further expunge. The event is administrative and is kept, so both sites flag the same
-  conversations;
+  conversations. An administrator may dismiss a flag, for a conversation legitimately created
+  inside the clock-skew bound for instance; the dismissal is an audit event, so it clears the flag
+  at both sites;
 - **after an owner's "delete all", to the owner only**, in the conversation list. The dashboard
   does not put it in front of administrators. The audit log, which System Administrators can
   read, does record the request, as an activity event like every other use of the assistant.
@@ -174,11 +176,12 @@ dashboard, for this site's backups and exports; the peer's are on the peer's.
 
 ### What is closed by configuration or by rule
 
-- **SQLite's files.** SQLite runs with secure delete on, so freed content in its tables is
-  overwritten, and the full-text index is created with its own secure-delete option, which the
-  pragma does not cover. A purge is followed by a checkpoint that truncates the write-ahead
-  log, retried while a reader blocks it, with the log's size limit set to zero. Truncation
-  releases the log's blocks to the file system; it does not overwrite them.
+- **SQLite's files.** SQLite runs with secure delete on, set on every connection because the
+  setting is per connection, so freed content in its tables is overwritten, and the full-text index
+  is created with its own secure-delete option, which the pragma does not cover. A purge is
+  followed by a checkpoint that truncates the write-ahead log, retried while a reader blocks it,
+  with the log's size limit set to zero. Truncation releases the log's blocks to the file system;
+  it does not overwrite them.
 - **The engine's cache.** The host starts the engine with no on-disk prompt cache or slot save
   path, and with its in-memory cache of earlier prompts turned off. The cache would only pay with
   conversation affinity, which is deferred.

@@ -49,10 +49,10 @@ consequences of the decision itself.
 - Every write on a site passes through one counter lock, so that sequence and HLC follow commit
   order (T-1, T-2). The lock has limits and a write-rate target tested on PostgreSQL in phase 0,
   with a single-committer design as the fallback.
-- Time is handled without ever rewriting a timestamp (T-3 to T-7), and a site that goes back in
+- Time is handled without ever rewriting a timestamp (T-3 to T-8), and a site that goes back in
   time through a restore or a seed becomes a new incarnation with the old one fenced (I-1 to I-8).
 - State is registers, grow-only sets and immutable history, with removal as a value on a row that
-  is kept (R-1 to R-7); everything structural is a projection (P-1 to P-9). Replicated cross-row
+  is kept (R-1 to R-8); everything structural is a projection (P-1 to P-9). Replicated cross-row
   references are not database foreign keys (N-5), and page URLs are id-based so that no slug
   projection is needed ([ADR-0014](ADR-0014-id-based-page-urls.md)).
 - Changes declare dependencies and are buffered until those exist, because per-origin order does
@@ -61,7 +61,7 @@ consequences of the decision itself.
 - Hard deletion is a replicated, final purge ([ADR-0016](ADR-0016-replicated-purge.md), X-1 to
   X-9), and what a site may remove on its own schedule is enumerated (K-3).
 - Derived data converges by origin-wins rules and is otherwise a cache that each site keeps by its
-  own predicate (G-1 to G-7).
+  own predicate (G-1 to G-8).
 - A restore resets the site-local security state the backup carries (tokens, host approvals,
   sessions, login state), because none of it replicates and the backup may predate a revocation;
   peer registrations and pins are kept so a rejoin verifies the peer, with an explicit flag to
