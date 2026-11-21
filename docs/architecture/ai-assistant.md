@@ -625,11 +625,14 @@ rewording a paragraph or drafting a script. See
   no message text in the session state that survives a pause or a disconnection.
 - **A System Administrator can expunge** a conversation by its identifier, or every conversation
   of a principal, without reading any: the listing shows identifier, owner, kind, dates and
-  message count, never a title or text. After such a request, or an owner's "delete all", a
-  conversation of that principal that arrives later from the other site is flagged at both sites
-  and is not purged without a new request.
-- **What a delete does not reach** is stated to the person deleting: backups, seed exports and
-  archived database logs made earlier, which the report lists, and anything already copied out.
+  message count, never a title or text. After such a request, a conversation of that
+  principal that arrives later from the other site is flagged to administrators at both sites;
+  after an owner's "delete all" it is flagged to the owner only. Neither is purged without a
+  new request.
+- **What a delete does not reach** is stated: backups and seed exports made earlier, the
+  database's own files and any log archive on PostgreSQL, memory the operating system has
+  written out, and anything already copied out. ADR-0019 has the full list and what is closed
+  by configuration.
 - Streaming goes from the chosen inference host to the web server over HTTP server-sent events and
   from the web server to the browser over the Blazor circuit.
 - Admission is decided by each instance's scheduler, with per-profile, per-class queues, as
