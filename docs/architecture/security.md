@@ -194,12 +194,15 @@ following controls make it harmless even when prompting fails.
   scope is the empty set because of its kind, so the history rule lets no message that drew on
   a document into its prompt. Project model policies govern what is retrieved, not what a user
   pastes: a paragraph copied from a restricted project into a general conversation reaches the
-  listed profile, and an expunge, which finds messages through their recorded sources, does
-  not find it. A restore empties the list. See
+  listed profile, and an expunge of that project's content, which finds messages through their
+  recorded sources, does not find it; the conversation's owner can delete it, and a System
+  Administrator can expunge it by identifier (rule X-8). A restore empties the list. See
   [ADR-0018](decisions/ADR-0018-general-chat.md).
 - Conversations are private to their owner; the audit log records kind, scope, profile and cited
-  sources, not question or answer text. Opt-in, single-project assistant review is a later-phase
-  feature and will be audited when added.
+  sources, not question or answer text. The owner may delete a conversation, which purges it at
+  both sites at once, and a System Administrator may expunge one without reading it
+  ([ADR-0019](decisions/ADR-0019-conversation-deletion.md)). Opt-in, single-project assistant
+  review is a later-phase feature and will be audited when added.
 
 ## Secrets and configuration
 
@@ -215,9 +218,9 @@ creation, archive and deletion, page and document deletions, moves between proje
 replication peer changes, incarnation changes (restore, seed, fence, self-fence), clock-skew
 overrides, the credential reset performed by a restore, inference host registration, approval and
 disabling, model and policy changes, changes to the general-chat list, embedding-space cut-overs,
-token revocations, administrative access to project content, purges and expunges, and assistant
-queries (kind, scope, profile and cited sources). Audit entries are visible to System
-Administrators and exportable, and because the log replicates, revocations, host disables and
+token revocations, administrative access to project content, purges and expunges, conversation
+deletions, and assistant queries (kind, scope, profile and cited sources). Audit entries are
+visible to System Administrators and exportable, and because the log replicates, revocations, host disables and
 removals from the general-chat list recorded in it are re-applied at a site restored from an older
 backup.
 

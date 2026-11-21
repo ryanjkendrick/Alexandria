@@ -24,6 +24,7 @@ replacement.
 | [0016](ADR-0016-replicated-purge.md) | Hard deletion is a replicated, final purge; expunge on demand | Accepted |
 | [0017](ADR-0017-target-dotnet-11.md) | Target .NET 11 | Accepted |
 | [0018](ADR-0018-general-chat.md) | General chat is a separate kind of conversation, offered per site | Accepted |
+| [0019](ADR-0019-conversation-deletion.md) | A conversation is deleted by purge, at once | Accepted |
 
 ## Template
 

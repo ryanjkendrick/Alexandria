@@ -175,7 +175,8 @@ back-off, and reports memory use. After each start the host **reads back the per
 engine reports** and does not register the instance if it differs from the profile's, so the
 figure the prompt builder works to is the one the engine enforces. The option names for the KV
 buffer and context shift, and where the engine reports the figure, are confirmed against the
-bundled build in phase 2.
+bundled build in phase 2. No on-disk prompt cache or slot save path is configured, so a prompt
+held in a slot's memory does not outlive the engine process.
 
 Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
 CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,
@@ -599,24 +600,33 @@ rewording a paragraph or drafting a script. See
   `LastModelProfileId` is written only when a message is sent, so opening a conversation at each
   site in turn writes nothing.
 - **Audit and review.** The audit log records that a user sent a general message, the kind and
-  the profile, not the text. The usage recorded for each message includes the kind. A general
+  the profile, not the text. Usage records include the kind. A general
   conversation belongs to no project and is never open to assistant review.
-- **What an expunge does not reach.** An expunge finds messages through their recorded sources,
-  and a general message has none, so text a user pasted is not found. Nothing in the design
-  deletes or expunges a conversation; that is an open item on the roadmap, and until it is closed
-  such text stays, at both sites.
+- **Removing pasted text.** An expunge of a document finds messages through their recorded
+  sources, and a general message has none, so text a user pasted is not found that way. The
+  owner removes it by deleting the conversation, and a System Administrator can expunge the
+  conversation by its identifier without reading it ("Conversation layer" below, rule X-8).
 
 ## Conversation layer
 
 - A conversation is a documents conversation or a general one, as described above.
 - Conversations are private to their owner and replicated between sites so a user can continue a
   conversation at either address.
+- **The owner may delete a conversation.** A delete is a purge, final at once and at both sites:
+  the conversation, its messages, their citations and the change-log payloads that carried them
+  are removed, and a message sent at the other site meanwhile goes with them (rule X-8,
+  [ADR-0019](decisions/ADR-0019-conversation-deletion.md)). There is no undo. A System
+  Administrator can expunge a conversation by its identifier, or every conversation of a
+  principal, without reading any: the listing shows identifier, owner, kind, dates and message
+  count, never a title or text.
 - Streaming goes from the chosen inference host to the web server over HTTP server-sent events and
   from the web server to the browser over the Blazor circuit.
 - Admission is decided by each instance's scheduler, with per-profile, per-class queues, as
   described above.
-- Usage (tokens, latency, profile, instance, conversation kind) is recorded per message for
-  capacity planning; the dashboard shows load per host, instance, profile and kind.
+- Usage (time, principal, profile, instance, conversation kind, tokens, latency) is written to a
+  site-local `UsageRecord` for each answer the site generates, with no conversation or message
+  identifier, so capacity figures do not change when a conversation is deleted. The dashboard
+  shows load per host, instance, profile and kind.
 
 ## Hardware guidance
 
@@ -652,4 +662,5 @@ restrict which model is used.
   permission for general chat separate from profile access.
 - External profiles for general chat, with something a project's Admins can see and refuse.
 - Moving the start of the history in steps for prompt-cache reuse, together with affinity.
-- Deleting or expunging a conversation.
+- An undo for a deleted conversation, deleting a single message, and retention of conversations
+  by age.

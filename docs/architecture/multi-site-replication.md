@@ -402,7 +402,7 @@ other's change. The outcomes, per entity kind, with the rule that produces each:
 | Project delete versus concurrent content | Project liveness and unseen content (P-6). | The content is **not** destroyed: at both sites, whichever change arrived first, the project is flagged as "deleted with unseen content", purge is withheld while the flag stands, and an Admin either restores the project or confirms the deletion with a record that covers the content. |
 | Cross-project page move | The moved page's `ProjectId` register records the coordinates of the moving change (N-3), so the destination's unseen-content projection sees the move; descendants keep their own registers. | Descendants whose requested parent is now in another project become displaced roots in the old project and are flagged (P-2). The UI moves a subtree by writing every descendant's register in one transaction, so the flag appears only when a concurrent edit at the peer added a child during the move. |
 | Membership, roles, labels, allow-lists, local credentials | One register per relation, on a row whose identifier is derived from what it relates (R-1, N-2), with removal as a value on a row that is kept (R-3); a collection that grants is rows, never a list (R-8). | A removal and a concurrent re-add are decided by HLC at both sites, and neither is lost for want of a row. The audit log retains both changes. |
-| Conversations and messages | Append-only; messages interleave by HLC. | Never conflicts. Because a message written at one site may not have seen one written at the other, the assistant's history rule checks every message on its own, and builds history from a question and its complete answer, ordered by the question's HLC, so interleaving never puts two messages of one role together ([ai-assistant.md](ai-assistant.md#retrieval-pipeline)). |
+| Conversations and messages | Append-only; messages interleave by HLC. A delete is a purge, final at once (X-8). | Never conflicts; a delete wins over a message sent at the other site meanwhile. Because a message written at one site may not have seen one written at the other, the assistant's history rule checks every message on its own, and builds history from a question and its complete answer, ordered by the question's HLC, so interleaving never puts two messages of one role together ([ai-assistant.md](ai-assistant.md#retrieval-pipeline)). |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
 | Purge versus anything | Purged is final, whatever the HLCs (X-1, X-2). | A restore, edit or late change to a purged entity is a recorded no-op at both sites; a reference to one is ineffective by projection. |
 | Derivation generations and embeddings | Immutable and identified by their inputs (G-1); origin-wins rules (G-3, G-4, D-4). | Converges without arrival-order dependence. |
@@ -461,6 +461,8 @@ sites.
   **backups** until they are pruned, which is stated to the operator.
 - **Expunge** is the same purge issued on demand (X-7), for a whole entity or for a single
   revision, version or attachment (X-6); it is described in the backup document.
+- **A conversation** has no tombstone and is not purged by retention: its owner's delete is a
+  purge issued at once, and an administrator may expunge one by identifier (X-8).
 - **Derived data of superseded revisions** is collected at each site by its own predicate (G-6);
   see the pipeline document.
 - **A decommissioned peer must be deregistered** (K-4). `alexandria replication deregister --peer

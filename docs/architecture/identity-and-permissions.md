@@ -155,6 +155,12 @@ but not conversation content. The audit log records that a user asked the assist
 conversation's kind and project scope and the sources cited, but **not** the question text or the
 answer.
 
+The owner may delete a conversation. The deletion is a purge, final at once and at both sites
+(rule X-8, [ADR-0019](decisions/ADR-0019-conversation-deletion.md)). A System Administrator may
+expunge a conversation by its identifier, or every conversation of a principal, without reading
+any: the listing shows identifier, owner, kind, dates and message count, never a title or text.
+The expunge carries a reason and is an administrative audit event.
+
 "Assistant review", a **later-phase feature**, will let a project's Admins read conversations
 about that project, for quality and training purposes. It will be available only when **both**
 hold: the project has review enabled (audited and shown to the project's users), and the
