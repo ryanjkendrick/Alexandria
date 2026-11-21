@@ -199,8 +199,9 @@ following controls make it harmless even when prompting fails.
   Administrator can expunge it by identifier (rule X-8). A restore empties the list. See
   [ADR-0018](decisions/ADR-0018-general-chat.md).
 - Conversations are private to their owner; the audit log records kind, scope, profile and cited
-  sources, not question or answer text. The owner may delete a conversation, which purges it at
-  both sites at once, and a System Administrator may expunge one without reading it
+  sources, not question or answer text. The owner may delete a conversation from a
+  signed-in session, never with a token, which purges it at both sites at once and cancels any
+  answer still being generated; a System Administrator may expunge one without reading it
   ([ADR-0019](decisions/ADR-0019-conversation-deletion.md)). Opt-in, single-project assistant
   review is a later-phase feature and will be audited when added.
 

@@ -5,7 +5,7 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed eleven times.
+- Architecture documents and ADRs, reviewed twelve times.
 - **One normative rules document.** [convergence-rules.md](architecture/convergence-rules.md)
   states every convergence rule once, numbered; the other documents refer to it by identifier.
 - Solution skeleton on .NET 11 ([ADR-0017](architecture/decisions/ADR-0017-target-dotnet-11.md))
@@ -134,7 +134,10 @@ documentation portal on one machine, no assistant yet.
   rule, and a measurement of how long document questions wait behind general answers.
 - Conversation deletion by its owner and expunge by an administrator, as a purge issued at
   once ([ADR-0019](architecture/decisions/ADR-0019-conversation-deletion.md), rule X-8), and the
-  site-local usage log that keeps capacity figures independent of message rows.
+  hourly site-local usage record that keeps capacity figures independent of message rows;
+  cancellation of an answer in flight, the flag for conversations that arrive after an
+  "all of them" request, and the marker-string test that the text is gone from rows, logs and
+  the database file.
 - Model import tooling and documentation for obtaining suggested models, with their licences.
 
 ## Phase 3: Two-site replication

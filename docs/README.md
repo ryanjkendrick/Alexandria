@@ -12,7 +12,8 @@
   [eighth](architecture/reviews/2026-11-11-eighth-review.md),
   [ninth](architecture/reviews/2026-11-12-ninth-review.md),
   [tenth](architecture/reviews/2026-11-20-tenth-review.md),
-  [eleventh](architecture/reviews/2026-11-21-eleventh-review.md)
+  [eleventh](architecture/reviews/2026-11-21-eleventh-review.md),
+  [twelfth](architecture/reviews/2026-11-21-twelfth-review.md)
 - [Roadmap](roadmap.md)
 
 Deep dives:

@@ -175,8 +175,11 @@ back-off, and reports memory use. After each start the host **reads back the per
 engine reports** and does not register the instance if it differs from the profile's, so the
 figure the prompt builder works to is the one the engine enforces. The option names for the KV
 buffer and context shift, and where the engine reports the figure, are confirmed against the
-bundled build in phase 2. No on-disk prompt cache or slot save path is configured, so a prompt
-held in a slot's memory does not outlive the engine process.
+bundled build in phase 2. No on-disk prompt cache or slot save path is configured, and the
+engine's in-memory cache of earlier prompts is turned off, so a prompt lives only in the slot that
+served it until that slot is used again and never outlives the engine process. That cache pays
+only with conversation affinity and returns with it. The engine runs at a verbosity that does not
+log prompt text and writes no log file of its own.
 
 Alexandria ships llama.cpp's **dynamic-backend build**: one `llama-server` binary that loads the
 CUDA, Vulkan, Metal and CPU backends at runtime and exposes every device by name (`CUDA0`,
@@ -615,18 +618,26 @@ rewording a paragraph or drafting a script. See
 - **The owner may delete a conversation.** A delete is a purge, final at once and at both sites:
   the conversation, its messages, their citations and the change-log payloads that carried them
   are removed, and a message sent at the other site meanwhile goes with them (rule X-8,
-  [ADR-0019](decisions/ADR-0019-conversation-deletion.md)). There is no undo. A System
-  Administrator can expunge a conversation by its identifier, or every conversation of a
-  principal, without reading any: the listing shows identifier, owner, kind, dates and message
-  count, never a title or text.
+  [ADR-0019](decisions/ADR-0019-conversation-deletion.md)). There is no undo, and a delete needs
+  a signed-in session: no personal access token can delete. A purge that arrives while an answer
+  is being generated cancels the generation, and a write to a purged conversation is refused, so
+  nothing is stored afterwards. An open view shows that the conversation was deleted, and keeps
+  no message text in the session state that survives a pause or a disconnection.
+- **A System Administrator can expunge** a conversation by its identifier, or every conversation
+  of a principal, without reading any: the listing shows identifier, owner, kind, dates and
+  message count, never a title or text. After such a request, or an owner's "delete all", a
+  conversation of that principal that arrives later from the other site is flagged at both sites
+  and is not purged without a new request.
+- **What a delete does not reach** is stated to the person deleting: backups, seed exports and
+  archived database logs made earlier, which the report lists, and anything already copied out.
 - Streaming goes from the chosen inference host to the web server over HTTP server-sent events and
   from the web server to the browser over the Blazor circuit.
 - Admission is decided by each instance's scheduler, with per-profile, per-class queues, as
   described above.
-- Usage (time, principal, profile, instance, conversation kind, tokens, latency) is written to a
-  site-local `UsageRecord` for each answer the site generates, with no conversation or message
-  identifier, so capacity figures do not change when a conversation is deleted. The dashboard
-  shows load per host, instance, profile and kind.
+- Usage is kept in a site-local `UsageRecord` per hour, principal, profile, instance and kind
+  (answers, tokens, latency), with no conversation or message identifier, so capacity figures
+  do not change when a conversation is deleted. It is a history of each principal's use all the
+  same. The dashboard shows load per host, instance, profile and kind.
 
 ## Hardware guidance
 
