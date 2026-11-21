@@ -164,8 +164,8 @@ a conversation at each site in turn writes nothing.
 ### Audit and review
 
 The audit log records that a user sent a general message, the kind and the profile, not the text.
-The usage recorded for each message includes the kind, so an administrator can see what general
-chat costs. A general conversation belongs to no project and is never open to assistant review.
+Usage records include the kind, so an administrator can see what general chat costs. A general
+conversation belongs to no project and is never open to assistant review.
 
 ### Tests named by this record
 
@@ -209,10 +209,11 @@ chat costs. A general conversation belongs to no project and is never open to as
   from a project whose policy would not send it there in a documents conversation. Project model
   policies govern what the system retrieves, not what a user pastes. The restriction to verified
   local profiles keeps that text on the site's own hosts.
-- **An expunge does not reach it.** An expunge finds messages through their recorded sources, and
-  a general message has none. General chat makes pasting stored text an expected use, so this
-  matters more than it did. Nothing in the design deletes or expunges a conversation; that is an
-  open item on the roadmap, and until it is closed pasted text stays, at both sites.
+- **An expunge of the document does not reach it.** An expunge finds messages through their
+  recorded sources, and a general message has none. General chat makes pasting stored text an
+  expected use, so this matters more than it did. The remedy is to remove the conversation: its
+  owner can delete it, and a System Administrator can expunge it by identifier without reading
+  it ([ADR-0019](ADR-0019-conversation-deletion.md)).
 - General chat can starve under document load, and a document question can wait for one full
   answer, or for every general answer on a single-slot profile, as "Load" sets out.
 - The change is not small. It adds a field and a rule for reading scope, a site setting with its

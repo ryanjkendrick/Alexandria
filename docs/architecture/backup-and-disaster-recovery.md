@@ -41,7 +41,8 @@ alexandria site export     --seed <path> [--with-blobs <directory>]   # replicat
 alexandria replication accept-skew --origin <site>   # apply a stream deferred for clock skew, unaltered
 alexandria replication deregister  --peer <site>     # release a decommissioned peer's hold on the log and tombstones
 alexandria content restore --project <key-or-id> --before <timestamp>   # prints the resolved project id and name, then asks for confirmation
-alexandria content expunge --id <entity-id> [--id ...] --reason <text>  # replicated, audited hard deletion of entities or single revisions; by id only
+alexandria content expunge --id <entity-id> [--id ...] --reason <text>  # replicated, audited hard deletion of entities, single revisions or conversations; by id only
+alexandria content expunge --conversations-of <principal> [--kind <kind>] [--active-from <date> --active-to <date>] --reason <text>
 alexandria account set-password <name>                                  # console only: reset a local password, clear a restore's reset requirement
 alexandria audit export    --before <date> --to <path>
 ```
@@ -316,6 +317,15 @@ if it was the head, its parent becomes the current revision at both sites, and i
 middle nothing visible changes except that its text is gone. A secret usually survives into the
 revisions saved after it, so the history view marks every revision of the page whose text contains
 a string the administrator supplies, and all of them are named in one command.
+
+Text pasted into a **conversation** has no recorded source, so expunging the document it came
+from does not find it. The conversation's owner deletes it, which is a purge issued at once
+(rule X-8, [ADR-0019](decisions/ADR-0019-conversation-deletion.md)); where the owner cannot or will
+not, an administrator expunges it with `--id`, or every conversation of a principal with
+`--conversations-of`, optionally limited to one kind or to a period. The command lists what it
+will remove by identifier, kind, dates and message count, never by title or text, and reports
+whether replication was up to date, because a conversation that arrives afterwards was not
+named.
 
 Three limits are stated to the operator rather than hidden:
 

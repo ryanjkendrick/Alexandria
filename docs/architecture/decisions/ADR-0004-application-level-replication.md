@@ -59,7 +59,7 @@ consequences of the decision itself.
   not guarantee cross-origin order even with two sites (D-1 to D-10). Replicated changes are
   applied without the actor's permission checks (D-8).
 - Hard deletion is a replicated, final purge ([ADR-0016](ADR-0016-replicated-purge.md), X-1 to
-  X-7), and what a site may remove on its own schedule is enumerated (K-3).
+  X-8), and what a site may remove on its own schedule is enumerated (K-3).
 - Derived data converges by origin-wins rules and is otherwise a cache that each site keeps by its
   own predicate (G-1 to G-7).
 - A restore resets the site-local security state the backup carries (tokens, host approvals,

@@ -132,6 +132,9 @@ documentation portal on one machine, no assistant yet.
   emptied by a restore, pruned on retirement), the token scope, the general prompt with no
   retrieval, the fixed label, the priority class below document questions with its dispatch
   rule, and a measurement of how long document questions wait behind general answers.
+- Conversation deletion by its owner and expunge by an administrator, as a purge issued at
+  once ([ADR-0019](architecture/decisions/ADR-0019-conversation-deletion.md), rule X-8), and the
+  site-local usage log that keeps capacity figures independent of message rows.
 - Model import tooling and documentation for obtaining suggested models, with their licences.
 
 ## Phase 3: Two-site replication
@@ -173,12 +176,6 @@ documentation portal on one machine, no assistant yet.
 - Container images and compose examples, with extraction in its own network-less, read-only
   container per ADR-0015, since the namespace and systemd sandboxes are not available inside a
   default container.
-
-## Open design items
-
-- Deleting and expunging a conversation. It is a removal of replicated rows and needs a rule
-  beside X-7 and K-3 in the convergence rules. Until it exists, text a user pasted into a
-  question stays at both sites, in either kind of conversation.
 
 ## Later ideas (not committed)
 
