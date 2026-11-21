@@ -48,7 +48,10 @@ vectors), the payload from the lowest site id wins.
 
 **N-3. Rows record origin coordinates.** Every replicated row records the coordinates of the change
 that created it. The `ProjectId` register of a page or document also records the coordinates of
-the change that last wrote it (`ProjectIdOrigin`).
+the change that last wrote it (`ProjectIdOrigin`). A row with a derived identifier that two sites
+created records the coordinates of the creation that wins under its rule: the origin site of the
+source for a generation or a vector (G-3, G-4), otherwise the lowest site id (N-2). Both sites
+therefore record the same coordinates, whichever creation each saw first.
 
 **N-4. Nothing refers to a change identifier.** No dependency, projection or rule names a change
 or needs the change log to be evaluated. Seeds carry no log and the log is pruned, so a rule over
@@ -143,6 +146,13 @@ had reached, so that its own earlier changes count as applied (P-6).
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is
 retired goes read-only, stops publishing changes and raises an alert.
 
+**I-9. A restored site writes nothing before it adopts.** Between loading a backup or a seed and
+adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
+audit event, no credential. What a restore has to record is written afterwards, under the new
+incarnation. A write made earlier would take the next sequence of the old incarnation, which the
+peer may already hold for a different change.
+
+## Registers and sets
 ## Registers and sets
 
 **R-1. A mutable row is a last-writer-wins register.** It stores `UpdatedHlc`. A write, local or
@@ -173,8 +183,10 @@ is purged.
 
 **R-5. History is immutable.** Page revisions, document versions, derivation generations, messages,
 audit events, purge records and changes are never modified once written, except as a purge defines
-(X-5, X-6, X-8) and as an expunge redacts messages (X-7). A second write to such a row is rejected;
-the replay of its own creation is skipped (D-7).
+(X-5, X-6, X-8), as an expunge redacts messages (X-7), and as origin-wins resolution replaces a
+losing publication of a generation or a vector (G-3, G-4). A second write to a row of user history
+is rejected; the replay of a row's own creation is skipped, and the independent creation of a row
+with a derived identifier is resolved by that row's rule (D-7).
 
 **R-6. Counters do not replicate.** Nothing that is a count is replicated as a value; counts are
 derived by query at each site, and per-site counters (failed logins) are site-local.
@@ -338,11 +350,21 @@ collector while it is buffered, and every apply, including a retry from the buff
 they are present and re-fetches any that are missing under a pin.
 
 **D-7. Apply is idempotent and ordered per origin.** Changes are applied in sequence order per
-origin incarnation; a change already seen by `Id` is skipped. So is a change that creates an
-immutable row which is already present with the same origin coordinates: a seed taken while an
-earlier change in a stream was buffered holds rows that catch-up then replays, and a seeded site
-has no log to recognise them by. A change that names an existing immutable row with other
-coordinates or other content is rejected and reported.
+origin incarnation; a change already seen by `Id` is skipped. A change that creates a row which is
+already present is one of three things, told apart by how the row is identified and by its
+coordinates, and they are judged in this order:
+
+1. **A replay.** The row is present with the same origin coordinates: skipped. A seed taken while
+   an earlier change in a stream was buffered holds rows that catch-up then replays, and a seeded
+   site has no log to recognise them by.
+2. **An independent creation of a row with a derived identifier** (N-2). Two sites made the same
+   row, so the coordinates differ and neither change is a replay. This is not an error and is
+   never rejected: the row's own rule decides. For a generation that is G-1 and G-3, for a vector
+   G-4, and for a payload that each creator computed, N-2. Both sites end with the content and
+   the coordinates of the winner (N-3); where the content was identical, only the coordinates
+   can change.
+3. **A fault.** A row with a random identifier (N-1), which only one site can have created, is
+   named with other coordinates or other content. The change is rejected and reported.
 
 **D-8. Apply runs the rules, not the permissions.** Replicated changes go through the domain
 handlers in replication mode: structure, registers and projections are enforced, the actor's
@@ -491,7 +513,8 @@ An expunge sets `Expunged` on the entity's purge row (X-1). The following hold a
   its own;
 - any seed-export pin on the entity's blobs is released;
 - those blobs, where nothing else references them, are condemned for sweeping without the grace
-  period once no running backup pins them.
+  period, once no pin holds them and no backup stands between taking its snapshot and publishing
+  its pins (K-5).
 
 So that a message or a citation can be judged after its source's rows are gone, each prompt source
 and each citation records the page or document the source belongs to.
@@ -657,8 +680,12 @@ conditions apply.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
-(D-6), or while a pin holds it. The `Blob` row is site-local and is written when the bytes are
-stored and verified (R-7).
+(D-6), or while a pin holds it. **No blob is deleted, with or without the grace period, while a
+backup stands between taking its snapshot and publishing its pins**: the grace period used to cover
+that interval, and an expunge sweeps without it (X-7). The final decision to delete a blob is
+serialised with every pin and every new reference to it, so the bytes are present whenever a row or
+a pin says so. The `Blob` row is site-local and is written when the bytes are stored and verified
+(R-7).
 
 ## Cases
 
@@ -728,7 +755,7 @@ named after the rules it exercises.
 | Schema check: no replicated row carries a count or a fact about one site | R-6, R-7 |
 | Schema check: every replicated relation has a removed value, and no handler deletes a replicated row outside the three listed removals | R-3, K-3 |
 | A stream stamped far in the future and accepted by override; lag is still reported from wall-clock fields and removals are only delayed | T-7, K-2 |
-| The same generation derived at both sites with identical output; the second publication is a no-op | G-1 |
+| The same generation derived at both sites with identical output; the second publication changes nothing but the recorded publisher | G-1, D-7 |
 | An origin that cuts over, retires a space or is restored after its peer began waiting for its vectors; the peer embeds locally | G-7 |
 | A page purged: its rows, revisions, attachments, generations, chunks and vectors are gone, citations are blanked, change payloads are stubs with sequences still gap-free, and a seed taken afterwards carries none of the content | X-5, T-1 |
 | An expunge redacts the messages that drew on the source at both sites and releases a seed-export pin | X-7 |
@@ -775,5 +802,9 @@ named after the rules it exercises.
 | An embedding set for a generation that a tool-chain upgrade or a seed has left behind, and one for a generation whose chunks no site can supply and that a newer generation replaces; each is discarded, nothing stays buffered and the applied watermark advances | D-4, G-6, G-8 |
 | Two embedding profiles of one space, one allowed by a restricted project and one not, and the allowed one retired; a site running the other never sends that project's text to it, and an external profile never has a built-in profile's space | G-5 |
 | A project deleted while an unrelated change in the same stream is buffered, and after the deleting site retired an incarnation of its own; confirming the deletion clears the unseen-content flag, and content that arrives later still raises it | P-6, I-7 |
-| A seed taken while a change is buffered at the exporter; catch-up replays revisions, messages and audit events the seed already holds and completes, and a conflicting write to an existing immutable row is rejected | D-7, R-5 |
+| A seed taken while a change is buffered at the exporter; catch-up replays revisions, messages and audit events the seed already holds and completes, and a conflicting write to an existing revision is rejected | D-7, R-5 |
 | A local page creation and a move into a project, each raced against an expunge of that project; the write is refused or the page is purged with the project, and no orphan is left at the expunging site | X-2, X-4 |
+| A backup taken at sequence 100 is restored while the peer holds later changes of that incarnation; the credential reset is audited and a break-glass password set, both under the new incarnation; no coordinates are used for two changes and the sites converge after replay | I-9, I-1 |
+| The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3 |
+| A backup paused just after its snapshot, an expunge of a document the snapshot references, a collection run, and the backup resumed; nothing is swept until the backup's pins exist, and the backup holds every byte it references | K-5, X-7 |
+| A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 |

@@ -314,8 +314,9 @@ rendered answer cannot send what the model saw anywhere else.
 - **Versioning.** Page revisions and document versions are immutable and append-only. What is
   current, what is in conflict and what is deleted are projections over the revision graph, which
   keeps replication conflicts small, reversible and order-independent (rules P-4 to P-6).
-- **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution, retries)
-  avoids a separate message broker. Jobs are site-local; they are not replicated.
+- **Jobs.** A lightweight in-process job runner (persistent queue table, leased execution fenced by
+  a lease token, at-least-once with retries) avoids a separate message broker. Jobs are site-local;
+  they are not replicated.
 - **Configuration.** Static configuration in `appsettings.json` and environment variables; runtime
   settings in the database, split into site-local settings (addresses, model assignments) and
   replicated settings (branding, default roles).

@@ -5,7 +5,9 @@ absent; the phases describe scope and dependencies.
 
 ## Phase 0: Architecture and convergence model (this repository today)
 
-- Architecture documents and ADRs, reviewed fifteen times.
+- Architecture documents and ADRs, reviewed sixteen times. Every guarantee in them is a design
+  statement until a test demonstrates it; the review logs list what is still unverified, and
+  the phases below are where each item is demonstrated.
 - **One normative rules document.** [convergence-rules.md](architecture/convergence-rules.md)
   states every convergence rule once, numbered; the other documents refer to it by identifier.
 - Solution skeleton on .NET 11 ([ADR-0017](architecture/decisions/ADR-0017-target-dotnet-11.md))
@@ -86,6 +88,11 @@ documentation portal on one machine, no assistant yet.
   status, directory reachability, orphaned content.
 - Offline bundle for Windows and Linux with install scripts, content-host setup, vendor runtime
   option and prerequisite checks.
+- Validation cases from the sixteenth review, as executable tests: a restore whose credential
+  reset and password writes land under the new incarnation; two extractors running together
+  that cannot reach each other's files, on both platforms; a backup paused after its snapshot
+  while a document it references is expunged; a worker suspended past its lease that can neither
+  complete nor publish.
 
 ## Phase 2: Assistant
 
@@ -138,6 +145,11 @@ documentation portal on one machine, no assistant yet.
   cancellation of an answer in flight, the flag for conversations that arrive after an
   "all of them" request, and the marker-string test that the text is gone from rows, logs and
   the database file.
+- **An evaluation set for answers**, beside the performance benchmarks: representative documents
+  and questions, some of which the documents cannot answer, scored for retrieval recall,
+  citation accuracy, unsupported statements and behaviour when the evidence is absent. The
+  design specifies correctness of the system far more closely than usefulness of the answers;
+  the defaults for chunking, fusion, history share and prompts are set from this set.
 - Model import tooling and documentation for obtaining suggested models, with their licences.
 
 ## Phase 3: Two-site replication

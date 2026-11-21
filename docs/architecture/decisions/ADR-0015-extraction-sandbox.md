@@ -55,22 +55,38 @@ alert and ingestion stops at "readable" (download only) rather than running unsa
   context.
 - **Resources.** A wall-clock limit and a memory limit, with `DOTNET_GCHeapHardLimit` set in the
   child so the garbage collector fails cleanly before the operating system kills it.
+- **Other jobs.** A child cannot read, write, inspect or signal another job's child or scratch
+  directory, whether that job runs at the same time or ran before it. Containment is to one
+  uploaded file, not to the set of files being extracted at the moment.
 - **Refusal.** At start-up, and whenever the sandbox configuration changes, the worker runs an
   **adversarial self-test**: a fixture extractor that attempts to read the secrets file, read a
   blob outside its scratch directory, write outside it, and connect to the loopback replication
-  port. If the sandbox cannot be constructed or any attempt succeeds, extraction is disabled and the
-  reason shown. The same fixture is a test in the continuous build on both platforms.
+  port, together with a second fixture, running at the same time, that attempts to read and write
+  the first one's scratch directory and to find what an earlier job left behind. If the sandbox
+  cannot be constructed or any attempt succeeds, extraction is disabled and the reason shown. The
+  same fixture is a test in the continuous build on both platforms.
 
 ### Windows
 
 The child is started with `CreateProcess` using an extended start-up information block carrying
-`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` for a per-installation **AppContainer** profile
-(`CreateAppContainerProfile`) with **no capabilities**: without `internetClient` and
-`privateNetworkClientServer` the container has no network, and AppContainers are denied loopback
-by default. An AppContainer process can open only objects whose ACL grants its container SID or
-`ALL APPLICATION PACKAGES`: the installer grants read on the installation directory, the parent
-grants read and write on the scratch directory to the container SID, and nothing else is granted,
-so the data root and secrets are inaccessible whatever the worker account could read. The handle
+`PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` for an **AppContainer** profile with **no
+capabilities**: without `internetClient` and `privateNetworkClientServer` the container has no
+network, and AppContainers are denied loopback by default.
+
+The profile is **per job**, not per installation. Access in this model follows the container's
+SID and the ACL on each object, and a second process under the same profile has the same SID, so
+a profile shared by every job would let one job's child open another's scratch directory if it
+knew the path. The worker therefore creates a profile for each job (`CreateAppContainerProfile`,
+under a name derived from the job's identifier), grants read and write on that job's scratch
+directory to that profile's SID alone, and deletes the profile when the job ends
+(`DeleteAppContainerProfile`), which removes the profile's own writable storage with it. Profiles
+left by a crash are removed when the worker starts. The installer grants read on the installation
+directory to `ALL APPLICATION PACKAGES`, since it holds binaries and nothing secret; nothing else
+is granted, so the data root and secrets are inaccessible whatever the worker account could read.
+If creating a profile for every job proves too slow, which phase 1 measures, the fallback is a
+fixed pool of slot profiles, each used by one job at a time, with the slot's scratch directory
+and profile storage emptied between jobs. The handle
+list attributeThe handle
 list attribute (`PROC_THREAD_ATTRIBUTE_HANDLE_LIST`) restricts inheritance to the two pipes. The
 process is placed in a **job object** with `JOB_OBJECT_LIMIT_PROCESS_MEMORY`,
 `JOB_OBJECT_LIMIT_ACTIVE_PROCESS` of one, `JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE`,
@@ -97,10 +113,13 @@ user namespaces), the installer offers the fallback: a **systemd template unit**
 `alexandria-extract@.service`, started by the worker over D-Bus under a polkit rule that lets the
 worker account start and stop exactly that template. The unit:
 
-- runs as a dedicated unprivileged account, `alexandria-extract`, that owns nothing.
+- runs as one of a small pool of dedicated unprivileged **slot accounts** (`alexandria-extract-1`
+  and so on) that own nothing, one job at a time each, the instance name being the slot. Two
+  jobs running together therefore never share a user, and cannot signal or inspect each other.
   `DynamicUser=` is not used: the worker cannot grant an unpredictable user access to a per-job
   directory without making it writable by everyone. The worker creates the scratch directory
-  with a group the extraction account belongs to and no access for others;
+  with the group of the slot's account and no access for others, and removes it when the job
+  ends;
 - sets `TemporaryFileSystem=/:ro` with `BindReadOnlyPaths=` for the runtime and the
   installation directory and `BindPaths=` for the one scratch directory, so the rest of the
   host's file system, the sockets under `/run` included, is not there at all. `ProtectSystem=`
