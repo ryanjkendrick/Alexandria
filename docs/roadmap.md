@@ -118,6 +118,9 @@ documentation portal on one machine, no assistant yet.
   re-evaluated against current ownership, with the longest-eligible-prefix history rule; query
   rewriting on the chosen profile, with the rewrite's provenance checked against every destination
   profile.
+- Context budget: room set aside for instructions, question and answer, a share for history,
+  the oldest turns trimmed in steps, sizes counted by the fixed tokenizer with a margin and the
+  engine refusing an over-long prompt; the margin and the defaults measured.
 - Chat UI with streaming, assistant output rendered under the exfiltration-resistant rules (no
   images, no model-written links), citations by source, generation, ordinal and location linked to
   viewer positions, "ask about this page".

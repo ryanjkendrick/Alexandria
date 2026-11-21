@@ -356,9 +356,9 @@ flowchart TB
   drew on it, including answers that paraphrased it without citing it, and every later message
   written with them in view. **Every message is checked on its own**, and the history given to
   query rewriting and prompt assembly is the **longest prefix** of the conversation, in HLC order,
-  whose messages are all eligible; the model never sees a later turn without the earlier ones it
-  may refer to. The check is not shortened by assuming that taint only grows along the
-  conversation: messages appended at the two sites during a partition interleave by HLC, and one
+  whose messages are all eligible, less any oldest turns that do not fit the context ("Trimming
+  history" below); the model never reads a conversation with a hole in it. The check is not
+  shortened by assuming that taint only grows along the conversation: messages appended at the two sites during a partition interleave by HLC, and one
   written at a site that had not yet received an earlier message does not carry that message's
   sources. Checking each message and cutting at the first ineligible one is safe either way.
   Content from a project that was later revoked, or that the chosen profile may not receive,
@@ -394,9 +394,45 @@ flowchart TB
   assistant is still fully searchable. See [ADR-0009](decisions/ADR-0009-hybrid-search.md).
 - **Reranking** with a small cross-encoder is optional and off by default because it costs GPU
   time; it is worthwhile on large corpora.
-- **Context assembly** respects the profile's per-slot context length, reserves room for the
-  answer and the conversation history, prefers one strong passage per source, and includes the
-  heading trail and document title with each passage.
+- **Context budget.** A prompt must fit the profile's per-slot context, and the prompt builder
+  decides what gives way; nothing is left to the engine. Room is set aside first for the system
+  instructions, the question and the answer (the profile's maximum answer length). Of what
+  remains, the history may take at most a share (default one third in a documents conversation,
+  so that passages always keep the larger part) and passages take the rest. A question so long
+  that no room is left for the answer and at least one passage is refused with a message saying
+  so; it is never cut short. On small contexts, such as the 6K to 8K slots of the reference
+  hardware, the history's share is full within a few turns by estimate, which is why the next
+  rule is specified and not left to chance.
+- **Trimming history.** When the eligible history exceeds its share, the **oldest turns are left
+  out**. Eligibility is decided first and trimming second, so the model reads one unbroken run of
+  the conversation: the end of the longest eligible prefix, as far back as fits. The run starts at
+  a user message, and no message is cut part-way. The start moves forward **in steps**, far enough
+  each time to leave the history at about half its share, and then stays where it is until the
+  share is full again; a start that moved with every message would change the beginning of the
+  prompt on every turn and defeat prompt-cache reuse. Query rewriting reads the same run. The
+  conversation shows a marker at the message from which the model is reading, and the composer
+  says when earlier turns are no longer in view.
+
+  Trimming changes what the model reads, **not what a message records**: a new message still
+  inherits the prompt sources of every earlier message the site holds, in view or not, because
+  the user has read them all and may quote any of them. Turns left out are not summarised in
+  version 1. A summary would be model-written text carrying the taint of everything it read, and
+  would need the same provenance checks as a rewritten query.
+- **Counting.** Sizes are counted with the fixed tokenizer the chunking configuration names, which
+  is not the model's own, so a margin is kept, as it is for chunks; passages already carry their
+  counts. The engine is the authority: it is run so that it **refuses** a prompt longer than the
+  slot's context and never shifts or truncates one, and on a refusal the builder moves the
+  history's start forward one more step and tries once more before reporting an error. The
+  setting that guarantees the refusal, the margin and the two defaults above are confirmed and
+  measured in phase 2; if the margin costs too much on small contexts, the alternative is to count
+  with the model's own tokenizer through its host.
+
+  Tests named here: a conversation longer than the context yields a prompt that fits and starts at
+  a user message; the start does not move between steps; a message written after trimming records
+  the sources of turns no longer in view; an over-long question is refused; an engine refusal is
+  retried once.
+- **Context assembly** prefers one strong passage per source, and includes the heading trail and
+  document title with each passage.
 
 ### Prompting
 
@@ -463,9 +499,9 @@ rewording a paragraph or drafting a script. See
   a prompt that project policies do not filter.
 - **The history rule still runs**, against the empty scope: a message that carries any prompt
   source is excluded. Nothing written in a general conversation carries one; the rule is what
-  keeps that true for whatever arrives by replication. When the eligible history no longer fits
-  the profile's per-slot context, the oldest turns are left out and the composer shows the message
-  from which the model is reading.
+  keeps that true for whatever arrives by replication. History is trimmed as in a documents
+  conversation ("Trimming history" above); with no passages to make room for, it may use all
+  the room the question and the answer leave.
 - **Lower priority.** General chat is its own class below document questions, on the same slots,
   and counts towards the same per-principal caps. A stream that has started is not interrupted,
   so a document question can wait behind a general answer; phase 2 measures whether a slot must

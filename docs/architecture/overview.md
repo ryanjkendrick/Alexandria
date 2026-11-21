@@ -260,6 +260,7 @@ project.
    by reciprocal rank fusion.
 4. The top passages are assembled into a prompt within the profile's per-slot context budget, each
    tagged with a citation index, after the history so the conversation prefix stays stable.
+   History that does not fit its share of the budget loses its oldest turns.
 5. The router picks the least-loaded approved instance serving that profile and the instance
    streams tokens back; the UI renders them live with image syntax shown as text and no link built
    from model-written URLs, the citation markers being the only links, resolved from the persisted
