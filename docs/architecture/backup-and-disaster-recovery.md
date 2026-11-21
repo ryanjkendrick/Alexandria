@@ -184,11 +184,12 @@ old database. In general the backup's configuration is **merged** into the live 
    collection and re-ingestion must not run against a database that has gone back in time, and the
    restored `IngestionState` and index rows are marked stale for rebuild; the rendered-view cache
    is empty and refills on demand. **Site-local security state is reset:** every personal access
-   token is revoked, every session is ended and every inference host is disabled pending
-   re-approval. A backup is a snapshot of the past, and the past may contain a token that was
-   revoked or a host that was disabled *because of* the incident the restore is recovering from;
-   none of these tables replicate, so no peer can correct them. `--keep-site-credentials` skips this
-   reset for the "lost database, intact blobs" case where no revocation has happened since the
+   token is revoked, every session is ended, every inference host is disabled pending
+   re-approval, and the list of profiles offered for general chat is emptied. A backup is a
+   snapshot of the past, and the past may contain a token that was revoked or a host that was
+   disabled *because of* the incident the restore is recovering from; none of these tables
+   replicate, so no peer can correct them. `--keep-site-credentials` skips this reset for the "lost
+   database, intact blobs" case where no revocation has happened since the
    backup. **Local passwords** are replicated registers (`LocalCredential`), so the hashes in the
    backup may predate a password change or a disable. With `--rejoin`, step 4 brings them up to
    date before the site opens. Until then, and for good in an isolated or single-site restore,
@@ -210,10 +211,10 @@ old database. In general the backup's configuration is **merged** into the live 
    thumbprints and requires console confirmation before step 2 connects. `--reset-peers` clears the
    registrations for the case where a peer's certificate was compromised; it is incompatible with
    `--rejoin`, the site opens isolated, and the peer is re-registered through the admin UI before
-   `alexandria replication enable`. Revocations, host disables and peer changes are also written as
-   **replicated audit events**, and step 4 re-applies any such event found in the peer's stream for
-   this site, so a revocation made before the incident at this site and already replicated takes
-   effect again even with the flag.
+   `alexandria replication enable`. Revocations, host disables, peer changes and removals from the
+   general-chat list are also written as **replicated audit events**, and step 4 re-applies any
+   such event found in the peer's stream for this site, so a revocation made before the incident at
+   this site and already replicated takes effect again even with the flag.
 2. **Allocate a fresh incarnation.** A new random incarnation identifier is generated. If the peer
    is reachable, the restore first calls its read-only `GET /replication/incarnations` (which
    records nothing about the caller), merges every `CurrentIncarnationHlc` it reports into the

@@ -35,10 +35,10 @@ the request. A cheaper, larger or longer-context variant is its own profile. Use
 per message from those that at least one project in the conversation's scope allows and that they
 are allowed to use; projects that forbid the chosen profile are excluded from that message's
 retrieval and history and listed to the user. A general conversation, added by
-[ADR-0018](ADR-0018-general-chat.md), chooses instead from the profiles its site lists for
-general chat.
+[ADR-0018](ADR-0018-general-chat.md), chooses instead from the built-in, verified
+profiles its site lists for general chat.
 
-Hosts are trusted like the web process, because every prompt they receive contains retrieved
+Hosts are trusted like the web process, because almost every prompt they receive contains retrieved
 passages. Registration is by **per-host client certificate** only, a new host is disabled until an
 administrator approves it (which binds its address), and a host belongs to exactly one site.
 

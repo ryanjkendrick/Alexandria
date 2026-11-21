@@ -155,8 +155,8 @@ following controls make it harmless even when prompting fails.
   profile. Vector results are re-checked against the database before use.
 - **Transitive history taint, re-evaluated.** Every message, the user's as well as the
   assistant's, records every source whose passage entered its prompt, **cited or not**, plus the
-  prompt sources of every earlier message in the conversation, so taint only grows along a
-  conversation and a follow-up that quotes an answer carries the answer's taint. At query time the
+  prompt sources of every earlier message in the conversation, so a follow-up
+  that quotes an answer carries the answer's taint. At query time the
   effective taint is the *current* project of each of those sources, resolved fail-closed: every
   recorded source must resolve to an unpurged source, current or superseded, of a live page or
   document in a live project within scope, counted against the set and checked for every message
@@ -164,7 +164,7 @@ following controls make it harmless even when prompting fails.
   document moved to a restricted project or deleted after being wrongly shared therefore taints
   every answer that drew on it, including one that paraphrased it without citing it. The model is
   given the longest prefix of the conversation whose messages are all within the current scope,
-  or the most recent part of it when the whole does not fit the model's context
+  or the most recent whole turns of it when it does not all fit the model's context
   (including for query rewriting, which runs on the same chosen profile), so revoked or
   policy-excluded content cannot reach it through an answer that restated it or a question that
   quoted one, and switching to a profile that one project forbids cuts the history at the first
@@ -187,11 +187,16 @@ following controls make it harmless even when prompting fails.
   of what it read and is checked against every destination profile before it is sent; where a
   project in that taint forbids the destination, the user's typed words are used instead.
 - **General chat is kept apart.** A general conversation uses a model without the documents. It
-  is offered only where a System Administrator has listed a profile for it at that site, its
-  kind is fixed at creation, it retrieves nothing, and its answers have no links and carry a
-  fixed label. The history rule still runs against its empty scope, so no message that drew on
-  a document can enter its prompt. What the user types goes to the chosen profile, as a typed
-  question does in any conversation. See [ADR-0018](decisions/ADR-0018-general-chat.md).
+  is offered only where a System Administrator has listed a profile for it at that site, and
+  only on **built-in, verified profiles**, so what a user types or pastes there stays on the
+  site's own approved hosts; an external server cannot be listed. Its kind is fixed at
+  creation, it retrieves nothing, and its answers have no links and carry a fixed label. Its
+  scope is the empty set because of its kind, so the history rule lets no message that drew on
+  a document into its prompt. Project model policies govern what is retrieved, not what a user
+  pastes: a paragraph copied from a restricted project into a general conversation reaches the
+  listed profile, and an expunge, which finds messages through their recorded sources, does
+  not find it. A restore empties the list. See
+  [ADR-0018](decisions/ADR-0018-general-chat.md).
 - Conversations are private to their owner; the audit log records kind, scope, profile and cited
   sources, not question or answer text. Opt-in, single-project assistant review is a later-phase
   feature and will be audited when added.
@@ -209,11 +214,12 @@ An append-only, replicated audit log records logins and failures, permission cha
 creation, archive and deletion, page and document deletions, moves between projects, exports,
 replication peer changes, incarnation changes (restore, seed, fence, self-fence), clock-skew
 overrides, the credential reset performed by a restore, inference host registration, approval and
-disabling, model and policy changes, embedding-space cut-overs, token revocations, administrative
-access to project content, purges and expunges, and assistant queries (scope, profile and cited
-sources). Audit entries are visible to System Administrators and exportable, and because the log
-replicates, revocations and host disables recorded in it are re-applied at a site restored from an
-older backup.
+disabling, model and policy changes, changes to the general-chat list, embedding-space cut-overs,
+token revocations, administrative access to project content, purges and expunges, and assistant
+queries (kind, scope, profile and cited sources). Audit entries are visible to System
+Administrators and exportable, and because the log replicates, revocations, host disables and
+removals from the general-chat list recorded in it are re-applied at a site restored from an older
+backup.
 
 The log has a **retention rule**, since it records every login and every assistant query and would
 otherwise grow without bound at both sites. Events carry a wall-clock `CreatedAt` and a class.
