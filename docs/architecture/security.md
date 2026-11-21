@@ -163,7 +163,8 @@ following controls make it harmless even when prompting fails.
   on its own, so a purged or missing source excludes the message instead of slipping out of a join. A
   document moved to a restricted project or deleted after being wrongly shared therefore taints
   every answer that drew on it, including one that paraphrased it without citing it. The model is
-  given the longest prefix of the conversation whose messages are all within the current scope
+  given the longest prefix of the conversation whose messages are all within the current scope,
+  or the most recent part of it when the whole does not fit the model's context
   (including for query rewriting, which runs on the same chosen profile), so revoked or
   policy-excluded content cannot reach it through an answer that restated it or a question that
   quoted one, and switching to a profile that one project forbids cuts the history at the first
