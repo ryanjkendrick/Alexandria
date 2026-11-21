@@ -21,6 +21,8 @@ language model that answers questions from the documents each person is allowed 
   hardware with a bundled inference engine (llama.cpp). Gemma 4 is the suggested default; bring
   any GGUF model or point at any OpenAI-compatible server. Run as many inference hosts as you have
   machines, serve different models on different hardware, and let users pick the model per prompt.
+  Optionally, general chat with the model alone, labelled as not drawn from your documents and
+  off until an administrator offers it.
 - **Project-scoped permissions.** People and the assistant only see content from projects they
   belong to. Enforced once, before retrieval, for the UI, the API, search and chat.
 - **Directory login.** Active Directory via Kerberos single sign-on or LDAPS, with local accounts

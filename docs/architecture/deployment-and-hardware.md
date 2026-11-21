@@ -222,7 +222,7 @@ a tarball for offline use, are planned for a later phase (see the roadmap).
 | Layer | Examples | Where |
 |-------|----------|-------|
 | Static | Listening addresses, certificate paths, application and content host names, database connection, data root, directory servers, extraction limits | `appsettings.json`, environment variables, secrets file |
-| Site settings | Peers, model assignments, hardware profile, backup target and schedule | Database (site-local), admin UI |
+| Site settings | Peers, model assignments, the profiles offered for general chat, hardware profile, backup target and schedule | Database (site-local), admin UI |
 | Global settings | Branding, default roles, group mappings, feature flags | Database (replicated), admin UI |
 
 ## Ports (defaults)

@@ -14,7 +14,7 @@ This document lists the controls built into the design.
 - **Inference hosts** authenticate to the web process with **per-host client certificates**; there
   is no shared per-site key. A new host is disabled until a System Administrator approves it, which
   binds its address to its certificate; the router connects only to that address and verifies the
-  host's server certificate. A host receives the retrieved passages of every prompt routed to it,
+  host's server certificate. A host receives the retrieved passages of the prompts routed to it,
   so it is trusted exactly like the web process and is never shared between sites. The web process
   holds the only client certificate a host accepts; internal tools that want model access call the
   web process's API with a personal access token, where profile access and project policy are
@@ -185,7 +185,13 @@ following controls make it harmless even when prompting fails.
   lexical-only. Text a model generated from history, such as a rewritten query, carries the taint
   of what it read and is checked against every destination profile before it is sent; where a
   project in that taint forbids the destination, the user's typed words are used instead.
-- Conversations are private to their owner; the audit log records scope, profile and cited
+- **General chat is kept apart.** A general conversation uses a model without the documents. It
+  is offered only where a System Administrator has listed a profile for it at that site, its
+  kind is fixed at creation, it retrieves nothing, and its answers have no links and carry a
+  fixed label. The history rule still runs against its empty scope, so no message that drew on
+  a document can enter its prompt. What the user types goes to the chosen profile, as a typed
+  question does in any conversation. See [ADR-0018](decisions/ADR-0018-general-chat.md).
+- Conversations are private to their owner; the audit log records kind, scope, profile and cited
   sources, not question or answer text. Opt-in, single-project assistant review is a later-phase
   feature and will be audited when added.
 
