@@ -121,7 +121,9 @@ recorded no-op of X-2 and a stub are never buffered for skew.
 **T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises
 an alert that stands while it refuses, when its wall clock is more than the skew bound ahead of its
 reference. Within a boot the guard has two references, each carried forward by the time elapsed
-since on a monotonic clock that counts suspend: the last HLC, where it was taken in this boot, and
+since on a monotonic clock that counts suspend: the last HLC the site itself stamped, where it
+stamped one in this boot (a received change raises the site's HLC and is no evidence about its own
+clock), and
 the time accepted when the boot began (at a first start, at an acceptance after a reboot, or at an
 adoption). It measures from whichever puts the wall clock less far ahead, so a clock that was set
 back and is then put right is not a jumped clock. A corroboration by an exchange later in the boot
