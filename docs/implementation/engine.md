@@ -15,45 +15,81 @@ a table; `DescribeSeed` and `FindText` in a seed P0-11; `FindText` in a database
 
 | `ISiteHost` member | Product procedure | Package |
 |---|---|---|
-| `Start`, `Stop` | the service on its database; T-5 judges the time at start | P0-8 |
-| `Initialise` | first site: first incarnation, bootstrap administrator | P0-8 |
+| `Initialise` | starts the first site: first incarnation, bootstrap administrator | P0-8 |
+| `Start`, `Stop` | restart after a stop; stop or crash. `Start` is never called on a new instance | P0-8 |
 | `Write` | every `SiteWrite`: `ConfigurePeer` (register), `CreateProject`, `CreatePage`, `UpdatePage` | P0-8 |
 | | the other domain handlers | P0-9 |
 | | `AcceptSkew` P0-10; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
 | `SetBuild` | unknown types and removal versions P0-9; re-projection P0-12 | P0-9 |
-| `OpenPull`, `PullChanges`, `PullChunkSets`, `Respond` | the exchange; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
+| `PullEverything` | the product's own pull loop, for an unqualified pull of everything | P0-9 |
+| `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull, for narrowed selections and options | P0-9 |
+| `Respond(caller, request)` | the responder; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
 | `ReceiveForged` | admission and judgement of a forged change; above a fence P0-11 | P0-9 |
-| `RestoreBackup`, `EnableReplication`, `CompleteRestore`, `ExportSeed`, `LoadSeed` | adoption, pruned-history check, high-water mark, open check, seed | P0-11 |
+| `RestoreBackup`, `LoadSeed` | start the new instance, adopt, check, capture the high-water mark | P0-11 |
+| `EnableReplication`, `CompleteRestore`, `ExportSeed` | adoption after isolation, open check, seed | P0-11 |
 | `State` | registers P0-9; projections P0-12 | P0-9 |
 | `RecomputedProjections`, `Derived`, `Removals` | P0-12, P0-15, P0-13 | |
 | `Replication` | clocks and mode P0-8; cursors, buffer, peers P0-9; incarnations P0-11 | P0-8 |
 | `Log`, `Report` | rows P0-8, dispositions P0-9, forms P0-13; alerts from P0-8 on | P0-8 |
 
-**Building a world needs more than P0-8's own rules.** It calls `Start`, `Initialise`,
-`Write(ConfigurePeer)` at both sites, `ExportSeed`, `LoadSeed`, `CompleteRestore`, `Respond` if
-the load calls the peer, and `Replication` (every request checks the peer's mode). Every pull reads
-`Replication` at both ends, and `Settle` the peers too. So P0-8 must ship minimal seed, adoption
-and observation members, or no two-site test runs before P0-11. Its brief should say which.
-
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
 sources (`TimeProvider`, `IMonotonicClock`, `IClockSynchronisation`, `IIdentifierSource`,
 `IRandomSource`), its build, the settings and `IInterleaving`. What crosses between instances is
-bytes (`ExchangeMessage`, `SeedFile`) or the contract's immutable values. The reference model of
-P0-7 implements the same seam with a provider of its own whose "database" is a key to its store.
+bytes (`ExchangeMessage`, `SeedFile`) or the contract's immutable values. `Respond` is told the
+calling site as a `SiteId`: a transport knows the site from its certificate, not which instance
+calls, so no answer can depend on the engine's instance numbers. The reference model of P0-7
+implements the same seam with a provider of its own whose "database" is a key to its store.
+
+**A new instance is started by its procedure.** `Initialise`, `LoadSeed` and `RestoreBackup` each
+start the service as part of the procedure, in the order the rules decide (I-9: nothing is
+written under the old incarnation before adoption). `Start` is for restarts only.
+
+## What must exist before a test can run
+
+Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A;
+`ExportSeed` at A; `LoadSeed` at B, whose adoption makes the read-only incarnation call through
+`Respond` at A; `CompleteRestore` at B, which must answer `Open` (or `LoadSeed` answers `Open`
+itself); `Write(ConfigurePeer Register)` at B. Every request reads the peer's mode through
+`Replication`, every pull reads it at both ends, and `Settle` reads the peers. So P0-8 provides a
+first form of each of these; P0-11 completes incarnations. With `RegisterPeers = false`, B's load
+calls an A that never registered B: by the lead's ruling A refuses it as not registered and the
+loading site treats that as a peer it cannot reach. That is the product's to implement.
+
+After the build B holds changes A has not pulled (what its adoption logged, its registration of
+A), and A knows B's incarnation only once it pulls. The build does not settle, so that a world
+needs no exchange to exist: a test that needs a converged start settles first.
 
 ## Delivery
 
-A pull is conducted by the engine. `OpenPull` sends the handshake over the channel, evaluates the
-answer and returns the puller's selection, each stream with what it holds and how far it takes it.
-The engine then narrows and orders: `Everything` in the puller's order, `Through` and `InOrder`
-stream by stream up to the named changes, `Batch` as one fetch, `RandomOrder` one batch at a time
-from a stream drawn from the selection's seed. Each `PullChanges` asks for and applies one batch of
-one stream. `DeliverTwice` calls it again with a channel that replays the recorded answers.
-`StopAfterApplying` goes with the first fetch; the host rolls back and the engine stops it.
-Then `PullChunkSets`. A channel checks reachability at every request: link up, both running, the
-peer neither in maintenance nor opened isolated.
+An unqualified pull of everything (no batch size, no second delivery, no stop) is the product's
+own loop, `PullEverything`, through the channel the engine gives it: every `Settle` and every
+restore's replay is one, so the loop the background cycle uses is the one the tests exercise. It
+must be built from the same steps the step-by-step members expose. Any other pull is conducted by
+the engine. `OpenPull` evaluates the handshake and returns the puller's selection, each stream
+with what it holds and how far it takes it. The engine then narrows and orders: `Through` and
+`InOrder` stream by stream up to the named changes, `Batch` as one fetch, `RandomOrder` one batch
+at a time from a stream drawn from its seed (so it interleaves by batch; `BatchSize = 1`
+interleaves change by change). Each `PullChanges` asks for and applies one batch of one stream; a
+delivery above the fetch's bound or limit, or one that does not advance, fails the pull.
+`DeliverTwice` calls it again with a channel that replays the recorded answers.
+`StopAfterApplying` goes with the first fetch; the host rolls back and the engine stops it. A
+channel checks reachability at every request: link up, both running, the peer neither in
+maintenance nor opened isolated. A forged delivery to a stopped or isolated instance is
+unreachable.
+
+## Clocks
+
+The engine moves each machine's wall clock, boot and two monotonic readings exactly as
+`Semantics.cs` says. Running time (K-2) is the product's to keep, derived from the awake reading
+between a start and the next stop. The engine guarantees the order: for `RestartService` and
+`Reboot` it calls `Stop`, then moves the clocks, then calls `Start`, so the product never sees the
+downtime while running. A step on every instance moves stopped instances' clocks too but starts
+only the instances that were running, so a replaced or stopped instance stays down; this departs
+from the letter of the `ClockStep` documents on purpose. World time, from which a new instance
+without replacement or with an offset is set, moves only with steps on every instance: after
+named steps alone, a restore without replacement starts at the world's earlier time.
 
 ## Races
 
@@ -65,11 +101,11 @@ at a time, switching only where the host yields:
    `DbTransactionInterceptor` on the instance's `DbContext` whose `TransactionStarting` awaits it
    (blocking in the synchronous variant). The product's only part is to accept interceptors, or a
    callback that configures its `DbContext` options, from its composition root.
-2. An action holds no open transaction when it yields: no transaction is kept open across a
-   channel request or while a transaction at another instance begins. A breach shows as a SQLite
-   lock timeout, not a hang.
+2. When it yields, an action holds no open transaction and no lock or other resource the other
+   action could wait for, at any instance and across any channel request.
 3. Every write is in a transaction (`SaveChanges` is one). Work outside one is no yield point.
-4. One action's work never runs in parallel: the action is found from its asynchronous flow.
+4. One action never yields from two pieces of work at once, and never yields from work that lost
+   its execution context's flow. Both fail the race.
 
 In production there is no interceptor. On PostgreSQL (P0-19) `Yield` returns at once and the two
 actions run on two threads; no test changes. Without any cooperation a race still runs, but only
@@ -79,18 +115,32 @@ in its two whole orders, which is what C-117 says SQLite can show.
 parked or ended, the scheduler picks among the parked ones with SplitMix64 seeded by the
 repetition's seed. The schedule names the action given each turn (`F S S F`): an action's first
 turn runs it to its first transaction, each later turn commits one transaction. Repetition 0 uses
-`RaceSpec.Seed`; each next seed is derived from the one before.
+`RaceSpec.Seed`; each next seed is derived from the one before. A watchdog fails the race when a
+granted action neither parks nor ends within 10 seconds (a breach of obligation 2, or a hang). It
+is the engine's only use of real time and decides only whether a race fails, never what happens
+in it, so determinism is untouched.
 
 **Limits.** Interleaving is at transaction starts only. Choices are random, not an enumeration, so
-a hundred repetitions need not cover every order. Repetitions share the world, so a repetition
-replayed alone runs the same schedule on a world without the earlier repetitions' effects, and its
-`Prepare` receives 0. A race that stops an instance the other action is using is left to the host.
+a hundred repetitions need not cover every order. A race that stops an instance the other action
+is using is left to the host.
 
 ## Reproducing a failing run
 
-A world is a function of `WorldSpec.Seed` and the test's actions: run the test again. For a race,
-take `RaceRun.Seed` of the failing repetition and set `RaceSpec.Seed` to it with
-`Repetitions = 1`; `RaceRun.Schedule` shows the turns. `RandomOrder` carries its own seed. Site and
-boot identifiers come from the world's seed, and each instance's identifiers and chance from the
-world's seed, its site name and its instance number. `SimulatedWorld.Trace` lists every action,
-outcome, batch and schedule, formatted without culture.
+A world is a function of `WorldSpec.Seed` and the test's actions: run the test again. A failing
+repetition of a race fails it with a `RaceFailedException` naming the repetition's index and seed.
+Repetitions share the world, so the faithful reproduction of repetition N is the same race with
+its original `Seed` and `Repetitions = N + 1`. Setting `Seed` to the repetition's own seed with
+`Repetitions = 1` replays the same schedule, but on a world without the earlier repetitions'
+effects, and `Prepare` receives 0. `RandomOrder` carries its own seed. Site and boot identifiers
+come from the world's seed, and each instance's identifiers and chance from the world's seed, its
+site name and its instance number. `SimulatedWorld.Trace` lists every action, outcome, batch and
+schedule, formatted without culture.
+
+## For P0-19
+
+Part of the engine's own state (whether an instance runs, its build, world time, a link's state)
+is changed without locks, on the assumption of one action at a time; the threaded race path needs
+locks there. Snapshotting a live PostgreSQL
+database by `CREATE DATABASE ... TEMPLATE` fails while hosts hold connections to it, so the
+provider must close or pool them out first. Disposing a world disposes every host and database
+even when one fails, and rethrows after.
