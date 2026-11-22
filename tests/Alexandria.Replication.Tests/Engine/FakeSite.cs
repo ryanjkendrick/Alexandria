@@ -142,6 +142,29 @@ internal sealed class FakeSiteHost : ISiteHost
 
     public RestoreStep AdoptionStep { get; set; } = RestoreStep.Adopted;
 
+    public RestoreStep CompletionStep { get; set; } = RestoreStep.Open;
+
+    /// <summary>Awaited at the start of every write, before its first yield.</summary>
+    public Func<Task>? BeforeWrite { get; set; }
+
+    /// <summary>Called when a write has committed its last transaction.</summary>
+    public Action? AfterWrite { get; set; }
+
+    /// <summary>Misbehaviours a race must survive: two yields at once, a yield inside a transaction, a yield that lost its flow.</summary>
+    public bool ParallelYields { get; set; }
+
+    public bool YieldInsideTransaction { get; set; }
+
+    public bool YieldWithoutFlow { get; set; }
+
+    /// <summary>Replaces what a fetch delivers, given the fetch and what the host held: a host that ignores the bounds.</summary>
+    public Func<StreamFetch, long, IReadOnlyList<DeliveredChange>?>? BatchOverride { get; set; }
+
+    /// <summary>The calling site of every request this host answered.</summary>
+    public List<SiteId> Callers { get; } = [];
+
+    private bool _everStarted;
+
     /// <summary>Members that throw "not implemented".</summary>
     public HashSet<string> Missing { get; } = [];
 
@@ -154,10 +177,24 @@ internal sealed class FakeSiteHost : ISiteHost
     public Task Start()
     {
         Check(nameof(Start));
+        if (!_everStarted)
+        {
+            throw new InvalidOperationException($"{Me}: Start is for restarts; a new instance is started by its procedure.");
+        }
+
         IsRunning = true;
         var clock = Context.Sources;
         Note($"{Me} start: wall {clock.WallClock.GetUtcNow():O}, boot {clock.Monotonic.CurrentBoot}, {clock.Monotonic.SinceBootIncludingSuspend.Ticks}/{clock.Monotonic.SinceBootAwake.Ticks}");
         return Task.CompletedTask;
+    }
+
+    /// <summary>The start that a procedure bringing the instance into being makes.</summary>
+    private void StartIn(string procedure)
+    {
+        _everStarted = true;
+        IsRunning = true;
+        var clock = Context.Sources;
+        Note($"{Me} starts in {procedure}: wall {clock.WallClock.GetUtcNow():O}, boot {clock.Monotonic.CurrentBoot}");
     }
 
     public Task Stop()
@@ -171,6 +208,7 @@ internal sealed class FakeSiteHost : ISiteHost
     public Task<SiteBootstrap> Initialise()
     {
         Check(nameof(Initialise));
+        StartIn(nameof(Initialise));
         Note($"{Me} initialise");
         var administrator = new EntityRef(EntityKind.Principal, new EntityId(Context.Sources.Identifiers.NewVersion7()));
         var jobs = new EntityRef(EntityKind.Principal, new EntityId(new Guid("00000000-0000-4000-8000-000000000001")));
@@ -180,9 +218,34 @@ internal sealed class FakeSiteHost : ISiteHost
     public async Task<WriteOutcome<T>> Write<T>(SiteWrite<T> write)
     {
         Check(nameof(Write));
+        if (BeforeWrite is { } before)
+        {
+            await before();
+        }
+
+        if (ParallelYields)
+        {
+            await Task.WhenAll(Context.Interleaving.Yield().AsTask(), Context.Interleaving.Yield().AsTask());
+        }
+
+        if (YieldWithoutFlow)
+        {
+            Task yielded;
+            using (ExecutionContext.SuppressFlow())
+            {
+                yielded = Task.Run(() => Context.Interleaving.Yield().AsTask());
+            }
+
+            await yielded;
+        }
+
         for (var transaction = 1; transaction <= TransactionsPerWrite; transaction++)
         {
-            await Context.Interleaving.Yield();
+            if (!YieldInsideTransaction)
+            {
+                await Context.Interleaving.Yield();
+            }
+
             await using var connection = new SqliteConnection(Context.Database.ConnectionString);
             await connection.OpenAsync();
             await using var dbTransaction = await connection.BeginTransactionAsync();
@@ -190,9 +253,16 @@ internal sealed class FakeSiteHost : ISiteHost
             command.CommandText = CreateNotes + "; INSERT INTO notes (text) VALUES ($text)";
             command.Parameters.AddWithValue("$text", $"{Me} {write}");
             await command.ExecuteNonQueryAsync();
+            if (YieldInsideTransaction)
+            {
+                await Context.Interleaving.Yield();
+            }
+
             await dbTransaction.CommitAsync();
             Note($"{Me} {write.GetType().Name} transaction {transaction}: {write}");
         }
+
+        AfterWrite?.Invoke();
 
         var hlc = new Hlc(Context.Sources.WallClock.GetUtcNow().ToUnixTimeMilliseconds(), 0, Context.Site, _incarnation);
         var change = new ChangeRef(
@@ -264,6 +334,11 @@ internal sealed class FakeSiteHost : ISiteHost
             return new BatchOutcome(ExchangeResult.PullerStopped, ValueList<DeliveredChange>.Empty);
         }
 
+        if (BatchOverride?.Invoke(fetch, from) is { } overridden)
+        {
+            return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(overridden));
+        }
+
         // The batch is what the answer says, which is what a replayed answer makes visible.
         var parts = Encoding.UTF8.GetString(answer.Content.Span).Split(' ');
         var stream = new OriginStream(new SiteId(Guid.Parse(parts[1])), new IncarnationId(Guid.Parse(parts[2])));
@@ -285,9 +360,41 @@ internal sealed class FakeSiteHost : ISiteHost
         return Task.FromResult(new ChunkSetOutcome(ValueList<EntityRef>.Empty));
     }
 
-    public Task<ExchangeMessage> Respond(ExchangeMessage request)
+    /// <summary>The fake's own loop for everything, built from its steps, as the product's must be.</summary>
+    public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
+    {
+        Check(nameof(PullEverything));
+        Note($"{Me} pulls everything from {responder.Peer}");
+        var handshake = await OpenPull(responder);
+        var delivered = new List<DeliveredChange>();
+        DeliveryReport Report(ExchangeResult result) =>
+            new(Me, responder.Peer, result, new ValueList<DeliveredChange>(delivered)) { ResponderFenced = handshake.ResponderFenced };
+        if (handshake.Result != ExchangeResult.Completed)
+        {
+            return Report(handshake.Result);
+        }
+
+        foreach (var extent in handshake.Streams)
+        {
+            while (Held(extent.Stream) < extent.Through.Value)
+            {
+                var batch = await PullChanges(responder, new StreamFetch(extent.Stream, extent.Through));
+                delivered.AddRange(batch.Delivered);
+                if (batch.Result != ExchangeResult.Completed)
+                {
+                    return Report(batch.Result);
+                }
+            }
+        }
+
+        await PullChunkSets(responder);
+        return Report(ExchangeResult.Completed);
+    }
+
+    public Task<ExchangeMessage> Respond(SiteId caller, ExchangeMessage request)
     {
         Check(nameof(Respond));
+        Callers.Add(caller);
         Note($"{Me} answers '{Encoding.UTF8.GetString(request.Content.Span)}'");
         return Task.FromResult(new ExchangeMessage(request.Content.Span));
     }
@@ -306,6 +413,7 @@ internal sealed class FakeSiteHost : ISiteHost
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
     {
         Check(nameof(RestoreBackup));
+        StartIn(nameof(RestoreBackup));
         var answered = await peer.Send(Message($"incarnations, from {Me}")) is not null;
         Note($"{Me} restores, peer {peer.Peer} {(answered ? "answered" : "unreachable")}");
         return new RestoreReport(Me, AdoptionStep);
@@ -323,7 +431,7 @@ internal sealed class FakeSiteHost : ISiteHost
     {
         Check(nameof(CompleteRestore));
         Note($"{Me} completes");
-        return Task.FromResult(new RestoreReport(Me, RestoreStep.Open));
+        return Task.FromResult(new RestoreReport(Me, CompletionStep));
     }
 
     public Task<SeedFile> ExportSeed()
@@ -336,6 +444,7 @@ internal sealed class FakeSiteHost : ISiteHost
     public async Task<RestoreReport> LoadSeed(SeedFile seed, IPeerChannel peer)
     {
         Check(nameof(LoadSeed));
+        StartIn(nameof(LoadSeed));
         var answered = await peer.Send(Message($"incarnations, from {Me}")) is not null;
         Note($"{Me} loads '{Encoding.UTF8.GetString(seed.Content.Span)}', peer {peer.Peer} {(answered ? "answered" : "unreachable")}");
         return new RestoreReport(Me, AdoptionStep);
@@ -376,7 +485,13 @@ internal sealed class FakeSiteHost : ISiteHost
 
     public Task<ValueList<RowRemoval>> Removals() => Task.FromResult(ValueList<RowRemoval>.Empty);
 
-    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+    public bool ThrowOnDispose { get; set; }
+
+    public ValueTask DisposeAsync()
+    {
+        Note($"{Me} disposed");
+        return ThrowOnDispose ? ValueTask.FromException(new InvalidOperationException($"{Me} failed to dispose")) : ValueTask.CompletedTask;
+    }
 
     /// <summary>A delivered change at the given place in a stream, the same every time it is delivered.</summary>
     public static DeliveredChange Delivered(OriginStream stream, long sequence)

@@ -188,4 +188,112 @@ public class PullTests
         Assert.Equal(ExchangeResult.Unreachable, (await world.Act(new DeliverForged(A, reference, new Forgery.SecondWrite()))).Result);
         await Assert.ThrowsAsync<InvalidOperationException>(() => world.Act(new DeliverForged(B, FakeSiteHost.Delivered(stream, 9).Change, new Forgery.ReusedCoordinates())));
     }
+
+    [Fact]
+    public async Task An_unqualified_pull_of_everything_is_the_product_loop_and_any_option_is_conducted_step_by_step()
+    {
+        var (world, site, s1, _) = await TwoStreams();
+        await using var _ = world;
+
+        var whole = await world.Act(Pull.Everything(A, B));
+        Assert.Equal("s1#1 s1#2 s1#3 s1#4 s1#5 s2#1 s2#2 s2#3", Delivered(whole, s1));
+        Assert.Equal((A, B, ExchangeResult.Completed), (whole.Puller, whole.Responder, whole.Result));
+        Assert.Single(site.Entries("A pulls everything from B"));
+
+        await world.Act(Pull.Everything(A, B) with { BatchSize = 2 });
+        await world.Act(Pull.Everything(A, B) with { DeliverTwice = true });
+        await world.Act(new Pull(A, B, new PullSelection.RandomOrder(3)));
+        Assert.Single(site.Entries("A pulls everything from B"));
+    }
+
+    [Fact]
+    public async Task A_host_that_delivers_beyond_the_named_change_or_the_limit_fails_the_pull()
+    {
+        var (world, site, s1, s2) = await TwoStreams();
+        await using var _ = world;
+        site[A].BatchOverride = (fetch, held) => [.. Enumerable.Range((int)held + 1, 3).Select(n => FakeSiteHost.Delivered(fetch.Stream, n))];
+
+        var beyond = await Assert.ThrowsAsync<InvalidOperationException>(() => world.Act(new Pull(A, B, new PullSelection.Through(Change(s2, 2)))));
+        Assert.Contains("for a fetch through 2", beyond.Message, StringComparison.Ordinal);
+        var tooMany = await Assert.ThrowsAsync<InvalidOperationException>(() => world.Act(new Pull(A, B, new PullSelection.Batch(s1, 2))));
+        Assert.Contains("for a fetch of at most 2", tooMany.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_host_that_answers_a_fetch_without_advancing_fails_the_pull()
+    {
+        var (world, site, _, _) = await TwoStreams();
+        await using var _ = world;
+        site[A].BatchOverride = (fetch, _) => [FakeSiteHost.Delivered(fetch.Stream, 1)];
+
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => world.Act(Pull.Everything(A, B) with { BatchSize = 1 }));
+
+        Assert.Contains("no change of", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_batch_of_a_stream_not_selected_or_already_complete_fetches_nothing()
+    {
+        var (world, site, s1, _) = await TwoStreams();
+        await using var _ = world;
+        await world.Act(new Pull(A, B, new PullSelection.Through(Change(s1, 5))));
+        var fetches = Fetches(site).Count;
+
+        var complete = await world.Act(new Pull(A, B, new PullSelection.Batch(s1, 2)));
+        var elsewhere = new OriginStream(s1.Site, new IncarnationId(new Guid("00000000-0000-4000-8000-0000000000e9")));
+        var unselected = await world.Act(new Pull(A, B, new PullSelection.Batch(elsewhere, 2)));
+
+        Assert.Empty(complete.Delivered);
+        Assert.Empty(unselected.Delivered);
+        Assert.Equal(fetches, Fetches(site).Count);
+    }
+
+    [Fact]
+    public async Task Stopping_after_applying_goes_with_the_first_fetch_made_past_a_complete_stream()
+    {
+        var (world, site, s1, _) = await TwoStreams();
+        await using var _ = world;
+        await world.Act(new Pull(A, B, new PullSelection.Through(Change(s1, 5))));
+
+        var report = await world.Act(Pull.Everything(A, B) with { BatchSize = 10, StopAfterApplying = 2 });
+
+        Assert.Equal(ExchangeResult.PullerStopped, report.Result);
+        Assert.Contains($"fetches {s1.Site} 0..3, limit 10, stop 2", Fetches(site)[^1], StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task A_forged_change_is_built_from_a_whole_copy_first_by_site_name_then_instance()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        var b = (await world.Observe.Replication(B)).Site;
+        var original = new ChangeEnvelope(
+            new ChangeId(new Guid("00000000-0000-7000-8000-0000000000f1")), new Coordinates(b, First, new Sequence(1)),
+            new Hlc(1, 0, b, First), world.Spec.Start, EntityKind.Page, new EntityId(new Guid("00000000-0000-7000-8000-0000000000f2")),
+            PurgeScope.Empty, OperationKind.Update, "{}", ValueSet<EntityRef>.Empty, null, ValueSet<ContentHash>.Empty, isStub: false);
+        var reference = new ChangeRef(original.Id, original.Coordinates, original.Hlc);
+        site[A].LogEntries.Add(new StoredChange(original, StoredForm.Stub, world.Spec.Start, RunningTime.Zero));
+        site[B].LogEntries.Add(new StoredChange(original, StoredForm.Whole, world.Spec.Start, RunningTime.Zero));
+
+        Assert.Equal(B, (await world.Act(new DeliverForged(B, reference, new Forgery.OtherCoordinates()))).Responder);
+        site[A].LogEntries[0] = new StoredChange(original, StoredForm.Whole, world.Spec.Start, RunningTime.Zero);
+        Assert.Equal(A, (await world.Act(new DeliverForged(B, reference, new Forgery.OtherCoordinates()))).Responder);
+
+        site[B].Mode = SiteMode.OpenIsolated;
+        Assert.Equal(ExchangeResult.Unreachable, (await world.Act(new DeliverForged(B, reference, new Forgery.OtherCoordinates()))).Result);
+    }
+
+    [Fact]
+    public async Task A_responder_is_told_which_site_calls()
+    {
+        var (world, site, _, _) = await TwoStreams();
+        await using var _ = world;
+        var a = (await world.Observe.Replication(A)).Site;
+        site[B].Callers.Clear();
+
+        await world.Act(Pull.Everything(A, B));
+
+        Assert.NotEmpty(site[B].Callers);
+        Assert.All(site[B].Callers, c => Assert.Equal(a, c));
+    }
 }

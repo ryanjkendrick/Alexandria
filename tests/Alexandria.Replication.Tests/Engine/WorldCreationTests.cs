@@ -15,7 +15,7 @@ public class WorldCreationTests
 
         Assert.Equal(
             [
-                "A start", "A initialise", "A ConfigurePeer transaction 1", "A exports a seed", "B start",
+                "A starts in Initialise", "A initialise", "A ConfigurePeer transaction 1", "A exports a seed", "B starts in LoadSeed",
                 "B loads 'seed exported at A'", "B completes", "B ConfigurePeer transaction 1",
             ],
             site.Journal.Where(e => !e.Contains("answers", StringComparison.Ordinal)).Select(e => e.Split([':', ','])[0]));
@@ -80,5 +80,42 @@ public class WorldCreationTests
         Assert.False(b.OperatingSystemSynchronised);
         Assert.NotEqual(a.Boot, b.Boot);
         Assert.Equal(TimeSpan.Zero, b.SinceBootAwake);
+    }
+
+    [Fact]
+    public async Task The_second_site_must_open_while_the_world_is_built()
+    {
+        var error = await Assert.ThrowsAsync<InvalidOperationException>(
+            () => Create(configure: host => host.CompletionStep = RestoreStep.Replaying));
+        Assert.Contains("CompleteRestore answered Replaying", error.Message, StringComparison.Ordinal);
+
+        var (world, site) = await Create(configure: host => host.AdoptionStep = RestoreStep.Open);
+        await using var _ = world;
+        Assert.Empty(site.Entries("completes"));
+    }
+
+    [Fact]
+    public async Task No_new_instance_is_started_with_Start_its_procedure_starts_it()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        var backup = await world.Act(new TakeBackup(A));
+        await world.Act(new RestoreBackup(backup) { Rejoin = true });
+        await world.Act(new SeedSite(await world.Act(new ExportSeed(new SiteRef("A", 2))), B));
+
+        Assert.Equal(
+            ["A starts in Initialise", "B starts in LoadSeed", "A#2 starts in RestoreBackup", "B#2 starts in LoadSeed"],
+            site.Entries("start").Select(e => e.Split(':')[0]));
+    }
+
+    [Fact]
+    public async Task Disposing_the_world_disposes_every_host_even_when_one_fails()
+    {
+        var (world, site) = await Create();
+        site[A].ThrowOnDispose = true;
+
+        await Assert.ThrowsAsync<InvalidOperationException>(async () => await world.DisposeAsync());
+
+        Assert.Equal(["A disposed", "B disposed"], site.Entries("disposed"));
     }
 }

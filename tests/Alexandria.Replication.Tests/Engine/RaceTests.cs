@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
 using Alexandria.Simulation.Hosting;
 using static Alexandria.Replication.Tests.Engine.Worlds;
 
@@ -107,7 +108,8 @@ public class RaceTests
         Assert.Equal(2, (await world.Race(prepared)).Runs.Count);
 
         var acting = prepared with { Verify = async (w, run) => await w.Act(Project(w, A, "not allowed")) };
-        await Assert.ThrowsAsync<InvalidOperationException>(() => world.Race(acting));
+        var refused = await Assert.ThrowsAsync<RaceFailedException>(() => world.Race(acting));
+        Assert.IsType<InvalidOperationException>(refused.InnerException);
     }
 
     [Fact]
@@ -117,9 +119,11 @@ public class RaceTests
         await using var _ = world;
         var failing = TwoWrites(3, 1) with { Verify = (w, run) => throw new InvalidOperationException($"repetition {run.Repetition}") };
 
-        var error = await Assert.ThrowsAsync<InvalidOperationException>(() => world.Race(failing));
+        var error = await Assert.ThrowsAsync<RaceFailedException>(() => world.Race(failing));
 
-        Assert.Equal("repetition 0", error.Message);
+        Assert.Equal("repetition 0", error.InnerException?.Message);
+        Assert.Contains("at repetition 0 (seed 1)", error.Message, StringComparison.Ordinal);
+        Assert.Contains("Seed = 1 and Repetitions = 1", error.Message, StringComparison.Ordinal);
     }
 
     [Fact]

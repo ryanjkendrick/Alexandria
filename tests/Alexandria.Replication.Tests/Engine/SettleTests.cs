@@ -82,4 +82,15 @@ public class SettleTests
         site[A].ResponderFenced = _ => true;
         Assert.Equal("A<-B B<-A A<-B B<-A A<-B B<-A", Pairs(await world.Act(new Settle { MaxRounds = 3 })));
     }
+
+    [Fact]
+    public async Task Every_pull_of_Settle_is_the_product_loop()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+
+        var reports = await world.Act(new Settle());
+
+        Assert.Equal(reports.Count, site.Entries("pulls everything from").Count);
+    }
 }

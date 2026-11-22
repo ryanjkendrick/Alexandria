@@ -83,7 +83,7 @@ public class DeterminismTests
     public void Seeds_derived_for_a_purpose_are_the_same_on_every_platform()
     {
         // Fixed values: they would change if a derivation came to depend on the process or platform.
-        Assert.Equal(SeededRandom.Derive(1, "engine"), SeededRandom.Derive(1, "engine"));
+        Assert.Equal(0x4659562A010FD9D0UL, SeededRandom.Derive(1, "engine")); // FNV-1a of the name, mixed by SplitMix64
         Assert.NotEqual(SeededRandom.Derive(1, "engine"), SeededRandom.Derive(1, "site identifiers"));
         Assert.Equal(0xE220A8397B1DCDAFUL, new SeededRandom(0).NextUInt64()); // SplitMix64's published first value
     }

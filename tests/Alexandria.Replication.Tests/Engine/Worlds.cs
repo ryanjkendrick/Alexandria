@@ -12,10 +12,11 @@ internal static class Worlds
     public static readonly SiteRef B = new("B");
 
     public static async Task<(SimulatedWorld World, FakeSite Site)> Create(
-        WorldSpec? spec = null, Action<FakeSiteHost>? configure = null, ISiteDatabaseProvider? databases = null)
+        WorldSpec? spec = null, Action<FakeSiteHost>? configure = null, ISiteDatabaseProvider? databases = null,
+        TimeSpan? raceWatchdog = null)
     {
         var site = new FakeSite { OnCreate = configure };
-        var engine = new SimulationEngine(site, databases ?? new SqliteMemoryDatabaseProvider());
+        var engine = new SimulationEngine(site, databases ?? new SqliteMemoryDatabaseProvider(), raceWatchdog);
         var world = await engine.CreateAsync(spec ?? WorldSpec.TwoSites, TestContext.Current.CancellationToken);
         return ((SimulatedWorld)world, site);
     }
