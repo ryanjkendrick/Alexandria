@@ -3,8 +3,8 @@
 The engine (`tests/Alexandria.Simulation/Engine`) implements the simulation contract. It builds
 worlds, moves clocks and bytes and chooses orders, all from the world's seed. Everything a rule
 decides is asked of the product through one seam, the site host (`Hosting/ISiteHost.cs`).
-`Product/ProductSite.cs` is the product's host; today every member throws
-`SiteHostNotImplementedException`, which the engine turns into the contract's
+`Product/ProductSite.cs` is the product's host; every member the product does not have yet
+throws `SiteHostNotImplementedException`, which the engine turns into the contract's
 `NotImplementedException`. Tests obtain the engine from `Simulations.Factory`; the variable
 `ALEXANDRIA_TEST_PROVIDER` (`sqlite`, the default, or `postgres` from P0-19) chooses the database.
 
@@ -17,21 +17,24 @@ a table; `DescribeSeed` and `FindText` in a seed P0-11; `FindText` in a database
 |---|---|---|
 | `Initialise` | starts the first site: first incarnation, bootstrap administrator | P0-8 |
 | `Start`, `Stop` | restart after a stop; stop or crash. `Start` is never called on a new instance | P0-8 |
-| `Write` | every `SiteWrite`: `ConfigurePeer` (register), `CreateProject`, `CreatePage`, `UpdatePage` | P0-8 |
-| | the other domain handlers | P0-9 |
+| `Write` | `ConfigurePeer` (register), `CreateProject` | P0-8 |
+| | `CreatePage`, `UpdatePage`, `ConfigurePeer` (enable, disable) and the other domain handlers | P0-9 |
 | | `AcceptSkew` P0-10; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
 | `SetBuild` | unknown types and removal versions P0-9; re-projection P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop, for an unqualified pull of everything | P0-9 |
 | `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull, for narrowed selections and options | P0-9 |
-| `Respond(caller, request)` | the responder; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
+| `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
+| | the responder of the exchange; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
 | `ReceiveForged` | admission and judgement of a forged change; above a fence P0-11 | P0-9 |
-| `RestoreBackup`, `LoadSeed` | start the new instance, adopt, check, capture the high-water mark | P0-11 |
-| `EnableReplication`, `CompleteRestore`, `ExportSeed` | adoption after isolation, open check, seed | P0-11 |
+| `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark | P0-8 |
+| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors | P0-8 |
+| `RestoreBackup`, `EnableReplication` | restore, adoption after isolation; and completing the seed's adoption | P0-11 |
 | `State` | registers P0-9; projections P0-12 | P0-9 |
 | `RecomputedProjections`, `Derived`, `Removals` | P0-12, P0-15, P0-13 | |
-| `Replication` | clocks and mode P0-8; cursors, buffer, peers P0-9; incarnations P0-11 | P0-8 |
-| `Log`, `Report` | rows P0-8, dispositions P0-9, forms P0-13; alerts from P0-8 on | P0-8 |
+| `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
+| | cursors as the exchange moves them, the buffer, peers' reports P0-9; fences P0-11 | |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions P0-9, forms P0-13 | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -45,6 +48,14 @@ implements the same seam with a provider of its own whose "database" is a key to
 **A new instance is started by its procedure.** `Initialise`, `LoadSeed` and `RestoreBackup` each
 start the service as part of the procedure, in the order the rules decide (I-9: nothing is
 written under the old incarnation before adoption). `Start` is for restarts only.
+
+**As built in P0-8.** The host composes one `SiteService` (`Alexandria.Replication.Sites`) on an
+`EfSiteStore` (`Alexandria.Infrastructure.Persistence`) over the instance's database, with the
+machine's sources. Every member it implements calls one procedure of the service and maps values;
+the rules are in `Alexandria.Core` (the guard, the HLC, the stamp) and `Alexandria.Replication`.
+The race scheduler's yield is `Product/InterleavingInterceptor.cs`, an EF Core
+`DbTransactionInterceptor` the host passes in `SiteDatabaseSettings.Interceptors`; every write is
+one transaction begun asynchronously, so each local write yields exactly once.
 
 ## What must exist before a test can run
 
