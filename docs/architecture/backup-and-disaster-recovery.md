@@ -254,10 +254,12 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    incarnations, and the peer retires the earlier automatically with a fence covering what it
    received. Fencing is a high-water mark: changes under a retired incarnation at or below its fence
    are still accepted, so the restored site's own unreplicated changes from the backup are not
-   lost; a stale instance that is still running self-fences when it learns of the retirement.
-   The site also records a cursor for each incarnation of its own that it has just retired, at
-   the sequence the backup had reached, so that its own earlier changes count as applied (rule
-   I-7). Without it, a project deleted later would report all of its older content as unseen.
+   lost; a stale instance that is still running self-fences when it learns of the retirement,
+   and the peer, once it holds that instance's incarnation as retired, pulls nothing from it
+   (rule I-8). The site also records a cursor for each incarnation of its own that it has just
+   retired, at the sequence the backup had reached, so that its own earlier changes count as
+   applied (rule I-7). Without it, a project deleted later would report all of its older content
+   as unseen.
 3. **Check for pruned history** (before any replay). If the peer reports that the snapshot's
    watermark for any stream is older than its retained log, replay cannot make the site coherent.
    The tool stops and says so; the operator runs `alexandria site seed --from <peer>` instead. This

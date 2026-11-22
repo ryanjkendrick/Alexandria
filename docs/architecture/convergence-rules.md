@@ -39,21 +39,36 @@ deregistered (K-4).
 ## Identity
 
 **N-1. Identifiers need no coordination.** Every row created by a user action has a UUID v7 key
-generated at the origin.
+generated at the origin. Every identifier is 128 bits, and a site's identifier is a UUID. Wherever
+a rule compares identifiers (the lowest site id, the lowest row identifier), they are ordered as
+unsigned big-endian bytes.
 
 **N-2. Rows that two sites can create independently have derived identifiers.** Directory
 principals (hash of provider, realm and external identifier), chunking configurations (hash of the
 settings), derivation generations and chunks (hash of their inputs), embedding spaces (hash of the
 model file and settings), labels (hash of the normalised name) and **relation rows** (hash of what
 they relate; R-3, R-8) are the same row wherever they are created, so two creations are idempotent.
-Where such a row carries a payload that each creator computes independently (a space's probe
-vectors), the payload from the lowest site id wins.
+A derived identifier is a version-8 UUID holding the first 122 bits of the SHA-256 of its inputs.
+What these rows need is that nobody can construct a second input for a given identifier, and 122
+bits keep that out of reach. A blob's address and a generation's output hash are not identifiers,
+and stay full SHA-256 values.
 
-**N-3. Rows record origin coordinates.** Every replicated row records the coordinates of the change
-that created it. The `ProjectId` register of a page or document also records the coordinates of
-the change that last wrote it (`ProjectIdOrigin`). A row with a derived identifier that two sites
-created records the coordinates of the creation that wins under its rule: the origin site of the
-source for a generation or a vector (G-3, G-4), otherwise the lowest site id (N-2). Both sites
+Rows keyed by what they belong to are likewise one row wherever they are created: a project's model
+policy, a profile's access restriction, a principal's credential, a global setting by name, a
+site's own row.
+
+When two sites create one such row, a field that is a register merges as a register (R-1), and
+every other field of the creation follows the creation from the lowest site id, where the row's own
+rule does not say otherwise (G-3 for a generation, G-4 for a vector). A space's probe vectors,
+which each creator computes independently, are such a field.
+
+**N-3. Rows record origin coordinates.** Every replicated row created by a change of its own
+records the coordinates of that change. Rows published as a set, the chunks of a generation and the
+vectors of an embedding set, share the coordinates recorded for the set. The `ProjectId` register
+of a page or document also records the coordinates of the write it holds (`ProjectIdOrigin`), not
+of the write last applied, because only that converges. A row with a derived identifier that two
+sites created records the coordinates of the creation that wins under its rule: the origin site of
+the source for a generation or a vector (G-3, G-4), otherwise the lowest site id (N-2). Both sites
 therefore record the same coordinates, whichever creation each saw first.
 
 **N-4. Nothing refers to a change identifier.** No dependency, projection or rule names a change
@@ -73,45 +88,58 @@ and a change with sequence *n* is visible only after every change below *n* is v
 back.
 
 **T-2. The HLC follows commit order.** The transaction's HLC is taken under the same exclusion as
-the sequence and is stamped on the change and on every register and field the transaction writes.
+the sequence and is stamped on every change, register and field the transaction writes. One
+transaction therefore stamps everything it writes with one HLC.
 
 **T-3. An HLC is total and is never altered.** An HLC is (physical milliseconds, logical counter,
-site id, incarnation) and no two writes share one. A site's clock advances with its wall clock and
-with every HLC it applies. Once assigned, an HLC is not changed: not on the change, not on a row,
-and not when a receiver advances its own clock.
+site id, incarnation), and no two transactions share one. Wherever a projection compares the HLCs
+of registers on different rows and finds them equal, the lower row identifier wins (P-2, P-3). A
+site's clock advances with its wall clock and with the HLC of every change it **applies**. A
+recorded no-op, a stub and a discarded embedding set (D-4) do not move it: otherwise a no-op
+stamped a month ahead would carry the receiver's clock past T-4. Once assigned, an HLC is not
+changed: not on the change, not on a row, and not when a receiver advances its own clock.
 
 **T-4. Skew is deferred, not rewritten.** A received change whose physical time is more than the
 skew bound (default 60 seconds) ahead of the receiver's **reference time** is stored in the buffer
 with reason `ClockSkew` and not applied; the applied watermark does not pass it; an alert names the
 origin; it is retried every cycle. The reference time is the later of the receiver's wall clock
 and the physical component of the receiver's own last HLC: if the receiver's clock is already
-there, accepting the change costs nothing.
+there, accepting the change costs nothing. The skew check comes after the purge check and before
+every other judgement (D-7), so a recorded no-op of X-2 and a stub are never buffered for skew.
 
 **T-5. An origin does not stamp a write from a jumped clock.** A site refuses to write, goes
 read-only and raises an alert when its wall clock is ahead of its last HLC plus the time elapsed
-since on a monotonic clock that counts suspend, by more than the skew bound. When that
-elapsed-time evidence is gone (after a reboot), the new time is accepted only when an independent
-source corroborates it: the operating system reports its clock synchronised, or the peer's clock
-agrees within the bound. A site with no peer accepts it with an audit event. A backward jump needs
-no guard: the HLC continues from its last value on the logical counter. A logical counter that
-would overflow stops writes rather than wrapping.
+since on a monotonic clock that counts suspend, by more than the skew bound. This clock counts
+suspend because the wall clock rightly moves while the machine is suspended. When that
+elapsed-time evidence is gone (after a reboot), a wall clock no further ahead of the last HLC than
+the skew bound is accepted without corroboration. One further ahead is accepted only when an
+independent source corroborates it: the operating system reports its clock synchronised, or the
+peer's clock agrees within the bound. A site with no peer accepts it with an audit event.
+Corroboration is an event, not a standing state: it happens when a time is accepted after a
+reboot, and when a site first starts. The operating system's flag is read then and never
+continuously, and the site keeps the wall-clock and monotonic readings taken at that moment
+(T-8). A backward jump needs no guard: the HLC continues from its last value on the logical
+counter. A logical counter that would overflow stops writes rather than wrapping.
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 applies the deferred changes as they are and advances the receiver's HLC to them. By T-4 the
 origin then accepts the receiver's later writes without a second override.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
-Ages are measured by K-2.
+Ages are measured by K-2. Lag is read from wall-clock fields and is never negative: it is zero, or
+the receiver's wall clock less the change's `CreatedAt`, whichever is greater. A stream that is
+ahead is reported by T-8.
 
 **T-8. Accepted skew is still reported.** T-4 and T-5 each compare a step with the step before it,
 so a clock that gains a little at a time passes both, and two sites can ratchet each other's HLCs
 hours ahead of real time. A site therefore raises a non-blocking alert, and shows the figure on its
 dashboard, whenever the physical component of its own HLC or of a change it receives is ahead of
-its wall clock by more than the skew bound, and whenever its wall clock has parted from its
-suspend-counting monotonic clock by more than the bound since the wall clock was last corroborated
-(T-5). Nothing is refused on this alert. It exists so that the drift is seen while it is small,
-because a site restored or seeded without its peer stamps from real time and loses last-writer-wins
-to every HLC that ran ahead.
+its wall clock by more than the skew bound, naming the stream that is ahead; and whenever its wall
+clock has parted from its suspend-counting monotonic clock by more than the bound since the last
+corroboration (T-5), whatever the operating system's flag says meanwhile. Nothing is refused on
+this alert. It exists so that the drift is seen while it is small, because a site restored or
+seeded without its peer stamps from real time and loses last-writer-wins to every HLC that ran
+ahead.
 
 ## Incarnations
 
@@ -134,7 +162,9 @@ not in the map.
 **I-5. The evaluation order is fixed.** On every incarnation update: (1) merge the incoming retired
 map into the local one; (2) remove every key of the merged map from the candidates for that site;
 (3) the highest remaining candidate is current, and every other remaining candidate is retired
-with a fence equal to the evaluating site's received sequence for it.
+with a fence equal to the evaluating site's received sequence for it. The candidates are the
+stored current incarnation and the incoming one, each with its adoption HLC
+(`CurrentIncarnationHlc`). Afterwards exactly one remains, and every other is in the retired map.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports into its own HLC before adopting its new
@@ -144,10 +174,16 @@ incarnation.
 site up to its fence, including the puller's own retired incarnations held by the peer. A cursor
 is never pruned: a complete retired stream is a no-op until its fence rises. A site keeps a cursor
 for an incarnation of its own that it has retired as well, starting at the sequence that incarnation
-had reached, so that its own earlier changes count as applied (P-6).
+had reached, so that its own earlier changes count as applied (P-6). A responder serves every
+stream it holds, whoever its origin: that is what makes a site's own retired streams reachable. It
+is not forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is
-retired goes read-only, stops publishing changes and raises an alert.
+retired goes read-only, stops publishing changes and raises an alert. A site does not pull from an
+instance whose current incarnation it holds as retired: the handshake tells that instance so, and
+it fences itself. Otherwise a stale instance that purged an entity above its fence would serve
+stubs for the entity's changes below it, and the receiver would record them as no-ops for an entity
+nobody live had purged.
 
 **I-9. A restored site writes nothing before it adopts.** Between loading a backup or a seed and
 adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
@@ -155,7 +191,6 @@ audit event, no credential. What a restore has to record is written afterwards, 
 incarnation. A write made earlier would take the next sequence of the old incarnation, which the
 peer may already hold for a different change.
 
-## Registers and sets
 ## Registers and sets
 
 **R-1. A mutable row is a last-writer-wins register.** It stores `UpdatedHlc`. A write, local or
@@ -186,8 +221,9 @@ is purged.
 
 **R-5. History is immutable.** Page revisions, document versions, derivation generations, messages,
 audit events, purge records and changes are never modified once written, except as a purge defines
-(X-5, X-6, X-8), as an expunge redacts messages (X-7), and as origin-wins resolution replaces a
-losing publication of a generation or a vector (G-3, G-4). A second write to a row of user history
+(X-5, X-6, X-8), as an expunge redacts messages (X-7), as the fields of a purge record merge
+(X-1), and as origin-wins resolution replaces a losing publication of a generation or a vector
+(G-3, G-4). A second write to a row of user history
 is rejected; the replay of a row's own creation is skipped, and the independent creation of a row
 with a derived identifier is resolved by that row's rule (D-7).
 
@@ -226,13 +262,13 @@ register; an editor re-parents it by writing a new value.
 
 **P-3. Project key** (`Project.Key`). Inputs: the `RequestedKey` registers of every project that
 has not been purged, live or deleted. Keys are compared in their normalised form, which is the form
-stored. Projects are taken in the order of their key registers' HLCs, which is total because no two
-writes share an HLC (T-3);
-each receives its requested key if no earlier allocation holds it, otherwise the first of
-`<key>-2`, `<key>-3`, ... that no earlier allocation holds. A deleted project keeps its key until
-it is purged. A key therefore moves only when its holder is purged or renamed, never on a delete or
-a restore. The owner of a project whose key was suffixed is told only that the key was taken, never
-by what, because the holder may be a project they cannot see.
+stored. Projects are taken in the order of their key registers' HLCs, ties by lowest project id,
+since one transaction stamps every register it writes with one HLC (T-2, T-3). Each receives its
+requested key if no earlier allocation holds it, otherwise the first of `<key>-2`, `<key>-3`, ...
+that no earlier allocation holds. A deleted project keeps its key until it is purged. A key
+therefore moves only when its holder is purged or renamed, never on a delete or a restore. The
+owner of a project whose key was suffixed is told only that the key was taken, never by what,
+because the holder may be a project they cannot see.
 
 **P-4. Current revision and conflict.** Inputs: the revision graph (every `PageRevision` or
 `DocumentVersion` with its parent and merged-from edges) and the purge set. A purged revision stays
@@ -251,8 +287,9 @@ its `DeletedHeads` or an ancestor of one. `IsDeleted`: *D* is non-empty and ever
 (P-4) is covered by a record in *D*. `IsDeleteConflicted`: *D* is non-empty and the entity is not
 deleted. Only `Restore` writes `RestoreHlc`: the explicit restore, the banner's keep action, and a
 save made through the UI on an entity the user can see is deleted or conflicted (in the same
-transaction as the revision). A replicated `AddRevision` never writes it. Metadata changes never
-affect liveness.
+transaction as the revision). A replicated `AddRevision` never writes it, and nor does a save
+through the API: on a deleted entity it makes the entity delete-conflicted, as a replicated
+revision does. The API has an explicit restore. Metadata changes never affect liveness.
 
 **P-6. Liveness of a project** (`IsDeleted`, `HasUnseenContent`). Inputs: the grow-only set
 `Deletes = {(DeletedHlc, ObservedWatermarks, ObservedAbove)}`, the register `RestoreHlc`, and the
@@ -262,23 +299,29 @@ incarnation of its own that it has retired, the sequence that incarnation had re
 also records, in `ObservedAbove`, the membership coordinates of the live content of the project
 that the site holds **above** those watermarks, which is empty unless an unrelated change in a
 stream is buffered. A record *covers* coordinates that are at or below its watermark for their
-origin incarnation, or that it lists.
+origin incarnation, or that it lists. The **live content** of a project is every page and
+document in it that is not deleted (P-5), and every revision, version and undeleted attachment
+(P-7) of one.
 
 Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty.
 `HasUnseenContent`: *D* is non-empty and some live content of the project has membership
 coordinates that no record in *D* covers. Membership coordinates are, for a page or document, the
-coordinates of the change that last wrote its `ProjectId` (N-3), so a move in counts like a
+coordinates of the write its `ProjectId` register holds (N-3), so a move in counts like a
 creation; for a revision, version or attachment, its own creation coordinates. A watermark for an
 incarnation a record does not name is zero. While `HasUnseenContent` stands the project is not
 purged (X-3); an Admin restores it or confirms the deletion with a new record, which covers
 everything the confirming site holds, whatever else is buffered there.
+
+A local write into a project the site sees as deleted is refused as invalid; the project is
+restored first. A replicated one is applied (D-8) and raises unseen content.
 
 **P-7. Liveness of an attachment.** An attachment has no revision graph, so `DeletedHlc` and
 `RestoreHlc` are two registers that each keep their maximum, and the attachment is deleted when
 `DeletedHlc > RestoreHlc`. It also takes the project and the liveness of its page.
 
 **P-8. Lexically active generation.** For a source, the published generation ranking highest by
-`(ConfigId == active configuration, ExtractorVersion, ChunkerVersion, ConfigId)`. The tuple is
+`(ConfigId == active configuration, ExtractorVersion, ChunkerVersion, ConfigId)`. The two versions
+are integers and compare as numbers, and `ConfigId` compares as an identifier (N-1). The tuple is
 unique per source. The *semantically* active generation in an embedding space is site-local (the
 newest generation of the same source fully embedded there) and is not claimed to converge. A
 generation row exists only once its chunk set is complete (G-1), so a published generation is a
@@ -304,7 +347,7 @@ minimum, as for a protocol mismatch. The check is made in the handshake, not lef
 heads a delete observed, the source of a generation, the conversation of a message. The applier
 buffers a change whose dependencies are absent; it never fails the change and never applies it
 against a placeholder. A change with a purged entity in its purge scope (X-9) is not buffered:
-X-2 is checked first.
+X-2 is checked first (D-7).
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
@@ -335,7 +378,11 @@ one generation in one space, carrying the output hash *h* of the text it embedde
    is not the lexically active one (P-8): discarded and recorded. A site keeps chunks only for the
    lexically active generation and for cited ones (G-6), so it will never hold these;
 9. otherwise (no generation row yet, a row from a non-origin site with another hash, or the
-   chunks of the lexically active generation not yet held here): buffered until that changes.
+   chunks of the lexically active generation not yet held here): buffered with reason
+   `AwaitingGeneration` until that changes.
+
+Steps 1 and 2 are the purge check and the dependency check that every change passes in the order
+of D-7, so the skew check (T-4) and the check for an unknown type (D-9) fall between them.
 
 Buffering under step 9 is never passive. A set that waits for the chunks of the lexically active
 generation makes the site derive them or fetch them (G-8), and every set buffered for a source is
@@ -353,21 +400,38 @@ collector while it is buffered, and every apply, including a retry from the buff
 they are present and re-fetches any that are missing under a pin.
 
 **D-7. Apply is idempotent and ordered per origin.** Changes are applied in sequence order per
-origin incarnation; a change already seen by `Id` is skipped. A change that creates a row which is
-already present is one of three things, told apart by how the row is identified and by its
-coordinates, and they are judged in this order:
+origin incarnation; a change already seen by `Id` is skipped. A change whose coordinates the site
+already holds in its log under another `Id` is a fault, the one I-9 exists to prevent: where the
+log still holds that row, the change is rejected and reported. A site that no longer holds the row
+(seeded, or pruned) cannot detect it, and skips the change.
 
-1. **A replay.** The row is present with the same origin coordinates: skipped. A seed taken while
-   an earlier change in a stream was buffered holds rows that catch-up then replays, and a seeded
-   site has no log to recognise them by.
+**The order of judgement at apply is fixed:**
+
+1. the purge check (X-2): a change with a purged entity in its purge scope is a recorded no-op,
+   and so is a stub, always;
+2. the skew check (T-4);
+3. an unknown entity type, operation or removal version (D-9);
+4. dependencies (D-1).
+
+Only then is the change applied by its own rule. A site's clock moves only with a change it
+applies (T-3).
+
+A change that creates a row which is already present is one of three things, told apart by how the
+row is identified and by its coordinates, and they are judged in this order:
+
+1. **A replay.** The row is present with the same origin coordinates: skipped. Only the
+   coordinates are compared. A seed taken while an earlier change in a stream was buffered holds
+   rows that catch-up then replays, and a seeded site has no log to recognise them by.
 2. **An independent creation of a row with a derived identifier** (N-2). Two sites made the same
    row, so the coordinates differ and neither change is a replay. This is not an error and is
    never rejected: the row's own rule decides. For a generation that is G-1 and G-3, for a vector
-   G-4, and for a payload that each creator computed, N-2. Both sites end with the content and
-   the coordinates of the winner (N-3); where the content was identical, only the coordinates
-   can change.
+   G-4, and otherwise N-2. Both sites end with the content and the coordinates of the winner
+   (N-3). Where the content was identical, only the coordinates and, for a generation, the
+   recorded publisher can change, and they change only when the later creation is the winner.
 3. **A fault.** A row with a random identifier (N-1), which only one site can have created, is
-   named with other coordinates or other content. The change is rejected and reported.
+   named with other coordinates. The change is rejected and reported.
+
+A second write to an existing row of user history is not a creation: R-5 rejects it.
 
 **D-8. Apply runs the rules, not the permissions.** Replicated changes go through the domain
 handlers in replication mode: structure, registers and projections are enforced, the actor's
@@ -379,17 +443,22 @@ is buffered without stalling the received cursor and applied once the site is up
 carries the **removal version** its origin implements for the entity type, and a receiver that
 implements a lower one treats it as an unknown operation: it is buffered whole and never applied in
 part. Writes the receiver accepts to that entity meanwhile are removed when the purge is applied.
-The purge-scope check (X-2) comes before this one, and the origin's stubs for the entity are no-ops
-as usual, so the entity's other changes may fall silent before the purge can be applied; what the
-receiver holds of the entity stays until then. A newer receiver applies a purge of a lower removal
-version by its own procedure.
+The purge check (X-2) and the skew check (T-4) come before this one and the dependency check after
+it (D-7), and the origin's stubs for the entity are no-ops as usual, so the entity's other changes
+may fall silent before the purge can be applied; what the receiver holds of the entity stays until
+then. A newer receiver applies a purge of a lower removal version by its own procedure.
 
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
-dependency** longer than a bound (default 24 hours) is reported with the missing identifiers.
-With purged entities settled by X-2 and D-2, the only cause left is lost history, and the outcome
-is to reseed the lagging site. A change buffered as unknown (D-9) or for clock skew (T-4) is
-reported as that, with its own remedy, and never as lost history. So is a change waiting for an
-entity named by a purge that is buffered as unknown: it is reported with that purge.
+dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. The
+bound is measured in the site's running time (K-2) since the change was buffered, so a clock that
+jumps does not turn every buffered change into lost history. With purged entities settled by X-2
+and D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A
+change buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy,
+and never as lost history. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
+never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
+entity named by a purge that is buffered as unknown is reported with that purge, and not as lost
+history. Its buffer reason stays the missing dependency; that it waits on such a purge is worked
+out when it is reported, not stored.
 
 ## Purge
 
@@ -408,17 +477,21 @@ the stub fields of two purges of one revision are equal, being taken from the re
 is never a no-op (X-2): each one is merged.
 
 **X-2. What happens to later changes.** A change is a recorded no-op when any entity in its
-**purge scope** (X-9) is in the purge set, `Restore` included. The purge check comes before the
-dependency check (D-1): such a change is a no-op whatever else it names, and is never buffered for
-something that was removed with its entity.
+**purge scope** (X-9) is in the purge set, `Restore` included. The purge check is the first
+judgement at apply (D-7), before the skew check (T-4), the check for an unknown type or removal
+version (D-9) and the dependency check (D-1): such a change is a no-op whatever else it names, is
+never buffered, for skew or for something that was removed with its entity, and does not move the
+site's clock (T-3).
 
 It is stored as a **stub**, so that content purged before it arrived is not kept in the log. A stub
-is marked as one. It keeps the change's identifier, coordinates, HLC, entity type, entity, purge
-scope and operation, and for a revision the graph fields of X-6; it has no payload and names no
-blob, so it keeps none live (K-5). **A stub is a recorded no-op at every site that receives it**,
-whether or not the purge has reached that site yet. This is safe because a stub exists only when an
-entity in its scope is in the purge set somewhere, the set is never pruned, and the purge that put
-it there is never itself a stub, so the purge follows.
+is marked as one. It keeps the change's identifier, coordinates, HLC, creation time, entity type,
+entity, purge scope and operation, and the time and running-time reading at which the site holding
+it stored it. It keeps no actor and no dependencies, and names no blob, so it keeps none live
+(K-5). For a revision or version its payload is exactly the graph fields of X-6; any other stub has
+no payload. **A stub is a recorded no-op at every site that receives it**, whether or not the
+purge has reached that site yet. This is safe because a stub exists only when an entity in its
+scope is in the purge set somewhere, the set is never pruned, and the purge that put it there is
+never itself a stub, so the purge follows.
 
 **A `Purge` is never a no-op and never becomes a stub.** Its change keeps its payload for as long
 as the row is in the log, whatever X-5 and X-8 do to the entity's other changes. A purge of an
@@ -445,17 +518,19 @@ project is purged is **orphaned**, visible only to System Administrators until o
 project or expunges it, and never purged by retention. The only thing a purge creates is the stub
 row of X-6.
 
-**X-3. When retention purges.** The retention job at either site issues a purge for an entity when
-all of these hold:
+**X-3. When retention purges.** Retention purges whole pages, documents and projects, and nothing
+else: a deleted attachment goes with its page, or by expunge (X-6). The retention job at either
+site issues a purge for such an entity when all of these hold:
 
-- it is deleted by projection and not delete-conflicted (P-5, P-7), and for a project it has no
-  unseen content (P-6);
+- it is deleted by projection and not delete-conflicted (P-5), and for a project it has no unseen
+  content (P-6);
 - every peer's applied watermark has passed its latest delete record (K-4);
 - the minimum age (default 90 days, measured on both clocks of K-2) has passed since that record;
 - **every registered peer is current**: replication with it is enabled, a pull from it has
   completed within the freshness window (default five minutes), this site's applied watermarks
   cover the head sequences the peer reported in that pull, and nothing from that peer is buffered;
-- the two sites run the same rule version (P-9).
+- every registered peer reported, in the last completed pull from it, the rule version this site
+  runs (P-9).
 
 The acknowledgement shows that the peer saw the delete. It does not show that the peer has left
 the entity deleted: during a partition the peer may have restored it and worked on it for months,
@@ -486,20 +561,22 @@ again. A change in the buffer that has the entity in its purge scope becomes a s
 buffer, so nothing waits for what the purge removed and the applied watermark is not held back
 (D-5). Its blobs become unreferenced and pass through the collector (K-5).
 
-**X-6. A single revision, version or attachment may be purged.** Only an expunge does this;
-retention purges whole pages and documents. A purged revision or version leaves a **stub**: its
-identifier, its owning entity, its parent and merged-from edges, its HLC and its origin
-coordinates. The `Purge` change **carries those fields itself**. Applying it reduces the revision
-to the stub if the revision is there and creates the stub if it is not, so a site that receives the
-purge before the revision (a restored site replaying streams in another order) ends with the same
-graph as one that received them the other way round; the revision's own `AddRevision`, arriving
-later, is the no-op of X-2. The revision's text, summary, author, file name, blob reference and
-derived data are removed as in X-5, and the stub that replaces its `AddRevision` payload keeps the
-same fields as the stub row. The stub keeps the graph connected, so P-4 treats the revision as
-transparent and P-5 still finds its ancestors. A stub row exists only while its page or document
-is not purged: the purge of a revision whose page is already purged is merged into the purge set
-(X-1) and creates nothing, and the page's purge removes stub rows with the rest (X-5), so a page
-purge and the purge of one of its revisions leave the same rows in either order.
+**X-6. A single revision, version or attachment may be purged.** Only an expunge does this:
+retention purges whole pages, documents and projects (X-3), so a purge record of a revision, a
+version or an attachment is never a retention purge. A purged revision or version leaves a
+**stub**: its identifier, its owning entity, its parent and merged-from edges, its HLC and its
+origin coordinates. The `Purge` change **carries those fields itself**. Applying it reduces the
+revision to the stub if the revision is there and creates the stub if it is not, so a site that
+receives the purge before the revision (a restored site replaying streams in another order) ends
+with the same graph as one that received them the other way round; the revision's own
+`AddRevision`, arriving later, is the no-op of X-2. The revision's text, summary, author, file
+name, blob reference and derived data are removed as in X-5, and the stub that replaces its
+`AddRevision` payload keeps the same fields as the stub row. The stub keeps the graph connected,
+so P-4 treats the revision as transparent and P-5 still finds its ancestors. A stub row exists
+only while its page or document is not purged: the purge of a revision whose page is already
+purged is merged into the purge set (X-1) and creates nothing, and the page's purge removes stub
+rows with the rest (X-5), so a page purge and the purge of one of its revisions leave the same
+rows in either order.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator may purge a live or deleted
 page, document, revision, version, attachment or project without waiting for X-3, and a
@@ -540,7 +617,10 @@ write is refused under X-2, and applying the purge cancels any generation in fli
 conversation, so an answer that finishes afterwards stores nothing.
 
 A request for every conversation of a principal purges, one by one, those the site holds (X-4). One
-that arrives afterwards was not named: it stays, and is flagged for a further request.
+that arrives afterwards was not named, and stays. An administrator's request is an administrative
+audit event with an HLC. A conversation of that principal that is not purged, whose `CreatedHlc` is
+below the request's HLC and that falls within the request's limits, is flagged at every site until
+a further request purges it or a dismissal, itself an audit event, clears the flag.
 
 **X-9. Every change has a purge scope.** The scope is the set of purgeable entities a change
 belongs to, carried on the change itself so that it can be judged when their rows are gone.
@@ -558,6 +638,11 @@ belongs to, carried on the change itself so that it can be judged when their row
 | A purge | empty: a purge is never a no-op (X-2) |
 | An audit event, principal, credential, group membership, role assignment, label, model profile, profile access restriction or entry, chunking configuration, embedding space, site row or global setting | empty |
 
+A creation never carries content that has a purge scope of its own. Creating a page writes two
+changes in one transaction, the page and its first revision; likewise a document and its first
+version, and a conversation and its first message. Otherwise expunging that revision would leave
+its text in the creation's payload.
+
 A page's or document's project is **not** in its scope. A page can move between projects, and
 content of a purged project is orphaned, not removed (X-2). An audit event has an empty scope
 even when it concerns a purged entity, so the audit log is the same at both sites; this is why
@@ -565,19 +650,21 @@ an audit event's details hold identifiers and never a title, a file name or cont
 
 ## Derived data
 
-**G-1. A generation is identified by everything that determines its output.** Its identifier is the
-hash of `(SourceKind, SourceId, ExtractorVersion, ChunkerVersion, ConfigId)`; a chunk's is the hash
-of its generation and ordinal. A generation is immutable once published. The generation row is
-written in the same transaction that makes its complete chunk set visible.
+**G-1. A generation is identified by everything that determines its output.** Its derived
+identifier (N-2) is the hash of `(SourceKind, SourceId, ExtractorVersion, ChunkerVersion,
+ConfigId)`; a chunk's is the hash of its generation and ordinal. A generation is immutable once
+published. The generation row is written in the same transaction that makes its complete chunk set
+visible.
 
 **G-2. Chunking settings are content-addressed.** A `ChunkingConfiguration` is immutable and its
-identifier is the hash of its settings. Which one is active is the replicated register
-`Setting(ActiveChunkingConfigurationId)` (R-1).
+derived identifier (N-2) is the hash of its settings. Which one is active is the replicated
+register `Setting(ActiveChunkingConfigurationId)` (R-1).
 
 **G-3. One text per generation, chosen by origin.** If two sites publish the same generation with
 different output hashes, the publication from the origin site of the source wins (ties by lowest
 site id). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
-names the source.
+names the source. With equal output hashes the same publication wins: the recorded publisher and
+coordinates follow it, and change only when the later publication is the winner (D-7, N-3).
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -586,7 +673,10 @@ site id.
 **G-5. Embeddable is a predicate, never an event.** A source is *embeddable* in a space when it is
 current (P-4) and live (P-5, P-6, P-7), its lexically active generation (P-8) has at least one
 chunk, and its project's model policy allows an **eligible** profile whose embedding space it is:
-one that is not retired and, for a restricted project, has a verified identity. Profiles are
+one that is not retired and, for a restricted project, has a verified identity. An attachment has
+no revision graph: it is its own current source while it is not deleted (P-7). A generation has at
+least one chunk exactly when its output hash is not the hash of the empty output, which is a
+constant; every site holds the generation row (G-6), so every site can decide it. Profiles are
 replicated rows, so the predicate is defined at every site whatever that site serves. It is applied
 in four places: when an embedding set is applied (D-4); at query time, where vector search returns
 only embeddable sources; periodically by the embedding reconciler, which embeds embeddable sources
@@ -651,17 +741,25 @@ K-3, G-6), the minimum age must have passed on both of these:
   `CreatedAt`, the deciding site's own `StoredAt` for the record, and the physical component of the
   record's HLC.
 - **Running time:** the deciding site's *running-time counter* minus its reading when the site
-  stored the record. The counter is persisted, advances only from the suspend-counting monotonic
-  clock while the service runs, and is never set from the wall clock.
+  stored the record. The counter is persisted, advances only while the service runs and the
+  machine is awake, from a monotonic clock that does not count suspend, and is never set from the
+  wall clock.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
 not read it: a site that reboots with its clock a hundred days fast, and accepts that time under
 T-5, still removes nothing until it has actually run for the window. Time a site spends switched
-off is not counted, which delays removals and loses nothing. Where the record is a site-local event
-with no change behind it (a generation that stopped being active, G-6), both clocks start at the
-site's own record of the event, and rows that arrived in a seed count as stored at the import. This
-is the one use of the HLC in an age, and only as a bound (T-7).
+off or suspended is not counted, which delays removals and loses nothing. Suspended time is left
+out because a resumed virtual machine takes it from a clock that is in the end a wall clock, which
+the second clock must not read; T-5, where the wall clock rightly moves during a suspend, keeps the
+clock that counts it.
+
+A delete record carries its origin's `CreatedAt`. The stored time and the running-time reading of
+each delete record and each audit event are kept at the deciding site apart from the change row,
+because they are needed once that row is pruned (K-1). Where the record is a site-local event with
+no change behind it (a generation that stopped being active, G-6), both clocks start at the site's
+own record of the event. Rows that arrived in a seed count as stored at the import. This is the one
+use of the HLC in an age, and only as a bound (T-7).
 
 **K-3. The only removals of replicated rows.** A replicated row leaves a site in exactly these
 ways: (a) a purge (X); (b) retention of **activity** audit events, which are immutable, read by no
@@ -708,6 +806,22 @@ named after the rules it exercises.
 - **A gate is held to its own phase.** The meta-test fails at the gate of a phase when a case
   listing that phase has no passing test. A rule is held to the earliest gate at which one of
   its cases is due.
+- **No second rule version is invented for the tests.** None exists yet, so in phase 0 the
+  cases C-051 and C-075 show the machinery only: the exchange of versions, retention suspended
+  while they differ, the refusal of a peer below the minimum, and a re-projection that equals a
+  recomputation.
+- **Some cases are honest only with real concurrency.** For the cases C-001, C-082, C-095, C-098
+  and C-105 the phase 0 demonstration is the PostgreSQL run of package P0-19 of the
+  [implementation plan](../implementation-plan.md); on SQLite they exercise orderings at
+  transaction boundaries. The case C-110 is honest on both, since its interleaving is at
+  transaction boundaries.
+- **Schema checks read the real model.** The cases C-059, C-060, C-068 and C-090 read the model
+  description from the real model and the handlers, never from a declaration made by hand, and an
+  undeclared column fails. The case C-060 also needs a record, made at run time, of every removal
+  of a replicated row and its cause.
+- **Phase 0 asserts rows and selection.** For the cases C-034, C-087 and C-111, chunk transfer,
+  the blobs fetched and the break-glass step belong to the later phases that their cells or the
+  plan name.
 
 | Id | Case | Rules | Phase |
 |----|------|-------|-------|
@@ -723,7 +837,7 @@ named after the rules it exercises.
 | C-010 | A retired incarnation's unreplicated backup changes reaching the peer under the fence | I-2 | 0 |
 | C-011 | A fence that rises after its cursor was complete; a complete retired stream not re-pulled | I-3, I-7 | 0 |
 | C-012 | A stale instance fencing itself | I-8 | 0 |
-| C-013 | Last-writer-wins with changes delivered in reverse order | R-1, R-2 | 0 |
+| C-013 | Last-writer-wins with the two sites' changes delivered in either order; one stream always applies in sequence order | R-1, R-2 | 0 |
 | C-014 | A member removed at one site and re-added at the other during a partition, in both HLC orders and both delivery orders; a removal arriving after an older update | R-1, R-3 | 0 |
 | C-015 | A local group member and a label removed and re-added concurrently | R-3 | 0 |
 | C-016 | A local password changed at one site and the account disabled at the other | R-2, R-3 | 0 |
@@ -765,14 +879,14 @@ named after the rules it exercises.
 | C-052 | Identifiers generated at two disconnected sites never collide; the same directory principal, chunking configuration and embedding space created at both are one row, with the probe vectors of the lowest site id | N-1, N-2 | 0 |
 | C-053 | A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1 | 0 |
 | C-054 | A batch delivered twice, and a crash in the middle of a batch followed by a replay; every change is applied once | D-7 | 0 |
-| C-055 | A change applied before the membership that authorised it arrives | D-8 | 0 |
+| C-055 | A change applied before the membership that authorised it arrives | D-8 | 1A |
 | C-056 | A change with an operation the receiver does not know, buffered and applied after the upgrade | D-9 | 0 |
 | C-057 | A change whose dependency never arrives, reported after the bound | D-10 | 0 |
 | C-058 | A second write to a revision, a message or an audit event is rejected | R-5 | 0 |
 | C-059 | Schema check: no replicated row carries a count or a fact about one site | R-6, R-7 | 0, then every phase |
 | C-060 | Schema check: every replicated relation has a removed value, and no handler deletes a replicated row outside the three listed removals | R-3, K-3 | 0, then every phase |
-| C-061 | A stream stamped far in the future and accepted by override; lag is still reported from wall-clock fields and removals are only delayed | T-7, K-2 | 0 |
-| C-062 | The same generation derived at both sites with identical output; the second publication changes nothing but the recorded publisher | G-1, D-7 | 0 |
+| C-061 | A stream stamped far in the future and accepted by override; lag is still reported from wall-clock fields and is never negative, and removals are only delayed | T-7, K-2 | 0 |
+| C-062 | The same generation derived at both sites with identical output; the recorded publisher and coordinates follow the winner under G-3, and change only when the second publication is the winner | G-1, D-7 | 0 |
 | C-063 | An origin that cuts over, retires a space or is restored after its peer began waiting for its vectors; the peer embeds locally | G-7 | 0, 2 |
 | C-064 | A page purged: its rows, revisions, attachments, generations, chunks and vectors are gone, citations are blanked, change payloads are stubs with sequences still gap-free, and a seed taken afterwards carries none of the content | X-5, T-1 | 0, 1B |
 | C-065 | An expunge redacts the messages that drew on the source at both sites and releases a seed-export pin | X-7 | 0, 1B |
@@ -793,7 +907,7 @@ named after the rules it exercises.
 | C-080 | A conversation purged: its row, messages and citations are gone, change payloads are stubs with sequences still gap-free, buffered changes have become stubs, and a seed taken afterwards carries none of its text | X-8, X-5 | 0, 2 |
 | C-081 | An administrator's request to purge every conversation of a principal; those held are purged, and one that arrives from the peer afterwards stays and is flagged at both sites | X-8, X-4, X-7 | 0 |
 | C-082 | A purge applied while the site is generating an answer in the conversation, and a question sent from a view opened before the purge; nothing is stored at either site | X-8, X-2 | 0, 2 |
-| C-083 | An answer that arrives after its conversation's purge and whose question was never received; it is a no-op at once, is not buffered and is never reported as lost history | X-2, D-1, D-10 | 0 |
+| C-083 | An answer that arrives after its conversation's purge, whose question's row does not exist at the receiver because the question was itself a no-op or is still to come; the purge check comes before the dependency check, so the answer is a no-op at once, is not buffered and is never reported as lost history | X-2, D-1, D-10 | 0 |
 | C-084 | A restored site that meets a stubbed change before the purge that caused it; the stub is a no-op and the purge then removes the entity | X-2, X-1 | 0 |
 | C-085 | A restored site replaying a purge from its peer's copy of its own retired stream, after the peer stubbed the entity's other changes; the purge kept its payload and the entity is removed | X-2, X-5, X-1 | 0 |
 | C-086 | A late attachment change for a purged page that names a blob; it is stored as a stub, the blob is not kept live by it and is not fetched | X-2, K-5 | 1A, 3 |
@@ -801,7 +915,7 @@ named after the rules it exercises.
 | C-088 | A revision buffered for a missing parent when its page is purged; it becomes a stub, leaves the buffer, and the applied watermark advances | X-5, D-5 | 0 |
 | C-089 | An audit event and a label assignment that arrive after the purge of the entity they concern; the audit event is stored at both sites and the label assignment is a no-op | X-9 | 0 |
 | C-090 | Schema check: every change type has a purge scope in the table, and every stub is marked | X-9, X-2 | 0, then every phase |
-| C-091 | Retention purges a page at one site while an administrator expunges it at the other; both sites end with the same purge row, redact the same messages and condemn the same blobs | X-1, X-7 | 0, 1B |
+| C-091 | Retention purges a page at one site while an administrator expunges it at the other; both sites end with the same purge row, redact the same messages and condemn the same blobs | X-1, X-7 | 0, 1A |
 | C-092 | The same conversation purged by its owner at one site and expunged by an administrator at the other; both sites end with the same purge row, expunged, with the lower HLC | X-1, X-8 | 0 |
 | C-093 | A message that drew on an expunged source and arrives after the expunge, at the peer and at a restored site; it is stored redacted, its citation has no quoted text, and the payload of its change is the redacted form | X-7, X-5 | 0 |
 | C-094 | An editor saving into a page purged while it was open, and an embedding job publishing for a purged source; both are refused, and the job finishes without a retry | X-2 | 0, 2 |
@@ -825,3 +939,4 @@ named after the rules it exercises.
 | C-112 | The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3 | 0 |
 | C-113 | A backup paused just after its snapshot, an expunge of a document the snapshot references, a collection run, and the backup resumed; nothing is swept until the backup's pins exist, and the backup holds every byte it references | K-5, X-7 | 1A |
 | C-114 | A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 | 1A, 3 |
+| C-115 | A stale instance that keeps running at its site's address after a restore, purges an entity above its fence and still serves its stream; the peer refuses to pull from it, the stale instance fences itself, and the peer ends with the entity's content as the restored instance holds it | I-8, I-2, X-2 | 0 |

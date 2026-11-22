@@ -1,7 +1,7 @@
 # ADR-0016: Hard deletion is a replicated, final purge; expunge on demand
 
 **Status:** Accepted
-**Date:** 2026-11-11
+**Date:** 2026-11-11 (revised 2026-11-22 after the review of package P0-4)
 
 ## Context
 
@@ -42,7 +42,13 @@ expunge may name a **single revision, version or attachment**, which keeps a stu
 revision graph stays connected, the purge itself carrying the stub (X-6), and the minimum age
 must pass on two clocks, so that a clock error at either site cannot hasten a purge (K-2). The
 tenth review added that retention issues no purge while the two sites run different rule versions
-(P-9).
+(P-9). Revised 2026-11-22, after the review of package P0-4: retention purges whole pages,
+documents and projects and nothing else, so a deleted attachment goes with its page or by expunge
+and the purge record of an attachment is never a retention purge (X-3, X-6); the same-version
+condition reads the rule version the peer reported in the last completed pull from it (X-3); and
+a delete record carries its origin's creation time, its stored time and running-time reading
+being kept in a site-local receipt, so that both clocks of K-2 can be read after its change row
+is pruned.
 
 **The purge set.** `Purge(entity)` is a replicated change that adds a `PurgedEntity` row: entity
 id, type, reason, HLC and actor. The set only grows, is never pruned, and travels in seed exports.

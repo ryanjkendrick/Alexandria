@@ -45,7 +45,10 @@ flowchart LR
 
 ### The change log
 
-Every write transaction appends a `Change`:
+Every write transaction appends at least one `Change`. Creating a page appends two, the page and
+its first revision, and so does creating a document or a conversation with its first version or
+message, so that content with a purge scope of its own never travels in another change's payload
+(X-9):
 
 | Field | Meaning |
 |-------|---------|
@@ -54,15 +57,16 @@ Every write transaction appends a `Change`:
 | `OriginIncarnation` | Random 128-bit identifier of the origin site's current incarnation; a new one is allocated on every restore or seed |
 | `Sequence` | Per-origin, per-incarnation, gap-free integer that increases in **commit order** |
 | `Hlc` | Hybrid logical clock timestamp (48-bit physical milliseconds, 32-bit logical counter, site id, incarnation) taken under the same lock as `Sequence` |
-| `CreatedAt` | Wall-clock time at the origin. A receiver also records its own `StoredAt` and `StoredRunTime` when it stores the change. Lag and buffer age use these; the age of anything about to be removed is measured by rule K-2 |
+| `CreatedAt` | Wall-clock time at the origin. A receiver also records its own `StoredAt` and `StoredRunTime` when it stores the change. Lag is measured from `CreatedAt` and is never negative (T-7); how long a change has been buffered is measured in running time (D-10); the age of anything about to be removed is measured by rule K-2 |
 | `EntityType`, `EntityId` | What was changed |
-| `PurgeScope` | The purgeable entities the change belongs to (rule X-9): for a revision, itself and its page. Checked against the purge set before the dependencies |
+| `PurgeScope` | The purgeable entities the change belongs to (rule X-9): for a revision, itself and its page. Checked against the purge set before anything else (D-7) |
 | `Operation` | `Create`, `Update`, `Delete` (tombstone, with observed heads), `Restore`, `AddRevision`, `SetMember` (a role, or the removed value), `PublishGeneration`, `PublishEmbeddings`, `Purge` (hard deletion, final) and similar domain operations |
 | `Payload` | JSON with the new state (for `Update`, the changed fields each with its own HLC) |
 | `Dependencies` | Identifiers of entities this change requires to exist, live or tombstoned (the project of a new page, the parent page, the parents of a revision, the heads a delete observed, the source version of a chunk generation). Dependencies always name entities, never changes (N-4): a `PublishEmbeddings` is judged against the state of rows (D-4) |
 | `ActorId` | Who did it; empty on the purge that is an owner's deletion of their own conversation |
 | `BlobHashes` | Blobs the change references (document bytes, and the vector arrays of `PublishEmbeddings`); must be present before the change is applied, and are treated as live by the collector while the change sits in the buffer |
 | `IsStub` | Set when the payload was removed because an entity in the scope is purged (rule X-2). A stub is a no-op wherever it is received; a `Purge` is never one |
+| `RemovalVersion`, `PurgeRoot` | Empty unless the change is a `Purge`: the removal version its origin implements for the entity type (D-9), and the root of the purged entity, on which the purge takes its lock |
 
 The log is the outbox: it is written in the same transaction as the domain rows, so a change is
 never logged without its data or vice versa. Changes are **domain operations, not row diffs**, which
@@ -88,11 +92,11 @@ the previous one; this guarantees that a change with sequence *n* is visible onl
 change below *n* is visible or rolled back, and a rollback re-uses nothing because the counter
 update rolls back with it.
 
-The **HLC is taken under the same lock** and is stamped on the change and on every register row
-and field the transaction writes. This ties HLC order to commit order at the origin: a transaction
-that started earlier but commits later gets the later HLC, so a local write never overwrites a
-newer local value with an older timestamp, and local writes use the same compare-and-write rule as
-the replication applier. Without this, two local transactions could leave the origin holding a
+The **HLC is taken under the same lock** and is stamped on every change, register row and field
+the transaction writes, so the writes of one transaction share one HLC (T-2, T-3). This ties HLC
+order to commit order at the origin: a transaction that started earlier but commits later gets
+the later HLC, so a local write never overwrites a newer local value with an older timestamp, and
+local writes use the same compare-and-write rule as the replication applier. Without this, two local transactions could leave the origin holding a
 value that last-writer-wins at the peer would reject, and the sites would diverge.
 
 Because the stamped rows are written after the counter is taken, the lock is necessarily held
@@ -153,8 +157,9 @@ other site deferring the first one's writes, and the operator had to run it at b
 that both comparisons are now made step by step, so a clock that gains a little at a time is
 accepted at every step and the two sites can ratchet each other ahead of real time. Rule T-8
 therefore reports, without refusing anything, whenever an HLC is ahead of the wall clock by more
-than the bound, or the wall clock has parted from the monotonic clock since it was last
-corroborated.
+than the bound, or the wall clock has parted from the monotonic clock since the last
+corroboration. Corroboration is an event, not a standing state (T-5), so the second alert fires
+while the site runs whatever the operating system's synchronised flag says.
 
 **Why deferral is not enough (T-5, T-6).** Once a site has stamped a write while its clock was
 thirty days ahead, every later write from it carries a physical component at least that far ahead,
@@ -166,13 +171,24 @@ The origin therefore refuses to stamp from a jumped clock, and the receiver has 
 suspend on Linux). The elapsed-time evidence is stored beside `LastHlc` as the boot identifier and
 the boot-clock reading, so it survives a **service restart** within one boot and a plain restart
 needs nothing. It cannot survive a **reboot**, a power-off or a virtual-machine migration, after
-which the wall clock is legitimately ahead of the last HLC by the length of the outage. Demanding
-an operator after every patch reboot would turn routine maintenance into a manual step, which is
-why corroboration is accepted: the kernel's synchronised flag on Linux or the Windows Time service
-status, or the peer's clock as returned on the replication handshake. When nothing corroborates
-(an unsynchronised clock and an unreachable peer) the site stays read-only until corroboration
-arrives, which clears the alert by itself, or an operator acknowledges it. The 32-bit logical
-counter allows four billion writes within one millisecond of physical time.
+which the wall clock is legitimately ahead of the last HLC by the length of the outage. A wall
+clock within the skew bound of the last HLC is then accepted as it is. Beyond the bound,
+demanding an operator after every patch reboot would turn routine maintenance into a manual step,
+which is why corroboration is accepted: the kernel's synchronised flag on Linux or the Windows
+Time service status, read at that moment and never continuously, or the peer's clock as returned
+on the replication handshake. When nothing corroborates (an unsynchronised clock and an
+unreachable peer) the site stays read-only until corroboration arrives, which clears the alert by
+itself, or an operator acknowledges it. The wall-clock and monotonic readings taken when a time is
+accepted after a reboot, and when the site first starts, are kept on `SiteCounter`, and the drift
+alert of T-8 measures from them. The 32-bit logical counter allows four billion writes within one
+millisecond of physical time.
+
+**The running-time counter** of rule K-2 reads a second monotonic clock, one that does **not**
+count suspend (`CLOCK_MONOTONIC` on Linux, unbiased interrupt time on Windows), and advances only
+while the service runs. A resumed virtual machine takes its suspended time from a clock that is in
+the end a wall clock, which this counter must not read, so time suspended is left out as time
+switched off is. The clock source production code is given offers both monotonic readings, so the
+harness controls each.
 
 **The override.** `alexandria replication accept-skew --origin <site>` is audited and its alert
 explains the consequence: both sites then carry the same future physical component, which is safe
@@ -210,9 +226,14 @@ behind the less obvious ones:
   would read the fence, find no cursor, and re-pull the stream from sequence zero in every cycle,
   failing the pruned-history check each time. A cursor row is a few dozen bytes and there is one
   per restore or seed in the life of a deployment.
+- **A responder serves every stream it holds (I-7).** Whatever the stream's origin: that is how a
+  restored site reaches its own retired streams at its peer. With two sites it is not forwarding.
 - **Self-fencing (I-8).** A stale instance that comes back after a restore cannot keep accepting
-  writes that the peer discards. Adopting a new incarnation is an audited event, and a plain
-  restore is **isolated by default**, so a drill into a scratch environment cannot fence
+  writes that the peer discards. Its peer also refuses to pull from it once it holds the stale
+  instance's incarnation as retired, and the handshake tells the stale instance so; otherwise
+  stubs it served for an entity it had purged above its fence would become no-ops at the peer
+  for an entity nobody live had purged. Adopting a new incarnation is an audited event, and a
+  plain restore is **isolated by default**, so a drill into a scratch environment cannot fence
   production by accident.
 
 ### Registers, sets and projections
@@ -257,6 +278,10 @@ it needs: a page created at B inside a project that A created, replayed to a res
 has caught up on B's stream. Rules D-1 to D-10 in
 [convergence-rules.md](convergence-rules.md#dependencies-and-apply) cover this. In outline:
 
+- Each change is judged in a **fixed order** (D-7): the purge check, then clock skew, then an
+  unknown type or removal version, then dependencies, and only then is it applied by its own rule.
+  Only a change that is applied moves the site's clock (T-3), so a no-op stamped far ahead cannot
+  carry the receiver past the skew bound.
 - A change is **buffered** until what it names exists, live, tombstoned or purged (D-1, D-2).
   Graph edges are dependencies, so a projection is never computed over a partial graph (D-3).
 - An embedding set is judged against the state of rows, never against a change identifier
@@ -265,8 +290,8 @@ has caught up on B's stream. Rules D-1 to D-10 in
 - Buffering never stalls a stream, because the received cursor and the applied watermark are
   separate (D-5), and a buffered change keeps its blobs (D-6): a prefetch pin alone is too
   short-lived to protect a change buffered for a day.
-- A change with a purged entity in its purge scope is a recorded no-op, checked before its
-  dependencies, and a reference to a purged entity is ineffective by projection (X-2, X-9), so
+- A change with a purged entity in its purge scope is a recorded no-op, checked before anything
+  else, and a reference to a purged entity is ineffective by projection (X-2, X-9), so
   nothing waits for something that was hard-deleted. A purge also turns the buffered changes in
   its scope into stubs (X-5).
 - **Every write is atomic with a purge** (X-2). On PostgreSQL the mechanism is a
@@ -305,13 +330,18 @@ has caught up on B's stream. Rules D-1 to D-10 in
   removed and keeps the unsaved text on screen for the user to copy; an ingestion or embedding
   job finishes as "source purged" and is not retried; the assistant stores nothing and cancels
   the generation; an API call receives a "gone" result. The retention job does not issue a purge
-  for an entity already in the purge set. Creating content in a purged project is refused by
-  ordinary validation, because the project is not there; orphaning (X-2) is what happens to
-  content that arrives by replication.
-- A change buffered beyond 24 hours for a missing dependency is reported on the dashboard with
-  what it is missing (D-10). One buffered as unknown, such as a purge whose removal version
-  this release does not implement (D-9), or for clock skew, is reported as that, and so is a
-  change waiting for an entity such a purge names.
+  for an entity already in the purge set. Creating content in a purged project, or moving it
+  into one, is refused as purged under X-2, because that project is a purge reference of the
+  write; orphaning (X-2) is what happens to content that arrives by replication. A local write
+  into a project that is deleted but not purged is refused as invalid until the project is
+  restored, and a replicated one is applied and raises unseen content (P-6).
+- A change buffered for a missing dependency for more than 24 hours of the site's running time
+  is reported on the dashboard with what it is missing (D-10); running time, so that a clock
+  jump does not report the whole buffer at once. One buffered as unknown, such as a purge whose
+  removal version this release does not implement (D-9), or for clock skew, is reported as
+  that, and so is a change waiting for an entity such a purge names. An embedding set buffered
+  until its generation can be judged (`AwaitingGeneration`, step 9 of D-4) is never reported
+  as lost history.
 
 ### Peer protocol
 
@@ -330,22 +360,28 @@ only needs outbound access), resumable, and works across firewalls that allow on
    the fence map, so the puller learns about new, superseded and retired incarnations and merges
    the fences by maximum. Each exchange also carries the protocol version, the rule version and the
    minimum compatible rule version (P-9), the responder's wall clock (the corroboration of T-5) and
-   its embedding backlog per space (see the reconciler in the pipeline document). A separate,
-   read-only `GET /replication/incarnations` returns the same incarnation list **without**
-   recording anything about the caller; it is what an isolated restore uses, so that asking does
-   not announce a new incarnation or acknowledge anything.
+   its embedding backlog per space (see the reconciler in the pipeline document). The puller keeps
+   the head sequences and the rule version of its last completed pull on `ReplicationPeer`, which
+   the currency and same-version conditions of retention read (X-3). A responder serves every
+   stream it holds, whoever its origin (I-7). A puller that finds the responder's current
+   incarnation in its own retired map pulls nothing from it, and says so in the handshake, on
+   which that instance fences itself (I-8). A separate, read-only
+   `GET /replication/incarnations` returns the same incarnation list **without** recording
+   anything about the caller; it is what an isolated restore uses, so that asking does not
+   announce a new incarnation or acknowledge anything.
 3. For each batch, it fetches missing blobs with `GET /replication/blobs/{hash}` (resumable with
    `Range`), verifies the hash, and stores them under a **prefetch pin** so that garbage collection
    cannot remove a blob between the presence check and the apply (see the blob store rules in
    [backup-and-disaster-recovery.md](backup-and-disaster-recovery.md#garbage-collection-barrier)).
-4. It applies the changes in `Sequence` order per origin inside a transaction, buffering those with
-   unmet dependencies or excessive clock skew, and advances the received cursor. A `Purge` is
-   applied in a transaction of its own: the applier commits the batch before it and starts
-   another after it (X-4). Application is idempotent (a change already seen by `Id`, and the
-   creation of an immutable row a seed already delivered, are skipped; D-7), so a crash
-   mid-batch is safe.
-5. It records lag per origin (`now - CreatedAt of the change at the applied watermark`) for the
-   dashboard.
+4. It applies the changes in `Sequence` order per origin inside a transaction, judging each in the
+   fixed order of D-7, buffering those with unmet dependencies or excessive clock skew, and
+   advances the received cursor. A `Purge` is applied in a transaction of its own: the applier
+   commits the batch before it and starts another after it (X-4). Application is idempotent (a
+   change already seen by `Id`, and the creation of an immutable row a seed already delivered,
+   are skipped; D-7), so a crash mid-batch is safe.
+5. It records lag per origin for the dashboard: its own wall clock less the `CreatedAt` of the
+   change at the applied watermark, or zero when that is negative. Lag is never negative; a
+   stream that is ahead is reported by the drift alert instead (T-7, T-8).
 
 Hints are a best-effort `POST /replication/hint` from the writer to its peers, so the usual
 inter-site latency is a few seconds rather than the polling interval.
@@ -456,7 +492,7 @@ other's change. The outcomes, per entity kind, with the rule that produces each:
 | Project key | Register (R-1); the visible key is a projection (P-3). | No create is lost. |
 | Delete versus edit | Liveness projection (P-5). | A delete that never saw a concurrent revision leaves the entity live and flagged; deletes that together saw every head delete; metadata changes never undelete. Deletions are soft and reversible from the history view. |
 | Project delete versus concurrent content | Project liveness and unseen content (P-6). | The content is **not** destroyed: at both sites, whichever change arrived first, the project is flagged as "deleted with unseen content", purge is withheld while the flag stands, and an Admin either restores the project or confirms the deletion with a record that covers the content. |
-| Cross-project page move | The moved page's `ProjectId` register records the coordinates of the moving change (N-3), so the destination's unseen-content projection sees the move; descendants keep their own registers. | Descendants whose requested parent is now in another project become displaced roots in the old project and are flagged (P-2). The UI moves a subtree by writing every descendant's register in one transaction, so the flag appears only when a concurrent edit at the peer added a child during the move. |
+| Cross-project page move | The moved page's `ProjectId` register records the coordinates of the write it holds, the move's while the move wins (N-3), so the destination's unseen-content projection sees the move; descendants keep their own registers. | Descendants whose requested parent is now in another project become displaced roots in the old project and are flagged (P-2). The UI moves a subtree by writing every descendant's register in one transaction, so the flag appears only when a concurrent edit at the peer added a child during the move. |
 | Membership, roles, labels, allow-lists, local credentials | One register per relation, on a row whose identifier is derived from what it relates (R-1, N-2), with removal as a value on a row that is kept (R-3); a collection that grants is rows, never a list (R-8). | A removal and a concurrent re-add are decided by HLC at both sites, and neither is lost for want of a row. The audit log retains both changes. |
 | Conversations and messages | Append-only; messages interleave by HLC. A delete is a purge, final at once (X-8). | Never conflicts; a delete wins over a message sent at the other site meanwhile. Because a message written at one site may not have seen one written at the other, the assistant's history rule checks every message on its own, and builds history from a question and its complete answer, ordered by the question's HLC, so interleaving never puts two messages of one role together ([ai-assistant.md](ai-assistant.md#retrieval-pipeline)). |
 | Blobs | Content-addressed and immutable. | Never conflicts. |
@@ -478,7 +514,7 @@ query at each site.
 |-----------|-----------|
 | Link down | Each site serves all reads and writes from its own data. The dashboard shows the peer as unreachable and lag growing. Users with a session are unaffected. New logins depend on directory availability at that site (see below). |
 | Directory unreachable from a site | Kerberos and LDAPS logins at that site fail with a clear message; existing sessions continue with their cached group membership; local break-glass accounts still work. A domain controller on each site's subnet is a deployment prerequisite precisely so that this does not coincide with a link failure. See [identity-and-permissions.md](identity-and-permissions.md#directory-availability). |
-| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. A site whose own clock jumps forward while running refuses writes; after a reboot it accepts the new time by itself when the operating system's time synchronisation or the peer's clock corroborates it, and waits for an operator only when nothing does. An operator can accept a deferred stream unaltered with `replication accept-skew`, run once at the deferring site (T-4, T-6). |
+| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. A site whose own clock jumps forward while running refuses writes; after a reboot it accepts a time within the skew bound of its last HLC as it is, accepts one further ahead by itself when the operating system's time synchronisation or the peer's clock corroborates it, and waits for an operator only when nothing does (T-5). An operator can accept a deferred stream unaltered with `replication accept-skew`, run once at the deferring site (T-4, T-6). |
 | Link restored | Sites exchange the backlog and merge incarnation fences; flagged conflicts appear for the pages involved (typically few: both sites had to edit the same page during the outage). |
 | Site completely lost | Users switch to the other site's address (they must be told the address; sessions and unsaved edits at the lost site are gone). Restore the lost site from backup or seed it from the surviving peer. The surviving peer holds every change the lost site had replicated before failure; changes made at the lost site after its last successful sync and before its failure are lost unless they are in a backup (this is the replication-lag RPO). |
 | Site restored while the link is down | The restore can open the site in **degraded** mode with replay pending, on operator acknowledgement; with a fresh incarnation and LWW this behaves like an ordinary partition, and the fence for the retired incarnation rises to cover whatever the peer received when the link returns. |
@@ -488,7 +524,9 @@ query at each site.
 
 Dependency buffering already handles out-of-order arrival across origins. What is deferred is
 **transitive forwarding** (a site relaying changes it holds from a third origin) and the
-retention bookkeeping for more than one peer. Until that is implemented, a deployment is two
+retention bookkeeping for more than one peer. That a responder serves every stream it holds
+(I-7) is what lets a restored site reach its own retired streams; it is not forwarding between
+three live sites, which stays out of scope. Until forwarding is implemented, a deployment is two
 sites.
 
 ## Bandwidth and retention
@@ -501,19 +539,23 @@ sites.
 - **Ages** for anything that removes data must pass on two clocks (K-2). On the wall clock the
   age is measured from the latest of three timestamps, so a wrong timestamp can only delay a
   removal: by the origin's wall clock alone, a delete stamped while that clock had jumped backward
-  would look ninety days old at once. On the site's own running-time counter the same window must
-  have passed since the site stored the record, so a site that comes back from a reboot with its
-  clock months fast, and accepts that time, still removes nothing until it has actually run for
-  the window.
+  would look ninety days old at once. On the site's own running-time counter, which counts
+  neither time switched off nor time suspended, the same window must have passed since the site
+  stored the record, so a site that comes back from a reboot with its clock months fast, and
+  accepts that time, still removes nothing until it has actually run for the window. The stored
+  time and running-time reading of each delete record and audit event are kept in a site-local
+  receipt, because the change row that carried the record is pruned.
 - **Blobs** are live while a row, an unpruned change, a buffered change or a pin names them (K-5).
   For the vector arrays of `PublishEmbeddings` the blob is transport only: the vectors are stored
   once, in the `Embedding` rows, and the blob goes when its change row is pruned. Keeping it that
   long matters, because a peer or a restoring site may still be served the change. The overlap is
   bounded by change retention and is small: kilobytes per chunk against documents of megabytes.
-- **Tombstones** become purges under X-3, issued as a replicated `Purge` by the retention job at
-  either site ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). Age alone would not do: a peer
-  back from a long partition passes the pruned-history check because the log was kept for it, and
-  its changes must still find the entities they touch. The peer's acknowledgement would not do
+- **Tombstones** of pages, documents and projects become purges under X-3, issued as a
+  replicated `Purge` by the retention job at either site
+  ([ADR-0016](decisions/ADR-0016-replicated-purge.md)). A deleted attachment goes with its page,
+  or by expunge. Age alone would not do: a peer back from a long partition passes the
+  pruned-history check because the log was kept for it, and its changes must still find the
+  entities they touch. The peer's acknowledgement would not do
   either: it shows that the peer saw the delete, not that it has left the entity deleted. So
   retention also requires every registered peer to be **current** (a pull completed within the
   freshness window and nothing from it unapplied), and a site that cannot reach its peer, or
@@ -564,7 +606,7 @@ replication host name (per-SNI), so browsers are never prompted for a certificat
 
 ## Testing strategy
 
-`Alexandria.Replication.Tests` includes a deterministic simulation harness: several in-memory sites
+`Alexandria.Replication.Tests` includes a deterministic simulation harness: two in-memory sites
 with SQLite databases, a simulated network with controllable partitions and latency, and
 property-based tests that apply random operations at random sites, heal the network, and assert
 that all sites hold identical registers, sets, graphs and projections and identical derivation
