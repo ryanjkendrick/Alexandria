@@ -15,7 +15,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_13;
 // never evaluated partially, except for a stub whose parent has not arrived).
 // - C-044 (X-6, P-4): the head revision expunged, at its origin and at the other site. Rule tests:
 //   the only revision expunged leaves no current revision; the head version of a document; the
-//   newer or the older of two conflicting heads expunged.
+//   newer or the older of two conflicting heads expunged; a seed taken after a middle revision is
+//   expunged carries its stub row, so the seeded site builds the same graph.
 // - C-045 (X-6, P-4): a middle revision expunged.
 // - C-046 (X-6, P-4): a merge revision expunged, with either parent the newer.
 // - C-047 (X-6, P-5): the observed head of a deleted page expunged. Rule test: the uncovered head
@@ -179,6 +180,63 @@ public sealed class RevisionPurgeTests
         }
 
         await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // A stub row is a replicated row and travels in a seed, as the purge set does (X-1; ruling made
+    // during the review of this group). p: r0 -> r1 -> r2 at A, settled; A expunges the middle
+    // revision r1; settled. B is then seeded from A as B#2. The middle revision is chosen so that the
+    // seeded site depends on the stub: with r1's stub row, r2 hangs from r0 through it and the only
+    // effective head is r2; a seed that dropped the stub row would leave r2's parent absent, so r0
+    // would have no descendant and B#2 would show the heads {r0, r2} in conflict. The purge and
+    // r1's AddRevision are below the seed's starting cursors, so catch-up does not bring the stub
+    // back: B#2's graph is asserted right after the seed opens, and again after a settle, which
+    // exchanges both ways since a seeded site has its exporter registered as a peer.
+    [CaseFact("C-044", "X-6", "P-4")]
+    public async Task C044_a_seed_taken_after_a_revision_is_expunged_carries_its_stub_row_so_the_seeded_site_builds_the_same_graph()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (_, page, r0) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var marker = Marker.Of("C044-seed");
+        var r1 = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, r0, marker))).Value;
+        var r2 = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, r1, "third"))).Value;
+        await w.Settle();
+        var stubRow = (await w.Registers(w.A)).Revisions[r1.Id] with { IsStub = true, Content = null, Author = null, FileName = null };
+
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(r1), Reason));
+        await w.Settle();
+        var atExporter = await w.State(w.A);
+        Assert.Equal(stubRow, atExporter.Registers.Revisions[r1.Id]);
+        var expected = new ContentProjection(Ids(r2), r2, false, false, false, false);
+        Assert.Equal(expected, atExporter.Projections.Content[page.Id]);
+
+        var seed = await w.ExportSeed(w.A);
+        var inSeed = (await w.SeedContents(seed)).Registers;
+        Assert.Equal(stubRow, inSeed.Revisions[r1.Id]);
+        Assert.Equal(atExporter.Registers.PurgeSet[r1.Id], inSeed.PurgeSet[r1.Id]);
+        await w.AssertNoTextInSeed(seed, marker);
+
+        var seeded = await w.SeedFrom(seed, w.B);
+        Assert.Equal(RestoreStep.Open, seeded.Step);
+        var b2 = seeded.Instance;
+        foreach (var settled in new[] { false, true })
+        {
+            if (settled)
+            {
+                await w.Settle();
+            }
+
+            var atSeeded = await w.State(b2);
+            Assert.Equal(stubRow, atSeeded.Registers.Revisions[r1.Id]);
+            Assert.True(atSeeded.Registers.PurgeSet.ContainsKey(r1.Id), "X-1: r1 is in the purge set at the seeded site.");
+            Assert.Equal(atExporter.Registers.PurgeSet[r1.Id].Stub, atSeeded.Registers.PurgeSet[r1.Id].Stub);
+            Assert.Equal(RevisionsOf(atExporter.Registers, page), RevisionsOf(atSeeded.Registers, page));
+            Assert.Equal(expected, atSeeded.Projections.Content[page.Id]);
+            await w.AssertProjectionsMatchRecomputation(b2);
+        }
+
+        await w.AssertNoText(b2, marker);
+        await w.AssertFreshOk(w.A, b2);
     }
 
     // ---- C-045 ---------------------------------------------------------------------------------
