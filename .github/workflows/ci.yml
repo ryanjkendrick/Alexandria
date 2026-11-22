@@ -87,8 +87,8 @@ jobs:
           path: "**/TestResults/**"
           if-no-files-found: ignore
 
-  spec-freeze:
-    name: Specification tests change on their own
+  pr-guards:
+    name: Production code apart from what judges it
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -97,17 +97,14 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-      - name: Reject a pull request that changes Spec tests and src together
+      # The script is taken from the base branch, so a pull request cannot relax its own guards.
+      - name: Check what the pull request changes together
         env:
           BASE_REF: ${{ github.base_ref }}
         run: |
-          git diff --name-only "origin/${BASE_REF}...HEAD" > "${RUNNER_TEMP}/changed.txt"
-          spec_changes=$(grep -E '^tests/(.+/)?Spec/' "${RUNNER_TEMP}/changed.txt" || true)
-          src_changes=$(grep -E '^src/' "${RUNNER_TEMP}/changed.txt" || true)
-          if [ -n "${spec_changes}" ] && [ -n "${src_changes}" ]; then
-            echo "::error::Specification tests change in a pull request of their own. This pull request changes files under a Spec directory in tests/ and files under src/. Split it in two."
-            echo "Changed Spec files:"; echo "${spec_changes}"
-            echo "Changed src files:"; echo "${src_changes}"
-            exit 1
+          if git cat-file -e "origin/${BASE_REF}:tools/ci/pr-guards.sh" 2>/dev/null; then
+            git show "origin/${BASE_REF}:tools/ci/pr-guards.sh" > "${RUNNER_TEMP}/pr-guards.sh"
+          else
+            cp tools/ci/pr-guards.sh "${RUNNER_TEMP}/pr-guards.sh"
           fi
-          echo "This pull request does not mix Spec tests with src/ changes."
+          bash "${RUNNER_TEMP}/pr-guards.sh" "origin/${BASE_REF}"

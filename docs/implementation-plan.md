@@ -141,6 +141,12 @@ a `Spec` directory and anything under `src/`. A change to a specification test a
 request of its own, written by a test author, and names the dispute or the rule change that
 caused it.
 
+**What judges the code is guarded the same way.** A pull request that changes `src/` may not
+also change the catalogue library, the gate file, the meta-test, an architecture test or the CI
+definition, and may remove entries from the pending list but not add them. The pending list is
+the only way to skip a test that names a rule or a case; any other skip fails the meta-test. The
+guard is `tools/ci/pr-guards.sh`, and CI runs the copy on the base branch.
+
 **Pending, then enforced.** Before a phase's gate the meta-test **reports** the cases of that
 phase that are still pending. From the gate on it **fails** on any.
 
