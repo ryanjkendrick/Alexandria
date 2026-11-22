@@ -35,6 +35,7 @@ public sealed class SeedCatchUpTests
             w.B, w.Admin, new PrincipalSpec.DirectoryUser("directory", "example.test", "external-1", "Directory User")));
         var title = await w.ActAssertCommitted(new UpdatePage(w.B, w.Admin, page) { Title = "after the label" });
         (await w.Pull(w.A, w.B)).Got(label.Last()).AssertBuffered(BufferReason.UnknownOperation, "the label at A");
+        var revisionOfA = await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, revision.Value, "written at the exporter"));
 
         var seeded = await w.SeedFrom(await w.ExportSeed(w.A), w.B);
 
@@ -60,9 +61,20 @@ public sealed class SeedCatchUpTests
         Assert.Equal(title.Last().Coordinates.Sequence, cursor.Applied);
         (await w.Replication(b2)).AssertBufferEmpty();
 
-        var secondWrite = Assert.Single((await w.DeliverForged(b2, revision.Last(), new Forgery.SecondWrite())).Delivered);
-        secondWrite.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.SecondWrite), "a second write to the replayed revision");
+        // The forgeries, judged by the fixed order of admission (above a fence, seen by identifier,
+        // coordinates reused, at or below the received cursor with no log row) before anything else.
+        // B's earlier incarnation is retired at B#2, so a forgery at coordinates its origin will never
+        // reach would be above the fence there (I-2): the second write is forged on A's stream, which
+        // is current at B#2. It names a revision the seed holds and whose change B#2 has no log row
+        // for, so B#2 admits it and R-5 rejects it by the row alone.
+        var secondWrite = Assert.Single((await w.DeliverForged(b2, revisionOfA.Last(), new Forgery.SecondWrite())).Delivered);
+        secondWrite.AssertDisposition(
+            ChangeDisposition.Rejected(RejectionReason.SecondWrite), "a second write to a revision the seed holds, forged on a current stream");
         Assert.Contains((await w.Report(b2)).AssertAlertActive(AlertKind.ChangeRejected), a => a.Changes.Contains(secondWrite.Change));
+        // The two forgeries below sit at their originals' own coordinates on B's retired stream, at
+        // or below its fence, so the fence does not turn them away and the later admission rules
+        // decide: B#2's log holds the first revision's change, stored by the catch-up (coordinates
+        // reused); it holds no row for the second, which is at or below the seed's cursor (replayed).
         var reused = Assert.Single((await w.DeliverForged(b2, revision.Last(), new Forgery.ReusedCoordinates())).Delivered);
         reused.AssertDisposition(
             ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), "a forgery at the coordinates of a revision the catch-up stored");

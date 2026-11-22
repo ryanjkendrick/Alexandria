@@ -10,5 +10,4 @@ first).
 
 | No. | Date | Package | Case and test | The implementer's argument | Ruling | Reason |
 |-----|------|---------|---------------|----------------------------|--------|--------|
-
-None yet.
+| 1 | 2026-11-22 | P0-7 | C-109, `C109_catch_up_after_a_seed_taken_while_a_change_was_buffered_...` | Raised by the reference model, not by an implementer: the test forges a second write on the stream of the rebuilt site's earlier incarnation, which the rebuilt site has retired, and expects it rejected as a second write. The contract puts a forgery at coordinates its origin will never reach, so on a retired stream it is above the fence and rejected at admission (I-2) before R-5 is consulted. | **test** | The contract says so in as many words. The author forges on a stream that is current at the receiver instead, and checked the other twelve forged deliveries in the specification tests: none has the same mistake |
