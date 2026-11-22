@@ -366,9 +366,10 @@ one generation in one space, carrying the output hash *h* of the text it embedde
 2. the source row or the `EmbeddingSpace` row is absent: buffered (D-1);
 3. the space is neither active nor warming at this site: discarded and recorded, since no query
    here could use the vectors;
-4. the source is superseded, deleted, or not embeddable under its project's policy (G-5):
-   discarded and recorded. If it becomes embeddable later, the reconciler supplies the vectors
-   (G-7);
+4. the source is superseded, deleted, or its project's policy allows no eligible profile of the
+   space (G-5): discarded and recorded. This step reads the source's currency, its liveness and
+   the policy only; whether a generation exists and has chunks is for steps 6 to 9. If the source
+   becomes embeddable later, the reconciler supplies the vectors (G-7);
 5. a higher-ranked generation of the same source (P-8) is already fully embedded in the space at
    this site: discarded and recorded, since the set could never be selected here (G-6);
 6. the generation row exists and holds *h*, and this site holds the generation's chunks (G-8):
@@ -729,7 +730,9 @@ site can supply chunks with the recorded hash, the source has no active generati
 identity, an alert names it, and the remedy is the one G-3 already calls for: the extraction
 difference is fixed and the tool-chain version raised, which gives a new generation identifier that
 every site derives afresh. A site never holds chunks of one text under a row that records another,
-and never applies vectors to chunks it does not hold (D-4).
+and never applies vectors to chunks it does not hold (D-4). None of this overrides G-3: the origin
+site of a source publishes its own derivation even when a row from another site is already there,
+its publication replaces that one, and it stores its chunks under the hash the row then records.
 
 ## Retention and removal
 
@@ -778,7 +781,8 @@ and a removal is a value (R-3).
 still holds. **Deregistering** a peer is an explicit, audited operation that releases its holds. It
 reports how many of the peer's changes have not been received and asks for confirmation, because
 those changes are lost unless the peer is re-registered while the pruned-history check still
-passes; after that the peer returns only by being seeded. From then on the deregistering site
+passes; after that the peer returns only by being seeded, and seeding does not register it: it is
+registered again explicitly. From then on the deregistering site
 answers the peer's replication requests with a distinct refusal, and a site that receives that
 refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then
 on would reach nobody. A site with no peer has no acknowledgement to wait for, and only the age
