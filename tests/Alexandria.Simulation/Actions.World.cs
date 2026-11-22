@@ -216,11 +216,17 @@ public abstract record Forgery
     public sealed record ReusedCoordinates : Forgery;
 
     /// <summary>
-    /// A new change identifier creating the same row at other, unused coordinates of the original's
-    /// stream: for a random-identifier row a fault (D-7 case 3); for history with other content a
-    /// second write (R-5).
+    /// A new change identifier creating the same row again at other, unused coordinates of the
+    /// original's stream: for a random-identifier row a fault (D-7 case 3); for a derived-identifier
+    /// row an independent creation, resolved by its row's rule (D-7 case 2).
     /// </summary>
-    public sealed record OtherCoordinates(bool OtherContent) : Forgery;
+    public sealed record OtherCoordinates : Forgery;
+
+    /// <summary>
+    /// A new change identifier, at other, unused coordinates of the original's stream, writing
+    /// other content to the row the original created: for a row of user history, a second write (R-5).
+    /// </summary>
+    public sealed record SecondWrite : Forgery;
 
     /// <summary>
     /// The same change under a new identifier and new coordinates, also depending on an entity that

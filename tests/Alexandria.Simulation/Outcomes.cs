@@ -93,9 +93,14 @@ public sealed record DeliveryReport(
 }
 
 /// <summary>
-/// What became of one change: exactly one of a recorded <see cref="Disposition"/>, a
-/// <see cref="Buffered"/> reason, or a <see cref="Skip"/>. <see cref="MovedClock"/> says whether it
-/// advanced the receiver's HLC, which only a change that is applied or merged does (ruling N1).
+/// What became of one change: a recorded <see cref="Disposition"/> (including
+/// <see cref="DispositionKind.Replayed"/> for a change skipped as already held, and the rejections
+/// made at admission), or, while it waits, its <see cref="Buffered"/> reason; exactly one of the two.
+/// <see cref="MovedClock"/> says whether it advanced the receiver's HLC: every change that passed
+/// the skew check does, whatever became of it afterwards (applied, merged, superseded, discarded,
+/// rejected by its own rule, or buffered for an unknown type, a dependency or a generation); a
+/// change turned away at admission, a no-op of X-2, a stub and a change buffered for skew do not
+/// (T-3, T-4, D-7).
 /// </summary>
 public sealed record DeliveredChange(ChangeRef Change, ChangeType Type)
 {
@@ -103,19 +108,7 @@ public sealed record DeliveredChange(ChangeRef Change, ChangeType Type)
 
     public BufferReason? Buffered { get; init; }
 
-    public SkipReason? Skip { get; init; }
-
     public bool MovedClock { get; init; }
-}
-
-/// <summary>Why a delivered change was not considered at all (D-7).</summary>
-public enum SkipReason
-{
-    /// <summary>Already seen by <c>Change.Id</c>.</summary>
-    Seen,
-
-    /// <summary>Its row is present with the same origin coordinates (D-7 case 1), such as after a seed.</summary>
-    Replay,
 }
 
 public enum ExchangeResult

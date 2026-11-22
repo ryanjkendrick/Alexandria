@@ -3,7 +3,8 @@ namespace Alexandria.Core;
 /// <summary>
 /// What a site did with a change it received (<c>Change.Disposition</c>, site-local; ruling M8):
 /// where the rules say an outcome is "recorded". A change still in the buffer has no disposition
-/// yet, and a change skipped as already seen (D-7) is not stored again.
+/// yet. A change skipped at admission as already seen by its identifier is not stored again; its
+/// delivery reports <see cref="DispositionKind.Replayed"/>.
 /// </summary>
 public sealed record ChangeDisposition
 {
@@ -43,6 +44,8 @@ public sealed record ChangeDisposition
 
     public static ChangeDisposition Merged { get; } = new(DispositionKind.Merged);
 
+    public static ChangeDisposition Replayed { get; } = new(DispositionKind.Replayed);
+
     public static ChangeDisposition NoOpPurged { get; } = new(DispositionKind.NoOpPurged);
 
     public static ChangeDisposition NoOpStub { get; } = new(DispositionKind.NoOpStub);
@@ -74,6 +77,12 @@ public enum DispositionKind
     /// <summary>A purge of an entity already in the purge set, merged under X-1.</summary>
     Merged,
 
+    /// <summary>
+    /// Skipped as already held (D-7): already seen by its identifier, at or below the received cursor
+    /// with no log row left to compare, or a creation whose row is present with the same coordinates.
+    /// </summary>
+    Replayed,
+
     /// <summary>A whole change with a purged entity in its purge scope: a recorded no-op (X-2).</summary>
     NoOpPurged,
 
@@ -96,10 +105,10 @@ public enum DispositionKind
 /// <summary>Why a change was rejected.</summary>
 public enum RejectionReason
 {
-    /// <summary>The creation of a random-identifier row under other coordinates (D-7 case 3), or a malformed change.</summary>
+    /// <summary>The creation of a random-identifier row already present under other coordinates (D-7 case 3), or a malformed change.</summary>
     Fault,
 
-    /// <summary>A second write to a row of user history (R-5).</summary>
+    /// <summary>A second write to an existing row of user history, which is not a creation (R-5).</summary>
     SecondWrite,
 
     /// <summary>A change of a retired incarnation above its fence (I-2).</summary>

@@ -41,8 +41,10 @@ public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef S
 /// attachment) as this site's ingestion would (<c>PublishGeneration</c>): the generation identifier
 /// is derived from source, tool-chain versions and configuration (G-1), and the output hash from
 /// <paramref name="Chunks"/>, which stand in for the extractor's output so that a test can make two
-/// sites derive different texts (G-3). Where the generation row already exists, the site stores the
-/// chunks only under the recorded hash (G-8), which the result reports, and logs nothing.
+/// sites derive different texts (G-3). Where the generation row already exists and this is a
+/// re-derivation (G-8), the site stores the chunks only under the recorded hash and publishes
+/// nothing; <see cref="GenerationPublished.ChunksStored"/> says whether it stored them, and the
+/// outcome's changes whether it published.
 /// Logs: <c>DerivationGeneration.PublishGeneration</c>, with its chunks, when this site publishes.
 /// </summary>
 public sealed record PublishGeneration(

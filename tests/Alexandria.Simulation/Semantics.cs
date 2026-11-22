@@ -65,28 +65,38 @@
 // - **`DeliverForged`** gives a receiver a change no correct stream carries. It is judged like any
 //   received change and moves no cursor.
 //
-// ## The order of judgement at apply (ruling N1)
+// ## Admission and the order of judgement at apply (D-7, ruling N1)
 //
-// A received change is judged in this order, and the first that applies decides:
+// Before it is judged, a received change is admitted or turned away, in this order:
 //
-// 1. A stub is a no-op (`NoOpStub`); a whole change with an entity of its purge scope in the purge
-//    set is a no-op (`NoOpPurged`). A purge itself is never either.
+// 1. above the fence of a retired incarnation: `Rejected` (`AboveFence`, I-2);
+// 2. already seen by its identifier: `Replayed`, and not stored again;
+// 3. its coordinates held in the log under another identifier: `Rejected` (`CoordinatesReused`),
+//    and reported (ruling Q1);
+// 4. at or below the received cursor of its stream with no log row left to compare (seeded, or
+//    pruned): `Replayed`.
+//
+// An admitted change is judged in this fixed order, and the first that applies decides:
+//
+// 1. The purge check (X-2): a stub is a no-op (`NoOpStub`); a whole change with an entity of its
+//    purge scope in the purge set is a no-op (`NoOpPurged`). A purge itself is never either.
 // 2. The skew check of T-4: buffered with `ClockSkew`.
 // 3. An unknown type, or a purge of a removal version the receiver does not implement (D-9):
 //    buffered with `UnknownOperation`.
-// 4. Dependencies (D-1): buffered with `MissingDependencies`. For an embedding set, D-4's steps in
-//    order (step 2 buffers with `MissingDependencies`, step 9 with `AwaitingGeneration`).
-// 5. Applied by its own rule: `Applied`, `Merged` (a purge of an entity already purged),
-//    `Superseded` (every field lost), `Discarded` with the step of D-4, or `Rejected` with its
-//    reason.
+// 4. Dependencies (D-1): buffered with `MissingDependencies`. For an embedding set, D-4's steps 1
+//    and 2 are the purge check and this one; its steps 3 to 9 follow (step 9 buffers with
+//    `AwaitingGeneration`).
+// 5. Applied by its own rule: `Applied` (for a purge, its entity was not yet in the purge set),
+//    `Merged` (a purge of an entity already in it), `Replayed` (a creation whose row is present
+//    with the same coordinates, D-7 case 1), `Superseded` (every field it wrote lost), `Discarded`
+//    with the step of D-4, or `Rejected` with its reason (`Fault` for D-7 case 3, `SecondWrite`
+//    for R-5).
 //
-// Before all of these, a change already seen by its identifier is skipped (`SkipReason.Seen`), and
-// a creation whose row is present with the same coordinates is skipped as a replay (D-7 case 1,
-// `SkipReason.Replay`).
-//
-// A receiver's HLC advances only with a change it applies or merges
-// (`DeliveredChange.MovedClock`). A no-op, a stub, a discarded set, a skipped or buffered change,
-// and a rejection do not move it.
+// A receiver's HLC advances with every change that passed the skew check, whatever became of it
+// afterwards, buffered changes included (T-3; `DeliveredChange.MovedClock`). A change turned away
+// at admission, a no-op of X-2, a stub and a change buffered for skew do not move it. Only a no-op
+// of X-2 and a stub are never buffered for skew; a discarded embedding set is judged after the
+// skew check.
 //
 // ## Writes
 //

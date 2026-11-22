@@ -69,5 +69,7 @@ public class DerivedValuesTests
         Assert.Throws<ArgumentException>(() =>
             new ChangeDisposition(DispositionKind.NoOpStub, rejection: RejectionReason.Fault));
         Assert.Equal(RejectionReason.CoordinatesReused, ChangeDisposition.Rejected(RejectionReason.CoordinatesReused).Rejection);
+        Assert.Throws<ArgumentException>(() => new ChangeDisposition(DispositionKind.Replayed, discardStep: 5));
+        Assert.Equal(DispositionKind.Replayed, ChangeDisposition.Replayed.Kind);
     }
 }

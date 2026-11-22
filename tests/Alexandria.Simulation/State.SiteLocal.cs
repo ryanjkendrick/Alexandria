@@ -222,10 +222,10 @@ public enum IdentityKind
     /// <summary>A UUID v7 made at the origin (N-1).</summary>
     Random,
 
-    /// <summary>Derived from what the row is or relates (N-2), by <see cref="DerivedIdentifier"/>.</summary>
+    /// <summary>Derived from what the row is or relates (N-2), by <see cref="DerivedIdentifier"/>; a global setting's from its name.</summary>
     Derived,
 
-    /// <summary>Keyed by what it belongs to: a project's policy, a profile's access, a principal's credential, a setting, a site (ruling M10).</summary>
+    /// <summary>Keyed by what it belongs to: a project's policy, a profile's access, a principal's credential, a site (N-2, ruling M10).</summary>
     KeyedByOwner,
 }
 
