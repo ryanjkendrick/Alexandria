@@ -1,0 +1,9 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Infrastructure\Alexandria.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Replication\Alexandria.Replication.csproj" />
+  </ItemGroup>
+
+</Project>

@@ -1,0 +1,22 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "alexandria.core": {
+        "type": "Project"
+      },
+      "alexandria.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      },
+      "alexandria.replication": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}
