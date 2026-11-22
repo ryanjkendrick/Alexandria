@@ -10,9 +10,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_11;
 // Cases: C-007 (I-1, I-4, I-5): one backup restored twice in turn and twice at once, and, as a rule
 // test of I-1, one seed export loaded twice. C-008 (I-4, I-5, I-6): a second restore on a slow clock
 // with the peer in reach and out of reach, and, as a rule test of I-6, an isolated restore that
-// could not reach the peer, enabled later. The clause of I-6 that a peer refusing the request as
-// not registered is one the restore cannot reach needs the refusal of K-4, which package P0-16
-// builds, so that test is attached to C-077 (K-4, I-8) and names K-4.
+// could not reach the peer, enabled later, and a restore whose peer refuses it as not registered,
+// which it treats as a peer it cannot reach.
 //
 // Before P0-12 convergence is asserted on registers, between the peer and the instance that
 // holds the current incarnation. An instance that fenced itself is not compared: I-8 says it stops
@@ -82,6 +81,13 @@ public sealed class RestoreIncarnationTests
     // time: within the skew bound of the backup's last HLC, so T-5 accepts the time at once, and the
     // one two seconds ahead stamps the higher adoption HLC (T-3). The theory runs both outcomes:
     // the later restore winning, and the earlier one.
+    //
+    // A pull request announces the puller's incarnation. The restore with the lower adoption HLC
+    // completes first, so B takes it as current; when the higher one completes, B retires the lower
+    // with a fence of zero, what B has received of it. The lower instance does not know yet: its
+    // write commits, and in the settle it learns, fences itself at what it wrote and reports that
+    // fence, so the peer takes everything it wrote (I-8). The other order of completion is the
+    // next test.
     [CaseTheory("C-007", "I-1", "I-4", "I-5")]
     [InlineData(true)]
     [InlineData(false)]
@@ -94,56 +100,24 @@ public sealed class RestoreIncarnationTests
         var siteA = (await w.Replication(w.A)).Site;
         var original = (await w.Replication(w.A)).CurrentIncarnation;
         var backup = await w.TakeBackup(w.A);
+        var (first, firstIncarnation, second, secondIncarnation) = await RestoreTwiceAtOnceAssertAdopted(
+            w,
+            backup,
+            original,
+            firstAhead: TimeSpan.FromSeconds(laterRestoreWins ? 1 : 2),
+            secondAhead: TimeSpan.FromSeconds(laterRestoreWins ? 2 : 1),
+            firstIsHigher: !laterRestoreWins);
+        var (winner, winnerIncarnation) = laterRestoreWins ? (second, secondIncarnation) : (first, firstIncarnation);
+        var (loser, loserIncarnation) = laterRestoreWins ? (first, firstIncarnation) : (second, secondIncarnation);
 
-        var first = await w.Restore(new RestoreBackup(backup)
-        {
-            Rejoin = true,
-            ReplaceInstance = false,
-            StopBeforeReplay = true,
-            WallClockOffset = TimeSpan.FromSeconds(laterRestoreWins ? 1 : 2),
-        });
-        var second = await w.Restore(new RestoreBackup(backup)
-        {
-            Rejoin = true,
-            ReplaceInstance = false,
-            StopBeforeReplay = true,
-            WallClockOffset = TimeSpan.FromSeconds(laterRestoreWins ? 2 : 1),
-        });
-        Assert.Equal(RestoreStep.Adopted, first.Step);
-        Assert.Equal(RestoreStep.Adopted, second.Step);
-        var firstIncarnation = (await w.Replication(first.Instance)).CurrentIncarnation;
-        var secondIncarnation = (await w.Replication(second.Instance)).CurrentIncarnation;
-        Assert.NotEqual(firstIncarnation, secondIncarnation);
-        Assert.NotEqual(original, firstIncarnation);
-        Assert.NotEqual(original, secondIncarnation);
-        var firstHlc = Assert.NotNull(Assert.IsType<KnownIncarnation>((await w.Replication(first.Instance)).IncarnationOf(firstIncarnation)).AdoptionHlc);
-        var secondHlc = Assert.NotNull(Assert.IsType<KnownIncarnation>((await w.Replication(second.Instance)).IncarnationOf(secondIncarnation)).AdoptionHlc);
-        Assert.True(
-            laterRestoreWins ? secondHlc > firstHlc : firstHlc > secondHlc,
-            "The restore whose clock is two seconds ahead adopts at the higher HLC (T-3), which is the outcome this run sets out to exercise.");
+        await w.CompleteAssertOpen(loser, w.B);
+        await w.CompleteAssertOpen(winner, w.B);
 
-        await w.CompleteAssertOpen(first.Instance, w.B);
-        await w.CompleteAssertOpen(second.Instance, w.B);
-
-        // Each restored instance writes once. Whether the losing one has already learned that it
-        // is retired depends on whether a pull request announces the puller's own incarnation,
-        // which the rules leave open; so its write commits, or is refused as retired. The winner's
-        // incarnation is never retired, so its write commits.
-        var fromFirst = await w.Act(new UpdatePage(first.Instance, w.Admin, page) { Title = "from the first restore" });
-        var fromSecond = await w.Act(new UpdatePage(second.Instance, w.Admin, page) { Position = "from the second restore" });
+        var fromLoser = (await w.ActAssertCommitted(new UpdatePage(loser, w.Admin, page) { Title = "from the losing restore" })).Last();
+        var fromWinner = (await w.ActAssertCommitted(new UpdatePage(winner, w.Admin, page) { Position = "from the winning restore" })).Last();
+        Assert.Equal(new OriginStream(siteA, loserIncarnation), fromLoser.Coordinates.Stream);
+        Assert.Equal(new OriginStream(siteA, winnerIncarnation), fromWinner.Coordinates.Stream);
         await w.Settle();
-
-        var (winner, winnerIncarnation, winnerWrite) = laterRestoreWins
-            ? (second.Instance, secondIncarnation, fromSecond)
-            : (first.Instance, firstIncarnation, fromFirst);
-        var (loser, loserIncarnation, loserWrite) = laterRestoreWins
-            ? (first.Instance, firstIncarnation, fromFirst)
-            : (second.Instance, secondIncarnation, fromSecond);
-        winnerWrite.AssertCommitted("the write at the instance whose incarnation is current");
-        if (!loserWrite.IsCommitted)
-        {
-            loserWrite.AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.IncarnationRetired);
-        }
 
         foreach (var observer in new[] { w.B, winner })
         {
@@ -172,6 +146,7 @@ public sealed class RestoreIncarnationTests
             Assert.Equal(head, atB.CursorOf(stream)?.Received);
         }
 
+        Assert.Equal(fromLoser.Coordinates.Sequence, atB.IncarnationOf(loserIncarnation)?.Fence);
         var loserStream = (await w.Log(loser)).Changes
             .Where(c => c.Envelope.Coordinates.Stream == new OriginStream(siteA, loserIncarnation))
             .Select(c => c.Ref.Id)
@@ -180,14 +155,55 @@ public sealed class RestoreIncarnationTests
         var logWinner = (await w.Log(winner)).Changes.Select(c => c.Ref.Id).ToHashSet();
         Assert.All(loserStream, id => Assert.Contains(id, logB));
         Assert.All(loserStream, id => Assert.Contains(id, logWinner));
-        if (loserWrite.IsCommitted)
-        {
-            Assert.Contains(loserWrite.Last().Id, loserStream);
-        }
+        (await w.Disposition(w.B, fromLoser)).AssertDisposition(ChangeDisposition.Applied, "the losing restore's write at B");
+        (await w.Disposition(winner, fromLoser)).AssertDisposition(ChangeDisposition.Applied, "the losing restore's write at the winner");
 
         await AssertStreamStartsAtOne(w, winner, new OriginStream(siteA, winnerIncarnation));
         await AssertStreamStartsAtOne(w, loser, new OriginStream(siteA, loserIncarnation));
         await w.AssertRegistersEqual(winner, w.B);
+    }
+
+    // The other order of completion: the restore with the higher adoption HLC completes first and B
+    // takes it as current. The other's replay pull announces its incarnation, which B retires at
+    // once (I-5) with a fence of zero, what B has received of it, and the answer tells the puller,
+    // which fences itself at what it wrote (I-8). A restore retired during its replay does not open:
+    // it stays at Replaying, refused as retired, and says so again when asked again.
+    [CaseFact("C-007", "I-1", "I-4", "I-5")]
+    public async Task C007_of_two_restores_of_one_backup_the_lower_completing_second_learns_in_its_replay_that_it_is_retired_and_does_not_open()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        var siteA = (await w.Replication(w.A)).Site;
+        var original = (await w.Replication(w.A)).CurrentIncarnation;
+        var backup = await w.TakeBackup(w.A);
+        var (higher, higherIncarnation, lower, lowerIncarnation) = await RestoreTwiceAtOnceAssertAdopted(
+            w, backup, original, firstAhead: TimeSpan.FromSeconds(2), secondAhead: TimeSpan.FromSeconds(1), firstIsHigher: true);
+
+        await w.CompleteAssertOpen(higher, w.B);
+        (await w.Pull(lower, w.B)).AssertExchange(ExchangeResult.Completed).AssertPullerFenced();
+        var completed = await w.Act(new CompleteRestore(lower));
+        var again = await w.Act(new CompleteRestore(lower));
+
+        var retired = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.IncarnationRetired };
+        foreach (var report in new[] { completed, again })
+        {
+            Assert.Equal(RestoreStep.Replaying, report.Step);
+            Assert.Equal(retired, report.Refusal);
+        }
+
+        var atLower = await w.Replication(lower);
+        Assert.Equal(ReadOnlyReason.IncarnationRetired, atLower.ReadOnly);
+        (await w.Report(lower)).AssertAlertActive(AlertKind.SelfFenced);
+        var head = (await w.Log(lower)).Changes
+            .Where(c => c.Envelope.Coordinates.Stream == new OriginStream(siteA, lowerIncarnation))
+            .Max(c => c.Envelope.Coordinates.Sequence);
+        AssertRetired(atLower, lowerIncarnation, head, lower);
+
+        var atB = await w.Replication(w.B);
+        Assert.Equal(higherIncarnation, Assert.Single(atB.Incarnations, i => i.Site == siteA && i.IsCurrent).Incarnation);
+        AssertRetired(atB, lowerIncarnation, Sequence.Zero, w.B);
     }
 
     // I-1 says every seed is a new incarnation, with an identifier that is random and not derived
@@ -415,16 +431,13 @@ public sealed class RestoreIncarnationTests
         await w.AssertRegistersEqual(isolated.Instance, w.B);
     }
 
-    // ---- K-4 and I-6, on C-077 -------------------------------------------------------------
-
     // The world registers no peer; A then registers B, and B never registers A. A rejoining
-    // restore of A makes the read-only incarnation call, which B refuses as not registered (K-4):
-    // the restore treats B as a peer it cannot reach (I-6), opens degraded on the operator's
+    // restore of A makes the read-only incarnation call, which B refuses as not registered: the
+    // restore treats B as a peer it cannot reach (I-6), opens degraded on the operator's
     // acknowledgement, and does not fence itself, since nothing deregistered it. Once B registers
-    // A the two converge. The refusal is built by package P0-16, so the test is attached to a case
-    // of that package.
-    [CaseFact("C-077", "K-4")]
-    public async Task K4_a_restore_whose_peer_refuses_it_as_not_registered_treats_the_peer_as_out_of_reach_and_opens_degraded_without_fencing_itself()
+    // A the two converge.
+    [CaseFact("C-008", "I-6")]
+    public async Task C008_a_restore_whose_peer_refuses_it_as_not_registered_treats_the_peer_as_out_of_reach_and_opens_degraded_without_fencing_itself()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
@@ -453,6 +466,32 @@ public sealed class RestoreIncarnationTests
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
+
+    /// <summary>
+    /// Two restores of one backup without replacement, each stopped before its replay, on machines
+    /// the given offsets ahead of world time. Asserts that both adopted new, distinct incarnations,
+    /// and that the one expected to be higher adopted at the higher HLC.
+    /// </summary>
+    private static async Task<(SiteRef First, IncarnationId FirstIncarnation, SiteRef Second, IncarnationId SecondIncarnation)> RestoreTwiceAtOnceAssertAdopted(
+        SpecWorld w, BackupRef backup, IncarnationId original, TimeSpan firstAhead, TimeSpan secondAhead, bool firstIsHigher)
+    {
+        var first = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, StopBeforeReplay = true, WallClockOffset = firstAhead });
+        var second = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, StopBeforeReplay = true, WallClockOffset = secondAhead });
+        Assert.Equal(RestoreStep.Adopted, first.Step);
+        Assert.Equal(RestoreStep.Adopted, second.Step);
+        var firstIncarnation = (await w.Replication(first.Instance)).CurrentIncarnation;
+        var secondIncarnation = (await w.Replication(second.Instance)).CurrentIncarnation;
+        Assert.NotEqual(firstIncarnation, secondIncarnation);
+        Assert.NotEqual(original, firstIncarnation);
+        Assert.NotEqual(original, secondIncarnation);
+        var firstHlc = Assert.NotNull(Assert.IsType<KnownIncarnation>((await w.Replication(first.Instance)).IncarnationOf(firstIncarnation)).AdoptionHlc);
+        var secondHlc = Assert.NotNull(Assert.IsType<KnownIncarnation>((await w.Replication(second.Instance)).IncarnationOf(secondIncarnation)).AdoptionHlc);
+        Assert.True(
+            firstIsHigher ? firstHlc > secondHlc : secondHlc > firstHlc,
+            "The restore whose clock is two seconds ahead adopts at the higher HLC (T-3), which is the outcome the test sets out to exercise.");
+        return (first.Instance, firstIncarnation, second.Instance, secondIncarnation);
+    }
+
 
     private static void AssertRetired(ReplicationState replication, IncarnationId incarnation, Sequence fence, SiteRef observer)
     {

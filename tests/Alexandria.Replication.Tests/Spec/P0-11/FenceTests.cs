@@ -10,7 +10,9 @@ namespace Alexandria.Replication.Tests.Spec.P0_11;
 // site that learns of a retirement sets the fence to the maximum of the reported fence and its own
 // received sequence) and I-7 (retired streams are ordinary streams, pulled up to their fence, with
 // a cursor that is never dropped, including a site's cursor for its own retired incarnation).
-// Cases: C-009 (I-2, I-3), with a rule test of a lower fence reported later; C-010 (I-2), with a
+// Cases: C-009 (I-2, I-3), with a rule test of a fence learned from either side of an exchange
+// (the responder's merge of the request's retired map, and a lower fence reported later); C-010
+// (I-2), with a
 // rule test of the restored site's own retired stream (the rejection at the peer is tested by
 // group P0-9 on the same case); C-011 (I-3, I-7), with a rule test of a seeded site's cursor for
 // its own retired incarnation.
@@ -28,7 +30,7 @@ public sealed class FenceTests
     public async Task C009_a_restore_made_while_the_link_is_down_fences_at_the_backup_and_on_reconnection_the_fence_rises_to_what_the_peer_received()
     {
         await using var w = await SpecWorld.TwoSites();
-        var s = await Setup(w);
+        var s = await WriteAroundBackupAssertPeerReceived(w);
 
         await w.Cut(w.A, w.B);
         var restored = await w.Restore(new RestoreBackup(s.Backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
@@ -54,14 +56,21 @@ public sealed class FenceTests
         await w.AssertRegistersEqual(restored.Instance, w.B);
     }
 
-    // After C-009 the fence of A's old incarnation stands at what B received. A second restore of
-    // the same backup, out of reach, knows only the backup's counter and reports that lower fence;
-    // B keeps the higher one, and the new instance's fence rises to it.
-    [CaseFact("C-009", "I-3")]
-    public async Task C009_a_lower_fence_reported_later_by_another_restore_of_the_same_backup_never_lowers_the_fence_and_is_raised_there()
+    // After C-009 the fence of A's old incarnation stands at what B received, the head. A second
+    // restore of the same backup, out of reach, knows only the backup's counter. When the link
+    // returns, either side may pull first. If B pulls first, its request carries its retired map
+    // with the head, which the new instance merges as the responder (I-8): its fence rises before
+    // it answers, and the answer reports the head. If the new instance pulls first, its request
+    // carries the fence at the backup, a lower fence reported later, which B merges by maximum and
+    // keeps at the head (I-3), and B's answer raises the new instance's fence. Either way the
+    // changes between the two fences then arrive from B.
+    [CaseTheory("C-009", "I-3")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task C009_a_fence_learned_from_either_side_of_an_exchange_rises_to_the_higher_and_a_lower_fence_reported_later_never_lowers_it(bool peerPullsFirst)
     {
         await using var w = await SpecWorld.TwoSites();
-        var s = await Setup(w);
+        var s = await WriteAroundBackupAssertPeerReceived(w);
         await w.Cut(w.A, w.B);
         var restored = await w.Restore(new RestoreBackup(s.Backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
         Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
@@ -77,21 +86,28 @@ public sealed class FenceTests
         AssertFence(await w.Replication(again.Instance), s.Original, s.AtBackup, again.Instance);
         await w.Heal(again.Instance, w.B);
 
-        // B pulls from the new instance, whose answer reports the old incarnation fenced at the
-        // backup's counter: max(reported, B's own) keeps B's.
-        (await w.Pull(w.B, again.Instance)).AssertExchange(ExchangeResult.Completed);
-        AssertFence(await w.Replication(w.B), s.Original, head, w.B);
+        DeliveryReport fromB;
+        if (peerPullsFirst)
+        {
+            (await w.Pull(w.B, again.Instance)).AssertExchange(ExchangeResult.Completed);
+            AssertFence(await w.Replication(again.Instance), s.Original, head, again.Instance);
+            AssertFence(await w.Replication(w.B), s.Original, head, w.B);
+            fromB = (await w.Pull(again.Instance, w.B)).AssertExchange(ExchangeResult.Completed);
+        }
+        else
+        {
+            fromB = (await w.Pull(again.Instance, w.B)).AssertExchange(ExchangeResult.Completed);
+            AssertFence(await w.Replication(w.B), s.Original, head, w.B);
+            AssertFence(await w.Replication(again.Instance), s.Original, head, again.Instance);
+        }
 
-        // The new instance pulls from B, whose answer reports the higher fence: it rises there, and
-        // the changes between the two fences arrive from B.
-        var fromB = (await w.Pull(again.Instance, w.B)).AssertExchange(ExchangeResult.Completed);
-        AssertFence(await w.Replication(again.Instance), s.Original, head, again.Instance);
         foreach (var change in s.AfterBackup)
         {
             fromB.Got(change).AssertDisposition(ChangeDisposition.Applied, $"A's change {change.Coordinates.Sequence}, below the raised fence");
         }
 
         (await w.Report(again.Instance)).AssertNoActiveAlert(AlertKind.ChangeRejected);
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.ChangeRejected);
     }
 
     // ---- C-010 -------------------------------------------------------------------------------
@@ -180,7 +196,7 @@ public sealed class FenceTests
     public async Task C011_a_fence_that_rises_after_its_cursor_was_complete_brings_exactly_the_changes_between_and_a_complete_retired_stream_is_not_pulled_again()
     {
         await using var w = await SpecWorld.TwoSites();
-        var s = await Setup(w);
+        var s = await WriteAroundBackupAssertPeerReceived(w);
         await w.Cut(w.A, w.B);
         var restored = await w.Restore(new RestoreBackup(s.Backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
         Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
@@ -248,9 +264,9 @@ public sealed class FenceTests
     /// <summary>
     /// A settled world with a page at A; a title written, then the backup, then five more titles
     /// that B takes: A's old incarnation reached <c>AtBackup</c> in the backup and the last of
-    /// <c>AfterBackup</c> at B.
+    /// <c>AfterBackup</c> at B. Asserts that B received all five.
     /// </summary>
-    private static async Task<Scenario> Setup(SpecWorld w)
+    private static async Task<Scenario> WriteAroundBackupAssertPeerReceived(SpecWorld w)
     {
         await w.Settle();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;

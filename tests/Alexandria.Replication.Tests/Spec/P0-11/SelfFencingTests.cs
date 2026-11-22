@@ -13,7 +13,9 @@ namespace Alexandria.Replication.Tests.Spec.P0_11;
 // restore merges with an old instance that is still running, however late its writes arrive.
 // With T-1 (the sequence follows commit order) for the race.
 // Cases: C-012 (I-8), whose case test is the worked example in Spec/Support/Examples, with rule
-// tests here: the puller's side, late writes, and the responder's merge of the request's map.
+// tests here: the puller's side and late writes. That a responder merges the retired map a
+// request carries is shown on C-009 (FenceTests), where the responder takes from the map a fence
+// above its own, which nothing else in the request could explain.
 // C-117 (I-8, T-1): the write racing the fencing. On SQLite the race interleaves at transaction
 // starts; it is honest only with real concurrency, which is the PostgreSQL run of package P0-19.
 // The responder's side of the fencing exchange is asserted step by step on C-010 (FenceTests).
@@ -102,27 +104,6 @@ public sealed class SelfFencingTests
         await w.AssertRegistersEqual(restored.Instance, w.B);
     }
 
-    // A seed rebuilds B. Its catch-up pull from A carries its retired map, in which B's earlier
-    // incarnation is fenced at what A had received of it: A, the responder, merges it, so A knows
-    // the retirement before it ever pulls from the new instance. (The read-only incarnation call
-    // the load made first records nothing about the caller.)
-    [CaseFact("C-012", "I-8")]
-    public async Task C012_a_responder_merges_the_retired_map_that_a_pull_request_carries()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        await w.Settle();
-        var original = (await w.Replication(w.B)).CurrentIncarnation;
-        var written = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "made-at-b", "Made at B"))).Last();
-        await w.Settle();
-
-        var seeded = await w.SeedFrom(w.A, w.B);
-
-        Assert.Equal(RestoreStep.Open, seeded.Step);
-        var atA = Assert.IsType<KnownIncarnation>((await w.Replication(w.A)).IncarnationOf(original));
-        Assert.False(atA.IsCurrent, "A learned from the seeded instance's pull request that B's earlier incarnation is retired.");
-        Assert.Equal(written.Coordinates.Sequence, atA.Fence);
-    }
-
     // ---- C-117 -------------------------------------------------------------------------------
 
     // Each repetition restores the current instance of A from a backup taken now, without
@@ -144,62 +125,70 @@ public sealed class SelfFencingTests
         var committed = 0;
         var refused = 0;
 
+        // Before each repetition: restore the current instance of A without replacing it, take the
+        // new instance's adoption at B, and assert that B holds the stale incarnation retired.
+        async Task<RacePair<WriteOutcome<Done>, DeliveryReport>> RestoreAssertStaleRetiredAtPeer(SpecWorld world, int repetition)
+        {
+            var stale = current;
+            var incarnation = (await world.Replication(stale)).CurrentIncarnation;
+            var backup = await world.TakeBackup(stale);
+            var restored = await world.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false });
+            Assert.Equal(RestoreStep.Open, restored.Step);
+            await world.Pull(world.B, restored.Instance);
+            Assert.False(
+                Assert.IsType<KnownIncarnation>((await world.Replication(world.B)).IncarnationOf(incarnation)).IsCurrent,
+                "B holds the stale instance's incarnation retired before the race.");
+            racing = (stale, incarnation);
+            current = restored.Instance;
+            return new RacePair<WriteOutcome<Done>, DeliveryReport>(
+                new UpdatePage(stale, world.Admin, page) { Title = $"race {repetition}" },
+                Pull.Everything(world.B, stale));
+        }
+
+        // After each repetition: the stale instance fenced itself in the pull, its stream is
+        // gap-free up to the fence it reported and nothing is above it, and B received it all.
+        async Task VerifyAssertFenceCoversEveryWrite(SpecWorld world, RaceRun<WriteOutcome<Done>, DeliveryReport> run)
+        {
+            var (stale, incarnation) = racing;
+            var stream = new OriginStream(siteA, incarnation);
+            run.Second.AssertExchange(ExchangeResult.Completed).AssertResponderFenced();
+            if (run.First.IsCommitted)
+            {
+                committed++;
+            }
+            else
+            {
+                run.First.AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.IncarnationRetired);
+                refused++;
+            }
+
+            var atB = await world.Replication(world.B);
+            var fence = Assert.NotNull(Assert.IsType<KnownIncarnation>(atB.IncarnationOf(incarnation)).Fence);
+            Assert.Equal(fence, (await world.Replication(stale)).IncarnationOf(incarnation)?.Fence);
+
+            // Nothing of the stale instance's incarnation is above the fence it reported, and the
+            // stream is gap-free up to it (T-1): a refused write took no sequence.
+            var sequences = (await world.Log(stale)).Changes
+                .Where(c => c.Envelope.Coordinates.Stream == stream)
+                .Select(c => c.Envelope.Coordinates.Sequence.Value)
+                .Order()
+                .ToList();
+            Assert.Equal(Enumerable.Range(1, (int)fence.Value).Select(i => (long)i), sequences);
+
+            // None is left unserved: B received the stream up to the fence in that same pull.
+            Assert.Equal(fence, atB.CursorOf(stream)?.Received);
+            if (run.First.IsCommitted)
+            {
+                var write = Assert.Single(run.First.Changes);
+                Assert.Equal(fence, write.Coordinates.Sequence);
+                run.Second.Got(write).AssertDisposition(ChangeDisposition.Applied, $"the racing write, served in the pull that fenced its instance (schedule {run.Schedule})");
+            }
+        }
+
         var report = await w.Race<WriteOutcome<Done>, DeliveryReport>(
             "a write at a stale instance against the pull in which it fences itself",
-            async (world, repetition) =>
-            {
-                var stale = current;
-                var incarnation = (await world.Replication(stale)).CurrentIncarnation;
-                var backup = await world.TakeBackup(stale);
-                var restored = await world.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false });
-                Assert.Equal(RestoreStep.Open, restored.Step);
-                await world.Pull(world.B, restored.Instance);
-                Assert.False(
-                    Assert.IsType<KnownIncarnation>((await world.Replication(world.B)).IncarnationOf(incarnation)).IsCurrent,
-                    "B holds the stale instance's incarnation retired before the race.");
-                racing = (stale, incarnation);
-                current = restored.Instance;
-                return new RacePair<WriteOutcome<Done>, DeliveryReport>(
-                    new UpdatePage(stale, world.Admin, page) { Title = $"race {repetition}" },
-                    Pull.Everything(world.B, stale));
-            },
-            async (world, run) =>
-            {
-                var (stale, incarnation) = racing;
-                var stream = new OriginStream(siteA, incarnation);
-                run.Second.AssertExchange(ExchangeResult.Completed).AssertResponderFenced();
-                if (run.First.IsCommitted)
-                {
-                    committed++;
-                }
-                else
-                {
-                    run.First.AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.IncarnationRetired);
-                    refused++;
-                }
-
-                var atB = await world.Replication(world.B);
-                var fence = Assert.NotNull(Assert.IsType<KnownIncarnation>(atB.IncarnationOf(incarnation)).Fence);
-                Assert.Equal(fence, (await world.Replication(stale)).IncarnationOf(incarnation)?.Fence);
-
-                // Nothing of the stale instance's incarnation is above the fence it reported, and
-                // the stream is gap-free up to it (T-1): a refused write took no sequence.
-                var sequences = (await world.Log(stale)).Changes
-                    .Where(c => c.Envelope.Coordinates.Stream == stream)
-                    .Select(c => c.Envelope.Coordinates.Sequence.Value)
-                    .Order()
-                    .ToList();
-                Assert.Equal(Enumerable.Range(1, (int)fence.Value).Select(i => (long)i), sequences);
-
-                // None is left unserved: B received the stream up to the fence in that same pull.
-                Assert.Equal(fence, atB.CursorOf(stream)?.Received);
-                if (run.First.IsCommitted)
-                {
-                    var write = Assert.Single(run.First.Changes);
-                    Assert.Equal(fence, write.Coordinates.Sequence);
-                    run.Second.Got(write).AssertDisposition(ChangeDisposition.Applied, $"the racing write, served in the pull that fenced its instance (schedule {run.Schedule})");
-                }
-            });
+            RestoreAssertStaleRetiredAtPeer,
+            VerifyAssertFenceCoversEveryWrite);
 
         Assert.Equal(100, report.Runs.Count);
 
