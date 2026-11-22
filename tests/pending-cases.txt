@@ -64,6 +64,14 @@ C-122 0
 C-123 0
 C-124 0
 
+# P0-11 (I-1 to I-9; Spec/P0-11). C-010, C-012, C-033 and C-122 are listed above.
+C-007 0
+C-008 0
+C-009 0
+C-011 0
+C-111 0
+C-117 0
+
 # Group P0-12 (Spec/P0-12): projections, deletes and restores of content. C-024, C-027, C-029 and
 # C-030 are listed above.
 C-019 0
