@@ -111,17 +111,17 @@ every other judgement (D-7), so a recorded no-op of X-2 and a stub are never buf
 **T-5. An origin does not stamp a write from a jumped clock.** A site refuses to write, goes
 read-only and raises an alert when its wall clock is ahead of its last HLC plus the time elapsed
 since on a monotonic clock that counts suspend, by more than the skew bound. This clock counts
-suspend because the wall clock rightly moves while the machine is suspended. When that
-elapsed-time evidence is gone (after a reboot), a wall clock no further ahead of the last HLC than
-the skew bound is accepted without corroboration. One further ahead is accepted only when an
-independent source corroborates it: the operating system reports its clock synchronised, or the
-peer's clock agrees within the bound. A site with no peer accepts it with an audit event.
-Corroboration is an event, not a standing state: it happens when a time is accepted after a
-reboot, when a site first starts, and whenever an exchange shows the peer's clock agreeing with
-this site's within the bound. A restored or seeded instance is judged as after a reboot. The
-operating system's flag is read at a reboot and at first start and never continuously. The site
-keeps the wall-clock and monotonic readings taken at the last corroboration (T-8). A backward jump needs no guard: the HLC continues from its last value on the logical
-counter. A logical counter that would overflow stops writes rather than wrapping.
+suspend because the wall clock rightly moves while the machine is suspended. When that elapsed-time
+evidence is gone (after a reboot), a wall clock no further ahead of the last HLC than the skew bound
+is accepted without corroboration. One further ahead is accepted only when an independent source
+corroborates it: the operating system reports its clock synchronised, or the peer's clock agrees
+within the bound. A site with no peer accepts it with an audit event. Corroboration is an event, not
+a standing state: it happens when a time is accepted after a reboot, when a site first starts, and
+whenever an exchange shows the peer's clock agreeing with this site's within the bound. A restored
+or seeded instance is judged as after a reboot. The operating system's flag is read at a reboot and
+at first start and never continuously. The site keeps the wall-clock and monotonic readings taken at
+the last corroboration (T-8). A backward jump needs no guard: the HLC continues from its last value
+on the logical counter. A logical counter that would overflow stops writes rather than wrapping.
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 applies the deferred changes as they are and advances the receiver's HLC to them. By T-4 the
@@ -133,15 +133,17 @@ the receiver's wall clock less the change's `CreatedAt`, whichever is greater. A
 ahead is reported by T-8.
 
 **T-8. Accepted skew is still reported.** T-4 and T-5 each compare a step with the step before it,
-so a clock that gains a little at a time passes both while changes keep arriving, and two sites
-can ratchet each other's HLCs hours ahead of real time. A site therefore raises a non-blocking alert, and shows the figure on its
-dashboard, whenever the physical component of its own HLC or of a change it receives is ahead of
-its wall clock by more than the skew bound, naming the stream that is ahead; and whenever its wall
-clock has parted from its suspend-counting monotonic clock by more than the bound since the last
-corroboration (T-5), whatever the operating system's flag says meanwhile. Nothing is refused on
-this alert. It exists so that the drift is seen while it is small, because a site restored or
-seeded without its peer stamps from real time and loses last-writer-wins to every HLC that ran
-ahead.
+so a clock that gains a little at a time passes both while changes keep arriving, and two sites can
+ratchet each other's HLCs hours ahead of real time. A site therefore raises a non-blocking alert,
+and shows the figure on its dashboard, whenever the physical component of its own HLC or of a change
+it receives is ahead of its wall clock by more than the skew bound, naming the stream that is ahead;
+and whenever its wall clock has parted from its suspend-counting monotonic clock by more than the
+bound since the last corroboration (T-5), whatever the operating system's flag says meanwhile.
+Nothing is refused on this alert. Two sites whose wall clocks move together, as when both follow one
+faulty time source, corroborate each other and raise neither condition: the alert does not see a
+drift that the sites share. It exists so that the drift is seen while it is small, because a site
+restored or seeded without its peer stamps from real time and loses last-writer-wins to every HLC
+that ran ahead.
 
 ## Incarnations
 
@@ -181,12 +183,19 @@ stream it holds, whoever its origin: that is what makes a site's own retired str
 is not forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is
-retired goes read-only, stops publishing changes and raises an alert. Its peer still pulls from
-it. On learning of the retirement the instance raises its fence to what it had written (I-3) and
-reports that fence, so everything it wrote before it stopped is under the fence and reaches the
-peer, a purge included. It writes nothing afterwards, so nothing of its own is ever above its
-fence. This is what lets a site that was restored while its peer was unreachable, opened degraded
-and then lost the incarnation contest keep the writes it made meanwhile.
+retired stops writing and raises an alert. It still serves its streams up to its fence, and its
+peer still pulls from it. It learns in an exchange: every pull request carries the puller's
+retired map with its fences, and a responder that finds its own current incarnation there fences
+itself before it answers. Fencing sets the fence to what the instance has written (I-3) and stops
+writing **under the same exclusion that allocates sequences** (T-1), so that no write of its own
+commits above the fence it reports. It reports that fence in the same answer, and the puller
+merges it before it admits the changes, so the peer takes everything the instance wrote, a purge
+included.
+
+A restore therefore does not supersede an old instance that is still running: it merges with it,
+however late that instance's writes arrive, provided the instance reports them before it is lost.
+This is what lets a site that was restored while its peer was unreachable, opened degraded and
+then lost the incarnation contest keep the writes it made meanwhile.
 
 **I-9. A restored site writes nothing before it adopts.** Between loading a backup or a seed and
 adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
@@ -317,8 +326,9 @@ everything the confirming site holds, whatever else is buffered there.
 
 A local write to a project the site sees as deleted, or to anything in it (a creation, a move
 in, a revision, a version, an attachment, a change of metadata, a restore of a page or
-document), is refused as invalid; the project is restored first. A replicated one is applied
-(D-8) and raises unseen content.
+document), is refused as invalid; the project is restored first. Three things are not refused:
+the project's own restore, its confirming delete, and any purge (X-3, X-7). A replicated write is
+applied (D-8) and raises unseen content.
 
 **P-7. Liveness of an attachment.** An attachment has no revision graph, so `DeletedHlc` and
 `RestoreHlc` are two registers that each keep their maximum, and the attachment is deleted when
@@ -470,10 +480,12 @@ entity named by a purge that is buffered as unknown is reported with that purge,
 history. Its buffer reason stays the missing dependency; that it waits on such a purge is worked
 out when it is reported, not stored.
 
-The same bound covers a stub. A change received as a stub (X-2) whose entity is still not in the
-purge set once the bound has passed is reported, with the entity: the site was sent a no-op in
-place of content, and no purge accounts for it. That happens when the site that purged the entity
-served the stubs and was lost before it served the purge. The remedy is an administrator's: expunge
+The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
+its purge scope, once the bound has passed and no entity of that scope is in the purge set. The
+site was sent a no-op in place of content and no purge accounts for it, which happens when the
+site that purged the entity served the stubs and was lost before it served the purge. While a
+purge naming an entity of the scope waits in this site's buffer, as unknown or for skew, the stub
+is reported with that purge and not as unaccounted for. The remedy is an administrator's: expunge
 the entity here too, or reseed.
 
 ## Purge
@@ -792,17 +804,18 @@ and D-4. Change rows are pruned by K-1 and are not replicated entities. Everythi
 and a removal is a value (R-3).
 
 **K-4. Only a registered peer holds retention.** K-1 and X-3 wait for every site in the
-`ReplicationPeer` table that has not been deregistered; a peer that is disabled or unreachable
-still holds. **Deregistering** a peer is an explicit, audited operation that releases its holds. It
+`ReplicationPeer` table that has not been deregistered; a peer that is disabled or unreachable still
+holds. **Deregistering** a peer is an explicit, audited operation that releases its holds. It
 reports how many of the peer's changes have not been received and asks for confirmation, because
-those changes are lost unless the peer is re-registered while the pruned-history check still
-passes; after that the peer returns only by being seeded, and seeding does not register it: it is
-registered again explicitly, before the seeded instance's first exchange, which would otherwise
-meet the refusal below. From then on the deregistering site
-answers the peer's replication requests with a distinct refusal, and a site that receives that
-refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then
-on would reach nobody. A site with no peer has no acknowledgement to wait for, and only the age
-conditions apply.
+those changes are lost unless the peer is re-registered while the pruned-history check still passes;
+after that the peer returns only by being seeded, and seeding does not register it: it is registered
+again explicitly at the surviving site before the seed is loaded, because loading a seed makes the
+read-only incarnation call, which would otherwise meet the refusal below. From then on the
+deregistering site answers the peer's replication requests with a distinct refusal, and a site that
+receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it
+wrote from then on would reach nobody: unlike a peer under I-8, the deregistering site pulls nothing
+more from it. A site with no peer has no acknowledgement to wait for, and only the age conditions
+apply.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
@@ -835,11 +848,11 @@ named after the rules it exercises.
   cases C-051 and C-075 show the machinery only: the exchange of versions, retention suspended
   while they differ, the refusal of a peer below the minimum, and a re-projection that equals a
   recomputation.
-- **Some cases are honest only with real concurrency.** For the cases C-001, C-082, C-095, C-098
-  and C-105 the phase 0 demonstration is the PostgreSQL run of package P0-19 of the
-  [implementation plan](../implementation-plan.md); on SQLite they exercise orderings at
-  transaction boundaries. The case C-110 is honest on both, since its interleaving is at
-  transaction boundaries.
+- **Some cases are honest only with real concurrency.** For six of them the phase 0
+  demonstration is the PostgreSQL run of package P0-19 of the
+  [implementation plan](../implementation-plan.md), and on SQLite they exercise orderings at
+  transaction boundaries only. They are the cases C-001, C-082, C-095, C-098, C-105 and C-117.
+  The case C-110 is honest on both, since its interleaving is at transaction boundaries.
 - **Schema checks read the real model.** The cases C-059, C-060, C-068 and C-090 read the model
   description from the real model and the handlers, never from a declaration made by hand, and an
   undeclared column fails. The case C-060 also needs a record, made at run time, of every removal
@@ -967,3 +980,4 @@ named after the rules it exercises.
 | C-114 | A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 | 1A, 3 |
 | C-115 | A stale instance that keeps running after a restore and expunges an entity before it learns it is retired; at the next exchange it fences itself and raises its fence to what it wrote, the peer pulls the purge with the rest, and the entity is purged at the peer and at the restored instance | I-8, I-3, X-1 | 0 |
 | C-116 | An instance that expunges an entity, serves its peer the stubs of the entity's earlier changes and stops for good before the purge is served; after the bound the peer reports the stubs that no purge accounts for | X-2, D-10 | 0 |
+| C-117 | A write racing the moment a stale instance fences itself, run repeatedly; no change of that instance is ever above the fence it reports, and none is left unserved | I-8, T-1 | 0 |
