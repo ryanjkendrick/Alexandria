@@ -751,12 +751,10 @@ internal sealed partial class SiteLogic
         switch (write.Action)
         {
             case PeerAction.Register:
-                // TEMPORARY: loading a seed registers its exporter at the seeded site (ruling 8 of the second wave of
-                // P0-6), but the engine's world build still registers the first site at the second. Until another
-                // package removes that call, registering a peer that is registered already commits and changes nothing.
+                // Registering a peer that is registered already is refused as invalid.
                 if (Store.Peers.ContainsKey(peer))
                 {
-                    return new WriteOutcome<PeerResult>(done, null, ValueList<ChangeRef>.Empty);
+                    return Refused<PeerResult>(RefusalKind.Invalid);
                 }
 
                 Store.Peers[peer] = new PeerRecord();

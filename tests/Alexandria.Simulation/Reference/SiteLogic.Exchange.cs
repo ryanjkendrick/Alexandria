@@ -56,7 +56,8 @@ internal sealed record SeedPayload(
 
     /// <summary>
     /// The bytes of a seed name its rows; the rows themselves, immutable values of the contract, are kept
-    /// in a vault of this process. This is the one place the model does not write rows out as bytes.
+    /// in a vault of this process. This is the one place the model does not write rows out as bytes: it is
+    /// acceptable for now, and a seed written by this model cannot be read by another process.
     /// </summary>
     public SeedFile ToFile()
     {
@@ -383,6 +384,7 @@ internal sealed partial class SiteLogic
         }
 
         // Ruling 8 of the second wave: loading a seed registers the exporter as an enabled peer, and fills nothing else site-local.
+        // The registration writes the audit event any registration writes, in the adoption below, under the new incarnation.
         Store.Peers[seed.Exporter] = new PeerRecord();
 
         // I-6: merge the HLCs the peer reports before adopting.
@@ -415,7 +417,8 @@ internal sealed partial class SiteLogic
             // The peer's received sequence for the old incarnation is part of its fence (I-3).
             var fence = new Sequence(Math.Max(Received(oldStream).Value, reported?.FirstOrDefault(e => e.Incarnation == old.Incarnation)?.Head.Value ?? 0));
             Store.Retired[old.Incarnation] = (Site, fence);
-            Store.Cursors.TryAdd(oldStream, new CursorRecord(fence, null));
+            // I-7: the cursor of an incarnation of its own that it retired starts at what the site holds of it, not at the fence.
+            Store.Cursors.TryAdd(oldStream, new CursorRecord(Received(oldStream), null));
         }
 
         Store.CurrentIncarnations[Site] = (incarnationId, hlcOfAdoption);
@@ -426,6 +429,7 @@ internal sealed partial class SiteLogic
         var tx = new Transaction(this, hlcOfAdoption, actor);
         tx.Add(EntityKind.Site, new EntityId(Site.Value), hasRow ? OperationKind.Update : OperationKind.Create, SiteBody(incarnationId, retiredHere));
         AddAudit(tx, AuditClass.Administrative, AuditActions.IncarnationAdopted, new EntityRef(EntityKind.Site, new EntityId(Site.Value)));
+        AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(seed.Exporter.Value)));
 
         foreach (var entry in reported ?? [])
         {

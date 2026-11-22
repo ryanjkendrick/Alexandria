@@ -97,7 +97,12 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
 
     public StoredForm Form { get; set; } = StoredForm.Whole;
 
-    /// <summary>The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9).</summary>
+    /// <summary>
+    /// The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9).
+    /// This is the one place the model is not a pure function of the set of changes: a build is not part of
+    /// the set, and a change that has joined stays joined when the build changes (Semantics.cs: the buffer is
+    /// judged again in an exchange, never when a build changes).
+    /// </summary>
     public SiteBuild? JudgedUnder { get; set; }
 
     /// <summary>A change turned away by its own rule or a no-op never counts in the set.</summary>

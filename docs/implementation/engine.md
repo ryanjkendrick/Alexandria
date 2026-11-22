@@ -9,6 +9,8 @@ throws `SiteHostNotImplementedException`, which the engine turns into the contra
 `ALEXANDRIA_TEST_PROVIDER` (`sqlite`, the default, or `postgres` from P0-19) chooses the database.
 The value `reference` chooses the reference model of P0-7 instead of the product: its own site host
 and its own provider, whose "database" is only a key to an in-memory store (`tests/Alexandria.Simulation/Reference`).
+A seed written by the model is a name for an immutable value held in a vault of the process: acceptable for now,
+and the one place the model does not write its rows out as bytes.
 
 ## The seam, member by member
 
