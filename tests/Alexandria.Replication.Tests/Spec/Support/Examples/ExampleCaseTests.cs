@@ -72,7 +72,7 @@ public sealed class ExampleCaseTests
         (await w.Disposition(w.B, a.Last())).AssertDisposition(ChangeDisposition.Superseded, "A's older title at B");
         (await w.Disposition(w.B, x.Last())).AssertDisposition(ChangeDisposition.Applied, "A's position at B");
         (await w.Disposition(w.A, b.Last())).AssertDisposition(ChangeDisposition.Applied, "B's title at A");
-        await w.AssertFreshOk();
+        await w.AssertFreshOk(w.A, w.B);
     }
 
     // ---- P0-10 -------------------------------------------------------------------------------
@@ -145,7 +145,7 @@ public sealed class ExampleCaseTests
             Assert.Equal(new Register<string>("z", reorder.Hlc!.Value), (await w.Registers(site)).Pages[page.Id].Position);
         }
 
-        await w.AssertFreshOk();
+        await w.AssertFreshOk(w.A, w.B);
     }
 
     // ---- P0-13 -------------------------------------------------------------------------------
@@ -172,7 +172,7 @@ public sealed class ExampleCaseTests
         Assert.Equal(lower.Coordinates, rowAtA.Origin);
         (await w.Disposition(w.A, purgeB)).AssertDisposition(ChangeDisposition.Merged, "B's purge at A");
         (await w.Disposition(w.B, purgeA)).AssertDisposition(ChangeDisposition.Merged, "A's purge at B");
-        await w.AssertFreshOk();
+        await w.AssertFreshOk(w.A, w.B);
     }
 
     // ---- P0-14 -------------------------------------------------------------------------------
@@ -212,7 +212,7 @@ public sealed class ExampleCaseTests
         Assert.Equal((ownerFirst ? ownerPurge : expungePurge).Hlc, row.PurgedHlc);
         Assert.Equal(ownerFirst ? PurgeReason.OwnerDelete : PurgeReason.Expunge, row.Reason);
         Assert.Equal(ownerFirst ? (EntityId?)null : w.Admin.Id, row.ActorId);
-        await w.AssertFreshOk();
+        await w.AssertFreshOk(w.A, w.B);
     }
 
     // ---- P0-15 -------------------------------------------------------------------------------
@@ -254,7 +254,7 @@ public sealed class ExampleCaseTests
         Assert.Equal(vectorsAtA, vectorsAtB);
         (await w.Disposition(w.B, fromA.Last())).AssertDisposition(ChangeDisposition.Applied, "A's set at B");
         (await w.Disposition(w.A, fromB.Last())).AssertDisposition(ChangeDisposition.Superseded, "B's set at A");
-        await w.AssertFreshOk();
+        await w.AssertFreshOk(w.A, w.B);
     }
 
     // ---- P0-16 -------------------------------------------------------------------------------

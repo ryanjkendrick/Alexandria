@@ -20,6 +20,9 @@ public sealed class SpecWorld : IAsyncDisposable
         Sim = simulation;
     }
 
+    /// <summary>A fixture over a given simulation, for the support library's own unit tests only.</summary>
+    internal static SpecWorld ForSupportTests(ISimulation simulation) => new(simulation);
+
     /// <summary>The site whose identifier is the lower when a test chooses the order (finding M7).</summary>
     public static SiteId LowSiteId { get; } = new(Guid.Parse("00000000-0000-0000-0000-000000000001"));
 
@@ -93,7 +96,8 @@ public sealed class SpecWorld : IAsyncDisposable
 
     /// <summary>
     /// The usual setup <c>P = CreateProject(A); p, r0 = CreatePage(A, P)</c>: a project with one page
-    /// at a site, asserting that both writes committed.
+    /// at a site, asserting that both writes committed. The key defaults to "ops"; a test of P-3, or
+    /// one that creates several projects, passes its keys explicitly.
     /// </summary>
     public async Task<(EntityRef Project, EntityRef Page, EntityRef Revision)> CreateProjectWithPageAssertCommitted(
         SiteRef site, string key = "ops", string text = "Text")
@@ -141,6 +145,12 @@ public sealed class SpecWorld : IAsyncDisposable
     /// <summary><c>heal A|B</c>.</summary>
     public Task Heal(SiteRef a, SiteRef b) => Sim.Act(SetLink.Heal(a, b));
 
+    /// <summary><c>StopInstance(x)</c>: stops an instance, as a crash or a shutdown does.</summary>
+    public Task StopInstance(SiteRef instance) => Sim.Act(new StopInstance(instance));
+
+    /// <summary><c>StartInstance(x)</c>: starts a stopped instance within the same boot.</summary>
+    public Task StartInstance(SiteRef instance) => Sim.Act(new StartInstance(instance));
+
     /// <summary><c>DeliverForged(B, ch, forgery)</c>.</summary>
     public Task<DeliveryReport> DeliverForged(SiteRef receiver, ChangeRef original, Forgery forgery) =>
         Sim.Act(new DeliverForged(receiver, original, forgery));
@@ -175,6 +185,16 @@ public sealed class SpecWorld : IAsyncDisposable
         SiteRef site, SiteRef other, TimeSpan downtime, bool operatingSystemSynchronised, TimeSpan wallClockError = default)
     {
         await Clock(site, new ClockStep.Reboot(downtime, operatingSystemSynchronised) { WallClockError = wallClockError });
+        await Elapse(other, downtime);
+    }
+
+    /// <summary>
+    /// <c>clock A RestartService(d); clock B Elapse(d)</c>: one site's service restarts within one boot
+    /// while the other runs (Semantics.cs, Clocks).
+    /// </summary>
+    public async Task RestartServiceWhileOtherRuns(SiteRef site, SiteRef other, TimeSpan downtime)
+    {
+        await Clock(site, new ClockStep.RestartService(downtime));
         await Elapse(other, downtime);
     }
 
@@ -222,8 +242,11 @@ public sealed class SpecWorld : IAsyncDisposable
 
     /// <summary>
     /// <c>complete X</c>: pulls everything into <paramref name="instance"/> from <paramref name="from"/>,
-    /// the other site's open instance, so the replay reaches the high-water mark, then completes the
-    /// restore and asserts that it opened.
+    /// then completes the restore and asserts that it opened. The high-water mark is the peer's
+    /// sequences and fences when the restore stopped, and a fence another instance reported can
+    /// exceed what <paramref name="from"/> holds; this helper holds only when <paramref name="from"/>
+    /// holds everything up to the mark. Otherwise the restore is correctly still replaying, and the
+    /// test first pulls from the instance that holds the rest.
     /// </summary>
     public async Task<RestoreReport> CompleteAssertOpen(SiteRef instance, SiteRef from)
     {
@@ -240,16 +263,24 @@ public sealed class SpecWorld : IAsyncDisposable
         return report;
     }
 
+    /// <summary><c>sd = ExportSeed(A)</c>: a seed export taken now.</summary>
+    public Task<SeedRef> ExportSeed(SiteRef exporter) => Sim.Act(new ExportSeed(exporter));
+
     /// <summary>
-    /// <c>seed B from A</c>: a seed exported at <paramref name="exporter"/> rebuilds <paramref name="rebuild"/>'s
-    /// site; with <paramref name="stop"/> it stops before catching up. Returns the report, whose
+    /// <c>SeedSite(sd, Rebuild: B)</c>: rebuilds <paramref name="rebuild"/>'s site from a seed exported
+    /// earlier; with <paramref name="stop"/> it stops before catching up. Returns the report, whose
     /// <c>Instance</c> is <c>B#2</c>.
     /// </summary>
-    public async Task<RestoreReport> SeedFrom(SiteRef exporter, SiteRef rebuild, bool stop = false)
-    {
-        var seed = await Sim.Act(new ExportSeed(exporter));
-        return await Sim.Act(new SeedSite(seed, rebuild) { StopBeforeReplay = stop });
-    }
+    public Task<RestoreReport> SeedFrom(SeedRef seed, SiteRef rebuild, bool stop = false) =>
+        Sim.Act(new SeedSite(seed, rebuild) { StopBeforeReplay = stop });
+
+    /// <summary>
+    /// <c>seed B from A</c>: exports a seed at <paramref name="exporter"/> at this moment and rebuilds
+    /// <paramref name="rebuild"/>'s site from it. A test that writes between the export and the
+    /// seeding uses <see cref="ExportSeed"/> and <see cref="SeedFrom(SeedRef, SiteRef, bool)"/>.
+    /// </summary>
+    public async Task<RestoreReport> SeedFrom(SiteRef exporter, SiteRef rebuild, bool stop = false) =>
+        await SeedFrom(await ExportSeed(exporter), rebuild, stop);
 
     // ---- Observations ---------------------------------------------------------------------
 
@@ -277,6 +308,15 @@ public sealed class SpecWorld : IAsyncDisposable
     /// <summary><c>Rep(A)</c>.</summary>
     public Task<SiteReport> Report(SiteRef site) => Observe.Report(site);
 
+    /// <summary><c>Seed(sd)</c>: what a seed export holds, its registers and starting cursors.</summary>
+    public Task<SeedContents> SeedContents(SeedRef seed) => Observe.Seed(seed);
+
+    /// <summary><c>Removals(A)</c>: every removal of a replicated row at an instance, with its cause.</summary>
+    public Task<ValueList<RowRemoval>> Removals(SiteRef site) => Observe.Removals(site);
+
+    /// <summary><c>Model()</c>: the replicated model, read from the product, for the schema checks.</summary>
+    public Task<ReplicatedModelDescription> Model() => Observe.Model();
+
     /// <summary><c>txt(A, m)</c>.</summary>
     public Task<TextOccurrences> FindText(SiteRef site, string marker) =>
         Observe.FindText(new TextScope.Site(site), marker);
@@ -298,17 +338,6 @@ public sealed class SpecWorld : IAsyncDisposable
     {
         var replication = await Observe.Replication(site);
         return new OriginStream(replication.Site, replication.CurrentIncarnation);
-    }
-
-    /// <summary>
-    /// <c>A's head</c>: the highest sequence an instance holds in its log for the stream it currently
-    /// writes, or zero when it holds none.
-    /// </summary>
-    public async Task<Sequence> Head(SiteRef site)
-    {
-        var stream = await CurrentStream(site);
-        var own = (await Observe.Log(site)).Changes.Where(c => c.Envelope.Coordinates.Stream == stream).ToList();
-        return own.Count == 0 ? Sequence.Zero : own.Max(c => c.Envelope.Coordinates.Sequence);
     }
 
     /// <summary>

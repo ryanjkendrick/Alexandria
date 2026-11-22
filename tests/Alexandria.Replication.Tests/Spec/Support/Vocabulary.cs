@@ -96,14 +96,17 @@ public static class Reading
     }
 
     /// <summary>
-    /// <c>got(ch)</c>: what became of a change in an exchange, whether it was delivered in it or left
-    /// the buffer during it; null if the exchange did neither.
+    /// <c>got(ch)</c>: the change as it was delivered in an exchange, which is how it was judged on
+    /// arrival (buffered, or recorded). After a pull with <c>DeliverTwice</c> this is the second
+    /// delivery. Only when the change was not delivered in the exchange does it return the change
+    /// as it left the buffer during it; null if neither. For the buffer exit of a change that was
+    /// also delivered in the same exchange, use <see cref="FromBufferOf"/>.
     /// </summary>
     public static DeliveredChange? Got(this DeliveryReport report, ChangeRef change)
     {
         ArgumentNullException.ThrowIfNull(report);
-        return report.FromBuffer.LastOrDefault(d => d.Change.Id == change.Id)
-            ?? report.Delivered.LastOrDefault(d => d.Change.Id == change.Id);
+        return report.Delivered.LastOrDefault(d => d.Change.Id == change.Id)
+            ?? report.FromBuffer.LastOrDefault(d => d.Change.Id == change.Id);
     }
 
     /// <summary><c>got(ch)</c> across the reports of a <c>settle</c>, the last report that mentions the change.</summary>
@@ -113,7 +116,7 @@ public static class Reading
         return reports.Select(r => r.Got(change)).LastOrDefault(d => d is not null);
     }
 
-    /// <summary>The change as it left the buffer in this exchange (<c>in FromBuffer</c>), or null.</summary>
+    /// <summary><c>FromBufferOf(ch)</c>, "in FromBuffer": the change as it left the buffer in this exchange, or null.</summary>
     public static DeliveredChange? FromBufferOf(this DeliveryReport report, ChangeRef change)
     {
         ArgumentNullException.ThrowIfNull(report);
@@ -132,6 +135,13 @@ public static class Reading
     {
         ArgumentNullException.ThrowIfNull(replication);
         return replication.Cursors.TryGetValue(stream, out var cursor) ? cursor : null;
+    }
+
+    /// <summary>A registered peer as this instance sees it (<c>R(A).Peers</c>), or null.</summary>
+    public static PeerView? PeerOf(this ReplicationState replication, SiteId peer)
+    {
+        ArgumentNullException.ThrowIfNull(replication);
+        return replication.Peers.FirstOrDefault(p => p.Peer == peer);
     }
 
     /// <summary>The incarnation of a site an instance knows by identifier, or null.</summary>

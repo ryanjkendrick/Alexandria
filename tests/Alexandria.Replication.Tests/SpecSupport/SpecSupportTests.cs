@@ -81,4 +81,67 @@ public sealed class SpecSupportTests
         Assert.Equal(new RuleVersion(2), Builds.Rules(2, 1).Rules.Current);
         Assert.Equal(RuleVersion.One, Builds.Rules(2, 1).Rules.MinimumCompatible);
     }
+
+    [Fact]
+    public void Got_returns_the_arrival_of_a_change_that_was_also_released_from_the_buffer_in_the_same_exchange()
+    {
+        var change = Change(1);
+        var arrival = new DeliveredChange(change, Type) { Buffered = BufferReason.MissingDependencies };
+        var release = new DeliveredChange(change, Type) { Disposition = ChangeDisposition.Applied };
+        var report = Report([arrival], [release]);
+
+        Assert.Same(arrival, report.Got(change));
+        Assert.Same(release, report.FromBufferOf(change));
+    }
+
+    [Fact]
+    public void Got_falls_back_to_the_buffer_exit_only_for_a_change_not_delivered_in_the_exchange()
+    {
+        var change = Change(2);
+        var release = new DeliveredChange(change, Type) { Disposition = ChangeDisposition.Discarded(3) };
+        var report = Report([], [release]);
+
+        Assert.Same(release, report.Got(change));
+        Assert.Null(report.Got(Change(3)));
+    }
+
+    [Fact]
+    public void Got_after_a_double_delivery_returns_the_second_delivery()
+    {
+        var change = Change(4);
+        var first = new DeliveredChange(change, Type) { Disposition = ChangeDisposition.Applied };
+        var second = new DeliveredChange(change, Type) { Disposition = ChangeDisposition.Replayed };
+
+        Assert.Same(second, Report([first, second], []).Got(change));
+    }
+
+    [Fact]
+    public async Task A_convergence_assertion_refuses_to_compare_an_instance_with_itself()
+    {
+        var w = SpecWorld.ForSupportTests(new NotImplementedSimulation());
+
+        var converged = await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => w.AssertConverged(w.A, w.A));
+        var freshOk = await Assert.ThrowsAnyAsync<Xunit.Sdk.XunitException>(() => w.AssertFreshOk(w.B, w.B, w.B));
+
+        Assert.Contains("at least two instances", converged.Message, StringComparison.Ordinal);
+        Assert.Contains("at least two instances", freshOk.Message, StringComparison.Ordinal);
+    }
+
+    private static readonly ChangeType Type = new(EntityKind.Page, OperationKind.Update);
+
+    private static ChangeRef Change(int n)
+    {
+        var site = new SiteId(new Guid(9, 0, 0, new byte[8]));
+        var incarnation = new IncarnationId(new Guid(8, 0, 0, new byte[8]));
+        return new ChangeRef(
+            new ChangeId(new Guid(n, 0, 0, new byte[8])),
+            new Coordinates(site, incarnation, new Sequence(n)),
+            new Hlc(n, 0, site, incarnation));
+    }
+
+    private static DeliveryReport Report(DeliveredChange[] delivered, DeliveredChange[] fromBuffer) =>
+        new(new SiteRef("B"), new SiteRef("A"), ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered))
+        {
+            FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
+        };
 }

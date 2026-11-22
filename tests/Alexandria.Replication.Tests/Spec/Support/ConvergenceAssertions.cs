@@ -12,18 +12,18 @@ namespace Alexandria.Replication.Tests.Spec.Support;
 public static class ConvergenceAssertions
 {
     /// <summary>
-    /// <c>S(A) == S(B)</c>: the replicated state of the instances is equal, registers and projections
-    /// (P-1). Pass the instances to compare; a test that restored or seeded names the instances it
-    /// expects to agree.
+    /// <c>S(A) == S(B)</c>: the replicated state of the named instances is equal, registers and
+    /// projections (P-1). There is no default: after a restore or seed the first instance of a site
+    /// may be stopped, so the test names the instances it expects to agree, at least two distinct.
     /// </summary>
-    public static async Task AssertConverged(this SpecWorld world, params SiteRef[] instances)
+    public static async Task AssertConverged(this SpecWorld world, SiteRef first, SiteRef second, params SiteRef[] more)
     {
         ArgumentNullException.ThrowIfNull(world);
-        var sites = instances.Length == 0 ? [world.A, world.B] : instances;
-        var first = await world.State(sites[0]);
+        var sites = Distinct(first, second, more);
+        var state = await world.State(sites[0]);
         foreach (var other in sites.Skip(1))
         {
-            AssertSame(first, await world.State(other), $"S({sites[0]})", $"S({other})", "the replicated state (P-1)");
+            AssertSame(state, await world.State(other), $"S({sites[0]})", $"S({other})", "the replicated state (P-1)");
         }
     }
 
@@ -47,14 +47,15 @@ public static class ConvergenceAssertions
     }
 
     /// <summary>
-    /// <c>fresh-ok</c>: <c>settle</c>; the named instances (A and B when none are named) agree; and at
-    /// every running instance the projections equal their recomputation.
+    /// <c>fresh-ok</c>: settles the world first, then asserts that the named instances (at least two
+    /// distinct) agree, and that at every running instance the projections equal their recomputation.
     /// </summary>
-    public static async Task AssertFreshOk(this SpecWorld world, params SiteRef[] instances)
+    public static async Task AssertFreshOk(this SpecWorld world, SiteRef first, SiteRef second, params SiteRef[] more)
     {
         ArgumentNullException.ThrowIfNull(world);
+        var sites = Distinct(first, second, more);
         await world.Settle();
-        await world.AssertConverged(instances);
+        await world.AssertConverged(sites[0], sites[1], [.. sites.Skip(2)]);
         foreach (var running in await world.RunningInstances())
         {
             await world.AssertProjectionsMatchRecomputation(running);
@@ -68,11 +69,17 @@ public static class ConvergenceAssertions
         AssertNoOccurrences(await world.FindText(instance, marker), marker, instance.ToString());
     }
 
-    /// <summary><c>txt(*, m) empty</c>: the marker is stored nowhere at any running instance.</summary>
+    /// <summary><c>txt(*, m) empty</c>: the marker is stored nowhere at any running instance; there is at least one.</summary>
     public static async Task AssertNoTextAnywhere(this SpecWorld world, string marker)
     {
         ArgumentNullException.ThrowIfNull(world);
-        foreach (var instance in await world.RunningInstances())
+        var running = await world.RunningInstances();
+        if (running.Count == 0)
+        {
+            Assert.Fail($"Expected to look for {marker} at every running instance, but no instance is running.");
+        }
+
+        foreach (var instance in running)
         {
             await world.AssertNoText(instance, marker);
         }
@@ -83,6 +90,20 @@ public static class ConvergenceAssertions
     {
         ArgumentNullException.ThrowIfNull(world);
         AssertNoOccurrences(await world.FindTextInSeed(seed, marker), marker, $"the seed export {seed.Number} of {seed.Exporter}");
+    }
+
+    private static IReadOnlyList<SiteRef> Distinct(SiteRef first, SiteRef second, SiteRef[] more)
+    {
+        ArgumentNullException.ThrowIfNull(first);
+        ArgumentNullException.ThrowIfNull(second);
+        ArgumentNullException.ThrowIfNull(more);
+        var sites = new[] { first, second }.Concat(more).Distinct().ToList();
+        if (sites.Count < 2)
+        {
+            Assert.Fail($"A convergence assertion compares at least two instances, but only {string.Join(", ", sites)} was named.");
+        }
+
+        return sites;
     }
 
     private static void AssertNoOccurrences(TextOccurrences found, string marker, string where)
@@ -144,7 +165,7 @@ public static class SnapshotDiff
 
         if (AsMap(left) is { } leftMap && AsMap(right) is { } rightMap)
         {
-            foreach (var key in leftMap.Keys.Union(rightMap.Keys))
+            foreach (var key in leftMap.Keys.Union(rightMap.Keys).OrderBy(k => k.ToString(), StringComparer.Ordinal))
             {
                 var item = $"{path}[{key}]";
                 if (!rightMap.TryGetValue(key, out var r))
