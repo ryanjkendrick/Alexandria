@@ -10,10 +10,11 @@ namespace Alexandria.Replication.Tests.Spec.P0_12;
 // full recomputation, and a tombstone is an input to no other entity's projection except that a
 // deleted project keeps its key).
 // - C-050 (P-1): after every action of a run, the projections of every running instance equal
-//   their recomputation, and after a settle the sites agree. The contract has no generator of
-//   random actions (P0-17 builds them), so the run is one history that exercises every projection
-//   of P0-12; its chance comes from the world's seed (identifiers) and from the contract's
-//   random-order pull, seeded alike, which replays both streams at a restored observer.
+//   their recomputation, and after a settle the sites agree. By the lead's ruling, this scripted
+//   history over several seeds is the phase 0 demonstration of C-050 at P0-12; that the comparison
+//   holds after every random run is shown by the generator of package P0-17. The history exercises
+//   every projection of P0-12; its chance comes from the world's seed (identifiers) and from the
+//   contract's random-order pull, seeded alike, which replays both streams at a restored observer.
 // - Rule test of P-1 on C-050: a deleted page is no parent, and a deleted project keeps its key.
 public sealed class RecomputationTests
 {
@@ -27,7 +28,7 @@ public sealed class RecomputationTests
     public async Task C050_after_every_action_of_a_run_the_incremental_projections_equal_a_full_recomputation_and_settled_sites_agree(ulong seed)
     {
         await using var w = await SpecWorld.Create(WorldSpec.TwoSites with { Seed = seed });
-        async Task Act(Func<Task> action)
+        async Task ActAssertProjections(Func<Task> action)
         {
             await action();
             foreach (var instance in await w.RunningInstances())
@@ -36,31 +37,34 @@ public sealed class RecomputationTests
             }
         }
 
-        await Act(() => w.Settle());
+        await ActAssertProjections(() => w.Settle());
 
         // A settled start that touches every projection: keys, a tree, revisions, a document and an
         // attachment.
         EntityRef ops = default, infra = default, misc = default, attachment = default;
-        PageCreated p = null!, q = null!, r = null!, t = null!;
+        PageCreated p = null!, q = null!, r = null!, t = null!, gone = null!;
         DocumentCreated doc = null!;
-        await Act(async () => ops = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value);
-        await Act(async () => infra = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "infra", "Infra"))).Value);
-        await Act(async () => misc = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "misc", "Misc"))).Value);
-        await Act(() => w.Settle());
-        await Act(async () => p = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "p", "Text"))).Value);
-        await Act(async () => q = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "q", "Text"))).Value);
-        await Act(async () => r = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, ops, "r", "Text"))).Value);
-        await Act(() => w.ActAssertCommitted(new CreatePage(w.A, w.Admin, infra, "s", "Text")));
-        await Act(async () => t = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, misc, "t", "Text"))).Value);
-        await Act(async () => doc = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, ops, "Doc", "doc.txt", "v0"))).Value);
-        await Act(() => w.Settle());
-        await Act(async () => attachment = (await w.ActAssertCommitted(new AddAttachment(w.B, w.Admin, p.Page, "notes.txt", "Notes"))).Value);
-        await Act(() => w.Settle());
+        await ActAssertProjections(async () => ops = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value);
+        await ActAssertProjections(async () => infra = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "infra", "Infra"))).Value);
+        await ActAssertProjections(async () => misc = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "misc", "Misc"))).Value);
+        await ActAssertProjections(() => w.Settle());
+        await ActAssertProjections(async () => p = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "p", "Text"))).Value);
+        await ActAssertProjections(async () => q = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "q", "Text"))).Value);
+        await ActAssertProjections(async () => r = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, ops, "r", "Text"))).Value);
+        await ActAssertProjections(() => w.ActAssertCommitted(new CreatePage(w.A, w.Admin, infra, "s", "Text")));
+        await ActAssertProjections(async () => t = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, misc, "t", "Text"))).Value);
+        await ActAssertProjections(async () => doc = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, ops, "Doc", "doc.txt", "v0"))).Value);
+        await ActAssertProjections(async () => gone = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "gone", "Text"))).Value);
+        await ActAssertProjections(() => w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "under gone", "Text") { RequestedParent = gone.Page }));
+        await ActAssertProjections(() => w.Settle());
+        await ActAssertProjections(async () => attachment = (await w.ActAssertCommitted(new AddAttachment(w.B, w.Admin, p.Page, "notes.txt", "Notes"))).Value);
+        await ActAssertProjections(() => w.Settle());
         var backup = await w.TakeBackup(w.B);
-        await Act(() => w.Cut(w.A, w.B));
+        await ActAssertProjections(() => w.Cut(w.A, w.B));
 
         // During the partition, one second apart: a tree cycle, a conflict, a delete that misses a
-        // revision, an attachment deleted, a key reused and renamed, content moved into and written
+        // revision, an attachment deleted, a page deleted for good under which another page stays
+        // displaced, a key reused and renamed, content moved into and written
         // into a project deleted at the other site, and a page under a page of the cycle.
         EntityRef pAtA = default, pAtB = default;
         var partition = new List<Func<Task>>
@@ -73,6 +77,7 @@ public sealed class RecomputationTests
             () => w.ActAssertCommitted(new Delete(w.B, w.Admin, doc.Document)),
             () => w.ActAssertCommitted(new AddRevision(w.A, w.Admin, doc.Document, doc.Version, "v1") { FileName = "doc.txt" }),
             () => w.ActAssertCommitted(new Delete(w.A, w.Admin, attachment)),
+            () => w.ActAssertCommitted(new Delete(w.B, w.Admin, gone.Page)),
             () => w.ActAssertCommitted(new UpdateProject(w.B, w.Admin, ops) { RequestedKey = "infra" }),
             () => w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops again")),
             () => w.ActAssertCommitted(new Move(w.B, w.Admin, t.Page, infra)),
@@ -82,34 +87,34 @@ public sealed class RecomputationTests
         };
         foreach (var write in partition)
         {
-            await Act(() => w.Elapse(TimeSpan.FromSeconds(1)));
-            await Act(write);
+            await ActAssertProjections(() => w.Elapse(TimeSpan.FromSeconds(1)));
+            await ActAssertProjections(write);
         }
 
-        await Act(() => w.Heal(w.A, w.B));
-        await Act(() => w.Pull(w.B, w.A, new PullSelection.RandomOrder(seed), pull => pull with { BatchSize = 1 }));
-        await Act(() => w.Pull(w.A, w.B, new PullSelection.RandomOrder(seed), pull => pull with { BatchSize = 1 }));
-        await Act(() => w.Settle());
+        await ActAssertProjections(() => w.Heal(w.A, w.B));
+        await ActAssertProjections(() => w.Pull(w.B, w.A, new PullSelection.RandomOrder(seed), pull => pull with { BatchSize = 1 }));
+        await ActAssertProjections(() => w.Pull(w.A, w.B, new PullSelection.RandomOrder(seed), pull => pull with { BatchSize = 1 }));
+        await ActAssertProjections(() => w.Settle());
         await w.AssertConverged(w.A, w.B);
 
         // Afterwards: the conflict merged, the document kept, and the deletion with unseen content
         // confirmed.
-        await Act(() => w.ActAssertCommitted(new AddRevision(w.A, w.Admin, p.Page, pAtA, "merged") { MergedFrom = new ValueList<EntityRef>([pAtB]) }));
-        await Act(() => w.ActAssertCommitted(new Restore(w.B, w.Admin, doc.Document)));
-        await Act(() => w.ActAssertCommitted(new Delete(w.B, w.Admin, infra)));
-        await Act(() => w.Settle());
+        await ActAssertProjections(() => w.ActAssertCommitted(new AddRevision(w.A, w.Admin, p.Page, pAtA, "merged") { MergedFrom = new ValueList<EntityRef>([pAtB]) }));
+        await ActAssertProjections(() => w.ActAssertCommitted(new Restore(w.B, w.Admin, doc.Document)));
+        await ActAssertProjections(() => w.ActAssertCommitted(new Delete(w.B, w.Admin, infra)));
+        await ActAssertProjections(() => w.Settle());
         await w.AssertFreshOk(w.A, w.B);
 
         // A restored observer replays both streams in an order drawn from the seed.
         SiteRef b2 = default!;
-        await Act(async () =>
+        await ActAssertProjections(async () =>
         {
             var report = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
             Assert.Equal(RestoreStep.Adopted, report.Step);
             b2 = report.Instance;
         });
-        await Act(() => w.Pull(b2, w.A, new PullSelection.RandomOrder(seed), pull => pull with { BatchSize = 1 }));
-        await Act(() => w.CompleteAssertOpen(b2, w.A));
+        await ActAssertProjections(() => w.Pull(b2, w.A, new PullSelection.RandomOrder(seed), pull => pull with { BatchSize = 1 }));
+        await ActAssertProjections(() => w.CompleteAssertOpen(b2, w.A));
         await w.AssertFreshOk(w.A, b2);
     }
 

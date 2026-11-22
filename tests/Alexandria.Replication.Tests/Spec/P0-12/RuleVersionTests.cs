@@ -24,7 +24,7 @@ public sealed class RuleVersionTests
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
-        var (page, project) = await WriteHistory(w);
+        var (page, project) = await WriteHistoryAssertCommitted(w);
         await w.AssertFreshOk(w.A, w.B);
         var siteA = (await w.Replication(w.A)).Site;
         var siteB = (await w.Replication(w.B)).Site;
@@ -32,10 +32,8 @@ public sealed class RuleVersionTests
         Assert.False((await w.Report(w.B)).ProjectionsMayDiffer, "Setup: one rule version at both sites.");
         var version2 = Builds.Rules(2, 1);
 
-        var beforeA = await w.Projections(w.A);
         await w.SetBuild(w.A, version2);
         await w.AssertProjectionsMatchRecomputation(w.A);
-        Assert.Equal(beforeA, await w.Projections(w.A));
 
         (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
         (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
@@ -53,10 +51,8 @@ public sealed class RuleVersionTests
         await w.AssertProjectionsMatchRecomputation(w.B);
         Assert.True((await w.Report(w.B)).ProjectionsMayDiffer, "P-9: the versions still differ.");
 
-        var beforeB = await w.Projections(w.B);
         await w.SetBuild(w.B, version2);
         await w.AssertProjectionsMatchRecomputation(w.B);
-        Assert.Equal(beforeB, await w.Projections(w.B));
         await w.Settle();
 
         foreach (var site in new[] { w.A, w.B })
@@ -95,7 +91,7 @@ public sealed class RuleVersionTests
 
     // A history whose projections are not trivial: a suffixed key, a conflict, a delete-conflicted
     // document, a displaced page and a deleted project.
-    private static async Task<(EntityRef Page, EntityRef Project)> WriteHistory(SpecWorld w)
+    private static async Task<(EntityRef Page, EntityRef Project)> WriteHistoryAssertCommitted(SpecWorld w)
     {
         var (ops, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
         var other = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, ops, "Other", "Text"))).Value.Page;

@@ -44,7 +44,7 @@ public sealed class ContentLivenessTests
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
-        var (entity, r0) = await CreateEntity(w, kind);
+        var (entity, r0) = await CreateEntityAssertCommitted(w, kind);
         await w.Settle();
         var backup = await w.TakeBackup(w.B);
         await w.Cut(w.A, w.B);
@@ -81,7 +81,7 @@ public sealed class ContentLivenessTests
 
         await w.AssertConverged(w.A, w.B);
 
-        var b2 = await RestoreStoppedBeforeReplay(w, backup);
+        var b2 = await RestoreAssertStoppedBeforeReplay(w, backup);
         if (deleteArrivesFirst)
         {
             await w.PullInOrder(b2, w.A, d);
@@ -234,7 +234,7 @@ public sealed class ContentLivenessTests
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
-        var (entity, r0) = await CreateEntity(w, kind);
+        var (entity, r0) = await CreateEntityAssertCommitted(w, kind);
         await w.Settle();
         await w.ActAssertCommitted(new Delete(w.A, w.Admin, entity));
         await w.Settle();
@@ -422,7 +422,7 @@ public sealed class ContentLivenessTests
         await w.AssertFreshOk(w.A, w.B);
     }
 
-    private static async Task<(EntityRef Entity, EntityRef First)> CreateEntity(SpecWorld w, string kind)
+    private static async Task<(EntityRef Entity, EntityRef First)> CreateEntityAssertCommitted(SpecWorld w, string kind)
     {
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
         if (kind == "page")
@@ -445,7 +445,7 @@ public sealed class ContentLivenessTests
             ? (registers.Documents[entity.Id].Deletes, registers.Documents[entity.Id].RestoreHlc)
             : (registers.Pages[entity.Id].Deletes, registers.Pages[entity.Id].RestoreHlc);
 
-    private static async Task<SiteRef> RestoreStoppedBeforeReplay(SpecWorld w, BackupRef backup)
+    private static async Task<SiteRef> RestoreAssertStoppedBeforeReplay(SpecWorld w, BackupRef backup)
     {
         var report = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         Assert.Equal(RestoreStep.Adopted, report.Step);

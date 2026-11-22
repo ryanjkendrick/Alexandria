@@ -14,12 +14,13 @@ namespace Alexandria.Replication.Tests.Spec.P0_12;
 // - C-022 (P-3): "ops", "ops" and "ops-2" in every delivery order at a restored observer; deleting
 //   and restoring the first holder moves no key; renaming it frees its key.
 // - Rule tests of P-3 at P0-12: a rename takes its place by its own HLC (on C-021); the first free
-//   suffix is taken, and only a suffixed key reports the key as taken (on C-022). That a deleted
-//   project keeps its key against a later creation is on C-050 with P-1's tombstone exception. The
-//   purge clauses are C-023's (P0-13).
-// Every key here is lower-case letters, digits and hyphens, assumed to be its own normalised form:
-// the rules do not define the normalisation. Ties between key registers cannot arise: every
-// project's key register is written by a transaction of its own.
+//   suffix is taken, and only a suffixed key reports the key as taken; keys compare in lower case
+//   and a key with another character is refused (on C-022). That a deleted project keeps its key
+//   against a later creation is on C-050 with P-1's tombstone exception. The purge clauses are
+//   C-023's (P0-13).
+// By the lead's ruling a key is ASCII letters, digits and hyphens, and its normalised form is its
+// lower-case form. Ties between key registers cannot arise: every project's key register is
+// written by a transaction of its own.
 public sealed class ProjectKeyTests
 {
     // ---- C-021 ---------------------------------------------------------------------------------
@@ -84,7 +85,7 @@ public sealed class ProjectKeyTests
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
         var backup = await w.TakeBackup(w.B);
-        var (p1, p2, p3) = await CreateOpsOpsOps2DuringPartition(w);
+        var (p1, p2, p3) = await CreateOpsOpsOps2DuringPartitionAssertKeys(w);
 
         var expected = new Dictionary<EntityRef, ProjectProjection>
         {
@@ -99,7 +100,7 @@ public sealed class ProjectKeyTests
 
         await w.AssertConverged(w.A, w.B);
 
-        var b2 = await RestoreStoppedBeforeReplay(w, backup);
+        var b2 = await RestoreAssertStoppedBeforeReplay(w, backup);
         var delivery = Orders.Interleavings<ChangeRef>([p1.Change, p3.Change], [p2.Change])[order];
         var arrived = new HashSet<ChangeRef>();
         foreach (var change in delivery)
@@ -125,7 +126,7 @@ public sealed class ProjectKeyTests
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
-        var (p1, p2, p3) = await CreateOpsOpsOps2DuringPartition(w);
+        var (p1, p2, p3) = await CreateOpsOpsOps2DuringPartitionAssertKeys(w);
 
         await w.ActAssertCommitted(new Delete(w.A, w.Admin, p1.Project));
         await w.Settle();
@@ -214,12 +215,42 @@ public sealed class ProjectKeyTests
         await w.AssertFreshOk(w.A, w.B);
     }
 
+    // A key is ASCII letters, digits and hyphens, and its normalised form, the one stored and compared,
+    // is its lower-case form (the lead's ruling on P-3). "OPS" therefore collides with "ops", and a
+    // key with any other character is refused as invalid, at creation and at a rename.
+    [CaseFact("C-022", "P-3")]
+    public async Task C022_keys_are_compared_in_their_lower_case_form_and_a_key_with_another_character_is_refused()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var first = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "First"))).Value;
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var shouted = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "OPS", "Second"))).Value;
+        var mixed = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "Infra-2", "Third"))).Value;
+        await w.Settle();
+        await AssertKeysAtBoth(w, new()
+        {
+            [first] = new("ops", false, false, false),
+            [shouted] = new("ops-2", true, false, false),
+            [mixed] = new("infra-2", false, false, false),
+        });
+
+        var before = await w.Registers(w.A);
+        (await w.Act(new CreateProject(w.A, w.Admin, "ops_x", "Underscore"))).AssertRefused(RefusalKind.Invalid);
+        (await w.Act(new CreateProject(w.A, w.Admin, "ops x", "Space"))).AssertRefused(RefusalKind.Invalid);
+        (await w.Act(new CreateProject(w.A, w.Admin, "opé", "Accent"))).AssertRefused(RefusalKind.Invalid);
+        (await w.Act(new UpdateProject(w.A, w.Admin, first) { RequestedKey = "ops.x" })).AssertRefused(RefusalKind.Invalid);
+        Assert.Equal(before, await w.Registers(w.A));
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
     /// <summary>
     /// After a settle, cuts the link and creates P1 (A, "ops"), P2 (B, "ops") and P3 (A, "ops-2"), one
     /// second apart, then heals and settles. Before the heal A holds P1 "ops" and P3 "ops-2", and B
     /// holds P2 "ops": each key is suffixed only once the earlier allocation arrives.
     /// </summary>
-    private static async Task<(Created P1, Created P2, Created P3)> CreateOpsOpsOps2DuringPartition(SpecWorld w)
+    private static async Task<(Created P1, Created P2, Created P3)> CreateOpsOpsOps2DuringPartitionAssertKeys(SpecWorld w)
     {
         await w.Cut(w.A, w.B);
         await w.Elapse(TimeSpan.FromSeconds(1));
@@ -280,7 +311,7 @@ public sealed class ProjectKeyTests
         await AssertKeys(w, w.B, expected);
     }
 
-    private static async Task<SiteRef> RestoreStoppedBeforeReplay(SpecWorld w, BackupRef backup)
+    private static async Task<SiteRef> RestoreAssertStoppedBeforeReplay(SpecWorld w, BackupRef backup)
     {
         var report = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         Assert.Equal(RestoreStep.Adopted, report.Step);

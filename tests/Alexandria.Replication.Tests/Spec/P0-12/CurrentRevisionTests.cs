@@ -54,7 +54,7 @@ public sealed class CurrentRevisionTests
             Assert.Equal(resolved, (await w.Projections(site)).Content[page.Id]);
         }
 
-        var b2 = await RestoreStoppedBeforeReplay(w, backup);
+        var b2 = await RestoreAssertStoppedBeforeReplay(w, backup);
         var first = await w.PullThrough(b2, w.A, rM.Last());
         first.Got(r1.Last()).AssertDisposition(ChangeDisposition.Applied, "r1 at B#2");
         first.Got(rM.Last()).AssertBuffered(BufferReason.MissingDependencies, "the merge at B#2");
@@ -190,7 +190,7 @@ public sealed class CurrentRevisionTests
             ? new AddRevision(site, w.Admin, entity, parent, content) { FileName = "doc.txt" }
             : new AddRevision(site, w.Admin, entity, parent, content);
 
-    private static async Task<SiteRef> RestoreStoppedBeforeReplay(SpecWorld w, BackupRef backup)
+    private static async Task<SiteRef> RestoreAssertStoppedBeforeReplay(SpecWorld w, BackupRef backup)
     {
         var report = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         Assert.Equal(RestoreStep.Adopted, report.Step);

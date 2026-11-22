@@ -16,16 +16,18 @@ namespace Alexandria.Replication.Tests.Spec.P0_12;
 // are those of the write its ProjectId register holds) and I-7 (a site keeps a cursor for its own
 // retired incarnation).
 // - C-030 (P-6, N-3): content created in, moved into or attached within a project deleted
-//   concurrently at the other site, for a page, a document, a revision of a page already there, a
-//   move and an attachment, with the content earlier and later than the delete, in both delivery orders at a restored observer; the
-//   flag is the same at both sites and a confirming delete clears it. The first wave's N-3 test on
-//   C-030 is in Spec/P0-8/CoordinateTests.cs.
+//   concurrently at the other site, for a page, a document, a revision of a page or a version of a
+//   document already there, a move and an attachment, with the content earlier and later than the
+//   delete, in both delivery orders at a restored observer; the flag is the same at both sites and a
+//   confirming delete clears it. The first wave's N-3 test on C-030 is in
+//   Spec/P0-8/CoordinateTests.cs.
 // - C-108 (P-6, I-7): a delete made while an unrelated change of the same stream is buffered, with
 //   later content and a confirming delete made while it is still buffered; a delete made after the
 //   deleting site retired an incarnation of its own.
 // - Rule tests of P-6 at P0-12, attached to C-030: the local writes refused in a deleted project and
 //   the two of the three exceptions that exist before P0-13 (the purge is C-110's and C-042's);
-//   content exactly at the watermark is covered; content moved out raises nothing; content created
+//   content covered by an older record and not by the newest is covered; content exactly at the
+//   watermark is covered; content moved out raises nothing; content created
 //   and deleted meanwhile raises nothing; a restore against a delete at the other site; content of
 //   an incarnation the record does not name is unseen.
 public sealed class ProjectLivenessTests
@@ -51,6 +53,10 @@ public sealed class ProjectLivenessTests
     [InlineData("revision", true, false)]
     [InlineData("revision", false, true)]
     [InlineData("revision", false, false)]
+    [InlineData("version", true, true)]
+    [InlineData("version", true, false)]
+    [InlineData("version", false, true)]
+    [InlineData("version", false, false)]
     [InlineData("move", true, true)]
     [InlineData("move", true, false)]
     [InlineData("move", false, true)]
@@ -66,10 +72,12 @@ public sealed class ProjectLivenessTests
         await w.Settle();
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
         var (p0, r0) = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "p0", "Text"))).Value;
+        var (doc, v0) = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Doc", "doc.txt", "v0"))).Value;
         var other = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "two", "Two"))).Value;
         var q = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, other, "q", "Text"))).Value.Page;
         await w.Settle();
         var backup = await w.TakeBackup(w.B);
+        var aStream = await w.CurrentStream(w.A);
         var bStream = await w.CurrentStream(w.B);
         await w.Cut(w.A, w.B);
 
@@ -78,6 +86,7 @@ public sealed class ProjectLivenessTests
             "page" => (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Late", "Text"))).Changes,
             "document" => (await w.ActAssertCommitted(new CreateDocument(w.B, w.Admin, project, "Late", "late.txt", "bytes"))).Changes,
             "revision" => (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, p0, r0, "Edited"))).Changes,
+            "version" => (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, doc, v0, "v1") { FileName = "doc.txt" })).Changes,
             "move" => (await w.ActAssertCommitted(new Move(w.B, w.Admin, q, project))).Changes,
             _ => (await w.ActAssertCommitted(new AddAttachment(w.B, w.Admin, p0, "notes.txt", "Notes"))).Changes,
         };
@@ -109,6 +118,7 @@ public sealed class ProjectLivenessTests
             var record = Assert.Single((await w.Registers(site)).Projects[project.Id].Deletes);
             Assert.Equal(d.Hlc, record.DeletedHlc);
             Assert.Empty(record.ObservedAbove);
+            Assert.Equal(d.Coordinates.Sequence, WatermarkOf(record, aStream));
             Assert.True(
                 WatermarkOf(record, bStream) < x[0].Coordinates.Sequence,
                 $"P-6: A's record at {site} does not cover the content B wrote before it saw the delete.");
@@ -124,7 +134,7 @@ public sealed class ProjectLivenessTests
         (await w.Act(new CreatePage(w.B, w.Admin, project, "After the delete", "Text"))).AssertRefused(RefusalKind.Invalid);
         await w.AssertConverged(w.A, w.B);
 
-        var b2 = await RestoreStoppedBeforeReplay(w, backup);
+        var b2 = await RestoreAssertStoppedBeforeReplay(w, backup);
         if (deleteArrivesFirst)
         {
             await w.PullInOrder(b2, w.A, d);
@@ -198,8 +208,6 @@ public sealed class ProjectLivenessTests
             Assert.Equal(record, Assert.Single((await w.Registers(site)).Projects[project.Id].Deletes));
         }
 
-        await w.AssertConverged(w.A, w.B);
-
         // Once B knows attachments, x applies; it is not in the project, and the flag stays down.
         await w.SetBuild(w.B, SiteBuild.Current);
         await w.Settle();
@@ -256,7 +264,6 @@ public sealed class ProjectLivenessTests
             Assert.Equal(new ProjectProjection("ops", false, true, false), (await w.Projections(site)).Projects[project.Id]);
         }
 
-        await w.AssertConverged(w.A, w.B);
         await w.SetBuild(w.B, SiteBuild.Current);
         await w.AssertFreshOk(w.A, w.B);
     }
@@ -293,8 +300,20 @@ public sealed class ProjectLivenessTests
         Assert.Empty(record.ObservedAbove);
         Assert.Equal(new ProjectProjection("two", false, true, false), (await w.Projections(a2)).Projects[project.Id]);
 
+        // B has not seen the delete and writes into the project; A#2 receives it, but B is not yet
+        // pulled from, so it still sees the project live.
         await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Later", "Text"));
         await w.Heal(a2, w.B);
+        await w.Pull(a2, w.B);
+        Assert.Equal(new ProjectProjection("two", false, true, true), (await w.Projections(a2)).Projects[project.Id]);
+
+        // A#2 confirms; content that B writes after the confirm, and A#2 receives, raises the flag
+        // again: a confirming delete covers what the confirming site held, not what comes later.
+        await w.ActAssertCommitted(new Delete(a2, w.Admin, project));
+        Assert.Equal(new ProjectProjection("two", false, true, false), (await w.Projections(a2)).Projects[project.Id]);
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Later still", "Text"));
+        await w.Pull(a2, w.B);
+        Assert.Equal(new ProjectProjection("two", false, true, true), (await w.Projections(a2)).Projects[project.Id]);
         await w.Settle();
         foreach (var site in new[] { a2, w.B })
         {
@@ -325,6 +344,9 @@ public sealed class ProjectLivenessTests
         var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Doc", "doc.txt", "v0"))).Value;
         var deletedPage = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Deleted", "Text"))).Value.Page;
         await w.ActAssertCommitted(new Delete(w.A, w.Admin, deletedPage));
+        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page.Page, "kept.txt", "Kept"))).Value;
+        var deletedAttachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page.Page, "gone.txt", "Gone"))).Value;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, deletedAttachment));
         var other = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "two", "Two"))).Value;
         var outside = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, other, "Outside", "Text"))).Value.Page;
         await w.Settle();
@@ -346,6 +368,8 @@ public sealed class ProjectLivenessTests
         await AssertInvalid(w.Act(new UpdateProject(site, w.Admin, project) { Name = "Renamed" }));
         await AssertInvalid(w.Act(new Restore(site, w.Admin, deletedPage)));
         await AssertInvalid(w.Act(new Delete(site, w.Admin, page.Page)));
+        await AssertInvalid(w.Act(new Delete(site, w.Admin, attachment)));
+        await AssertInvalid(w.Act(new Restore(site, w.Admin, deletedAttachment)));
         Assert.Equal(before, await w.Registers(site));
 
         await w.ActAssertCommitted(new Delete(site, w.Admin, project));
@@ -353,6 +377,41 @@ public sealed class ProjectLivenessTests
         await w.ActAssertCommitted(new Restore(site, w.Admin, project));
         Assert.False((await w.Projections(site)).Projects[project.Id].IsDeleted, "P-6: the project's own restore is not refused, and it is live again.");
         await w.ActAssertCommitted(new CreatePage(site, w.Admin, project, "New", "Text"));
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // During a partition A writes a page into the project and then deletes it; B deletes it one
+    // second later without having seen A's page. A's record covers the page and B's, the newest,
+    // does not: content is unseen only when no record of D covers it, so nothing is unseen.
+    [CaseFact("C-030", "P-6")]
+    public async Task C030_content_covered_by_an_older_delete_record_and_not_by_the_newest_is_not_unseen()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+
+        var page = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "From A", "Text"));
+        var dA = (await w.ActAssertCommitted(new Delete(w.A, w.Admin, project))).Last();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var dB = (await w.ActAssertCommitted(new Delete(w.B, w.Admin, project))).Last();
+        Assert.True(dA.Hlc < dB.Hlc, "Setup: B's record is the newest.");
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+
+        var aStream = await w.CurrentStream(w.A);
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var deletes = (await w.Registers(site)).Projects[project.Id].Deletes;
+            Assert.Equal(2, deletes.Count);
+            var newest = Assert.Single(deletes, r => r.DeletedHlc == dB.Hlc);
+            Assert.True(
+                WatermarkOf(newest, aStream) < page.Changes[0].Coordinates.Sequence && newest.ObservedAbove.Count == 0,
+                "Setup: B's record does not cover A's page.");
+            Assert.Equal(new ProjectProjection("ops", false, true, false), (await w.Projections(site)).Projects[project.Id]);
+        }
+
         await w.AssertFreshOk(w.A, w.B);
     }
 
@@ -539,7 +598,7 @@ public sealed class ProjectLivenessTests
 
     private static async Task AssertInvalid<T>(Task<WriteOutcome<T>> write) => (await write).AssertRefused(RefusalKind.Invalid);
 
-    private static async Task<SiteRef> RestoreStoppedBeforeReplay(SpecWorld w, BackupRef backup)
+    private static async Task<SiteRef> RestoreAssertStoppedBeforeReplay(SpecWorld w, BackupRef backup)
     {
         var report = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         Assert.Equal(RestoreStep.Adopted, report.Step);

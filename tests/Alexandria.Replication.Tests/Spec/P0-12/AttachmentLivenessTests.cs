@@ -9,6 +9,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_12;
 // maximum; it is deleted when DeletedHlc > RestoreHlc; it also takes the liveness of its page).
 // - C-031 (P-7): an attachment deleted at one site and restored at the other, with the restore
 //   earlier and later than the delete; then its page deleted and restored.
+// - Rule test of P-7 on C-031: deleting the project of its page does not delete it (lead's ruling:
+//   an attachment takes its page's project as a membership and its page's liveness).
 public sealed class AttachmentLivenessTests
 {
     // The attachment is deleted and settled. During the partition A restores it and deletes it
@@ -75,6 +77,32 @@ public sealed class AttachmentLivenessTests
         foreach (var site in new[] { w.A, w.B })
         {
             Assert.Equal(!restoreLater, (await w.Projections(site)).AttachmentIsDeleted[attachment.Id]);
+        }
+
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // ---- P-7 rule test, on C-031 -------------------------------------------------------------
+
+    // An attachment takes its page's project as a membership and its page's liveness, not the
+    // project's: deleting the project leaves the attachment, and its page, not deleted.
+    [CaseFact("C-031", "P-7")]
+    public async Task C031_deleting_the_project_of_an_attachments_page_does_not_delete_the_attachment()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (project, page, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "notes.txt", "Notes"))).Value;
+        await w.Settle();
+
+        await w.ActAssertCommitted(new Delete(w.B, w.Admin, project));
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var projections = await w.Projections(site);
+            Assert.True(projections.Projects[project.Id].IsDeleted, $"Setup: the project is deleted at {site}.");
+            Assert.False(projections.Content[page.Id].IsDeleted, $"Setup: the page itself is not deleted at {site}.");
+            Assert.False(projections.AttachmentIsDeleted[attachment.Id], $"P-7: the attachment takes its page's liveness, not its project's, at {site}.");
         }
 
         await w.AssertFreshOk(w.A, w.B);
