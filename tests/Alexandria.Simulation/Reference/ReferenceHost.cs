@@ -1,0 +1,261 @@
+using System.Text.Json.Nodes;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Reference;
+
+/// <summary>
+/// The reference model as a product: a second implementation of the site host seam (P0-7). It is
+/// deliberately naive: a site holds the changes it has received and recomputes every register and
+/// projection from them whenever it is asked.
+/// </summary>
+public sealed class ReferenceProduct : ISiteProduct
+{
+    public ISiteHost CreateHost(SiteHostContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        return new ReferenceHost(context);
+    }
+
+    public Task<ReplicatedModelDescription> Model() =>
+        throw new SiteHostNotImplementedException("Model", "stage 3 of P0-7 (the replicated model description)");
+
+    public Task<SeedContents> DescribeSeed(SeedFile seed)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        var payload = SeedPayload.FromFile(seed);
+        return Task.FromResult(new SeedContents(payload.Rows, payload.Cursors));
+    }
+
+    public Task<TextOccurrences> FindText(SiteDatabase database, string marker) =>
+        throw new SiteHostNotImplementedException("FindText in a database", "stage 3 of P0-7 (the purge)");
+
+    public Task<TextOccurrences> FindText(SeedFile seed, string marker) =>
+        throw new SiteHostNotImplementedException("FindText in a seed", "stage 3 of P0-7 (the purge)");
+}
+
+/// <summary>One instance of a site on a store of the reference provider.</summary>
+internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
+{
+    private readonly ReferenceStore _store = ReferenceDatabaseProvider.StoreOf(context.Database);
+
+    // ---- Transactions: work on a copy of the store, commit it when the work succeeds ---------------------
+
+    private async Task<T> Transact<T>(Func<SiteLogic, T> work)
+    {
+        await context.Interleaving.Yield();
+        var copy = _store.Clone();
+        var result = work(new SiteLogic(context, copy));
+        _store.CopyFrom(copy);
+        return result;
+    }
+
+    private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
+
+    private SiteId PeerSite(SiteRef peer) => context.Directory.IdOf(peer);
+
+    // ---- Lifecycle -------------------------------------------------------------------------------------------
+
+    /// <summary>The service starts: the running-time counter counts from the awake reading now (K-2).</summary>
+    private void StartService()
+    {
+        _store.Build ??= context.Build;
+        _store.Running = true;
+        _store.AwakeAtStart = context.Sources.Monotonic.SinceBootAwake;
+    }
+
+    public Task Start()
+    {
+        StartService();
+        Observe(l =>
+        {
+            l.OnStart();
+            return 0;
+        });
+        return Task.CompletedTask;
+    }
+
+    public Task Stop()
+    {
+        if (_store.Running)
+        {
+            _store.RunTimeBase += context.Sources.Monotonic.SinceBootAwake - _store.AwakeAtStart;
+            _store.Running = false;
+        }
+
+        return Task.CompletedTask;
+    }
+
+    public async Task<SiteBootstrap> Initialise()
+    {
+        StartService();
+        return await Transact(l => l.Initialise());
+    }
+
+    // ---- Local actions ---------------------------------------------------------------------------------------
+
+    public Task<WriteOutcome<T>> Write<T>(SiteWrite<T> write) => Transact(l => l.Write(write));
+
+    public Task<JobReport> RunJob(SiteJob job) =>
+        throw new SiteHostNotImplementedException($"RunJob {job}", "stage 3 of P0-7 (retention, pruning, derived data)");
+
+    public Task SetBuild(SiteBuild build) => Transact(l =>
+    {
+        l.Store.Build = build;
+        return 0;
+    });
+
+    // ---- One pull exchange, puller side ---------------------------------------------------------------------------
+
+    public async Task<PullHandshake> OpenPull(IPeerChannel responder)
+    {
+        var request = Observe(l => l.Request("Pull"));
+        var answer = await responder.Send(Wire.Message(request));
+        if (answer is null)
+        {
+            return new PullHandshake(ExchangeResult.Unreachable);
+        }
+
+        var json = Wire.Read(answer);
+        return await Transact(l => l.EvaluateHandshake(PeerSite(responder.Peer), json, []));
+    }
+
+    public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
+    {
+        var request = new JsonObject
+        {
+            ["Kind"] = "Changes",
+            ["Stream"] = Payload.StreamKey(fetch.Stream),
+            ["After"] = Observe(l => l.Received(fetch.Stream)).Value,
+            ["Through"] = fetch.Through.Value,
+            ["Limit"] = fetch.Limit ?? SiteLogic.BatchLimit,
+        };
+        var answer = await responder.Send(Wire.Message(request));
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        {
+            return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
+        }
+
+        await context.Interleaving.Yield();
+        var copy = _store.Clone();
+        var outcome = new SiteLogic(context, copy).ApplyBatch(json, fetch, out var stopped);
+        if (!stopped)
+        {
+            _store.CopyFrom(copy); // a crash in the middle of a batch rolls the whole batch back.
+        }
+
+        return outcome;
+    }
+
+    public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
+    {
+        await responder.Send(Wire.Message(Observe(l => l.Request("Chunks"))));
+        return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+    }
+
+    public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
+    {
+        var handshake = await OpenPull(responder);
+        var delivered = new List<DeliveredChange>();
+        var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
+        DeliveryReport Report(ExchangeResult result) =>
+            new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+
+        if (handshake.Result != ExchangeResult.Completed)
+        {
+            return Report(handshake.Result);
+        }
+
+        foreach (var extent in handshake.Streams)
+        {
+            var reached = extent.After;
+            while (reached < extent.Through)
+            {
+                var outcome = await PullChanges(responder, new StreamFetch(extent.Stream, extent.Through));
+                if (outcome.Result != ExchangeResult.Completed)
+                {
+                    return Report(outcome.Result);
+                }
+
+                delivered.AddRange(outcome.Delivered);
+                fromBuffer.AddRange(outcome.FromBuffer);
+                var highest = outcome.Delivered.Where(d => d.Change.Coordinates.Stream == extent.Stream)
+                    .Select(d => d.Change.Coordinates.Sequence).DefaultIfEmpty(Sequence.Zero).Max();
+                if (highest <= reached)
+                {
+                    break;
+                }
+
+                reached = highest;
+            }
+        }
+
+        var chunks = await PullChunkSets(responder);
+        fromBuffer.AddRange(chunks.FromBuffer);
+        return Report(ExchangeResult.Completed);
+    }
+
+    // ---- Responder side and forged deliveries ------------------------------------------------------------------
+
+    public async Task<ExchangeMessage> Respond(SiteId caller, ExchangeMessage request)
+    {
+        var json = Wire.Read(request);
+        var kind = (string)json["Kind"]!;
+        var answer = kind == "Pull"
+            ? await Transact(l => l.Respond(caller, json))
+            : Observe(l => l.Respond(caller, json));
+        return Wire.Message(answer);
+    }
+
+    public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
+        Transact(l => l.ReceiveForged(original, forgery));
+
+    // ---- Restore and seed -----------------------------------------------------------------------------------------
+
+    public Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer) =>
+        throw new SiteHostNotImplementedException("RestoreBackup", "stage 3 of P0-7 (restore and incarnations)");
+
+    public Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer) =>
+        throw new SiteHostNotImplementedException("EnableReplication", "stage 3 of P0-7 (restore and incarnations)");
+
+    public Task<RestoreReport> CompleteRestore() => Transact(l => l.CompleteRestore());
+
+    public Task<SeedFile> ExportSeed() => Task.FromResult(Observe(l => l.ExportSeed().ToFile()));
+
+    public async Task<RestoreReport> LoadSeed(SeedFile seed, IPeerChannel peer)
+    {
+        StartService();
+        var payload = SeedPayload.FromFile(seed);
+
+        // I-6: the read-only incarnation call, which records nothing at the peer; a refusal means a peer it cannot reach.
+        List<IncarnationEntry>? reported = null;
+        var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
+        if (answer is not null && Wire.Read(answer) is { } json && (string)json["Result"]! == "Ok")
+        {
+            reported = [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))];
+        }
+
+        return await Transact(l => l.LoadSeed(payload, reported));
+    }
+
+    // ---- Observations ----------------------------------------------------------------------------------------------
+
+    public Task<ReplicatedState> State() => Task.FromResult(Observe(l =>
+    {
+        var rows = l.Rows();
+        return new ReplicatedState(rows, Projections.Of(rows));
+    }));
+
+    public Task<ProjectionState> RecomputedProjections() => Task.FromResult(Observe(l => Projections.Of(l.Rows())));
+
+    public Task<DerivedDataState> Derived() => Task.FromResult(new DerivedDataState());
+
+    public Task<ReplicationState> Replication() => Task.FromResult(Observe(l => l.Replication(_store.Running)));
+
+    public Task<ChangeLogState> Log() => Task.FromResult(Observe(l => l.Log()));
+
+    public Task<SiteReport> Report() => Task.FromResult(Observe(l => l.Report()));
+
+    public Task<ValueList<RowRemoval>> Removals() => Task.FromResult(ValueList<RowRemoval>.Empty);
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
