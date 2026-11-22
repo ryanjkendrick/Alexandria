@@ -5,20 +5,22 @@ using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Spec.P0_8;
 
-// Rule N-3 (rows record origin coordinates).
-// - C-121 (N-3), at P0-9: the rows of that package record the coordinates of the change that
-//   created them, the same at origin and peer, and a later write leaves them; ProjectIdOrigin is the
-//   coordinates of the write the register holds.
-// - C-112 (D-7, G-3, N-3), at P0-15: the same for the rows of conversations (P0-14) and of derived
-//   data (P0-15), and the vectors of a set share the set's coordinates.
+// Rules N-3 (rows record origin coordinates) and N-1 (a row created by a user action has a UUID v7
+// key made at its origin).
+// - C-121 (N-1, N-3), at P0-9: the rows of that package record the coordinates of the change that
+//   created them, the same at origin and peer, and a later write leaves them; those a user action
+//   created have version-7 keys; ProjectIdOrigin is the coordinates of the write the register holds.
+// - C-112 (D-7, G-3, N-3, N-1), at P0-15: the same for the rows of conversations (P0-14) and of derived
+//   data (P0-15), and the vectors of a set share the set's coordinates; a conversation and a
+//   message have version-7 keys.
 // - C-030 (P-6, N-3), at P0-12: a subtree move, which needs the page tree.
 // The coordinates of a derived row created at both sites are with C-066 and C-124 (IdentifierTests).
 public sealed class CoordinateTests
 {
     // ---- C-121 ------------------------------------------------------------------------------
 
-    [CaseFact("C-121", "N-3")]
-    public async Task C121_every_row_created_by_a_change_of_its_own_records_its_coordinates_at_origin_and_peer_and_a_later_write_leaves_them()
+    [CaseFact("C-121", "N-1", "N-3")]
+    public async Task C121_every_row_created_by_a_change_of_its_own_records_its_coordinates_at_origin_and_peer_and_a_later_write_leaves_them_and_a_user_actions_row_has_a_version_7_key()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -48,6 +50,21 @@ public sealed class CoordinateTests
             ("audit event", r => r.AuditEvents[audit.Value.Id].Origin, audit.Changes[0].Coordinates),
         };
         await AssertOrigins(w, expected);
+
+        // N-1: a row created by a user action has a UUID v7 key made at its origin, under which both
+        // sites hold it. The label and the membership have derived identifiers (N-2).
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var r = await w.Registers(site);
+            AssertVersion7Key(site, "project", project.Value, r.Projects.ContainsKey(project.Value.Id));
+            AssertVersion7Key(site, "page", page.Value.Page, r.Pages.ContainsKey(page.Value.Page.Id));
+            AssertVersion7Key(site, "revision", page.Value.Revision, r.Revisions.ContainsKey(page.Value.Revision.Id));
+            AssertVersion7Key(site, "document", document.Value.Document, r.Documents.ContainsKey(document.Value.Document.Id));
+            AssertVersion7Key(site, "version", document.Value.Version, r.Revisions.ContainsKey(document.Value.Version.Id));
+            AssertVersion7Key(site, "attachment", attachment.Value, r.Attachments.ContainsKey(attachment.Value.Id));
+            AssertVersion7Key(site, "principal", user.Value, r.Principals.ContainsKey(user.Value.Id));
+            AssertVersion7Key(site, "audit event", audit.Value, r.AuditEvents.ContainsKey(audit.Value.Id));
+        }
 
         // Later writes, made at the peer, to rows that have mutable fields.
         await w.ActAssertCommitted(new UpdateProject(w.B, w.Admin, project.Value) { Name = "Renamed" });
@@ -101,8 +118,8 @@ public sealed class CoordinateTests
 
     // ---- N-3, on C-112 ----------------------------------------------------------------------
 
-    [CaseFact("C-112", "N-3")]
-    public async Task N3_conversation_and_derived_rows_record_the_coordinates_of_their_change_and_vectors_share_their_sets()
+    [CaseFact("C-112", "N-1", "N-3")]
+    public async Task N3_conversation_and_derived_rows_record_the_coordinates_of_their_change_vectors_share_their_sets_and_conversations_and_messages_have_version_7_keys()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -129,6 +146,8 @@ public sealed class CoordinateTests
         {
             var r = await w.Registers(site);
             Assert.Equal(conversation.Changes[0].Coordinates, r.Conversations[conversation.Value.Id].Origin);
+            AssertVersion7Key(site, "conversation", conversation.Value, r.Conversations.ContainsKey(conversation.Value.Id));
+            AssertVersion7Key(site, "message", message.Value, r.Messages.ContainsKey(message.Value.Id));
             Assert.Equal(message.Changes[0].Coordinates, r.Messages[message.Value.Id].Origin);
             Assert.Equal(configuration.Changes[0].Coordinates, r.ChunkingConfigurations[configuration.Value.Id].Origin);
             Assert.Equal(space.Changes[0].Coordinates, r.EmbeddingSpaces[space.Value.Id].Origin);
@@ -173,6 +192,14 @@ public sealed class CoordinateTests
         }
 
         await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // N-1: the row is held at the site under its key, and the key is a UUID v7 (RFC 9562 layout).
+    private static void AssertVersion7Key(SiteRef site, string row, EntityRef key, bool held)
+    {
+        Assert.True(held, $"N-1: {site} does not hold the {row} under the key {key} it was created with.");
+        var bytes = key.Id.Value.ToByteArray(bigEndian: true);
+        Assert.True(bytes[6] >> 4 == 7 && (bytes[8] & 0xC0) == 0x80, $"N-1: the {row}'s key {key} is not a UUID v7.");
     }
 
     private static async Task AssertOrigins(SpecWorld w, IEnumerable<(string Row, Func<RegisterState, Coordinates> Read, Coordinates Origin)> expected)

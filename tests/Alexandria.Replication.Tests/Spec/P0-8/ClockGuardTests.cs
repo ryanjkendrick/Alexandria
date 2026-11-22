@@ -111,6 +111,9 @@ public sealed class ClockGuardTests
 
         await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: true);
 
+        // No write comes between the acceptance and this one, so it also shows that after a reboot
+        // whose time is accepted the guard measures from the accepted time: measured from the last
+        // HLC, two hours behind, the write would be refused as a jump.
         await AssertCorroboratedNow(w, w.A);
         (await w.Act(new CreateProject(w.A, w.Admin, "after", "After the reboot"))).AssertCommitted();
         (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockUncorroborated);
@@ -206,17 +209,18 @@ public sealed class ClockGuardTests
         await AssertCorroboratedNow(w, w.A);
         var accepted = (await w.Replication(w.A)).Clocks;
 
+        // Once a time is accepted the flag is not read again until the next reboot: with it off, the
+        // next write still commits.
         await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
-        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
         await w.Elapse(w.A, TimeSpan.FromMinutes(1));
-        (await w.Act(new CreateProject(w.A, w.Admin, "later", "Later"))).AssertCommitted();
+        (await w.Act(new CreateProject(w.A, w.Admin, "later", "Later"))).AssertCommitted("a write with the flag off after a time was accepted");
         var now = (await w.Replication(w.A)).Clocks;
         Assert.Equal(accepted.LastCorroboratedWallClock, now.LastCorroboratedWallClock);
         Assert.Equal(accepted.LastCorroboratedSinceBoot, now.LastCorroboratedSinceBoot);
     }
 
     [CaseFact("C-005", "T-5")]
-    public async Task C005_after_a_reboot_whose_time_is_accepted_the_guard_measures_from_the_accepted_time()
+    public async Task C005_once_a_rebooted_time_is_accepted_the_flag_is_not_read_again_and_a_later_jump_is_refused_as_a_jump()
     {
         await using var w = await SpecWorld.TwoSites();
         await CreateProject(w, w.A, "setup");

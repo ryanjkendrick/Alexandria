@@ -14,9 +14,10 @@ namespace Alexandria.Replication.Tests.Spec.P0_8;
 //   are one row; the lowest site id is the lowest as unsigned big-endian bytes; only a creation
 //   contests a row's coordinates.
 // - C-124 (N-2, D-7), at P0-15, with chunking configurations and embedding spaces.
-// The second clause of C-052, that a derived identifier differs whenever its inputs do, cannot be
-// shown at P0-8, which creates no derived row; its tests are on C-066 and C-124. Label
-// normalisation is not tested: the documents do not define it.
+// That a derived identifier differs whenever its inputs do cannot be shown at P0-8, which creates
+// no derived row; its tests are on C-066 and C-124. The version-7 keys of the other kinds of row are
+// asserted on C-121 and C-112 (CoordinateTests). Label normalisation is not tested: the documents
+// do not define it.
 public sealed class IdentifierTests
 {
     private static readonly ChunkingSettings Settings1 = new("words", 200, 400, 20);

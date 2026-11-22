@@ -60,6 +60,10 @@ public sealed class CommitOrderTests
             });
 
         Assert.Equal(100, report.Runs.Count);
+
+        // On the in-memory engine the scheduler draws the order from the race's fixed seed, so both
+        // orders are certain to occur; on PostgreSQL the database decides the order, and package P0-19
+        // decides whether this assertion applies there.
         Assert.True(firstBelow > 0 && firstAbove > 0, $"The race exercised one order only ({firstBelow} with the first action committed first, {firstAbove} with the second).");
         foreach (var run in report.Runs)
         {
@@ -191,6 +195,10 @@ public sealed class CommitOrderTests
             });
 
         Assert.Equal(100, report.Runs.Count);
+
+        // On the in-memory engine the scheduler draws the order from the race's fixed seed, so both
+        // outcomes are certain to occur; on PostgreSQL the database decides the order, and package
+        // P0-19 decides whether this assertion applies there.
         Assert.True(delivered > 0 && notDelivered > 0, $"The race exercised one order only ({delivered} pulls brought their repetition's page, {notDelivered} did not).");
         await w.Pull(w.B, w.A);
 

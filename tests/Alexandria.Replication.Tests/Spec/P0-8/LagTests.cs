@@ -13,6 +13,22 @@ public sealed class LagTests
     private static readonly SiteBuild AttachmentsUnknown = Builds.Unknown(EntityKind.Attachment, OperationKind.Create);
 
     [CaseFact("C-120", "T-7", "D-5")]
+    public async Task C120_a_stream_of_which_nothing_is_applied_has_no_lag_to_report()
+    {
+        // A new world is not converged: B's stream holds its adoption and its registration of A,
+        // which A has not pulled. A handshake tells A of B's stream and its head, and applies nothing.
+        await using var w = await SpecWorld.TwoSites();
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        var stream = await w.CurrentStream(w.B);
+        var peer = (await w.Replication(w.A)).PeerOf((await w.Replication(w.B)).Site);
+        Assert.NotNull(peer);
+        Assert.True(peer.ReportedHeads.TryGetValue(stream, out var head) && head.Value >= 1, "A knows B's stream and its head.");
+        Assert.Equal(Sequence.Zero, (await w.Replication(w.A)).CursorOf(stream)?.Applied ?? Sequence.Zero);
+        Assert.False((await w.Report(w.A)).Lag.ContainsKey(stream), "T-7: a stream of which nothing is applied has no lag to report.");
+    }
+
+    [CaseFact("C-120", "T-7", "D-5")]
     public async Task C120_the_lag_of_a_stream_that_is_caught_up_is_zero_however_old_its_last_change()
     {
         await using var w = await SpecWorld.TwoSites();
