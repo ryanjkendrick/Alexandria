@@ -195,6 +195,32 @@ P0-19, which inject the interleaving.
   a tag for the kind of row, so that no two different inputs give the same bytes. The layout of
   the 122 bits is the one the Core type already implements and tests.
 
+### After the fix round, and the second pass
+
+Commit `66defb2`. The author moved or split the thirteen tests, wrote the tests of the four new
+cases that are this group's rules (C-118 to C-121), and placed its tests of N-4 and of rows
+created at both sites on C-122 to C-124. Every test left on C-001, C-003, C-005 and C-052 uses
+only what P0-8 has: creating a project, the clock steps, the link, and the log, replication and
+alert observations.
+
+The reviewer's second pass re-worked the arithmetic of every new clock, corroboration and lag
+test, confirmed each placement, and found no test a correct engine would fail. Two fixes before
+freezing, both made:
+
+- The test of the operating system's flag toggled it off and back on before its last write, so
+  an engine that went on reading the flag after a time was accepted would still pass. The write
+  is now made with the flag off.
+- The check that a row made by a user action has a version-7 identifier covered only projects,
+  because only C-052 listed N-1. **N-1 is added to C-121 and C-112**, whose tests create every
+  other kind of row, and the check is made there, at the origin and at the peer. C-052 is reduced
+  to its first clause, the only one P0-8 can show; that a derived identifier differs when its
+  inputs do is shown on C-066 and C-124.
+
+Recorded and left: both races assert that both orders occurred, which is certain on the
+in-memory engine for its fixed seed and not on PostgreSQL, where the database decides the order;
+P0-19 decides whether the assertion applies there. T-5 now says its alert stands while the site
+refuses.
+
 ## Group P0-9: apply, buffering, cursors, registers and sets
 
 Commit `d243f3a` on `feature/p0-6-spec-p0-9`. Eleven files, 56 test methods: every one of the 15

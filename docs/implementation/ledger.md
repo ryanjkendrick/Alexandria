@@ -18,7 +18,7 @@ States: not started, briefed, tests frozen, in implementation, in review, merged
 | P0-5 | merged | `feature/p0-5-engine` | [9](https://github.com/ryanjkendrick/Alexandria/pull/9) | Opus, high; reviewed by Opus, high | [P0-5](reviews/P0-5.md) | the checks of pull request 9 | None. The seam has nothing behind it yet: [engine.md](engine.md) lists what must exist before a test can run, which P0-8 provides |
 | P0-6 | in implementation | `feature/p0-6-spec-<group>` | support: [8](https://github.com/ryanjkendrick/Alexandria/pull/8), [10](https://github.com/ryanjkendrick/Alexandria/pull/10); P0-9 group: [11](https://github.com/ryanjkendrick/Alexandria/pull/11); P0-10 group: [12](https://github.com/ryanjkendrick/Alexandria/pull/12) | Opus, high, one author per group; each group reviewed by Opus | [support](reviews/P0-6-support.md), [wave 1](reviews/P0-6-wave-1.md) | the checks of each pull request | Wave 1: the P0-9 and P0-10 groups are merged; the P0-8 group is in its fix round. Waves 2 and 3 not started ([groups](spec-groups.md)) |
 | P0-7 | not started | - | - | - | - | - | - |
-| P0-8 | not started | - | - | - | - | - | - |
+| P0-8 | briefed | `feature/p0-8-log-clock` | - | - | - | - | Its specification tests are the P0-8 group of P0-6, in review. The package references it needs are in place |
 | P0-9 | not started | - | - | - | - | - | - |
 | P0-10 | not started | - | - | - | - | - | - |
 | P0-11 | not started | - | - | - | - | - | - |

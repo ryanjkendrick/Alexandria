@@ -159,6 +159,23 @@ public class DependencyDirectionTests
     }
 
     [Fact]
+    public void A_package_that_a_listed_project_uses_is_not_an_edge_of_the_dependency_direction()
+    {
+        var locks = new Dictionary<string, string>
+        {
+            ["Alexandria.Jobs"] = """
+                {"version":2,"dependencies":{"net11.0":{
+                  "alexandria.core":{"type":"Project","dependencies":{"Some.Package":"[1.0.0, )"}},
+                  "Some.Package":{"type":"Transitive","resolved":"1.0.0"}}}}
+                """,
+        };
+
+        var violations = DependencyDirection.LockViolations(locks, DependencyDirection.Allowed);
+
+        Assert.Empty(violations);
+    }
+
+    [Fact]
     public void A_lock_file_is_empty_only_when_every_framework_lists_nothing()
     {
         Assert.True(DependencyDirection.LockIsEmpty("""{"version":2,"dependencies":{"net11.0":{}}}"""));
