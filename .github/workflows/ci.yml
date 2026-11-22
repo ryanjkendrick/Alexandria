@@ -100,3 +100,29 @@ jobs:
           name: test-results-windows
           path: "**/TestResults/**"
           if-no-files-found: ignore
+
+  # The same check also has a workflow of its own (pr-guards.yml) that the platform runs from the
+  # default branch, where a pull request cannot edit it. Until that workflow is on the default
+  # branch it does not run at all, so the check is repeated here. The script is still taken from
+  # the base branch, so a pull request cannot relax the rules, only remove this job, which shows
+  # in its diff.
+  pr-guards:
+    name: Production code apart from what judges it
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+      - name: Check what the pull request changes together
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          if git cat-file -e "origin/${BASE_REF}:tools/ci/pr-guards.sh" 2>/dev/null; then
+            git show "origin/${BASE_REF}:tools/ci/pr-guards.sh" > "${RUNNER_TEMP}/pr-guards.sh"
+          else
+            cp tools/ci/pr-guards.sh "${RUNNER_TEMP}/pr-guards.sh"
+          fi
+          bash "${RUNNER_TEMP}/pr-guards.sh" "origin/${BASE_REF}"

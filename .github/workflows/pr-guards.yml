@@ -25,7 +25,9 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 0
-          persist-credentials: false
+          # The checkout's token stays configured: the next step needs it to fetch the pull
+          # request's commits. It can read this repository and nothing else, and nothing from
+          # the pull request is executed.
       - name: Fetch the commits of the pull request, without checking them out
         env:
           PR_NUMBER: ${{ github.event.pull_request.number }}

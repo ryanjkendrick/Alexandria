@@ -152,16 +152,18 @@ different extractor versions would otherwise write different text under the same
 
 A **generation** is therefore identified by `(SourceKind, SourceId, ExtractorVersion,
 ChunkerVersion, ConfigId)`, is immutable once published, and owns its chunks (rule G-1 in
-[convergence-rules.md](convergence-rules.md#derived-data)). `ConfigId` is the content hash of the
-immutable `ChunkingConfiguration` the chunks were cut under (G-2), so a configuration change is an
-upgrade like any other and activates the same new generation at both sites, and two
-configurations created concurrently during a partition yield two distinguishable generations
-rather than one identity with two contents. (A monotone version number in the identity was the
-earlier design; both sites could raise it to the same value with different settings.)
+[convergence-rules.md](convergence-rules.md#derived-data)). `ConfigId` is the identifier derived
+from the settings of the immutable `ChunkingConfiguration` the chunks were cut under (G-2, N-2),
+so a configuration change is an upgrade like any other and activates the same new generation at
+both sites, and two configurations created concurrently during a partition yield two
+distinguishable generations rather than one identity with two contents. (A monotone version
+number in the identity was the earlier design; both sites could raise it to the same value with
+different settings.)
 
 Each generation also records an **output hash** over its chunk texts and locations. Two sites that
-derive the same generation should produce identical rows, and the second `PublishGeneration` is
-then a no-op. If the hashes differ the sites must still converge, so one publication wins by rule
+derive the same generation should produce identical rows, and the second `PublishGeneration` then
+changes nothing but, when it is the winner under G-3, the recorded publisher and coordinates
+(D-7). If the hashes differ the sites must still converge, so one publication wins by rule
 G-3: the losing site replaces its chunks, discards the embeddings it derived from the losing text
 and re-embeds, and an alert names the source so the platform-dependent extraction (text
 normalisation, for instance) is fixed rather than hidden. An embedding set carries the output hash

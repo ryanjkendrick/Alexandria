@@ -299,10 +299,12 @@ rendered answer cannot send what the model saw anywhere else.
 ## 8. Cross-cutting concerns
 
 - **Identifiers.** Entities use UUID version 7 (time-ordered) generated at the originating site,
-  so two sites never allocate the same identifier without coordination. Three exceptions exist
-  because the same thing can be created independently at two sites: directory principals derive
-  their identifier from the directory identity, derived rows hash their inputs, and embedding
-  spaces hash their model and settings.
+  so two sites never allocate the same identifier without coordination. Rows that two sites can
+  create independently for the same thing are the exception: directory principals, derived rows,
+  embedding spaces, labels and relation rows take a derived identifier, a version-8 UUID holding
+  the first 122 bits of the SHA-256 of their inputs, and rows that belong to one thing (a
+  project's model policy, a site's own row) are keyed by it (rule N-2). Every identifier is 128
+  bits; blob addresses and output hashes are full SHA-256 values.
 - **Convergence rules.** The rules that make two writable sites converge (registers, grow-only
   sets, projections, dependencies, incarnations, purge, derived data, retention) are stated once,
   numbered, in [convergence-rules.md](convergence-rules.md). Every other document refers to them by

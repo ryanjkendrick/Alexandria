@@ -266,9 +266,11 @@ otherwise.
 
 ## 8. Phase 0: skeleton and convergence kernel
 
-Goal: every rule in [convergence-rules.md](architecture/convergence-rules.md) implemented in the
-product's own projects, and every case that phase 0 can demonstrate a passing test, on SQLite
-and on PostgreSQL, before any portal feature exists.
+Goal: every rule in [convergence-rules.md](architecture/convergence-rules.md) that phase 0 can
+demonstrate implemented in the product's own projects, and every case of that phase a passing
+test, on SQLite and on PostgreSQL, before any portal feature exists. Three rules wait for
+phase 1A, where the machinery they need arrives: D-6 and K-5 for the blob collector, D-8 for the
+first evaluation of a permission.
 
 **Where the code lives.** Phase 0 writes production code:
 
@@ -278,21 +280,32 @@ and on PostgreSQL, before any portal feature exists.
 - `Alexandria.Infrastructure`: the EF Core model of the **replicated core** (the change log, the
   counter, cursors, the buffer, incarnations and fences, the purge set, and the rows the rules
   name with the fields the rules read), for both providers.
-- `Alexandria.Replication`: apply, buffering, cursors, purge, retention.
+- `Alexandria.Replication`: apply, buffering, cursors, purge, retention, and the **product
+  procedures** that a transport, a restore command and a seed command will later call: what a
+  responder reports and serves, what a puller selects and how it evaluates the reply, how a
+  restored or seeded database adopts its incarnation, how a seed is taken from rows and loaded,
+  and the full re-projection. The handshake merge, selection up to fences, corroboration by the
+  peer's clock, the refusals of a peer below the minimum rule version or deregistered, merge
+  before adopt, a seed's starting cursors, chunks served only under a matching hash and the
+  re-projection are all rules (I-3, I-5, I-7, T-5, P-9, K-4, I-6, G-8, P-1), and phase 0 has no
+  transport, restore command or seed command to hold them, so they are product code that the
+  harness calls directly. Phase 1A wraps the restore and seed procedures in state machines and
+  files; phase 3 puts a transport between puller and responder.
 - The tests and the harness: `Alexandria.Replication.Tests`, and a simulation library beside it
   that holds the contract and the scheduler. The harness calls the production code through its
-  public surface and implements no rule.
+  public surface and implements no rule. Phase 0 worlds have two sites.
 
 Later phases **extend** these projects: they add portal fields, handlers and a transport. They
 do not re-implement a rule, and a later package that needs a rule to behave differently raises
 it with the lead.
 
 **Not every case belongs to phase 0 alone.** Package P0-0 gives every case a stable identifier
-and the phases that demonstrate it. Of the 114 cases, 110 are shown in phase 0 at the level of
-the rules; four cannot be shown at all without the blob collector or a real backup; and 25 of
-the 110 also name a mechanism that arrives later (a job, a file, a transfer, the platform's
-clock) and are extended in that phase under the same identifier. Each gate is held to the cases
-that list its phase. A rule is held to the earliest gate at which one of its cases is due.
+and the phases that demonstrate it. Of the 116 cases, 111 are shown in phase 0 at the level of
+the rules; five cannot be shown at all without the blob collector, a real backup or an access
+decision; and 25 of the 111 also name a mechanism that arrives later (a job, a file, a transfer,
+the platform's clock) and are extended in that phase under the same identifier. Each gate is held
+to the cases that list its phase. A rule is held to the earliest gate at which one of its cases is
+due.
 
 | Package | Content | Role (model, effort) | Needs |
 |---------|---------|----------------------|-------|
@@ -301,14 +314,14 @@ that list its phase. A rule is held to the earliest gate at which one of its cas
 | **P0-2** | CI as section 6 describes it: both runners, actions pinned by commit, the fixture's connection string, the check that freezes `Spec` directories | Platform (Sonnet, medium) | P0-1 |
 | **P0-3** | Rule catalogue: reads rule identifiers, case identifiers and phases from the rules document; the test attribute that carries them; the pending file; the meta-test in its reporting and enforcing modes; the tests of inward dependency direction and of principle 10 | Platform (Sonnet, medium) | P0-0, P0-1 |
 | **P0-4** | Core types, and the **simulation contract**: one compiled interface through which every test acts and observes. Operations (create, edit, move, delete and restore of each kind of row; memberships, labels and policies; purge and expunge; generations and embedding sets; conversations; backup, restore and seed; registering and deregistering a peer; a retention run) and observations (projections, buffer, cursors, fences, the purge set, flags and alerts), with wall clocks and running-time clocks under the test's control. Every operation compiles and throws "not implemented". Accepted when `contract-coverage.md` shows every phase 0 case expressed in it | Convergence (Opus, xhigh); coverage checked by a reviewer (Opus, high) | P0-0, P0-1 |
-| **P0-5** | The harness engine behind the contract: several sites in one process, each on its own in-memory SQLite database; a deterministic scheduler; partitions; delivery in chosen orders and in random orders from a seed; a site stopped and brought back from a snapshot | Convergence (Opus, high) | P0-4 |
+| **P0-5** | The harness engine behind the contract: two sites in one process, each on its own in-memory SQLite database; a deterministic scheduler; partitions; delivery in chosen orders and in random orders from a seed; a site stopped and brought back from a snapshot | Convergence (Opus, high) | P0-4 |
 | **P0-6** | Specification tests, one group for each of the packages P0-8 to P0-16, written in three waves of three groups. Each case belongs to exactly one group: that of the package in which the last of its rules is implemented. Each group is reviewed before it merges | Test author (Opus, high); reviewer (Opus, high) | P0-3, P0-4 |
 | **P0-7** | The reference model: every site's state recomputed from nothing out of the set of changes it has received, with no incremental apply and no database. Covers the rules that are functions of that set (R, P, X, G and the D rules of ordering) | Reference modeller (Sonnet, high) | P0-4 |
-| **P0-8** | The log, the counter and the clock: change rows and coordinates, one locked counter, sequence and HLC in commit order, the clock-jump guard (N-1 to N-5; T-1, T-2, T-3, T-5, T-7; R-6). The counter sits behind an interface that admits either mechanism | Convergence (Opus, high) | P0-5, P0-6 |
-| **P0-9** | Apply, cursors, buffering, registers and sets (D-1, D-2, D-3, D-5, D-7, D-8, D-9; R-1 to R-5, R-7, R-8) | Convergence (Opus, xhigh) | P0-8 |
+| **P0-8** | The log, the counter and the clock: change rows and coordinates, one locked counter, sequence and HLC in commit order, the clock-jump guard (N-1 to N-5; T-1, T-2, T-3, T-5, T-7; R-6). The peer's clock, one of the guard's two corroborating sources, is injected here and supplied by the exchange of P0-9. The counter sits behind an interface that admits either mechanism | Convergence (Opus, high) | P0-5, P0-6 |
+| **P0-9** | Apply, cursors, buffering, registers and sets (D-1, D-2, D-3, D-5, D-7, D-9; R-1 to R-5, R-7, R-8). Of the product procedures: the exchange, that is what a responder reports and serves, and what a puller selects and how it evaluates and applies the reply | Convergence (Opus, xhigh) | P0-8 |
 | **P0-10** | Skew deferral, the override and the drift alert, which need the buffer (T-4, T-6, T-8) | Convergence (Opus, high) | P0-9 |
-| **P0-11** | Incarnations: fences, the fixed evaluation order, merge before adopt, retired streams, self-fencing, no write before adoption (I-1 to I-9) | Convergence (Opus, xhigh) | P0-10 |
-| **P0-12** | Projections: tree, keys, heads and conflict, liveness of pages, documents, projects and attachments, the rule version (P-1 to P-7, P-9) | Convergence (Opus, xhigh) | P0-11 |
+| **P0-11** | Incarnations: fences, the fixed evaluation order, merge before adopt, retired streams, self-fencing, no write before adoption (I-1 to I-9). Of the product procedures: the handshake merge of incarnations and the selection of streams up to their fences in the exchange, how a restored or seeded database adopts its incarnation, and how a seed is taken from rows and loaded with its starting cursors | Convergence (Opus, xhigh) | P0-10 |
+| **P0-12** | Projections: tree, keys, heads and conflict, liveness of pages, documents, projects and attachments, the rule version (P-1 to P-7, P-9). Of the product procedures: the full re-projection | Convergence (Opus, xhigh) | P0-11 |
 | **P0-13** | Purge, first part: the purge set and its merge, scope, stubs, later changes, the single-revision purge, atomicity of a write with a purge (X-1, X-2, X-4, X-5, X-6, X-9) | Convergence (Opus, xhigh) | P0-12 |
 | **P0-14** | Purge, second part: expunge and redaction, conversations (X-7, X-8) | Convergence (Opus, xhigh) | P0-13 |
 | **P0-15** | Derived data: generations, origin-wins, the embeddable predicate, the nine-step judgement of an embedding set, the lexically active generation (G-1 to G-8; D-4; P-8) | Convergence (Opus, xhigh) | P0-14 |
@@ -348,7 +361,7 @@ viewer on the content host, backup and restore, on PostgreSQL and SQLite, on one
 | **P1A-1** | The schema of the whole slice, added to the phase 0 model in one package so that it has **one owner**: documents, versions, blobs, jobs, sessions, site-local tables; the first migrations; SQLite as a file with single-writer transactions; every handler writing its change. Later packages ask the lead for a schema change and do not make one | Convergence (Opus, high), reviewed at xhigh | yes |
 | **P1A-2** | Logging conventions before there is much to log: identifiers and never content, event identifiers, capabilities removed from recorded paths, and a test that searches all output for marker strings | Platform (Sonnet, medium) | no |
 | **P1A-3** | The sandbox contract: the launcher interface, the clauses of ADR-0015 as one platform-neutral set of hostile fixtures, including two jobs at once, and the refusal to run when the sandbox cannot be built | Security (Opus, high) | they are the tests |
-| **P1A-4** | Local accounts and sessions; `ProjectAccessPolicy` as the single place an access decision is made | Security (Opus, high) | yes |
+| **P1A-4** | Local accounts and sessions; `ProjectAccessPolicy` as the single place an access decision is made; replicated changes applied without re-evaluating the actor's permissions (D-8, with case C-055, which phase 0 could not fail because nothing evaluated a permission there) | Security (Opus, high) | yes |
 | **P1A-5** | Blob store, two-phase collector, pins, the serialised sweep decision, condemnation without the grace period, the blobs of buffered changes (K-5, D-6). Race tests with proof | Platform (Sonnet, high), reviewed at xhigh | yes |
 | **P1A-6** | Job runner with lease tokens and fenced effects | Platform (Sonnet, high) | yes |
 | **P1A-7** | Sandbox on Windows: an AppContainer profile per job, the job object, read access for the profile to the extractor's own files | Security (Opus, high) | from P1A-3 |
@@ -443,6 +456,7 @@ made in the documents first.
 | 1A | Snapshot-scoped pinning on each database engine; the backup barrier and the per-blob sweep lock under the harness's interleavings | P1A-5, P1A-14 |
 | 1A | The PostgreSQL logging settings that keep content out of the server log | Claims checker |
 | 1B | The two .NET 11 circuit capabilities the roadmap names; Kerberos with the application host name on HTTP/1.1 | Claims checker, then the tracks that use them |
+| 1B | The two monotonic clocks the rules need on each platform: one that counts time suspended (T-5), one that does not (K-2), and a boot identity | Claims checker, then the site-clocks track |
 | 2 | The engine's options for context shift, shared cache, prompt cache, slot saving and prompt logging; the per-slot context read-back; token counting through the host | Claims checker, then the inference host track |
 | 2 | The vector index at one and ten million chunks | Vector index track |
 | 3 | The freshness window of rule X-3; client certificates per server name on shared ports | Phase 3 |
