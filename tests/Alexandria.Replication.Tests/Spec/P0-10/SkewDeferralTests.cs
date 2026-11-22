@@ -15,6 +15,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_10;
 // A test is attached to a case of the package at which it can first pass: the no-op of a purged
 // entity stamped ahead to C-041 (X-2), the stub stamped ahead with its purge deferred to C-084 (X-2,
 // X-1), and the embedding set judged for skew before D-4 discards it to C-076 (D-4).
+// Known gap: two origin streams at one receiver, one deferred and one not, needs a retired
+// incarnation (a restore), and is left to the group of P0-11.
 public sealed class SkewDeferralTests
 {
     private static readonly TimeSpan Bound = new ReplicationSettings().SkewBound;
@@ -417,7 +419,9 @@ public sealed class SkewDeferralTests
         var a = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "a" })).Last();
         var clockBefore = (await w.Replication(w.B)).LastHlc;
 
-        // A's write, forged with a dependency that will never arrive, given to B; A's own write is never pulled.
+        // A's write, forged with a dependency that will never arrive, given to B; A's own write is never
+        // pulled. The forgery is "the same change under a new identifier", so it carries the original's
+        // HLC, which the setup assertion below states.
         var report = await w.DeliverForged(w.B, a, new Forgery.ExtraDependency(neverArrives));
         var forged = Assert.Single(report.Delivered);
         AssertSetup(forged.Change.Hlc == a.Hlc, "the forged change to keep the HLC of the change it was built from");
@@ -443,14 +447,24 @@ public sealed class SkewDeferralTests
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
         await w.Settle();
 
-        // B's last HLC is its own write; then B's wall clock goes back two minutes (T-5 needs no guard).
+        var siteA = (await w.Replication(w.A)).Site;
+        var lastReceived = (await w.Log(w.B)).Changes
+            .Where(c => c.Envelope.Coordinates.Origin == siteA)
+            .Max(c => c.Envelope.Hlc.PhysicalMilliseconds);
+
+        // B's clock alone runs 30 s on, so its own write is stamped 30 s after the last HLC it received;
+        // then B's wall clock goes back two minutes (T-5 needs no guard). Only B's own last HLC is
+        // within reach of A's write: the last HLC B received is 30 s further back.
+        await w.Elapse(w.B, TimeSpan.FromSeconds(30));
         var own = (await w.ActAssertCommitted(new UpdatePage(w.B, w.Admin, page) { Position = "b" })).Last();
         await w.Clock(w.B, new ClockStep.JumpWallClock(-TimeSpan.FromMinutes(2)));
-        await w.Skew(w.A, TimeSpan.FromMilliseconds(aheadMilliseconds));
+        await w.Skew(w.A, TimeSpan.FromSeconds(30) + TimeSpan.FromMilliseconds(aheadMilliseconds));
         var a = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "a" })).Last();
         var atB = await w.Replication(w.B);
         AssertSetup(atB.LastHlc == own.Hlc, "B's last HLC to be the one its own write stamped");
+        AssertSetup(own.Hlc.PhysicalMilliseconds - lastReceived == 30_000, "B's own write is stamped 30 s after the last HLC B received");
         AssertSetup(a.Hlc.PhysicalMilliseconds - own.Hlc.PhysicalMilliseconds == aheadMilliseconds, $"A's write is {aheadMilliseconds} ms ahead of B's own last write");
+        AssertSetup(a.Hlc.PhysicalMilliseconds - lastReceived > Bound.TotalMilliseconds, "A's write is beyond the bound of the last HLC B received");
         AssertSetup(a.Hlc.PhysicalMilliseconds - Ms(atB.Clocks.WallClock) > Bound.TotalMilliseconds, "A's write is beyond the bound of B's wall clock alone");
 
         var got = (await w.PullThrough(w.B, w.A, a)).Got(a);

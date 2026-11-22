@@ -222,7 +222,8 @@ public sealed class DriftAlertTests
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Cut(w.A, w.B);
-        Assert.Equal(w.Sim.Spec.Start, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+        var clocks = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(clocks.WallClock, clocks.LastCorroboratedWallClock);
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
 
         await PartByTwoAcceptedJumpsAssertCommitted(w, w.A, page);
