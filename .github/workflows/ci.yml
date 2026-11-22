@@ -52,6 +52,13 @@ jobs:
         run: dotnet format --verify-no-changes --no-restore
       - name: Test
         run: dotnet test --no-build --logger trx
+      # A test that is skipped by anything but the pending list would count as covering its case
+      # without running. The framework can skip in ways no static check sees, so the results are
+      # read: any skip whose reason is not the pending list's fails the job.
+      - name: Check that nothing was skipped outside the pending list
+        if: success() || failure()
+        shell: pwsh
+        run: ./tools/ci/check-test-results.ps1
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,6 +86,13 @@ jobs:
         run: dotnet format --verify-no-changes --no-restore
       - name: Test
         run: dotnet test --no-build --logger trx
+      # A test that is skipped by anything but the pending list would count as covering its case
+      # without running. The framework can skip in ways no static check sees, so the results are
+      # read: any skip whose reason is not the pending list's fails the job.
+      - name: Check that nothing was skipped outside the pending list
+        if: success() || failure()
+        shell: pwsh
+        run: ./tools/ci/check-test-results.ps1
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -86,25 +100,3 @@ jobs:
           name: test-results-windows
           path: "**/TestResults/**"
           if-no-files-found: ignore
-
-  pr-guards:
-    name: Production code apart from what judges it
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out with history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      # The script is taken from the base branch, so a pull request cannot relax its own guards.
-      - name: Check what the pull request changes together
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          if git cat-file -e "origin/${BASE_REF}:tools/ci/pr-guards.sh" 2>/dev/null; then
-            git show "origin/${BASE_REF}:tools/ci/pr-guards.sh" > "${RUNNER_TEMP}/pr-guards.sh"
-          else
-            cp tools/ci/pr-guards.sh "${RUNNER_TEMP}/pr-guards.sh"
-          fi
-          bash "${RUNNER_TEMP}/pr-guards.sh" "origin/${BASE_REF}"

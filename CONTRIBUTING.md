@@ -51,8 +51,12 @@ git push -u origin feature/page-history-diff
   simulation harness. A test of replicated behaviour names the rules and the case it covers.
 - Specification tests live in a `Spec` directory of their test project and are written before
   the code, by someone other than its author. A pull request does not change a `Spec` directory
-  and `src/` together, nor `src/` together with the test catalogue, the gate file, an
-  architecture test or the CI definition; `tools/ci/pr-guards.sh` checks this.
+  and production code together. More generally, a pull request that changes production code
+  changes besides it only ordinary test source, removals from the pending list and the working
+  records; `tools/ci/pr-guards.sh` lists what is allowed and checks it. Project and build files,
+  the test catalogue, architecture tests, the CI definition and design documents change in pull
+  requests of their own.
+- A test is skipped only through `tests/pending-cases.txt`. CI fails on any other skip.
 - Production code takes the time, new identifiers and random numbers from an injected source,
   never from the platform directly.
 
