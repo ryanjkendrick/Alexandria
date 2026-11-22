@@ -1,23 +1,19 @@
 using Alexandria.Core;
-using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 
 namespace Alexandria.Replication.Sites;
 
 /// <summary>
-/// A local write through a domain handler, in one transaction. First, outside the exclusion, the
-/// handler's reads and validation. Then, under the exclusion: the site's own refusals (a restore in
-/// progress, no adopted incarnation), the clock guard and the HLC (T-5, T-3), the handler's own
-/// refusal, which ranks after them (finding H3), and only then the stamped rows and their changes.
-/// A refused write rolls back: it takes no sequence and leaves the log and the clock as they were
-/// (T-1). When the guard accepts a rebooted time because the site has no peer, the acceptance is
-/// recorded by an audit event in the same transaction (T-5).
+/// A local write through a domain handler, in one transaction. Everything a decision reads, and
+/// every decision, is under the exclusion, so that nothing it reads can change before it commits:
+/// first the site's own refusals (a restore in progress, no adopted incarnation), then the clock
+/// guard and the HLC (T-5, T-3), then the handler's own validation, whose refusal ranks after them
+/// (finding H3), and only then the stamped rows and their changes. A refused write rolls back: it
+/// takes no sequence and leaves the log and the clock as they were (T-1). Before the exclusion a
+/// handler may only write unstamped rows that no decision reads (<see cref="ISiteTransaction{T}"/>).
 /// </summary>
 public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
 {
-    private bool _hasPeer;
-    private WriteRefusal? _refusal;
-
     protected LocalWrite(SiteEnvironment environment, Func<RunningTime> runTime)
     {
         Environment = environment ?? throw new ArgumentNullException(nameof(environment));
@@ -28,12 +24,8 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
 
     protected Func<RunningTime> RunTime { get; }
 
-    public async Task Prepare(ISiteWriter writer, CancellationToken cancellationToken)
-    {
-        ArgumentNullException.ThrowIfNull(writer);
-        _hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
-        _refusal = await Validate(writer, cancellationToken);
-    }
+    /// <summary>Unstamped rows no decision reads, written before the exclusion; none by default.</summary>
+    public virtual Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
     public async Task<TransactionEnd<LocalWriteOutcome<T>>> UnderExclusion(
         ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
@@ -49,24 +41,20 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
             return Refuse(WriteRefusal.NotAdopted);
         }
 
-        var decision = Stamp.Decide(counter, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, _hasPeer);
+        var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+        var decision = Stamp.Decide(counter, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer);
         if (decision.Stamp is not { } stamp)
         {
             return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
         }
 
-        if (_refusal is { } refusal)
+        if (await Validate(writer, cancellationToken) is { } refusal)
         {
             return Refuse(refusal);
         }
 
         var runTime = RunTime();
-        var stamped = new StampedWriter(Environment, writer, stamp, runTime);
-        if (stamp.Corroborated == CorroborationSource.NoPeer)
-        {
-            stamped.Audit(AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, null, null, new { Source = "NoPeer" });
-        }
-
+        var stamped = StampedWriter.Open(Environment, writer, stamp, runTime);
         var result = await Write(stamped, cancellationToken);
         if (!ShouldCommit(stamped))
         {
@@ -77,7 +65,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         return TransactionEnd<LocalWriteOutcome<T>>.Committed(outcome, stamp.Complete(runTime));
     }
 
-    /// <summary>The handler's own validation, before the exclusion: null to proceed.</summary>
+    /// <summary>The handler's own validation, under the exclusion: null to proceed.</summary>
     protected virtual Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         Task.FromResult<WriteRefusal?>(null);
 

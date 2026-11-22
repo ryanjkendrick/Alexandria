@@ -33,20 +33,33 @@ public sealed class Stamp
 {
     private readonly SiteCounter _counter;
     private readonly ClockNow _now;
+    private readonly Hlc _hlc;
     private long _next;
+    private bool _issued;
 
     private Stamp(SiteCounter counter, ClockNow now, Hlc hlc, CorroborationSource? corroborated)
     {
         _counter = counter;
         _now = now;
         _next = counter.NextSequence.Value;
-        Hlc = hlc;
+        _hlc = hlc;
         Corroborated = corroborated;
         Stream = new OriginStream(counter.Site, hlc.Incarnation);
     }
 
-    /// <summary>The transaction's HLC, the same on every change, register and field it writes (T-2).</summary>
-    public Hlc Hlc { get; }
+    /// <summary>
+    /// The transaction's HLC, the same on every change, register and field it writes (T-2). Once it
+    /// has been handed out, the counter stores it when the transaction commits, whether or not a
+    /// change was logged, so that no later transaction can be stamped with it again (T-3).
+    /// </summary>
+    public Hlc Hlc
+    {
+        get
+        {
+            _issued = true;
+            return _hlc;
+        }
+    }
 
     /// <summary>The wall clock when the stamp was taken: the <c>CreatedAt</c> of the transaction's changes.</summary>
     public DateTimeOffset WallClock => _now.WallClock;
@@ -68,7 +81,12 @@ public sealed class Stamp
     /// restore in progress, a fenced incarnation) is the caller's to judge first.
     /// </summary>
     public static StampDecision Decide(
-        SiteCounter counter, ClockNow now, TimeSpan skewBound, Func<bool> operatingSystemSynchronised, bool hasPeer)
+        SiteCounter counter,
+        ClockNow now,
+        TimeSpan skewBound,
+        Func<bool> operatingSystemSynchronised,
+        bool hasPeer,
+        Func<bool>? peerClockAgrees = null)
     {
         ArgumentNullException.ThrowIfNull(counter);
         ArgumentNullException.ThrowIfNull(now);
@@ -77,7 +95,7 @@ public sealed class Stamp
             return new StampDecision(null, StampRefusal.NotAdopted);
         }
 
-        var verdict = ClockGuard.Judge(counter.Evidence, now, skewBound, operatingSystemSynchronised, hasPeer);
+        var verdict = ClockGuard.Judge(counter.Evidence, now, skewBound, operatingSystemSynchronised, hasPeer, peerClockAgrees);
         switch (verdict.Refusal)
         {
             case ClockRefusal.Jumped:
@@ -95,14 +113,15 @@ public sealed class Stamp
 
     /// <summary>
     /// The counter to store when the transaction commits: the next sequence after those taken, the
-    /// HLC with the monotonic reading beside it, the corroboration readings if the judgement was
-    /// one, and the running time. A transaction that took no sequence stamped nothing, and leaves the
-    /// clock and the sequence as they were.
+    /// HLC with the monotonic reading beside it, the accepted time and its readings if the judgement
+    /// accepted the time a boot begins with, and the running time. A transaction that neither took a
+    /// sequence nor handed out its HLC stamped nothing, and leaves the clock and the sequence as they
+    /// were.
     /// </summary>
     public SiteCounter Complete(RunningTime runTime)
     {
-        var counter = Corroborated is null ? _counter : _counter.Corroborated(_now);
-        if (Taken == 0)
+        var counter = Corroborated is null ? _counter : _counter.Accepted(_now);
+        if (Taken == 0 && !_issued)
         {
             return counter with { RunTime = runTime };
         }
@@ -110,7 +129,7 @@ public sealed class Stamp
         return counter with
         {
             NextSequence = new Sequence(_next),
-            LastHlc = Hlc,
+            LastHlc = _hlc,
             LastHlcBoot = _now.Monotonic.Boot,
             LastHlcBootClock = _now.Monotonic.SinceBoot,
             RunTime = runTime,

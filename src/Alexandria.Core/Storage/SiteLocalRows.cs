@@ -7,8 +7,9 @@ namespace Alexandria.Core.Storage;
 
 /// <summary>
 /// <c>SiteCounter</c>: the single row from which a transaction takes its sequences and its HLC
-/// under one exclusion (T-1, T-2), with the elapsed-time evidence of the clock guard (T-5), the
-/// readings of the last corroboration (T-5, T-8) and the running-time counter (K-2).
+/// under one exclusion (T-1, T-2), with the elapsed-time evidence of the clock guard (T-5): the last
+/// HLC with its monotonic reading, and the time accepted when the current boot began; the readings
+/// of the last corroboration (T-5, T-8); and the running-time counter (K-2).
 /// <see cref="Incarnation"/> is null between loading a seed or a backup and adopting a new
 /// incarnation, when nothing may be written (I-9).
 /// </summary>
@@ -40,6 +41,19 @@ public sealed record SiteCounter
     /// <summary>The suspend-counting monotonic reading at the last corroboration.</summary>
     public TimeSpan? CorroboratedBootClock { get; init; }
 
+    /// <summary>
+    /// The wall clock accepted when the current boot began: at a first start, at an acceptance
+    /// after a reboot, or at an adoption. The guard measures from it within that boot (T-5); a
+    /// corroboration by an exchange later in the boot does not move it.
+    /// </summary>
+    public DateTimeOffset? AcceptedWallClock { get; init; }
+
+    /// <summary>The boot that time was accepted in.</summary>
+    public BootId? AcceptedBoot { get; init; }
+
+    /// <summary>The suspend-counting monotonic reading when that time was accepted.</summary>
+    public TimeSpan? AcceptedBootClock { get; init; }
+
     /// <summary>The persisted running-time counter of K-2, as at the last write or stop.</summary>
     public required RunningTime RunTime { get; init; }
 
@@ -57,9 +71,35 @@ public sealed record SiteCounter
             ? new Corroboration(wall, new MonotonicReading(boot, clock))
             : null;
 
-    public ClockEvidence Evidence => new(LastHlc, LastHlcAt, LastCorroboration);
+    /// <summary>The time accepted when the current boot began, with its readings.</summary>
+    public Corroboration? AcceptedWhenBootBegan =>
+        AcceptedWallClock is { } wall && AcceptedBoot is { } boot && AcceptedBootClock is { } clock
+            ? new Corroboration(wall, new MonotonicReading(boot, clock))
+            : null;
 
-    /// <summary>The counter after a corroboration now: the readings are taken, nothing else changes.</summary>
+    public ClockEvidence Evidence => new(LastHlc, LastHlcAt, AcceptedWhenBootBegan);
+
+    /// <summary>
+    /// The counter after the time a boot begins with is accepted now (T-5): it is the guard's
+    /// reference for the rest of the boot, and its acceptance is a corroboration whose readings T-8
+    /// measures from.
+    /// </summary>
+    public SiteCounter Accepted(ClockNow now)
+    {
+        ArgumentNullException.ThrowIfNull(now);
+        return Corroborated(now) with
+        {
+            AcceptedWallClock = now.WallClock,
+            AcceptedBoot = now.Monotonic.Boot,
+            AcceptedBootClock = now.Monotonic.SinceBoot,
+        };
+    }
+
+    /// <summary>
+    /// The counter after a corroboration now, such as an exchange showing the peer's clock agreeing:
+    /// the readings T-8 measures from are taken, and nothing else changes, the guard's reference
+    /// included.
+    /// </summary>
     public SiteCounter Corroborated(ClockNow now)
     {
         ArgumentNullException.ThrowIfNull(now);
@@ -90,13 +130,16 @@ public sealed record SiteCounter
 
     /// <summary>
     /// The counter of a restored or seeded instance, which T-5 judges as after a reboot: the
-    /// elapsed-time evidence and the corroboration readings of the database it was loaded from are
-    /// set aside (T-5).
+    /// elapsed-time evidence, the accepted time and the corroboration readings of the database it was
+    /// loaded from are set aside (T-5).
     /// </summary>
     public SiteCounter AsAfterReboot() => this with
     {
         LastHlcBoot = null,
         LastHlcBootClock = null,
+        AcceptedWallClock = null,
+        AcceptedBoot = null,
+        AcceptedBootClock = null,
         CorroboratedWallClock = null,
         CorroboratedBoot = null,
         CorroboratedBootClock = null,
@@ -143,6 +186,9 @@ public sealed record SiteStateRow
     public RestorePhase? RestorePhase { get; init; }
 
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
+
+    /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>
+    public StampRefusal? AdoptionRefusal { get; init; }
 }
 
 /// <summary><c>ReplicationPeer</c>: a site this one registered (K-4).</summary>

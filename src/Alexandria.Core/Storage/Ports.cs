@@ -60,18 +60,26 @@ public sealed record TransactionEnd<T>(T Result, bool Commit, SiteCounter? Count
 }
 
 /// <summary>
-/// One write transaction, in two parts: the work that needs no stamp, done first; then, under the
-/// exclusion that allocates sequences and the HLC (T-1, T-2), the work that is stamped, as late as
-/// possible and with nothing but local row writes until commit.
+/// One write transaction, in two parts: first, unstamped work that no decision reads; then, under
+/// the exclusion that allocates sequences and the HLC (T-1, T-2), everything a decision reads,
+/// every decision, and the stamped work, with nothing but local row writes until commit.
+/// <para>
+/// Read nothing in <see cref="Prepare"/> that decides whether or what the transaction writes. Before
+/// the exclusion another transaction may still commit, and on PostgreSQL at read committed a read
+/// made there can be stale by the time the transaction commits. Validation, refusals and every read
+/// they need (a duplicate check, the site's state, its peers) belong in <see cref="UnderExclusion"/>.
+/// <see cref="Prepare"/> is for bulky rows nothing yet refers to, written early so that the
+/// exclusion is held as briefly as possible.
+/// </para>
 /// </summary>
 public interface ISiteTransaction<T>
 {
-    /// <summary>Reads, validation and unstamped rows, before the exclusion is taken.</summary>
+    /// <summary>Unstamped work that no decision reads, before the exclusion is taken.</summary>
     Task Prepare(ISiteWriter writer, CancellationToken cancellationToken);
 
     /// <summary>
     /// Under the exclusion, given the counter as it stands now (null before the site has one): the
-    /// stamped writes, and how the transaction ends.
+    /// reads every decision needs, the decisions, the stamped writes, and how the transaction ends.
     /// </summary>
     Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken);
 }
@@ -94,8 +102,15 @@ public interface ISiteStore
     /// <summary>Creates the schema in an empty database.</summary>
     Task CreateSchema(CancellationToken cancellationToken);
 
-    /// <summary>Reads outside any write transaction, as observations and checks do.</summary>
+    /// <summary>Reads outside any transaction, as observations do; each read sees what is committed then.</summary>
     Task<T> Read<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads in one read transaction, all from one consistent snapshot (repeatable read on
+    /// PostgreSQL): for what must not mix two moments, such as a seed export or an answer to a peer.
+    /// It writes nothing.
+    /// </summary>
+    Task<T> ReadConsistent<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken);
 
     /// <summary>The allocator every write transaction runs through.</summary>
     ISequenceAllocator Transactions { get; }

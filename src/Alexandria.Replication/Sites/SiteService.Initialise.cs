@@ -14,13 +14,13 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The derived identifier of a role assignment (N-2, R-3): tagged with its kind, from the
-    /// subject's kind, the subject and the role, in that order.
+    /// subject's kind, the subject and the role, in that order, each kind and role by its stable code.
     /// </summary>
     public static EntityId RoleAssignmentId(PrincipalKind subjectKind, EntityId subject, SystemRole role) =>
         new CanonicalInputs(EntityKind.RoleAssignment)
-            .Add(subjectKind.ToString())
+            .Add((int)subjectKind)
             .Add(subject.Value)
-            .Add(role.ToString())
+            .Add((int)role)
             .Identifier();
 
     /// <summary>Writes the site row of an instance's own site and logs it (R-7: only the site writes it).</summary>
@@ -98,7 +98,7 @@ public sealed partial class SiteService
             var stamp = Stamp.Decide(first, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer: false).Stamp
                 ?? throw new InvalidOperationException("A first start is always accepted (T-5).");
             var runTime = site.CurrentRunTime();
-            var stamped = new StampedWriter(environment, writer, stamp, runTime);
+            var stamped = StampedWriter.Open(environment, writer, stamp, runTime);
 
             LogOwnSite(stamped, null, new SitePayload(
                 environment.Name, now.WallClock, first.Incarnation!.Value, ValueMap<IncarnationId, Sequence>.Empty, ValueSet<EntityId>.Empty));
@@ -136,6 +136,12 @@ public sealed partial class SiteService
             });
 
             var jobs = CreatePrincipal(stamped, JobsName);
+            stamped.Audit(
+                AuditClass.Administrative,
+                AuditActions.SiteInitialised,
+                null,
+                new EntityRef(EntityKind.Site, new EntityId(environment.Site.Value)),
+                new { Incarnation = first.Incarnation, Administrator = administrator.Id, Jobs = jobs.Id });
             await writer.Put(new SiteStateRow { Site = environment.Site, Mode = ServiceMode.Open }, cancellationToken);
             return TransactionEnd<SiteBootstrapResult>.Committed(new SiteBootstrapResult(administrator, jobs), stamp.Complete(runTime));
         }

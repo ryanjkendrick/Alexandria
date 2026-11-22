@@ -40,23 +40,26 @@ public class ClockGuardTests
     }
 
     [Theory]
-    [InlineData(60_000, true, true, null, CorroborationSource.WithinBound)]
-    [InlineData(60_001, true, true, null, CorroborationSource.OperatingSystem)]
-    [InlineData(60_001, false, false, null, CorroborationSource.NoPeer)]
-    [InlineData(60_001, false, true, ClockRefusal.Uncorroborated, null)]
-    public void After_a_reboot_a_time_beyond_the_bound_needs_the_flag_or_no_peer(
-        int aheadMs, bool synchronised, bool hasPeer, ClockRefusal? refusal, CorroborationSource? source)
+    [InlineData(60_000, true, true, null, null, CorroborationSource.WithinBound)]
+    [InlineData(60_001, true, true, null, null, CorroborationSource.OperatingSystem)]
+    [InlineData(60_001, false, true, true, null, CorroborationSource.PeerClock)]
+    [InlineData(60_001, false, true, false, ClockRefusal.Uncorroborated, null)]
+    [InlineData(60_001, false, false, null, null, CorroborationSource.NoPeer)]
+    [InlineData(60_001, false, true, null, ClockRefusal.Uncorroborated, null)]
+    public void After_a_reboot_a_time_beyond_the_bound_needs_the_flag_the_peers_clock_or_no_peer(
+        int aheadMs, bool synchronised, bool hasPeer, bool? peerAgrees, ClockRefusal? refusal, CorroborationSource? source)
     {
         var now = new ClockNow(Wall + TimeSpan.FromMilliseconds(aheadMs), new MonotonicReading(BootTwo, TimeSpan.FromSeconds(1)));
+        Func<bool>? peer = peerAgrees is { } agrees ? () => agrees : null;
 
-        var verdict = ClockGuard.Judge(StampedAt(Wall, TimeSpan.FromHours(9)), now, Bound, () => synchronised, hasPeer);
+        var verdict = ClockGuard.Judge(StampedAt(Wall, TimeSpan.FromHours(9)), now, Bound, () => synchronised, hasPeer, peer);
 
         Assert.Equal(refusal, verdict.Refusal);
         Assert.Equal(source, verdict.Corroborated);
     }
 
     [Fact]
-    public void After_a_reboot_whose_time_was_accepted_the_guard_measures_from_the_accepted_time()
+    public void After_a_reboot_whose_time_was_accepted_the_guard_measures_from_the_time_accepted_when_the_boot_began()
     {
         var accepted = Wall + TimeSpan.FromHours(2);
         var evidence = new ClockEvidence(Hlc(Wall.ToUnixTimeMilliseconds()), new MonotonicReading(BootOne, TimeSpan.FromHours(1)),
@@ -70,16 +73,47 @@ public class ClockGuardTests
     }
 
     [Fact]
-    public void The_most_lenient_reference_of_the_boot_is_used()
+    public void Within_a_boot_the_guard_measures_from_the_last_hlc_or_the_time_accepted_when_the_boot_began_whichever_puts_the_wall_clock_less_far_ahead()
     {
-        // The last HLC was stamped a minute after a corroboration, from a wall clock set back by 90 s:
-        // measured from the HLC the wall clock is 100 s ahead, from the corroboration 10 s.
-        var corroborated = new Corroboration(Wall, new MonotonicReading(BootOne, TimeSpan.Zero));
+        // The last HLC was stamped a minute after the boot's time was accepted, from a wall clock set
+        // back by 90 s: measured from the HLC the wall clock is 100 s ahead, from the accepted time 10 s.
+        var acceptedWhenBootBegan = new Corroboration(Wall, new MonotonicReading(BootOne, TimeSpan.Zero));
         var evidence = new ClockEvidence(
-            Hlc((Wall - TimeSpan.FromSeconds(30)).ToUnixTimeMilliseconds()), new MonotonicReading(BootOne, TimeSpan.FromSeconds(60)), corroborated);
+            Hlc((Wall - TimeSpan.FromSeconds(30)).ToUnixTimeMilliseconds()), new MonotonicReading(BootOne, TimeSpan.FromSeconds(60)), acceptedWhenBootBegan);
         var now = new ClockNow(Wall + TimeSpan.FromSeconds(250), new MonotonicReading(BootOne, TimeSpan.FromSeconds(240)));
 
         Assert.Equal(ClockVerdict.Accepted, ClockGuard.Judge(evidence, now, Bound, Fails, hasPeer: true));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void A_jump_of_exactly_the_bound_is_accepted_whatever_fraction_of_a_millisecond_the_hlc_dropped(int extraMs, bool refused)
+    {
+        // Stamped at 0.7 ms past a millisecond, so the HLC holds the millisecond only; the monotonic
+        // readings fall between milliseconds too. Then a jump of the bound, or the bound and 1 ms.
+        var stampedAt = Wall + TimeSpan.FromTicks(7_000);
+        var evidence = new ClockEvidence(Hlc(stampedAt.ToUnixTimeMilliseconds()), new MonotonicReading(BootOne, TimeSpan.FromTicks(3_000)), null);
+        var elapsed = TimeSpan.FromHours(2) + TimeSpan.FromTicks(4_321);
+        var now = new ClockNow(
+            stampedAt + elapsed + Bound + TimeSpan.FromMilliseconds(extraMs),
+            new MonotonicReading(BootOne, TimeSpan.FromTicks(3_000) + elapsed));
+
+        Assert.Equal(refused ? ClockRefusal.Jumped : null, ClockGuard.Judge(evidence, now, Bound, Fails, hasPeer: true).Refusal);
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(1, true)]
+    public void After_a_reboot_a_wall_clock_exactly_the_bound_ahead_of_the_last_hlc_is_accepted_at_any_fraction_of_a_millisecond(int extraMs, bool beyond)
+    {
+        var now = new ClockNow(
+            Wall + Bound + TimeSpan.FromMilliseconds(extraMs) + TimeSpan.FromTicks(9_999),
+            new MonotonicReading(BootTwo, TimeSpan.FromTicks(1)));
+
+        var verdict = ClockGuard.Judge(StampedAt(Wall, TimeSpan.Zero), now, Bound, () => false, hasPeer: true);
+
+        Assert.Equal(beyond ? ClockRefusal.Uncorroborated : null, verdict.Refusal);
     }
 
     [Fact]

@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
 using Alexandria.Replication.Protocol;
@@ -15,11 +16,12 @@ public sealed partial class SiteService
     /// <summary>
     /// A seed export: every replicated row, and the cursors the seeded site starts from, which are
     /// this site's counter for its own current incarnation and its applied watermarks for every other
-    /// incarnation it knows, each with the creation time of the change at it.
+    /// incarnation it knows, each with the creation time of the change at it. All of it is read in
+    /// one read transaction, so the rows and the cursors are of one moment.
     /// </summary>
     public async Task<byte[]> ExportSeed(CancellationToken cancellationToken = default)
     {
-        var document = await _store.Read(
+        var document = await _store.ReadConsistent(
             async reader =>
             {
                 var counter = await reader.Counter(cancellationToken);
@@ -55,9 +57,14 @@ public sealed partial class SiteService
     /// which writes nothing replicated: I-9), makes the read-only incarnation call to the peer, and
     /// adopts a new incarnation (step 2): the peer's adoption HLCs merged into the clock first (I-6),
     /// every earlier incarnation of this site retired with the highest fence known, the site's own
-    /// row re-asserted, the adoption audited, judged by T-5 as after a reboot. The high-water mark is
-    /// then captured and the replay is next. A peer that cannot be reached, or that refuses the call
-    /// as not registered, is a peer this site cannot reach (K-4).
+    /// row re-asserted, the adoption audited, and the exporter registered as an enabled peer, all
+    /// under the new incarnation (I-9). The adoption is judged by T-5 as after a reboot, at a site
+    /// that has a peer: a time beyond the bound of the seed's clock is accepted when the operating
+    /// system reports its clock synchronised or the exporter's clock in the answer agrees, and is
+    /// otherwise refused, writing nothing but the refusal, which the load reports. The high-water mark
+    /// is then captured and the replay is next. A peer that cannot be reached, that refuses the call
+    /// as not registered, or whose link fails, is a peer this site cannot reach (K-4): there is no
+    /// peer's clock then.
     /// </summary>
     public async Task<RestoreProgress> LoadSeed(byte[] seed, IPeerLink peer, CancellationToken cancellationToken = default)
     {
@@ -66,28 +73,39 @@ public sealed partial class SiteService
         await _store.CreateSchema(cancellationToken);
         StartRunning(RunningTime.Zero);
         await _store.Transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
-        var reported = await AskIncarnations(peer, cancellationToken);
-        return await _store.Transactions.Run(new AdoptTransaction(this, document, reported), cancellationToken);
+        var call = await AskIncarnations(peer, cancellationToken);
+        return await _store.Transactions.Run(new AdoptTransaction(this, document, call), cancellationToken);
     }
 
     /// <summary>
     /// The open check (step 5): open once every stream has reached the high-water mark captured at the
-    /// adoption, and nothing below it is buffered; otherwise still replaying, in maintenance.
+    /// adoption, and nothing below it is buffered; otherwise still replaying, in maintenance. A site
+    /// whose adoption was refused is answered as its load was.
     /// </summary>
     public Task<RestoreProgress> CompleteRestore(CancellationToken cancellationToken = default) =>
         _store.Transactions.Run(new OpenCheckTransaction(), cancellationToken);
 
-    /// <summary>The read-only incarnation call; null when the peer cannot be reached or refuses it.</summary>
-    private async Task<IReadOnlyList<ReportedIncarnation>?> AskIncarnations(IPeerLink peer, CancellationToken cancellationToken)
+    /// <summary>
+    /// The read-only incarnation call; null when the peer cannot be reached, refuses it, or the link or
+    /// the answer fails, which is a transport's failure and so a peer out of reach.
+    /// </summary>
+    private async Task<IncarnationCall?> AskIncarnations(IPeerLink peer, CancellationToken cancellationToken)
     {
-        var answer = await peer.Send(new IncarnationsRequest(_environment.WallClock.GetUtcNow()).ToBytes(), cancellationToken);
-        return answer is null ? null : ReplicationMessage.FromBytes(answer) switch
+        try
         {
-            IncarnationsAnswer incarnations => incarnations.Incarnations,
-            RefusedAnswer => null,
-            var other => throw new InvalidOperationException($"The incarnation call was answered with {other.GetType().Name}."),
-        };
+            var answer = await peer.Send(new IncarnationsRequest(_environment.WallClock.GetUtcNow()).ToBytes(), cancellationToken);
+            return answer is not null && ReplicationMessage.FromBytes(answer) is IncarnationsAnswer incarnations
+                ? new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow())
+                : null;
+        }
+        catch (Exception) when (!cancellationToken.IsCancellationRequested)
+        {
+            return null;
+        }
     }
+
+    /// <summary>What the incarnation call brought: the peer's incarnations, and its wall clock beside this site's when it arrived.</summary>
+    private sealed record IncarnationCall(IReadOnlyList<ReportedIncarnation> Incarnations, DateTimeOffset PeerWallClock, DateTimeOffset OwnWallClock);
 
     private sealed class LoadSeedTransaction(SiteService site, SeedDocument seed) : ISiteTransaction<bool>
     {
@@ -133,13 +151,10 @@ public sealed partial class SiteService
         }
     }
 
-    private sealed class AdoptTransaction(SiteService site, SeedDocument seed, IReadOnlyList<ReportedIncarnation>? reported)
+    private sealed class AdoptTransaction(SiteService site, SeedDocument seed, IncarnationCall? call)
         : ISiteTransaction<RestoreProgress>
     {
-        private bool _hasPeer;
-
-        public async Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) =>
-            _hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task<TransactionEnd<RestoreProgress>> UnderExclusion(
             ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
@@ -151,6 +166,7 @@ public sealed partial class SiteService
 
             var environment = site._environment;
             var self = environment.Site;
+            var reported = call?.Incarnations;
 
             // I-6: merge the peer's adoption HLCs before adopting; judged as after a reboot (T-5).
             var merged = counter.AsAfterReboot();
@@ -164,19 +180,30 @@ public sealed partial class SiteService
 
             var adopted = IncarnationId.NewRandom(environment.Random);
             var candidate = merged with { Incarnation = adopted, NextSequence = new Sequence(1) };
-            var decision = Stamp.Decide(candidate, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, _hasPeer);
+            // The exporter is this site's peer from this adoption on, so the site has a peer (T-5).
+            Func<bool>? peerClockAgrees = call is null
+                ? null
+                : () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, environment.SkewBound);
+            var decision = Stamp.Decide(
+                candidate, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer: true, peerClockAgrees);
+            var state = await writer.State(cancellationToken)
+                ?? throw new InvalidOperationException("A loaded site has a state.");
             if (decision.Stamp is not { } stamp)
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(
-                    new RestoreProgress(RestorePhase.Loaded) { Refusal = SiteRules.RefusalOf(decision.Refusal!.Value) });
+                // Nothing replicated is written; the refusal is kept, so the open check can answer it.
+                var refusal = decision.Refusal!.Value;
+                await writer.Put(state with { AdoptionRefusal = refusal }, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(
+                    new RestoreProgress(RestorePhase.Loaded) { Refusal = SiteRules.RefusalOf(refusal) }, null);
             }
 
             var runTime = site.CurrentRunTime();
-            var stamped = new StampedWriter(environment, writer, stamp, runTime);
+            var stamped = StampedWriter.Open(environment, writer, stamp, runTime);
             var seeded = seed.StartingCursors.ToDictionary(c => c.Stream, c => c.Sequence);
 
             // Every earlier incarnation of this site, known here or at the peer, is retired with the
-            // highest fence known for it (I-3); the site keeps a cursor at it (I-7).
+            // highest fence known for it (I-3). The site keeps a cursor for it at what it holds, which
+            // is what the seed brought (I-7); the replay takes it up to the fence.
             var own = (await writer.Sites(cancellationToken)).FirstOrDefault(s => s.Id == self);
             var retired = new Dictionary<IncarnationId, Sequence>();
             void Retire(IncarnationId incarnation, Sequence fence)
@@ -216,11 +243,13 @@ public sealed partial class SiteService
                 null,
                 new EntityRef(EntityKind.Site, new EntityId(self.Value)),
                 new { Incarnation = adopted, Retired = retiredMap });
+            await RegisterPeerWrite.WriteRegistration(stamped, null, seed.Exporter, cancellationToken);
 
-            foreach (var (incarnation, fence) in retired)
+            foreach (var incarnation in retired.Keys)
             {
+                var held = seeded.GetValueOrDefault(new OriginStream(self, incarnation), Sequence.Zero);
                 await writer.Put(
-                    new ReplicationCursorRow { OriginSite = self, OriginIncarnation = incarnation, ReceivedSequence = fence, AppliedWatermark = fence },
+                    new ReplicationCursorRow { OriginSite = self, OriginIncarnation = incarnation, ReceivedSequence = held, AppliedWatermark = held },
                     cancellationToken);
             }
 
@@ -246,7 +275,7 @@ public sealed partial class SiteService
 
             var highWaterMark = new ValueMap<OriginStream, Sequence>(mark);
             await writer.Put(
-                new SiteStateRow { Site = self, Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Adopted, HighWaterMark = highWaterMark },
+                state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Adopted, HighWaterMark = highWaterMark, AdoptionRefusal = null },
                 cancellationToken);
             return TransactionEnd<RestoreProgress>.Committed(
                 new RestoreProgress(RestorePhase.Adopted) { Incarnation = adopted },
@@ -263,6 +292,12 @@ public sealed partial class SiteService
         {
             var state = await writer.State(cancellationToken)
                 ?? throw new InvalidOperationException("The site has no state to complete.");
+            if (state.RestorePhase == RestorePhase.Loaded)
+            {
+                var refusal = state.AdoptionRefusal is { } refused ? SiteRules.RefusalOf(refused) : WriteRefusal.NotAdopted;
+                return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { Refusal = refusal });
+            }
+
             if (state.RestorePhase is not (RestorePhase.Adopted or RestorePhase.Replaying))
             {
                 return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(state.RestorePhase ?? RestorePhase.Open)

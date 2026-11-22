@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
 
@@ -8,18 +9,38 @@ namespace Alexandria.Replication.Sites;
 /// The writes of one stamped transaction: every row it creates records the coordinates of the
 /// change that created it (N-3), every change and register carries the transaction's one HLC (T-2),
 /// and every change is logged in the same transaction as its rows, in the order logged, each taking
-/// the next sequence (T-1).
+/// the next sequence (T-1). Every stamped path opens one with <see cref="Open"/>, which records an
+/// acceptance of a rebooted time by a site with no peer before anything else (T-5).
 /// </summary>
 public sealed class StampedWriter
 {
     private readonly List<ChangeEnvelope> _logged = [];
 
-    internal StampedWriter(SiteEnvironment environment, ISiteWriter writer, Stamp stamp, RunningTime runTime)
+    private StampedWriter(SiteEnvironment environment, ISiteWriter writer, Stamp stamp, RunningTime runTime)
     {
         Environment = environment;
         Data = writer;
         Stamp = stamp;
         RunTime = runTime;
+    }
+
+    /// <summary>
+    /// The writer of a stamped transaction. When the guard accepted the time because the site has no
+    /// peer, the acceptance is recorded first, by an administrative audit event in the same
+    /// transaction (T-5), whichever path stamped it: a start, a local write or an adoption.
+    /// </summary>
+    public static StampedWriter Open(SiteEnvironment environment, ISiteWriter writer, Stamp stamp, RunningTime runTime)
+    {
+        ArgumentNullException.ThrowIfNull(environment);
+        ArgumentNullException.ThrowIfNull(writer);
+        ArgumentNullException.ThrowIfNull(stamp);
+        var stamped = new StampedWriter(environment, writer, stamp, runTime);
+        if (stamp.Corroborated == CorroborationSource.NoPeer)
+        {
+            stamped.Audit(AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, null, null, new { Source = "NoPeer" });
+        }
+
+        return stamped;
     }
 
     public SiteEnvironment Environment { get; }

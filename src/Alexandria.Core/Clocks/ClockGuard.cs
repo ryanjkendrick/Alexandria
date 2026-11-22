@@ -4,9 +4,9 @@ namespace Alexandria.Core.Clocks;
 public readonly record struct MonotonicReading(BootId Boot, TimeSpan SinceBoot);
 
 /// <summary>
-/// The readings taken at a corroboration, which is an event and not a state (T-5): the wall clock
-/// and the suspend-counting monotonic clock at that moment. The drift alert of T-8 measures from
-/// them, and after a reboot whose time is accepted the guard measures from them.
+/// The wall-clock and suspend-counting readings taken at a moment the site keeps: a corroboration,
+/// which is an event and not a state (T-5) and from which the drift alert of T-8 measures, or the
+/// time accepted when a boot began, from which the guard measures.
 /// </summary>
 public sealed record Corroboration(DateTimeOffset WallClock, MonotonicReading Monotonic);
 
@@ -14,12 +14,14 @@ public sealed record Corroboration(DateTimeOffset WallClock, MonotonicReading Mo
 public sealed record ClockNow(DateTimeOffset WallClock, MonotonicReading Monotonic);
 
 /// <summary>
-/// What a site stores beside its clock for the guard: the last HLC, the monotonic reading at which
-/// it was stamped or last moved, and the readings of the last corroboration (<c>SiteCounter</c>).
+/// What a site stores beside its clock for the guard (<c>SiteCounter</c>): the last HLC with the
+/// monotonic reading at which it was stamped or last moved, and the time accepted when the current
+/// boot began (a first start, an acceptance after a reboot, an adoption) with its readings. A
+/// corroboration by an exchange later in the boot does not move the accepted time; it serves T-8.
 /// </summary>
-public sealed record ClockEvidence(Hlc? LastHlc, MonotonicReading? LastHlcAt, Corroboration? LastCorroboration);
+public sealed record ClockEvidence(Hlc? LastHlc, MonotonicReading? LastHlcAt, Corroboration? AcceptedWhenBootBegan);
 
-/// <summary>How a time came to be corroborated (T-5).</summary>
+/// <summary>How a time came to be accepted with corroboration (T-5).</summary>
 public enum CorroborationSource
 {
     /// <summary>The site starts for the first time: no HLC was ever stamped or observed.</summary>
@@ -31,11 +33,11 @@ public enum CorroborationSource
     /// <summary>After a reboot, the operating system reports its clock synchronised.</summary>
     OperatingSystem,
 
+    /// <summary>After a reboot, the peer's clock, carried by an exchange or a call, agrees within the bound.</summary>
+    PeerClock,
+
     /// <summary>After a reboot, the site has no peer and accepts the time with an audit event.</summary>
     NoPeer,
-
-    /// <summary>An exchange showed the peer's clock agreeing within the bound.</summary>
-    PeerClock,
 }
 
 /// <summary>Why the guard refuses a write (T-5).</summary>
@@ -52,8 +54,8 @@ public enum ClockRefusal
 }
 
 /// <summary>
-/// The guard's judgement: refused, accepted on the evidence of this boot, or accepted by a
-/// corroboration whose readings the site keeps.
+/// The guard's judgement: refused, accepted on the evidence of this boot, or accepted at the start of
+/// a boot, whose readings the site keeps.
 /// </summary>
 public sealed record ClockVerdict
 {
@@ -65,7 +67,7 @@ public sealed record ClockVerdict
 
     public ClockRefusal? Refusal { get; }
 
-    /// <summary>Set when the judgement is a corroboration: the site keeps the readings taken now.</summary>
+    /// <summary>Set when the judgement accepts the time a boot begins with: the site keeps the readings taken now.</summary>
     public CorroborationSource? Corroborated { get; }
 
     public bool IsRefused => Refusal is not null;
@@ -87,46 +89,45 @@ public sealed record ClockVerdict
 public static class ClockGuard
 {
     /// <summary>
-    /// Judges a write now. Within one boot the reference is the last HLC plus the time elapsed since
-    /// on the suspend-counting clock, and the readings of a corroboration in this boot plus the time
-    /// elapsed since that (after a reboot whose time was accepted the guard measures from the
-    /// accepted time); the most lenient reference is used, and a wall clock more than the bound
-    /// ahead of it is refused as a jump, exactly the bound being accepted. With no evidence of this
-    /// boot (after a reboot, or a restored or seeded instance), a wall clock no further ahead of the
-    /// last HLC than the bound is accepted; beyond it the operating system's flag is looked at, a
-    /// site with no peer accepts with an audit event, and otherwise the time awaits corroboration.
-    /// A backward jump is never refused. <paramref name="operatingSystemSynchronised"/> is read only
-    /// while a time awaits corroboration.
+    /// Judges a write now. Within one boot the guard measures from the last HLC, or from the time
+    /// accepted when the boot began, each plus the suspend-counting time elapsed since, whichever puts
+    /// the wall clock less far ahead; a wall clock more than the bound ahead is refused as a jump,
+    /// exactly the bound being accepted. With no evidence of this boot (after a reboot, or a restored
+    /// or seeded instance), a wall clock no further ahead of the last HLC than the bound is accepted;
+    /// beyond it the operating system's flag is looked at, then the peer's clock where an exchange or
+    /// call carried it, a site with no peer accepts with an audit event, and otherwise the time awaits
+    /// corroboration. A backward jump is never refused. The flag and the peer's clock are read only
+    /// while a time awaits corroboration. How far ahead the wall clock is, is measured in ticks from
+    /// the untruncated wall clock and then truncated to whole milliseconds, the unit of an HLC, so the
+    /// sub-millisecond part an HLC drops never makes a jump of exactly the bound a refusal.
     /// </summary>
     public static ClockVerdict Judge(
         ClockEvidence evidence,
         ClockNow now,
         TimeSpan skewBound,
         Func<bool> operatingSystemSynchronised,
-        bool hasPeer)
+        bool hasPeer,
+        Func<bool>? peerClockAgrees = null)
     {
         ArgumentNullException.ThrowIfNull(evidence);
         ArgumentNullException.ThrowIfNull(now);
         ArgumentNullException.ThrowIfNull(operatingSystemSynchronised);
 
-        var nowPhysical = HlcClock.PhysicalOf(now.WallClock);
         TimeSpan? ahead = null;
         if (evidence.LastHlc is { } last && evidence.LastHlcAt is { } stamped && stamped.Boot == now.Monotonic.Boot)
         {
-            var elapsed = now.Monotonic.SinceBoot - stamped.SinceBoot;
-            ahead = TimeSpan.FromMilliseconds(nowPhysical - last.PhysicalMilliseconds) - elapsed;
+            ahead = AheadOf(now.WallClock, last) - (now.Monotonic.SinceBoot - stamped.SinceBoot);
         }
 
-        if (evidence.LastCorroboration is { } corroboration && corroboration.Monotonic.Boot == now.Monotonic.Boot)
+        if (evidence.AcceptedWhenBootBegan is { } accepted && accepted.Monotonic.Boot == now.Monotonic.Boot)
         {
-            var elapsed = now.Monotonic.SinceBoot - corroboration.Monotonic.SinceBoot;
-            var fromCorroboration = now.WallClock - corroboration.WallClock - elapsed;
-            ahead = ahead is { } fromHlc && fromHlc < fromCorroboration ? fromHlc : fromCorroboration;
+            var fromAccepted = now.WallClock - accepted.WallClock - (now.Monotonic.SinceBoot - accepted.Monotonic.SinceBoot);
+            ahead = ahead is { } fromHlc && fromHlc < fromAccepted ? fromHlc : fromAccepted;
         }
 
         if (ahead is { } measured)
         {
-            return measured > skewBound ? ClockVerdict.Refuse(ClockRefusal.Jumped) : ClockVerdict.Accepted;
+            return WholeMilliseconds(measured) > skewBound ? ClockVerdict.Refuse(ClockRefusal.Jumped) : ClockVerdict.Accepted;
         }
 
         // No HLC was ever stamped or observed: the site starts for the first time.
@@ -136,7 +137,7 @@ public static class ClockGuard
         }
 
         // The elapsed-time evidence is gone: judged as after a reboot.
-        if (TimeSpan.FromMilliseconds(nowPhysical - lastHlc.PhysicalMilliseconds) <= skewBound)
+        if (WholeMilliseconds(AheadOf(now.WallClock, lastHlc)) <= skewBound)
         {
             return ClockVerdict.Corroborate(CorroborationSource.WithinBound);
         }
@@ -146,16 +147,32 @@ public static class ClockGuard
             return ClockVerdict.Corroborate(CorroborationSource.OperatingSystem);
         }
 
+        if (peerClockAgrees?.Invoke() == true)
+        {
+            return ClockVerdict.Corroborate(CorroborationSource.PeerClock);
+        }
+
         return hasPeer
             ? ClockVerdict.Refuse(ClockRefusal.Uncorroborated)
             : ClockVerdict.Corroborate(CorroborationSource.NoPeer);
     }
 
     /// <summary>
-    /// Whether the peer's wall clock, carried by an exchange, agrees with this site's within the
-    /// bound, the bound included (T-5). An agreeing peer's clock is a corroboration; the exchange of
-    /// package P0-9 supplies it.
+    /// Whether the peer's wall clock, carried by an exchange or a call, agrees with this site's within
+    /// the bound, the bound included (T-5). <paramref name="ownWallClock"/> is this site's wall clock
+    /// when the peer's arrived.
     /// </summary>
     public static bool PeerClockAgrees(DateTimeOffset ownWallClock, DateTimeOffset peerWallClock, TimeSpan skewBound) =>
         (ownWallClock - peerWallClock).Duration() <= skewBound;
+
+    /// <summary>How far the wall clock is ahead of an HLC's physical component, in ticks.</summary>
+    private static TimeSpan AheadOf(DateTimeOffset wallClock, Hlc hlc) =>
+        TimeSpan.FromTicks(wallClock.UtcTicks - DateTimeOffset.UnixEpoch.UtcTicks - (hlc.PhysicalMilliseconds * TimeSpan.TicksPerMillisecond));
+
+    /// <summary>A duration truncated towards negative infinity to whole milliseconds.</summary>
+    private static TimeSpan WholeMilliseconds(TimeSpan duration)
+    {
+        var milliseconds = Math.DivRem(duration.Ticks, TimeSpan.TicksPerMillisecond, out var remainder);
+        return TimeSpan.FromTicks((remainder < 0 ? milliseconds - 1 : milliseconds) * TimeSpan.TicksPerMillisecond);
+    }
 }

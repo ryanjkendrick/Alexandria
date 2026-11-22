@@ -59,14 +59,16 @@ one transaction begun asynchronously, so each local write yields exactly once.
 
 ## What must exist before a test can run
 
-Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A;
-`ExportSeed` at A; `LoadSeed` at B, whose adoption makes the read-only incarnation call through
-`Respond` at A; `CompleteRestore` at B, which must answer `Open` (or `LoadSeed` answers `Open`
-itself); `Write(ConfigurePeer Register)` at B. Every request reads the peer's mode through
-`Replication`, every pull reads it at both ends, and `Settle` reads the peers. So P0-8 provides a
-first form of each of these; P0-11 completes incarnations. With `RegisterPeers = false`, B's load
-calls an A that never registered B: by the lead's ruling A refuses it as not registered and the
-loading site treats that as a peer it cannot reach. That is the product's to implement.
+Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
+`RegisterPeers`; `ExportSeed` at A; `LoadSeed` at B, whose adoption makes the read-only
+incarnation call through `Respond` at A; `CompleteRestore` at B, which must answer `Open` (or
+`LoadSeed` answers `Open` itself). Loading a seed registers the exporter at the seeded site as an
+enabled peer, in the adoption and under the new incarnation (lead's ruling), so the engine does not
+register A at B. Every request reads the peer's mode through `Replication`, every pull reads it at
+both ends, and `Settle` reads the peers. So P0-8 provides a first form of each of these; P0-11
+completes incarnations. With `RegisterPeers = false`, B's load calls an A that never registered B:
+by the lead's ruling A refuses it as not registered and the loading site treats that as a peer it
+cannot reach. B still registers A, so A is then the only site with no peer.
 
 After the build B holds changes A has not pulled (what its adoption logged, its registration of
 A), and A knows B's incarnation only once it pulls. The build does not settle, so that a world

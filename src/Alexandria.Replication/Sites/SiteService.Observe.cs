@@ -9,14 +9,16 @@ public sealed partial class SiteService
 {
     /// <summary>
     /// Answers one request from another site, known by its certificate as <paramref name="caller"/>.
-    /// A site that was never registered here is refused as not registered, the read-only incarnation
-    /// call included; a deregistered one gets the distinct refusal (K-4). The exchange of package
-    /// P0-9 adds the other requests.
+    /// The caller is checked before the request is read: a site that was never registered here is
+    /// refused as not registered whatever it sent, the read-only incarnation call included, and a
+    /// deregistered one gets the distinct refusal (K-4). A request from a peer that cannot be read,
+    /// or that this build does not answer, is refused as malformed. The answer is read in one read
+    /// transaction. The exchange of package P0-9 adds the other requests.
     /// </summary>
     public async Task<byte[]> Respond(SiteId caller, byte[] request, CancellationToken cancellationToken = default)
     {
-        var message = ReplicationMessage.FromBytes(request);
-        var answer = await _store.Read<ReplicationMessage>(
+        ArgumentNullException.ThrowIfNull(request);
+        var answer = await _store.ReadConsistent<ReplicationMessage>(
             async reader =>
             {
                 var now = _environment.WallClock.GetUtcNow();
@@ -31,13 +33,13 @@ public sealed partial class SiteService
                     return new RefusedAnswer(now, RefusalReason.Deregistered);
                 }
 
-                return message switch
+                return ReplicationMessage.TryFromBytes(request) switch
                 {
                     IncarnationsRequest => new IncarnationsAnswer(
                         now,
                         [.. (await KnownIncarnations(reader, cancellationToken)).Select(i =>
                             new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence))]),
-                    _ => throw new NotSupportedException($"This build does not answer {message.GetType().Name}."),
+                    _ => new RefusedAnswer(now, RefusalReason.Malformed),
                 };
             },
             cancellationToken);

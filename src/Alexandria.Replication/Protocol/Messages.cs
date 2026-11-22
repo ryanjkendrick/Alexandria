@@ -32,6 +32,19 @@ public abstract record ReplicationMessage(DateTimeOffset WallClock)
     public static ReplicationMessage FromBytes(ReadOnlySpan<byte> bytes) =>
         JsonSerializer.Deserialize<ReplicationMessage>(bytes, CoreJson.Options)
         ?? throw new JsonException("The message is empty.");
+
+    /// <summary>The message, or null when the bytes are not a message this build can read.</summary>
+    public static ReplicationMessage? TryFromBytes(ReadOnlySpan<byte> bytes)
+    {
+        try
+        {
+            return FromBytes(bytes);
+        }
+        catch (Exception e) when (e is JsonException or NotSupportedException or ArgumentException or FormatException or InvalidOperationException)
+        {
+            return null;
+        }
+    }
 }
 
 /// <summary>
@@ -59,6 +72,9 @@ public enum RefusalReason
 
     /// <summary>The caller's site was deregistered here: a distinct refusal, after which it fences itself.</summary>
     Deregistered,
+
+    /// <summary>The request from a peer could not be read, or is not one this build answers.</summary>
+    Malformed,
 }
 
 /// <summary>A refusal of a request.</summary>

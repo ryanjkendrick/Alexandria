@@ -33,8 +33,8 @@ public sealed partial class SiteService
     /// Starts the service and initialises the first site of a mesh on an empty database, in one
     /// transaction: its first incarnation (I-1), its own site row, and the bootstrap System
     /// Administrator, a local user with a local credential that is not break-glass (no password set
-    /// yet) and the system role, and the principal background jobs act as. Its first start
-    /// corroborates its time (T-5).
+    /// yet) and the system role, the principal background jobs act as, and an administrative audit
+    /// event recording the initialisation. Its first start corroborates its time (T-5).
     /// </summary>
     public async Task<SiteBootstrapResult> Initialise(CancellationToken cancellationToken = default)
     {

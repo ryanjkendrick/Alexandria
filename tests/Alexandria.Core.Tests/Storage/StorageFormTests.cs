@@ -21,6 +21,28 @@ public class StorageFormTests
     }
 
     [Fact]
+    public void Canonical_inputs_refuse_text_that_is_not_valid_unicode_rather_than_replace_it()
+    {
+        Assert.ThrowsAny<ArgumentException>(() => new CanonicalInputs(EntityKind.Label).Add("a\ud800"));
+        Assert.ThrowsAny<ArgumentException>(() => new CanonicalInputs(EntityKind.Label).Add("\udc00b"));
+    }
+
+    [Fact]
+    public void The_codes_derived_identifiers_are_formed_from_are_pinned()
+    {
+        // Changing a code, or the encoding, changes every identifier derived from it: these are fixed.
+        Assert.Equal(1, (int)PrincipalKind.User);
+        Assert.Equal(2, (int)PrincipalKind.Group);
+        Assert.Equal(1, (int)SystemRole.SystemAdministrator);
+        Assert.Equal(2, (int)SystemRole.ProjectCreator);
+        var inputs = new CanonicalInputs(EntityKind.RoleAssignment).Add((int)PrincipalKind.User).Add(Id(1).Value).Add((int)SystemRole.SystemAdministrator);
+        Assert.Equal(
+            "0000000e526f6c6541737369676e6d656e74000000040000000100000010000000010000000000000000000000000000000400000001",
+            Convert.ToHexStringLower(inputs.ToArray()));
+        Assert.Equal(new EntityId(Guid.Parse("d5f18cf2-5041-8c81-8e93-33d5d5481d32")), inputs.Identifier());
+    }
+
+    [Fact]
     public void Core_values_round_trip_through_their_json_form()
     {
         var map = new ValueMap<IncarnationId, Sequence>([KeyValuePair.Create(IncarnationHigh, new Sequence(4)), KeyValuePair.Create(IncarnationLow, new Sequence(9))]);

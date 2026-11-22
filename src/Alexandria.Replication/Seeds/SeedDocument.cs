@@ -11,13 +11,19 @@ namespace Alexandria.Replication.Seeds;
 /// from. UTF-8 JSON in the form of <see cref="CoreJson"/>, one array per replicated table, so a
 /// later package that adds a replicated table adds an array, and a reader refuses a format or
 /// version it does not know. <see cref="Clock"/> is the exporter's HLC at the export: the rows
-/// carry HLCs up to it, so the seeded site's clock starts there (T-3).
+/// carry HLCs up to it, so the seeded site's clock starts there (T-3). A reader refuses a member it
+/// does not know, at any depth, rather than drop it: a seed from a later build is not half-read.
 /// </summary>
 public sealed record SeedDocument
 {
     public const string FormatName = "alexandria-seed";
 
     public const int CurrentVersion = 1;
+
+    private static readonly JsonSerializerOptions s_strict = new(CoreJson.Options)
+    {
+        UnmappedMemberHandling = System.Text.Json.Serialization.JsonUnmappedMemberHandling.Disallow,
+    };
 
     public string Format { get; init; } = FormatName;
 
@@ -43,7 +49,7 @@ public sealed record SeedDocument
 
     public static SeedDocument FromBytes(ReadOnlySpan<byte> bytes)
     {
-        var seed = JsonSerializer.Deserialize<SeedDocument>(bytes, CoreJson.Options)
+        var seed = JsonSerializer.Deserialize<SeedDocument>(bytes, s_strict)
             ?? throw new JsonException("The seed is empty.");
         return seed.Format == FormatName && seed.Version == CurrentVersion
             ? seed

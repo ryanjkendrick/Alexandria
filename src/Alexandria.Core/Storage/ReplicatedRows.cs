@@ -74,10 +74,11 @@ public sealed record SiteRow : ReplicatedRow
     public override EntityRef Entity => new(EntityKind.Site, new EntityId(Id.Value));
 }
 
+/// <summary>A principal's kind. The values are stable codes: a derived identifier is formed from them.</summary>
 public enum PrincipalKind
 {
-    User,
-    Group,
+    User = 1,
+    Group = 2,
 }
 
 /// <summary>
@@ -130,10 +131,11 @@ public sealed record LocalCredentialRow : ReplicatedRow
     public override EntityRef Entity => new(EntityKind.LocalCredential, PrincipalId);
 }
 
+/// <summary>A system role. The values are stable codes: a derived identifier is formed from them.</summary>
 public enum SystemRole
 {
-    SystemAdministrator,
-    ProjectCreator,
+    SystemAdministrator = 1,
+    ProjectCreator = 2,
 }
 
 /// <summary>

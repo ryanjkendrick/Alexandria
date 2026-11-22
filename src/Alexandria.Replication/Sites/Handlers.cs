@@ -62,6 +62,13 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
 
     protected override async Task<long> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        await WriteRegistration(writer, actor, peer, cancellationToken);
+        return 0;
+    }
+
+    /// <summary>What a registration writes: the enabled peer row and its administrative audit event.</summary>
+    internal static async Task WriteRegistration(StampedWriter writer, EntityId? actor, SiteId peer, CancellationToken cancellationToken)
+    {
         await writer.Data.Put(
             new ReplicationPeerRow { Site = peer, IsEnabled = true, RegisteredAt = writer.Stamp.WallClock },
             cancellationToken);
@@ -71,7 +78,6 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
             actor,
             new EntityRef(EntityKind.Site, new EntityId(peer.Value)),
             new { Peer = peer, Change = "Register" });
-        return 0;
     }
 }
 
