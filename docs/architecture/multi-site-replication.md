@@ -45,10 +45,9 @@ flowchart LR
 
 ### The change log
 
-Every write transaction appends at least one `Change`. Creating a page appends two, the page and
-its first revision, and so does creating a document or a conversation with its first version or
-message, so that content with a purge scope of its own never travels in another change's payload
-(X-9):
+Every write transaction appends at least one `Change`. Creating a page appends two, the page and its
+first revision, and so does creating a document with its first version, so that content with a purge
+scope of its own never travels in another change's payload (X-9):
 
 | Field | Meaning |
 |-------|---------|
@@ -74,9 +73,9 @@ is what lets the receiving side apply them with the same handlers and conflict r
 writes.
 
 Replicated references between entities (a page's requested parent, a revision's parents, a
-dependency) are **not** database foreign keys (N-5): a tombstoned parent is purged after the retention
-window without failing or mutating any child's register, and a change can be stored in the buffer
-before the entity it names has arrived.
+dependency) are **not** database foreign keys (N-5): a tombstoned parent is purged after the
+retention window without failing or mutating any child's register, and a change can be stored in the
+buffer before the entity it names has arrived.
 
 #### Sequence and HLC allocation
 
@@ -85,12 +84,12 @@ values are handed out in allocation order, not commit order, and rolled-back tra
 gaps. A puller that advanced past 42 would never see 41 if the transaction holding 41 committed
 later.
 
-`Sequence` is therefore allocated (rules T-1 and T-2) from a single `SiteCounter` row that each write transaction
-updates under a row lock (`UPDATE ... RETURNING`, which both PostgreSQL and SQLite support). The
-row lock is held until the transaction commits, so every writing transaction is serialised behind
-the previous one; this guarantees that a change with sequence *n* is visible only after every
-change below *n* is visible or rolled back, and a rollback re-uses nothing because the counter
-update rolls back with it.
+`Sequence` is therefore allocated (rules T-1 and T-2) from a single `SiteCounter` row that each
+write transaction updates under a row lock (`UPDATE ... RETURNING`, which both PostgreSQL and SQLite
+support). The row lock is held until the transaction commits, so every writing transaction is
+serialised behind the previous one; this guarantees that a change with sequence *n* is visible only
+after every change below *n* is visible or rolled back, and a rollback re-uses nothing because the
+counter update rolls back with it.
 
 The **HLC is taken under the same lock** and is stamped on every change, register row and field the
 transaction writes, so the writes of one transaction share one HLC (T-2, T-3). This ties HLC order
@@ -229,8 +228,8 @@ behind the less obvious ones:
   per restore or seed in the life of a deployment.
 - **A responder serves every stream it holds (I-7).** Whatever the stream's origin: that is how a
   restored site reaches its own retired streams at its peer. With two sites it is not forwarding.
-- **Self-fencing (I-8).** A stale instance that comes back after a restore cannot keep accepting
-  writes that the peer discards. The handshake tells it that its incarnation is retired; it
+- **Self-fencing (I-8).** A stale instance that comes back after a restore must not go on
+  accepting writes. The pull request it answers tells it that its incarnation is retired; it
   goes read-only and raises its fence to what it had written, and the peer pulls that, so its
   writes up to that moment are kept. Adopting a new incarnation is an audited event, and a
   plain restore is **isolated by default**, so a drill into a scratch environment cannot fence
@@ -364,9 +363,11 @@ only needs outbound access), resumable, and works across firewalls that allow on
    its embedding backlog per space (see the reconciler in the pipeline document). The puller keeps
    the head sequences and the rule version of its last completed pull on `ReplicationPeer`, which
    the currency and same-version conditions of retention read (X-3). A responder serves every
-   stream it holds, whoever its origin (I-7). A puller that finds the responder's current
-   incarnation in its own retired map pulls nothing from it, and says so in the handshake, on
-   which that instance fences itself (I-8). A separate, read-only
+   stream it holds, whoever its origin (I-7). Every pull request carries the puller's
+   retired map with its fences. A responder that finds its own current incarnation there fences
+   itself before it answers: it stops writing, raises its fence to what it has written, and
+   reports that fence in the same answer, which the puller merges before it admits the changes
+   (I-8). A separate, read-only
    `GET /replication/incarnations` returns the same incarnation list **without** recording
    anything about the caller; it is what an isolated restore uses, so that asking does not
    announce a new incarnation or acknowledge anything.
@@ -395,10 +396,10 @@ of rule G-8: a site whose own re-derivation of a collected generation gives a di
 
 Replicated changes are applied through the domain handlers in **replication mode**: the handlers
 validate structure and run register and projection rules but do not evaluate the actor's
-permissions, because the membership that authorised the change at the origin may itself arrive
-later in the stream (D-8). Permission enforcement happens once, at the origin, for the user who made the
-change. Peers authenticate with mutual TLS and are fully trusted to replicate; a compromised peer
-is a compromised site.
+permissions, because the membership that authorised the change at the origin may itself arrive later
+in the stream (D-8). Permission enforcement happens once, at the origin, for the user who made the
+change. Peers authenticate with mutual TLS and are fully trusted to replicate; a compromised peer is
+a compromised site.
 
 ### Seeding a new or rebuilt site
 
@@ -434,10 +435,10 @@ same care as a backup's:
 
 - **Pinned at the exporter.** `alexandria site export --seed` records a seed-export id and pins
   every blob the export references (`BlobPin`, owner: the seed export) until the seeding site
-  reports completion or the pin expires (default 14 days, shown on the dashboard, and extended
-  by each fetch and by each catch-up pull from the seeding site, so a slow journey on removable
-  media does not let it lapse). An expunge is not held up by this pin: it releases the pin on the blobs it condemns
-  (X-7), and the purge reaches the seeding site through catch-up.
+  reports completion or the pin expires (default 14 days, shown on the dashboard, and extended by
+  each fetch and by each catch-up pull from the seeding site, so a slow journey on removable media
+  does not let it lapse). An expunge is not held up by this pin: it releases the pin on the blobs it
+  condemns (X-7), and the purge reaches the seeding site through catch-up.
 - **Two transports.** Over the link, the seeding site fetches with the ordinary
   `GET /replication/blobs/{hash}`, resumable by `Range`, verified by hash and rate-limited like any
   sync. For a slow link or a large store, `--with-blobs <directory>` writes the referenced blobs to
