@@ -11,9 +11,11 @@ namespace Alexandria.Replication.Tests.Spec.P0_10;
 // that is ahead), and the wall clock parted from the suspend-counting monotonic clock by more than the
 // bound since the last corroboration (T-5), whatever the operating system's flag says meanwhile. The
 // tests cover the slowly gaining clock of the case, each condition exactly at the bound and one
-// millisecond past it, which site raises which, when each clears (wall time catching up; a
-// corroboration by a reboot or by the peer's agreeing clock), a suspend, the accepted skew after an
-// override, that nothing is refused, and the stated blind spot of two clocks moving together.
+// millisecond past it, which site raises which, parting in both directions and from the readings of
+// the first start, when each clears (it stands only while it holds: wall time catching up, a clock
+// that comes back, a corroboration by a reboot or by the peer's agreeing clock), a suspend, the
+// accepted skew after an override, that nothing is refused, and the stated blind spot of two clocks
+// moving together.
 public sealed class DriftAlertTests
 {
     private static readonly TimeSpan Bound = new ReplicationSettings().SkewBound;
@@ -155,6 +157,9 @@ public sealed class DriftAlertTests
         Assert.Contains(reportA.AssertAlertActive(AlertKind.HlcAheadOfWallClock), alert => alert.Origin == siteA);
         Assert.Equal(TimeSpan.FromMinutes(2), reportA.HlcAheadOfWallClock);
 
+        // The settle took A's readings; the wall clock then went back: parting counts in both directions.
+        Assert.Contains(reportA.AssertAlertActive(AlertKind.WallClockParted), alert => alert.Figure > Bound);
+
         (await w.Pull(w.B, w.A)).Got(a).AssertDisposition(ChangeDisposition.Applied, "A's write at B, not ahead of B's wall clock");
         (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.HlcAheadOfWallClock);
     }
@@ -188,6 +193,44 @@ public sealed class DriftAlertTests
     }
 
     [CaseFact("C-071", "T-8")]
+    public async Task C071_the_alert_for_a_parted_wall_clock_clears_when_the_wall_clock_comes_back_without_a_corroboration()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var siteA = (await w.Replication(w.A)).Site;
+        await w.Cut(w.A, w.B);
+        var readings = (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock;
+
+        await PartByTwoAcceptedJumpsAssertCommitted(w, w.A, page);
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.WallClockParted);
+
+        await w.Clock(w.A, new ClockStep.JumpWallClock(-TimeSpan.FromSeconds(70)));
+        await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the clock came back" });
+
+        Assert.Equal(readings, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+        var reportA = await w.Report(w.A);
+        reportA.AssertNoActiveAlert(AlertKind.WallClockParted);
+
+        // A's own HLC, stamped before its clock came back, is now ahead of it: the first condition, naming A.
+        Assert.Contains(reportA.AssertAlertActive(AlertKind.HlcAheadOfWallClock), alert => alert.Origin == siteA);
+        Assert.Equal(TimeSpan.FromSeconds(70), reportA.HlcAheadOfWallClock);
+    }
+
+    [CaseFact("C-071", "T-8")]
+    public async Task C071_a_site_measures_the_parting_of_its_wall_clock_from_the_readings_of_its_first_start_before_any_exchange()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Cut(w.A, w.B);
+        Assert.Equal(w.Sim.Spec.Start, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+
+        await PartByTwoAcceptedJumpsAssertCommitted(w, w.A, page);
+
+        Assert.Contains((await w.Report(w.A)).AssertAlertActive(AlertKind.WallClockParted), alert => alert.Figure > Bound);
+    }
+
+    [CaseFact("C-071", "T-8")]
     public async Task C071_a_suspend_longer_than_the_bound_does_not_part_the_wall_clock_from_the_clock_that_counts_suspend()
     {
         await using var w = await SpecWorld.TwoSites();
@@ -216,7 +259,7 @@ public sealed class DriftAlertTests
         var sites = corroboration == "peer agrees" ? new[] { w.A, w.B } : new[] { w.A };
         foreach (var site in sites)
         {
-            await PartByTwoAcceptedJumps(w, site, page);
+            await PartByTwoAcceptedJumpsAssertCommitted(w, site, page);
             (await w.Report(site)).AssertAlertActive(AlertKind.WallClockParted);
         }
 
@@ -263,7 +306,8 @@ public sealed class DriftAlertTests
             report.AssertNoActiveAlert(AlertKind.WallClockParted);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-071", "T-8")]
@@ -306,7 +350,7 @@ public sealed class DriftAlertTests
         }
     }
 
-    private static async Task PartByTwoAcceptedJumps(SpecWorld w, SiteRef site, EntityRef page)
+    private static async Task PartByTwoAcceptedJumpsAssertCommitted(SpecWorld w, SiteRef site, EntityRef page)
     {
         await w.Clock(site, new ClockStep.JumpWallClock(TimeSpan.FromSeconds(35)));
         await w.ActAssertCommitted(new UpdatePage(site, w.Admin, page) { Title = $"{site} after 35 s" });

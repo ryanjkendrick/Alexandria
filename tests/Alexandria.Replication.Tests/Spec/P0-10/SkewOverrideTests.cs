@@ -7,7 +7,7 @@ namespace Alexandria.Replication.Tests.Spec.P0_10;
 
 // Rules T-4 and T-6, case C-004, and the rule tests of T-6 beyond it, attached to C-004 (the case
 // that exercises the override). The example test of C-004 is in Spec/Support/Examples; these build
-// beside it: the override applies every deferred change of the origin unaltered and in order and
+// beside it: the override applies every deferred change of the origin unaltered and
 // advances the receiver's HLC to them; it passes them the skew check and nothing else (an unknown
 // operation is then buffered as unknown, and a change buffered for another reason is left as it
 // was); by T-4's reference time the origin accepts the receiver's later writes without a second
@@ -18,7 +18,7 @@ public sealed class SkewOverrideTests
     private static readonly TimeSpan Bound = new ReplicationSettings().SkewBound;
 
     [CaseFact("C-004", "T-4", "T-6")]
-    public async Task C004_the_override_applies_every_deferred_change_unaltered_in_sequence_order_and_advances_the_receivers_hlc_to_them()
+    public async Task C004_the_override_applies_every_deferred_change_unaltered_and_advances_the_receivers_hlc_to_them()
     {
         await using var w = await SpecWorld.TwoSites();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
@@ -52,7 +52,7 @@ public sealed class SkewOverrideTests
         Assert.Equal(new Register<string>("z", a2.Hlc), registers.Position);
         var accepted = await w.Replication(w.B);
         accepted.AssertBufferEmpty();
-        Assert.True(AppliedOf(accepted, streamA) >= a3.Coordinates.Sequence, "D-5: the watermark passes every change the override applied.");
+        Assert.True(AssertAppliedOf(accepted, streamA) >= a3.Coordinates.Sequence, "D-5: the watermark passes every change the override applied.");
         Assert.True(accepted.LastHlc >= a3.Hlc, "T-6: the override advances the receiver's HLC to the changes it applies, the last included.");
         var report = await w.Report(w.B);
         report.AssertAlertActive(AlertKind.SkewAccepted);
@@ -62,7 +62,8 @@ public sealed class SkewOverrideTests
         Assert.Equal(siteB, audit.Site);
         Assert.Equal(AuditClass.Administrative, audit.Class);
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
         Assert.Single((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.SkewAccepted);
     }
 
@@ -96,11 +97,12 @@ public sealed class SkewOverrideTests
         accepted.AssertBufferHolds(unknownBefore, BufferReason.UnknownOperation);
         Assert.DoesNotContain(accepted.Buffer, e => e.Reason == BufferReason.ClockSkew);
         Assert.True(accepted.LastHlc >= unknownAhead.Hlc, "T-6: every deferred change passed the skew check under the override, so the clock advances to the last of them.");
-        Assert.True(AppliedOf(accepted, streamA) < unknownBefore.Coordinates.Sequence, "D-5: a change still buffered as unknown holds the watermark.");
+        Assert.True(AssertAppliedOf(accepted, streamA) < unknownBefore.Coordinates.Sequence, "D-5: a change still buffered as unknown holds the watermark.");
         Assert.Equal(titleBefore, (await w.Registers(w.B)).Pages[page.Id].Title);
 
         await w.SetBuild(w.B, SiteBuild.Current);
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
         Assert.Equal(new Register<string>("after", unknownAhead.Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
     }
 
@@ -134,7 +136,8 @@ public sealed class SkewOverrideTests
         var a2 = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Position = "x" })).Last();
         (await w.Pull(w.B, w.A)).Got(a2).AssertDisposition(ChangeDisposition.Applied, "A's later write at B");
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
         foreach (var site in new[] { w.A, w.B })
         {
             var registers = await w.Registers(site);
@@ -172,7 +175,7 @@ public sealed class SkewOverrideTests
         Assert.Equal(new Register<string>("2", a2.Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
     }
 
-    private static Sequence AppliedOf(ReplicationState replication, OriginStream stream)
+    private static Sequence AssertAppliedOf(ReplicationState replication, OriginStream stream)
     {
         var cursor = replication.CursorOf(stream);
         Assert.NotNull(cursor);

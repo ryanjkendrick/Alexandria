@@ -5,15 +5,16 @@ using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Spec.P0_10;
 
-// Rules T-3 and T-4, case C-002, and the rule tests of T-3 and T-4 beyond it, all attached to C-002
-// (the case of the table that exercises them most nearly): a received change more than the skew
-// bound ahead of the receiver's reference time is buffered for skew, not rewritten and not applied;
-// the applied watermark stops before it; an alert names the origin; it is retried every cycle. The
-// tests cover the bound exactly and one millisecond past it, each side of the "later of" in the
-// reference time, the retry as time catches up, later changes of the same stream, a no-op of X-2 and
-// a stub (judged before the skew check, so never buffered for skew and never moving the clock), the
-// receiver's own writes meanwhile, and the judgements after the check (D-9, D-4), which a change
-// that passed it reaches with the receiver's clock already moved.
+// Rules T-3 and T-4: a received change more than the skew bound ahead of the receiver's reference
+// time is buffered for skew, not rewritten and not applied; the applied watermark stops before it;
+// an alert names the origin; it is retried every cycle. Case C-002 and the rule tests attached to it:
+// the bound exactly and one millisecond past it, each side of the "later of" in the reference time
+// (its last-HLC side also carried by the receiver's own write), the retry as time catches up, later
+// changes of the same stream, the receiver's own writes meanwhile, and the judgements after the
+// check (D-9, D-1), which a change that passed it reaches with the receiver's clock already moved.
+// A test is attached to a case of the package at which it can first pass: the no-op of a purged
+// entity stamped ahead to C-041 (X-2), the stub stamped ahead with its purge deferred to C-084 (X-2,
+// X-1), and the embedding set judged for skew before D-4 discards it to C-076 (D-4).
 public sealed class SkewDeferralTests
 {
     private static readonly TimeSpan Bound = new ReplicationSettings().SkewBound;
@@ -38,10 +39,11 @@ public sealed class SkewDeferralTests
         var entry = deferring.AssertBufferHolds(a, BufferReason.ClockSkew);
         Assert.True(entry.Change.Hlc == a.Hlc, "T-3, T-4: the buffered change keeps the HLC its origin stamped; skew is deferred, not rewritten.");
         Assert.True(deferring.LastHlc == clockBefore, "T-3: a change buffered for skew does not move the receiver's clock.");
-        Assert.True(AppliedOf(deferring, streamA) < a.Coordinates.Sequence, "T-4: the applied watermark does not pass a change deferred for skew.");
+        Assert.True(AssertAppliedOf(deferring, streamA) < a.Coordinates.Sequence, "T-4: the applied watermark does not pass a change deferred for skew.");
         Assert.Equal(titleBefore, (await w.Registers(w.B)).Pages[page.Id].Title);
         var alerts = (await w.Report(w.B)).AssertAlertActive(AlertKind.ClockSkewDeferred);
         Assert.Contains(alerts, alert => alert.Origin == siteA);
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.HlcAheadOfWallClock);
 
         await w.Elapse(TimeSpan.FromSeconds(31));
         var retry = await w.Pull(w.B, w.A);
@@ -51,7 +53,7 @@ public sealed class SkewDeferralTests
         Assert.Equal(a.Hlc, (await w.StoredChange(w.B, a))!.Envelope.Hlc);
         var applied = await w.Replication(w.B);
         Assert.True(applied.LastHlc >= a.Hlc, "T-3: the receiver's clock advances with every change that passed the skew check.");
-        Assert.True(AppliedOf(applied, streamA) >= a.Coordinates.Sequence, "D-5, T-4: once the deferred change is applied the watermark passes it.");
+        Assert.True(AssertAppliedOf(applied, streamA) >= a.Coordinates.Sequence, "D-5, T-4: once the deferred change is applied the watermark passes it.");
         applied.AssertBufferEmpty();
         (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.ClockSkewDeferred);
 
@@ -69,7 +71,8 @@ public sealed class SkewDeferralTests
 
         (await w.Disposition(w.A, b)).AssertDisposition(ChangeDisposition.Applied, "B's follow-up write at A");
         (await w.Disposition(w.B, x)).AssertDisposition(ChangeDisposition.Applied, "A's later write at B");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseTheory("C-002", "T-3", "T-4")]
@@ -95,7 +98,9 @@ public sealed class SkewDeferralTests
         {
             got.AssertBuffered(BufferReason.ClockSkew, "a write one millisecond past the bound").AssertMovedClock(false);
             Assert.True((await w.Replication(w.B)).LastHlc == clockBefore, "T-3: a change buffered for skew does not move the receiver's clock.");
-            Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.ClockSkewDeferred), alert => alert.Origin == siteA);
+            var report = await w.Report(w.B);
+            Assert.Contains(report.AssertAlertActive(AlertKind.ClockSkewDeferred), alert => alert.Origin == siteA);
+            report.AssertNoActiveAlert(AlertKind.HlcAheadOfWallClock);
         }
         else
         {
@@ -194,7 +199,7 @@ public sealed class SkewDeferralTests
         await w.Settle();
         var stillDeferring = await w.Replication(w.B);
         Assert.Single(stillDeferring.Buffer, e => e.Change.Id == a.Id && e.Reason == BufferReason.ClockSkew);
-        Assert.True(AppliedOf(stillDeferring, streamA) < a.Coordinates.Sequence, "T-4: the applied watermark does not pass a deferred change.");
+        Assert.True(AssertAppliedOf(stillDeferring, streamA) < a.Coordinates.Sequence, "T-4: the applied watermark does not pass a deferred change.");
         Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.ClockSkewDeferred), alert => alert.Origin == siteA);
 
         // One millisecond short of the bound: still deferred at the next cycle.
@@ -212,7 +217,7 @@ public sealed class SkewDeferralTests
         reports.Got(a).AssertDisposition(ChangeDisposition.Applied, "A's write at B, once exactly the bound ahead").AssertMovedClock(true);
         var applied = await w.Replication(w.B);
         applied.AssertBufferEmpty();
-        Assert.True(AppliedOf(applied, streamA) >= a.Coordinates.Sequence, "D-5, T-4: once applied, the watermark passes the change.");
+        Assert.True(AssertAppliedOf(applied, streamA) >= a.Coordinates.Sequence, "D-5, T-4: once applied, the watermark passes the change.");
         Assert.True(applied.LastHlc >= a.Hlc, "T-3: the change, having passed the skew check, moves the clock.");
         Assert.Equal(new Register<string>("a", a.Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
         (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.ClockSkewDeferred);
@@ -241,7 +246,7 @@ public sealed class SkewDeferralTests
 
         var deferring = await w.Replication(w.B);
         Assert.True(deferring.LastHlc == clockBefore, "T-3: changes buffered for skew do not move the receiver's clock.");
-        Assert.True(AppliedOf(deferring, streamA) < a1.Coordinates.Sequence, "T-4: the applied watermark stops before the first deferred change.");
+        Assert.True(AssertAppliedOf(deferring, streamA) < a1.Coordinates.Sequence, "T-4: the applied watermark stops before the first deferred change.");
 
         await w.Elapse(TimeSpan.FromSeconds(31));
         var retry = await w.Pull(w.B, w.A);
@@ -260,13 +265,15 @@ public sealed class SkewDeferralTests
         Assert.Equal(new Register<string>("3", a3.Hlc), registers.Title);
         Assert.Equal(new Register<string>("z", a2.Hlc), registers.Position);
         var applied = await w.Replication(w.B);
-        Assert.True(AppliedOf(applied, streamA) >= a3.Coordinates.Sequence, "D-5, T-4: the watermark passes every applied change.");
+        Assert.True(AssertAppliedOf(applied, streamA) >= a3.Coordinates.Sequence, "D-5, T-4: the watermark passes every applied change.");
         Assert.True(applied.LastHlc >= a3.Hlc, "T-3: the clock advances to the last change applied.");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
-    [CaseFact("C-002", "T-3", "T-4")]
-    public async Task C002_a_no_op_of_a_purged_entity_is_never_buffered_for_skew_and_does_not_move_the_clock_while_a_deferred_change_still_holds_the_watermark()
+    // Needs the purge (P0-13), so it is attached to the X-2 case of a late edit after a purge.
+    [CaseFact("C-041", "X-2")]
+    public async Task C041_a_no_op_of_a_purged_entity_is_never_buffered_for_skew_and_does_not_move_the_clock_while_a_deferred_change_still_holds_the_watermark()
     {
         await using var w = await SpecWorld.TwoSites();
         var (project, p, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
@@ -289,16 +296,17 @@ public sealed class SkewDeferralTests
         var atB = await w.Replication(w.B);
         Assert.Null(atB.BufferEntryOf(noOp));
         Assert.True(atB.LastHlc == clockBefore, "T-3: neither a change buffered for skew nor a no-op of X-2 moves the receiver's clock.");
-        Assert.True(AppliedOf(atB, streamA) < deferred.Coordinates.Sequence, "T-4: the watermark stays before the deferred change, though a later change was recorded.");
+        Assert.True(AssertAppliedOf(atB, streamA) < deferred.Coordinates.Sequence, "T-4: the watermark stays before the deferred change, though a later change was recorded.");
 
         await w.Elapse(TimeSpan.FromSeconds(31));
         (await w.Pull(w.B, w.A)).FromBufferOf(deferred).AssertDisposition(ChangeDisposition.Applied, "A's write to p at B").AssertMovedClock(true);
-        Assert.True(AppliedOf(await w.Replication(w.B), streamA) >= noOp.Coordinates.Sequence, "D-5: with nothing buffered the watermark passes the no-op too.");
+        Assert.True(AssertAppliedOf(await w.Replication(w.B), streamA) >= noOp.Coordinates.Sequence, "D-5: with nothing buffered the watermark passes the no-op too.");
         await w.AssertFreshOk(w.A, w.B);
     }
 
-    [CaseFact("C-002", "T-3", "T-4")]
-    public async Task C002_a_stub_stamped_ahead_is_a_no_op_never_buffered_for_skew_while_the_purge_behind_it_is_deferred_until_time_catches_up()
+    // Needs the purge and its stubs (P0-13), so it is attached to the X-2 case of a stub met before its purge.
+    [CaseFact("C-084", "X-2", "X-1")]
+    public async Task C084_a_stub_stamped_ahead_is_a_no_op_never_buffered_for_skew_while_the_purge_behind_it_is_deferred_until_time_catches_up()
     {
         await using var w = await SpecWorld.TwoSites();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
@@ -318,7 +326,9 @@ public sealed class SkewDeferralTests
         var deferring = await w.Replication(w.B);
         Assert.True(deferring.LastHlc == clockBefore, "T-3: a stub and a change buffered for skew do not move the receiver's clock.");
         Assert.True((await w.Registers(w.B)).Pages.ContainsKey(page.Id), "T-4: the deferred purge is not applied.");
-        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.ClockSkewDeferred), alert => alert.Origin == siteA);
+        var report = await w.Report(w.B);
+        Assert.Contains(report.AssertAlertActive(AlertKind.ClockSkewDeferred), alert => alert.Origin == siteA);
+        report.AssertNoActiveAlert(AlertKind.HlcAheadOfWallClock);
 
         await w.Elapse(TimeSpan.FromHours(1));
         var retry = await w.Pull(w.B, w.A);
@@ -360,7 +370,8 @@ public sealed class SkewDeferralTests
             Assert.Equal(new Register<string>("a", a.Hlc), (await w.Registers(site)).Pages[page.Id].Title);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseTheory("C-002", "T-3", "T-4")]
@@ -394,7 +405,71 @@ public sealed class SkewDeferralTests
     [CaseTheory("C-002", "T-3", "T-4")]
     [InlineData(50, false)]
     [InlineData(90, true)]
-    public async Task C002_an_embedding_set_for_a_space_the_receiver_does_not_serve_is_judged_for_skew_before_it_is_discarded(int aheadSeconds, bool deferred)
+    public async Task C002_the_skew_check_comes_before_the_dependency_check_and_a_change_that_passes_it_moves_the_clock_though_it_waits_for_a_dependency(
+        int aheadSeconds, bool deferred)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var neverArrives = new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("00000000-0000-7000-8000-0000000000d1")));
+
+        await w.Skew(w.A, TimeSpan.FromSeconds(aheadSeconds));
+        var a = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "a" })).Last();
+        var clockBefore = (await w.Replication(w.B)).LastHlc;
+
+        // A's write, forged with a dependency that will never arrive, given to B; A's own write is never pulled.
+        var report = await w.DeliverForged(w.B, a, new Forgery.ExtraDependency(neverArrives));
+        var forged = Assert.Single(report.Delivered);
+        AssertSetup(forged.Change.Hlc == a.Hlc, "the forged change to keep the HLC of the change it was built from");
+
+        if (deferred)
+        {
+            forged.AssertBuffered(BufferReason.ClockSkew, "a change beyond the bound that also waits for a dependency").AssertMovedClock(false);
+            Assert.True((await w.Replication(w.B)).LastHlc == clockBefore, "T-3: a change buffered for skew does not move the clock.");
+        }
+        else
+        {
+            forged.AssertBuffered(BufferReason.MissingDependencies, "a change within the bound that waits for a dependency").AssertMovedClock(true);
+            Assert.True((await w.Replication(w.B)).LastHlc >= forged.Change.Hlc, "T-3: a change that passed the skew check moves the clock though it is buffered for a dependency.");
+        }
+    }
+
+    [CaseTheory("C-002", "T-3", "T-4")]
+    [InlineData(60_000, false)]
+    [InlineData(60_001, true)]
+    public async Task C002_the_reference_time_is_carried_by_the_receivers_own_last_write_when_its_wall_clock_has_gone_back(int aheadMilliseconds, bool deferred)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+
+        // B's last HLC is its own write; then B's wall clock goes back two minutes (T-5 needs no guard).
+        var own = (await w.ActAssertCommitted(new UpdatePage(w.B, w.Admin, page) { Position = "b" })).Last();
+        await w.Clock(w.B, new ClockStep.JumpWallClock(-TimeSpan.FromMinutes(2)));
+        await w.Skew(w.A, TimeSpan.FromMilliseconds(aheadMilliseconds));
+        var a = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "a" })).Last();
+        var atB = await w.Replication(w.B);
+        AssertSetup(atB.LastHlc == own.Hlc, "B's last HLC to be the one its own write stamped");
+        AssertSetup(a.Hlc.PhysicalMilliseconds - own.Hlc.PhysicalMilliseconds == aheadMilliseconds, $"A's write is {aheadMilliseconds} ms ahead of B's own last write");
+        AssertSetup(a.Hlc.PhysicalMilliseconds - Ms(atB.Clocks.WallClock) > Bound.TotalMilliseconds, "A's write is beyond the bound of B's wall clock alone");
+
+        var got = (await w.PullThrough(w.B, w.A, a)).Got(a);
+
+        if (deferred)
+        {
+            got.AssertBuffered(BufferReason.ClockSkew, "a write one millisecond past the bound of B's own last write").AssertMovedClock(false);
+        }
+        else
+        {
+            got.AssertDisposition(ChangeDisposition.Applied, "a write within the bound of B's own last write").AssertMovedClock(true);
+        }
+    }
+
+    // Needs D-4 (P0-15), so it is attached to the D-4 case of a set for a space the site does not serve.
+    [CaseTheory("C-076", "D-4")]
+    [InlineData(50, false)]
+    [InlineData(90, true)]
+    public async Task C076_an_embedding_set_for_a_space_the_receiver_does_not_serve_is_judged_for_skew_before_it_is_discarded(int aheadSeconds, bool deferred)
     {
         await using var w = await SpecWorld.TwoSites();
         var space = (await w.ActAssertCommitted(new CreateEmbeddingSpace(
@@ -438,7 +513,7 @@ public sealed class SkewDeferralTests
         return replication.LastHlc is { } last ? Math.Max(wall, last.PhysicalMilliseconds) : wall;
     }
 
-    private static Sequence AppliedOf(ReplicationState replication, OriginStream stream)
+    private static Sequence AssertAppliedOf(ReplicationState replication, OriginStream stream)
     {
         var cursor = replication.CursorOf(stream);
         Assert.NotNull(cursor);
@@ -446,5 +521,5 @@ public sealed class SkewDeferralTests
     }
 
     private static void AssertSetup(bool holds, string what) =>
-        Assert.True(holds, $"Setup: expected {what}; the clocks did not move as the test arranged (T-3 stamps a write with the later of the wall clock and the last HLC).");
+        Assert.True(holds, $"Setup: expected {what}; the world did not move as the test arranged (T-3 stamps a write with the later of the wall clock and the last HLC).");
 }
