@@ -2,8 +2,9 @@ namespace Alexandria.Core;
 
 /// <summary>
 /// A position in one origin incarnation's stream (<c>Change.Sequence</c>). Gap-free and in commit
-/// order per origin incarnation (T-1); a new incarnation starts at 0 (I-1). Cursors, watermarks,
-/// fences and head sequences are all sequences.
+/// order per origin incarnation (T-1); the first change of an incarnation has sequence 1 (I-1).
+/// Cursors, watermarks, fences and head sequences are all sequences, and they start at zero, which
+/// means none.
 /// </summary>
 public readonly record struct Sequence(long Value) : IComparable<Sequence>
 {

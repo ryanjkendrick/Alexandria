@@ -8,7 +8,7 @@ namespace Alexandria.Replication.Tests.Engine;
 public class WorldCreationTests
 {
     [Fact]
-    public async Task The_first_site_is_initialised_registers_the_second_and_the_second_is_seeded_from_it()
+    public async Task The_first_site_is_initialised_registers_the_second_and_the_second_is_seeded_from_it_which_registers_the_first()
     {
         var (world, site) = await Create();
         await using var _ = world;
@@ -16,7 +16,7 @@ public class WorldCreationTests
         Assert.Equal(
             [
                 "A starts in Initialise", "A initialise", "A ConfigurePeer transaction 1", "A exports a seed", "B starts in LoadSeed",
-                "B loads 'seed exported at A'", "B completes", "B ConfigurePeer transaction 1",
+                "B loads 'seed exported at A'", "B completes",
             ],
             site.Journal.Where(e => !e.Contains("answers", StringComparison.Ordinal)).Select(e => e.Split([':', ','])[0]));
         Assert.Equal([A, B], world.Sites);
@@ -26,7 +26,7 @@ public class WorldCreationTests
     }
 
     [Fact]
-    public async Task Without_registered_peers_no_site_registers_the_other_and_without_a_connection_the_link_ends_down()
+    public async Task Without_registered_peers_the_engine_registers_no_peer_and_without_a_connection_the_link_ends_down()
     {
         var (world, site) = await Create(WorldSpec.TwoSites with { RegisterPeers = false, Connected = false });
         await using var _ = world;

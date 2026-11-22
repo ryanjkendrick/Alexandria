@@ -68,9 +68,9 @@ public sealed record ChangeDisposition
 public enum DispositionKind
 {
     /// <summary>
-    /// Applied by its own rule: it created what it creates, or won at least one register, or, for an
-    /// independent creation of a derived-id row (D-7 case 2), it was the winner. A purge whose entity
-    /// was not yet in the purge set.
+    /// Applied by its own rule: the change altered something at the receiver (D-7). That includes
+    /// the losing creation of a derived-id row (D-7 case 2) whose write still wins a register, and a
+    /// purge whose entity was not yet in the purge set.
     /// </summary>
     Applied,
 
@@ -78,8 +78,9 @@ public enum DispositionKind
     Merged,
 
     /// <summary>
-    /// Skipped as already held (D-7): already seen by its identifier, at or below the received cursor
-    /// with no log row left to compare, or a creation whose row is present with the same coordinates.
+    /// The change arriving again (D-7, R-1): already seen by its identifier, at or below the received
+    /// cursor with no log row left to compare, a creation whose row is present with the same
+    /// coordinates, or an update whose HLC equals the one a field it writes already holds.
     /// </summary>
     Replayed,
 
@@ -93,8 +94,8 @@ public enum DispositionKind
     Discarded,
 
     /// <summary>
-    /// Every field it writes lost to a higher HLC (R-1), or, for an independent creation of a
-    /// derived-id row, the other creation won.
+    /// The change altered nothing and is not a replay: every field it writes lost to a higher HLC
+    /// (R-1). The losing creation of a derived-id row is superseded only when it alters nothing.
     /// </summary>
     Superseded,
 
