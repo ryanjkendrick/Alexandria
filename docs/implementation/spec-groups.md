@@ -41,8 +41,9 @@ every test attached to it passes:
 
 The issuing of a purge of a named entity by an administrator is built by P0-13, with the purge
 itself, so that its tests can purge through the contract's expunge action. P0-14 builds what an
-expunge does beyond the purge: the redaction of the messages that drew on the source, the release
-of seed-export pins, condemnation without the grace period, and conversations.
+expunge does beyond the purge: the redaction of the messages that drew on the source, and
+conversations. The release of seed-export pins and condemnation without the grace period need the
+blob collector, which is phase 1A.
 
 ## Cases by group
 

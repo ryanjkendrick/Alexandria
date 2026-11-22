@@ -354,3 +354,20 @@ The rule version stays at 1.
   provides a first form of site start-up, peer registration, seed export and load with adoption,
   the check that opens a site, and the replication observation. P0-9 builds the record of
   removals, where rows are stored and not by each handler's report.
+
+## Rulings made while the documents were drafted
+
+The drafter reported eight places where the rulings left a gap or overlapped existing text.
+
+- **Not registered against deregistered (K-4).** A site that was never registered is refused as
+  not registered; a deregistered site gets its own, distinct refusal and fences itself. A running
+  site that is told "not registered" treats the peer as out of reach for that exchange and raises
+  an alert, and does not fence itself: the other site has not registered it yet.
+- **A first start** has no earlier HLC to judge its time against, so it cannot await
+  corroboration; it is a corroboration event, as drafted.
+- **The inputs of a derived identifier** are each preceded by their length, after the tag for the
+  kind of row.
+- **What P0-14 builds.** The redaction of messages, and conversations. The release of seed-export
+  pins and condemnation without the grace period need the blob collector and arrive in phase 1A.
+- The glosses the drafter added to P-5, P-6 and D-1, its wording of T-7, and the names it chose
+  in the data model stand.

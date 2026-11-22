@@ -49,7 +49,7 @@ settings), derivation generations and chunks (hash of their inputs), embedding s
 model file and settings), labels (hash of the normalised name) and **relation rows** (hash of what
 they relate; R-3, R-8) are the same row wherever they are created, so two creations are idempotent.
 A derived identifier is a version-8 UUID holding the first 122 bits of the SHA-256 of its inputs.
-The inputs are hashed in a fixed order, each with its length, under a tag for the kind of row, so
+The inputs are hashed in a fixed order, each preceded by its length, after a tag for the kind of row, so
 that no two different inputs give the same bytes; the 122 bits sit in the UUID in the layout the
 identifier type of `Alexandria.Core` implements. What these rows need is that nobody can construct
 a second input for a given identifier, and 122 bits keep that out of reach. A blob's address and a
@@ -866,9 +866,12 @@ wrote from then on would reach nobody: unlike a peer under I-8, the deregisterin
 more from it. A site with no peer has no acknowledgement to wait for, and only the age conditions
 apply.
 
-Every replication request from a site that is not a registered peer is refused as not registered,
-the read-only incarnation call included. A site that is loading a seed or restoring treats that
-refusal as a peer it cannot reach (I-6).
+Every replication request from a site that was never registered is refused as not registered,
+the read-only incarnation call included; a deregistered site gets the refusal above, which is
+distinct. A site that is loading a seed or restoring treats "not registered" as a peer it cannot
+reach (I-6). A running site that receives it does the same for that exchange and raises an
+alert, and does not fence itself: the other site has not registered it yet, which is a state of
+configuration and not a fault.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
