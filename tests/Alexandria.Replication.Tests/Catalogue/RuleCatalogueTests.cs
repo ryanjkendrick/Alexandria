@@ -69,7 +69,7 @@ public class RuleCatalogueTests
         // pinned counts are the catch for it: change them with the document, on purpose.
         Assert.Equal(71, catalogue.Rules.Count);
         Assert.Equal(116, catalogue.Cases.Count);
-        Assert.Equal(110, catalogue.Cases.Count(c => c.Phases.Contains("0")));
+        Assert.Equal(111, catalogue.Cases.Count(c => c.Phases.Contains("0")));
     }
 
     [Theory]
