@@ -2,3 +2,14 @@
 # A case test listed here is skipped, with a reason that says it is pending.
 # Remove the line when the implementation lands. Implementers edit this file; they may not edit
 # specification tests. A line that matches no test, or no case, fails the meta-test.
+
+# The worked examples of the specification-test support (Spec/Support/Examples), one per group.
+C-003 0
+C-004 0
+C-012 0
+C-013 0
+C-029 0
+C-038 0
+C-043 0
+C-077 0
+C-092 0
