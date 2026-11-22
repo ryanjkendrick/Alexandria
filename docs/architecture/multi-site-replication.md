@@ -166,24 +166,30 @@ thirty days ahead, every later write from it carries a physical component at lea
 however quickly the clock is corrected, and the peer would defer its whole stream for thirty days.
 The origin therefore refuses to stamp from a jumped clock, and the receiver has an override.
 
-**Mechanism of the origin guard.** The monotonic clock is one that counts suspend
-(`CLOCK_BOOTTIME` on Linux, biased interrupt time on Windows; `Stopwatch` alone stops during
-suspend on Linux). The elapsed-time evidence is stored beside `LastHlc` as the boot identifier and
-the boot-clock reading, so it survives a **service restart** within one boot and a plain restart
-needs nothing. It cannot survive a **reboot**, a power-off or a virtual-machine migration, after
-which the wall clock is legitimately ahead of the last HLC by the length of the outage. A wall
-clock within the skew bound of the last HLC is then accepted as it is. Beyond the bound,
-demanding an operator after every patch reboot would turn routine maintenance into a manual step,
-which is why corroboration is accepted: the kernel's synchronised flag on Linux or the Windows
-Time service status, or the peer's clock as carried by an exchange in either direction. While a
-time awaits corroboration the site looks at the flag at every write and at the peer's clock at
-every exchange; once a time is accepted the flag is not read again until the next reboot (T-5).
-When nothing corroborates (an unsynchronised clock and an unreachable peer) the site refuses
-writes until corroboration arrives, which clears the alert by itself, or an operator acknowledges
-it. After a reboot whose time is accepted, the guard measures from the accepted time. The
-wall-clock and monotonic readings taken at each corroboration are kept on `SiteCounter`, and the
-drift alert of T-8 measures from them. The 32-bit logical counter allows four billion writes
-within one millisecond of physical time.
+**Mechanism of the origin guard.** The monotonic clock is one that counts suspend (`CLOCK_BOOTTIME`
+on Linux, biased interrupt time on Windows; `Stopwatch` alone stops during suspend on Linux). The
+elapsed-time evidence is stored beside `LastHlc` as the boot identifier and the boot-clock reading,
+so it survives a **service restart** within one boot and a plain restart needs nothing. It cannot
+survive a **reboot**, a power-off or a virtual-machine migration, after which the wall clock is
+legitimately ahead of the last HLC by the length of the outage. A wall clock within the skew bound
+of the last HLC is then accepted as it is. Beyond the bound, demanding an operator after every patch
+reboot would turn routine maintenance into a manual step, which is why corroboration is accepted:
+the kernel's synchronised flag on Linux or the Windows Time service status, or the peer's clock as
+carried by an exchange in either direction. While a time awaits corroboration the site looks at the
+flag at every write and at the peer's clock at every exchange; once a time is accepted the flag is
+not read again until the next reboot (T-5). When nothing corroborates (an unsynchronised clock and
+an unreachable peer) the site refuses writes until corroboration arrives, which clears the alert by
+itself, or an operator acknowledges it. After a reboot whose time is accepted, the guard measures
+from the accepted time. Within a boot it keeps two references, the last HLC and the time accepted
+when the boot began (a first start, an acceptance after a reboot, an adoption), and measures from
+whichever puts the wall clock less far ahead, so that an operator who sets a slow clock right is not
+refused (T-5). A corroboration by an exchange later in the boot does not move that reference. The
+wall-clock and monotonic readings taken at each corroboration, with their boot, are kept on
+`SiteCounter`, and the drift alert of T-8 measures from them; the time accepted when the boot began
+is kept there too. A restored or seeded instance is judged at its adoption as after a reboot: beyond
+the bound of its loaded rows' last HLC its time is accepted on the flag or on the peer's clock in
+the incarnation answer, and otherwise the adoption is refused as uncorroborated (T-5). The 32-bit
+logical counter allows four billion writes within one millisecond of physical time.
 
 **The running-time counter** of rule K-2 reads a second monotonic clock, one that does **not** count
 suspend (expected to be `CLOCK_MONOTONIC` on Linux and unbiased interrupt time on Windows, to be
@@ -370,14 +376,17 @@ only needs outbound access), resumable, and works across firewalls that allow on
    keeps the head sequences and the rule version of its last completed pull on `ReplicationPeer`,
    which the currency and same-version conditions of retention read (X-3). A responder serves every
    stream it holds, whoever its origin (I-7). Every pull request carries the puller's retired map
-   with its fences, which the responder merges as any incarnation update. A responder that finds its
-   own current incarnation there fences itself before it answers: it stops writing, raises its fence
-   to what it has written, and reports that fence in the same answer, which the puller merges before
-   it admits the changes (I-8). A separate, read-only `GET /replication/incarnations` returns the
-   same incarnation list **without** recording anything about the caller; it is what an isolated
-   restore uses, so that asking does not announce a new incarnation or acknowledge anything. A
-   request of either kind from a site that is not a registered peer is refused as not registered,
-   and a site loading a seed or restoring treats that refusal as a peer it cannot reach (K-4).
+   with its fences, and its current incarnation with its adoption HLC, which the responder merges as
+   any incarnation update; the answer carries the responder's in the same way (I-5). A responder
+   that finds its own current incarnation there fences itself before it answers: it stops writing,
+   raises its fence to what it has written, and reports that fence in the same answer, which the
+   puller merges before it admits the changes (I-8). A separate, read-only
+   `GET /replication/incarnations` returns the same incarnation list **without** recording anything
+   about the caller; it is what an isolated restore uses, so that asking does not announce a new
+   incarnation or acknowledge anything. Its answer, like a seed export, is read in one transaction,
+   so that the heads, fences and adoption HLCs it reports are one consistent state. A request of
+   either kind from a site that is not a registered peer is refused as not registered, and a site
+   loading a seed or restoring treats that refusal as a peer it cannot reach (K-4).
 3. For each batch, it fetches missing blobs with `GET /replication/blobs/{hash}` (resumable with
    `Range`), verifies the hash, and stores them under a **prefetch pin** so that garbage collection
    cannot remove a blob between the presence check and the apply (see the blob store rules in
@@ -416,19 +425,28 @@ a compromised site.
 Seeding is **not** a replay of the change log from the beginning, because the log is pruned (see
 retention). A seed is:
 
-1. A consistent **seed export** taken at the peer: a dump of the replicated tables only (no
-   site-local tables, no key ring, no configuration; the blobs follow as described below), plus the
-   cursors the new site must start from: the exporter's applied watermarks for every other
-   incarnation **and the exporter's own `SiteCounter` value for its own current incarnation**, since
-   the export contains the effect of every change the exporter made up to that point. Without the
-   latter the new site's cursor for the exporter's stream would start at 0 and fail the
-   pruned-history check at once. A seed export is deliberately not the same artefact as a backup,
-   because a backup contains the peer's site-local state (its tokens, settings, hosts, jobs and
-   keys), none of which may be copied into another site.
+1. A consistent **seed export** taken at the peer, read in one transaction: a dump of the replicated
+   tables only (no site-local tables, no key ring, no configuration; the blobs follow as described
+   below), plus the cursors the new site must start from: the exporter's applied watermarks for
+   every other incarnation **and the exporter's own `SiteCounter` value for its own current
+   incarnation**, since the export contains the effect of every change the exporter made up to that
+   point. Without the latter the new site's cursor for the exporter's stream would start at 0 and
+   fail the pruned-history check at once. A seed export is deliberately not the same artefact as a
+   backup, because a backup contains the peer's site-local state (its tokens, settings, hosts, jobs
+   and keys), none of which may be copied into another site.
 2. Restore of that export at the new site, with a fresh `SiteId` (new site) or a fresh
-   incarnation (rebuilt site), and the new site's own site-local tables initialised empty. A
-   rebuilt site therefore loses its previous personal access tokens, user preferences, host
-   registrations and rendered-document cache, and the tool says so.
+   incarnation (rebuilt site), and the new site's own site-local tables initialised empty but for
+   one row: the adoption registers the exporter as an enabled peer (K-4), which the catch-up
+   pulls from and the seeded site's retention waits for. A rebuilt site therefore loses its
+   previous personal access tokens, user preferences, host registrations and rendered-document
+   cache, and the tool says so. The adoption makes the read-only incarnation call to the exporter,
+   merges its HLCs (I-6) and is judged by the clock guard as after a reboot, the exporter's clock
+   in that answer being one corroborating source (T-5). A rebuilt site's cursor for an incarnation
+   of its own that it retires starts at what the seed holds of that stream, while the fence and
+   the high-water mark take the exporter's head where that is higher, so the gap is pulled before
+   the site opens (I-7). An exporter that is out of reach, or refuses the call as not registered,
+   does not stop the seed: the site opens, not degraded, and catches up once the exporter is
+   reached (I-6).
 3. Incremental catch-up from the export's watermarks using the normal pull protocol, with
    dependency buffering, followed by site-local rendering of documents on demand. Where the
    export was taken while a change was buffered at the exporter, catch-up replays changes whose

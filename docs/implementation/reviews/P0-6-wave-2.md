@@ -187,4 +187,39 @@ which is not specified.
 
 ### Second half: what a purge removes, and single revisions
 
-In progress.
+Commit `b529fa2` on `feature/p0-6-spec-p0-13b`. Two files, 24 test methods (34 runs), for the
+eleven cases and the rules beyond them. From a clean state every check passes; 208 tests are
+skipped as pending and nothing else is skipped. Eight cases can pass at P0-13; C-064 and C-097
+need derived data and redaction (P0-15), and C-103 needs retention (P0-16).
+
+Where the author left the coverage sketch: C-064 purges by expunge and not by retention, so that
+it passes at P0-15, and puts its marker in a file name and not in an attachment's bytes, which
+the blob collector of phase 1A removes; C-097 leaves the retention variant to C-103; C-069 gains
+a delete that observed the purged revision, so that "liveness equal to the peer's" compares a
+delete-conflicted page and not a trivial one.
+
+| No. | Open point | Ruling |
+|-----|------------|--------|
+| 1 | How a buffered change that leaves the buffer on a purge is recorded. | As a no-op for a purged entity: it arrived whole. Its stored form is a stub. |
+| 2 | The disposition of a revision's purge at a site where its page is purged already. X-6 says it is merged into the purge set and creates nothing. | Applied: the revision was not yet in the set. It adds its entry and creates no stub row. "Merged" is the disposition of a purge of an entity already in the set. |
+| 3 | When changes buffered for a dependency are judged again. | Not fixed by a rule beyond D-5; the tests exchange once more before they assert. |
+| 4 | The projection of a purged attachment. | It has none: no row, no projection. |
+| 5 | Whether a peer is current for X-3 when the retaining site has not pulled its newest change. | As the author read it, subject to the review: the last pull was fresh and covered the heads reported then. |
+
+Not expressible with two sites: a revision's own change arriving whole after its purge, since
+every site that applies the purge stubs its copy; the clause is shown in its stub form.
+
+The test that an expunge stays available while rule versions differ (P-9) is not written: no
+case of this half lists P-9. It goes to the group of P0-16, on C-075.
+
+**Adversarial review.** Verdict: freeze as it stands. The reviewer worked the graph after each
+purge by hand against P-4 and P-5, found all four delivery orders of C-069 real (the purge is on
+one stream and the revision, the delete and the child on another), went through every field of
+the registers against what an expunge changes for the exact equality of C-097, and checked that
+every marker sits in a row or a payload and never in a blob's bytes. Every placement is right:
+eight cases at P0-13, C-064 and C-097 at P0-15, C-103 at P0-16. All five rulings were upheld;
+the fifth matches the words of X-3.
+
+One gap, closed by a test added on C-044: nothing showed that a seed taken after the purge of a
+single revision carries the revision's stub row. **Ruling:** it does. A stub row is a replicated
+row and travels in a seed, as the purge set does.
