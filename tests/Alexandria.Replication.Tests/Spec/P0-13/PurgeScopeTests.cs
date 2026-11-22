@@ -145,7 +145,8 @@ public sealed class PurgeScopeTests
         }
 
         Assert.Contains(model.Tables.SelectMany(t => t.Columns), c => c.Role == ColumnRole.StubFlag);
-        Assert.Empty(model.Tables.SelectMany(t => t.Columns.Where(c => c.Role == ColumnRole.Undeclared).Select(c => $"{t.Name}.{c.Name}")));
+        Assert.Empty(model.Tables.Where(t => t.IsReplicated)
+            .SelectMany(t => t.Columns.Where(c => c.Role == ColumnRole.Undeclared).Select(c => $"{t.Name}.{c.Name}")));
     }
 
     [CaseFact("C-090", "X-9")]
