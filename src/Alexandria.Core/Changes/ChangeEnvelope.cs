@@ -6,8 +6,10 @@ namespace Alexandria.Core;
 /// <list type="bullet">
 /// <item>The HLC is stamped by the change's origin incarnation (T-2, T-3).</item>
 /// <item>A stub (X-2, ruling M7) keeps the identifier, coordinates, HLC, creation time, entity
-/// type, entity, purge scope and operation; for a revision or version its graph fields (X-6) and
-/// nothing else; no payload, no blob, no actor and no dependencies. A purge is never a stub.</item>
+/// type, entity, purge scope and operation, and no blob, actor or dependency. X-2 gives a revision's
+/// or version's stub a payload of exactly its graph fields (X-6): that payload is represented by
+/// <see cref="RevisionGraph"/>, and <see cref="Payload"/> is null on every stub. A purge is never a
+/// stub.</item>
 /// <item>A purge (X-1, X-9, D-9) has an empty scope, its entity type is the kind of the purged
 /// entity, and it carries its removal version and the root whose lock it takes: the entity itself
 /// for a project, page, document or conversation, the page for an attachment, the owner for a
@@ -15,8 +17,9 @@ namespace Alexandria.Core;
 /// revision's own HLC and coordinates (X-6).</item>
 /// <item>Any other change about a revision or version carries its graph fields (D-3).</item>
 /// </list>
-/// Construction throws on a malformed change. Apply code must not let that escape: a received
-/// change that cannot be constructed is rejected and reported as a fault (D-7).
+/// Construction throws on a change that breaks these invariants. The rules name no disposition for
+/// such a change: one that cannot be constructed has failed in transport or in the code that built
+/// it, outside the rules, and never reaches judgement.
 /// </summary>
 public sealed record ChangeEnvelope
 {
@@ -120,7 +123,7 @@ public sealed record ChangeEnvelope
 
     public ChangeType Type => new(EntityType, Operation);
 
-    /// <summary>The new state as JSON; absent on a stub. Its shape is defined by the handlers.</summary>
+    /// <summary>The new state as JSON; null on every stub (a revision stub's payload is <see cref="RevisionGraph"/>).</summary>
     public string? Payload { get; }
 
     /// <summary>Entities the change requires to exist, live, tombstoned or purged (D-1, D-2). Never changes (N-4).</summary>

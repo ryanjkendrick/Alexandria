@@ -9,8 +9,9 @@ namespace Alexandria.Core;
 public static class GenerationOutput
 {
     /// <summary>
-    /// The output hash of a generation with no chunks: the SHA-256 of the empty byte sequence. The
-    /// canonical form of an output with no chunks is therefore empty.
+    /// The output hash of a generation with no chunks: the SHA-256 of the empty byte sequence. This
+    /// commits the encoding of the output hash (P0-15) to hash an empty chunk list as zero bytes;
+    /// an encoding that framed an empty list in any way would break G-5 at every site.
     /// </summary>
     public static ContentHash EmptyOutputHash { get; } =
         ContentHash.Parse("e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855");

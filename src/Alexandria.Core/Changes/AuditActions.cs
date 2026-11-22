@@ -22,6 +22,9 @@ public static class AuditActions
     /// <summary>A membership, role, policy or allow-list entry was written. Administrative.</summary>
     public const string PermissionChanged = "PermissionChanged";
 
+    /// <summary>A cut-over to an embedding space, or its retirement, at a site (G-7). Administrative.</summary>
+    public const string EmbeddingRoleChanged = "EmbeddingRoleChanged";
+
     /// <summary>X-7: an expunge, with its typed reason. Administrative.</summary>
     public const string Expunge = "Expunge";
 
@@ -31,10 +34,10 @@ public static class AuditActions
     /// <summary>X-8: an owner deleted their own conversation. Activity.</summary>
     public const string ConversationDeleted = "ConversationDeleted";
 
-    /// <summary>X-8 (ruling Q4): an expunge of every conversation of a principal, with its HLC and limits. Administrative.</summary>
+    /// <summary>X-8: an expunge of every conversation of a principal, with its limits, written after its purges. Administrative.</summary>
     public const string ConversationsOfExpunged = "ConversationsOfExpunged";
 
-    /// <summary>X-8 (ruling Q4): an administrator dismissed the flag on a conversation. Administrative.</summary>
+    /// <summary>X-8: an administrator dismissed a conversation's flag for one request. Administrative.</summary>
     public const string ConversationFlagDismissed = "ConversationFlagDismissed";
 
     /// <summary>The restore's reset of local credentials (backup document, step 1). Administrative.</summary>

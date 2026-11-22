@@ -1,14 +1,18 @@
 namespace Alexandria.Simulation;
 
 /// <summary>
-/// The outcome of a local write: committed with its result, the changes it logged in order, and the
-/// one HLC its transaction stamped them with (ruling N10); or refused, keeping nothing (X-2).
+/// The outcome of a local write: committed with its result and the changes it logged in order, each
+/// with its own HLC on its <see cref="ChangeRef"/>; or refused, keeping nothing (X-2).
 /// </summary>
 public sealed record WriteOutcome<T>(T? Result, Refusal? Refusal, ValueList<ChangeRef> Changes)
 {
     public bool IsCommitted => Refusal is null;
 
-    /// <summary>The HLC of the write's transaction; null when refused. Several transactions have several (X-4).</summary>
+    /// <summary>
+    /// The HLC of the write's last transaction; null when refused. A write of one transaction stamps
+    /// all its changes with this one HLC (ruling N10); a write of several (an expunge, X-4) has one per
+    /// transaction, on each change's <see cref="ChangeRef.Hlc"/>, and this is the last.
+    /// </summary>
     public Hlc? Hlc { get; init; }
 
     /// <summary>The result of a committed write; reading it from a refused write is a test error.</summary>
@@ -49,7 +53,9 @@ public enum RefusalKind
 
     /// <summary>
     /// Ordinary validation: the target is absent or of the wrong kind, the request is malformed, or
-    /// the target project is deleted here (ruling N11).
+    /// the write is to a project this site sees as deleted, or to anything in it: a creation, a move
+    /// in, a revision, a version, an attachment, a change of metadata, a restore of a page or a
+    /// document (P-6, rulings N11 and D7).
     /// </summary>
     Invalid,
 }
@@ -88,8 +94,18 @@ public sealed record DeliveryReport(
     /// <summary>Buffered changes that left the buffer during this exchange, with what became of them.</summary>
     public ValueList<DeliveredChange> FromBuffer { get; init; } = ValueList<DeliveredChange>.Empty;
 
-    /// <summary>The generations whose chunk sets the puller obtained under G-8 (phase 3 over a transport).</summary>
+    /// <summary>The generations whose chunk sets the puller obtained under G-8, served only under a matching hash.</summary>
     public ValueList<EntityRef> ChunkSetsObtained { get; init; } = ValueList<EntityRef>.Empty;
+
+    /// <summary>
+    /// The responder learned in this exchange that its incarnation is retired: it raised its fence to
+    /// what it had written (I-3), went read-only (I-8) and reported that fence, and the puller then
+    /// took everything up to it. A fact reported, not a refusal (ruling D1).
+    /// </summary>
+    public bool ResponderFenced { get; init; }
+
+    /// <summary>The puller learned in this exchange that its incarnation is retired, and did the same.</summary>
+    public bool PullerFenced { get; init; }
 }
 
 /// <summary>
@@ -115,7 +131,10 @@ public enum ExchangeResult
 {
     Completed,
 
-    /// <summary>The link is down, or either instance is stopped.</summary>
+    /// <summary>
+    /// The link is down, either instance is stopped, the responder is in maintenance or opened
+    /// isolated, or the puller is opened isolated.
+    /// </summary>
     Unreachable,
 
     /// <summary>The responder has deregistered the puller's site (K-4); the puller fenced itself.</summary>
@@ -126,15 +145,6 @@ public enum ExchangeResult
 
     /// <summary>The responder does not have the puller's site registered as a peer.</summary>
     NotRegistered,
-
-    /// <summary>
-    /// The puller holds the responder's current incarnation as retired (ruling N3): it took nothing,
-    /// and the responder, told so in the handshake, fenced itself (I-8).
-    /// </summary>
-    ResponderRetired,
-
-    /// <summary>The responder reported the puller's incarnation as retired: the puller fenced itself (I-8) and took nothing.</summary>
-    PullerRetired,
 
     /// <summary>The puller stopped mid-batch (<see cref="Pull.StopAfterApplying"/>); the batch rolled back.</summary>
     PullerStopped,

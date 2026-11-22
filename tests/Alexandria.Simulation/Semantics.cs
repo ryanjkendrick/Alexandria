@@ -23,12 +23,18 @@
 //   default) the earlier instance is stopped first. Without it both run: the earlier one is a
 //   stale instance (I-8), or two restores of one backup coexist (I-5). `SeedSite` rebuilds a site
 //   into a new instance and always stops the earlier one.
-// - **Links are between instances.** A new instance takes the links of the instance it replaces,
-//   or, without replacement, the links its site's earlier instance has at that moment. Two
+// - **Links are between instances.** A new instance takes the links of the instance it replaces.
+//   Without replacement, it takes the links that the instance the backup was taken from
+//   (`BackupRef.Site`) has at that moment, whatever other instances of its site exist. Two
 //   instances of one site are never linked and never pull from each other.
+// - **A new instance's machine** has the operating-system flag its site's `SiteSpec` gives, and a
+//   restored or seeded instance is judged by T-5 as after a reboot.
 // - **A stopped instance** takes part in no exchange (`ExchangeResult.Unreachable`), refuses every
 //   write (`ReadOnly`, `Stopped`), and can still be observed. `StartInstance` starts it within the
 //   same boot; `RestartService` and `Reboot` start it too.
+// - **An instance in maintenance** (a restore or seed stopped before its replay) is unreachable as
+//   a responder and is never a puller in `Settle`; explicit pulls drive its replay. **An instance
+//   opened isolated** takes part in no exchange until `EnableReplication`.
 // - **Principals.** `ISimulation.Administrator` exists at both sites from the start; it is a local
 //   principal whose credential is not break-glass. No break-glass account exists unless a test
 //   creates one with `SetCredential { IsBreakGlass = true }`. `ISimulation.Jobs` is the actor of
@@ -53,17 +59,25 @@
 //   replaying both streams in the order it chooses (`StopBeforeReplay`).
 // - **Refusals in the handshake.** The responder has deregistered the puller's site: the puller
 //   fences itself (K-4, `RefusedDeregistered`). A rule version is below the other side's minimum
-//   (P-9, `RefusedRuleVersion`). The puller holds the responder's current incarnation as retired:
-//   it takes nothing, and the responder, told so, fences itself (ruling N3, `ResponderRetired`).
-//   The responder reports the puller's incarnation as retired: the puller fences itself and takes
-//   nothing (I-8, `PullerRetired`).
-// - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of running instances of
-//   different sites whose link is up and where X's site has Y's site registered as an enabled
-//   peer, X pulls `Everything` from Y. Pairs go in order of site name, then instance number,
-//   puller first. It stops after a round that brought no change, fence or incarnation, or after
-//   `MaxRounds`.
-// - **`DeliverForged`** gives a receiver a change no correct stream carries. It is judged like any
-//   received change and moves no cursor.
+//   (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
+// - **A stale instance is pulled from** (I-8 as amended; ruling D1 withdrew N3). When an exchange
+//   tells an instance that its incarnation is retired, it raises its fence to what it had written
+//   (I-3), goes read-only and reports that fence, so the other side takes everything it wrote, a
+//   purge included. `DeliveryReport.ResponderFenced` or `PullerFenced` reports it as a fact.
+// - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of open instances of
+//   different sites (running, neither in maintenance nor opened isolated) whose link is up and
+//   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
+//   go in order of site name, then instance number, puller first. It stops after a round that
+//   brought no change, fence or incarnation, or after `MaxRounds`.
+// - **The buffer is judged again only within an exchange**, or by `AcceptSkew`: never when a build
+//   changes (`SetBuild`) or when time passes. A test pulls after `SetBuild` to see a buffered
+//   change apply.
+// - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
+//   origin will never reach. It is admitted and judged like any received change and moves no
+//   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
+//   rejected at admission (I-2) before D-7 is consulted: a test of D-7 or R-5 forges on a current
+//   stream. `SecondWrite` forges an operation that is not a creation (R-5); `OtherCoordinates` a
+//   creation (D-7 case 3).
 //
 // ## Admission and the order of judgement at apply (D-7, ruling N1)
 //
@@ -88,9 +102,10 @@
 //    `AwaitingGeneration`).
 // 5. Applied by its own rule: `Applied` (for a purge, its entity was not yet in the purge set),
 //    `Merged` (a purge of an entity already in it), `Replayed` (a creation whose row is present
-//    with the same coordinates, D-7 case 1), `Superseded` (every field it wrote lost), `Discarded`
-//    with the step of D-4, or `Rejected` with its reason (`Fault` for D-7 case 3, `SecondWrite`
-//    for R-5).
+//    with the same coordinates, D-7 case 1), `Superseded` (every field it wrote lost; and the
+//    losing creation of a row two sites created, the winner being `Applied`, D-7 case 2),
+//    `Discarded` with the step of D-4, or `Rejected` with its reason (`Fault` for D-7 case 3,
+//    `SecondWrite` for R-5).
 //
 // A receiver's HLC advances with every change that passed the skew check, whatever became of it
 // afterwards, buffered changes included (T-3; `DeliveredChange.MovedClock`). A change turned away
@@ -101,16 +116,17 @@
 // ## Writes
 //
 // - **One transaction, one HLC.** A write's changes are listed, in order, on its "Logs:" line. One
-//   transaction stamps every change and register it writes with one HLC (`WriteOutcome.Hlc`); no
-//   two transactions share one (ruling N10). An expunge or a retention run is several transactions
-//   (X-4).
+//   transaction stamps every change and register it writes with one HLC; no two transactions share
+//   one (ruling N10). Each change's HLC is on its `ChangeRef`; `WriteOutcome.Hlc` is that of the
+//   write's last transaction. An expunge or a retention run is several transactions (X-4).
 // - **A creation carries no content with a scope of its own** (ruling N2). Creating a page logs
-//   the page and its first revision; a document, the document and its first version; a
-//   conversation, the conversation and its first message.
+//   the page and its first revision; a document, the document and its first version. A
+//   conversation is created empty, and each message is a change of its own (ruling D7).
 // - **Refusals.** When several apply, the first in this order is given (finding H3): read-only or
 //   not yet adopted; then purged, whenever an entity in the write's scope or among its purge
 //   references is in the purge set, whether or not its rows remain; then forbidden; then invalid.
-//   A write into a project the site sees as deleted is invalid (ruling N11).
+//   Every local write to a project the site sees as deleted, or to anything in it, is invalid
+//   (rulings N11, D7).
 //
 // ## Clocks
 //
@@ -130,13 +146,20 @@
 // - `Reboot`: the wall clock by d plus its error; a new boot whose monotonic readings start at
 //   zero; running time stays.
 //
-// `ChangeClock` with no site moves every instance, running or stopped. Corroboration is an event,
-// not a state (ruling Q5): it happens when an instance first starts and when T-5 accepts a time
-// after a reboot. After a reboot, a wall clock no further ahead of the last HLC than the skew
-// bound is accepted at once (ruling N8); beyond it, the operating system's flag is read at that
-// moment, or the peer's clock corroborates on the next handshake, or a site with no peer accepts
-// it with an audit event. T-8 measures how far the wall clock and the suspend-counting reading
-// have parted since the last corroboration.
+// A step on one instance moves that instance only; `ChangeClock` with no site moves every
+// instance, running or stopped. So one site rebooting while the other runs is two steps:
+// `ChangeClock(A, Reboot(d, ...))` and `ChangeClock(B, Elapse(d))`. Without the second, A's wall
+// clock ends d ahead of B's. A clock that is ahead of the peer without any downtime is
+// `Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true) { WallClockError = +x }`.
+//
+// Corroboration is an event, not a state (rulings Q5, D2). It happens when a site first starts,
+// which is at the creation of the world; when T-5 accepts a time after a reboot, a restored or
+// seeded instance being judged as after a reboot; and whenever an exchange shows the peer's clock
+// agreeing with this site's within the bound. After a reboot, a wall clock no further ahead of the
+// last HLC than the skew bound is accepted at once (ruling N8); beyond it, the operating system's
+// flag is read at that moment, or the peer's clock corroborates on the next exchange, or a site
+// with no peer accepts it with an audit event. T-8 measures how far the wall clock and the
+// suspend-counting reading have parted since the last corroboration.
 //
 // ## Product procedures the harness calls (principle 4)
 //
@@ -145,9 +168,10 @@
 // them in phase 0:
 //
 // - `Pull`, `Settle`: what a responder reports and serves; what a puller selects (I-7) and how it
-//   evaluates the reply: the fence merge (I-3), the evaluation order (I-5), self-fencing (I-8,
-//   N3), corroboration by the peer's clock (T-5), the refusals of P-9 and K-4; and applying
-//   changes (the D, R, X and G rules). Chunk sets are served only under the recorded hash (G-8).
+//   evaluates the reply: the fence merge (I-3), the evaluation order (I-5), self-fencing and the
+//   raised fence (I-8), corroboration by the peer's clock (T-5), the refusals of P-9 and K-4; and
+//   applying changes (the D, R, X and G rules). Chunk sets are served only under the recorded hash
+//   (G-8), a procedure phase 0 builds and C-072 shows.
 // - `RestoreBackup`, `EnableReplication`: adopting an incarnation after a backup is loaded,
 //   merging before adopting (I-6, I-9), the pruned-history check, the high-water mark.
 // - `SeedSite`, `ExportSeed`: taking a seed from rows with its starting cursors, loading it,
@@ -174,8 +198,10 @@
 // 3. **Pruned-history check**, with `Rejoin` and the peer reachable; on failure the report says
 //    `PrunedHistory` and nothing is replayed.
 // 4. **Replay** to the high-water mark captured at the start of this step. With `StopBeforeReplay`
-//    the action stops here (`RestoreStep.Adopted`): the instance is in maintenance, refuses writes
-//    as `ReadOnly` (`Maintenance`), and the test replays with ordinary pulls.
+//    the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
+//    maintenance, refuses writes as `ReadOnly` (`Maintenance`), and the test replays with explicit
+//    pulls. A seeded instance whose site the exporter had deregistered is registered again by the
+//    exporter before its first exchange (K-4, ruling D4).
 // 5. **Open.** `CompleteRestore`, or the action itself without `StopBeforeReplay`: open once the
 //    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`.
 //
@@ -191,8 +217,11 @@
 //   `State(x).Registers`; the change log only shows how it got there;
 // - what a site did with a received change: `Log(x)`, `StoredChange.Disposition`; `DeliveryReport`
 //   mirrors it for the exchange that brought it;
+// - an outcome decided at admission (a change already seen, one rejected for reused coordinates or
+//   above a fence), which leaves no log row of its own: `DeliveryReport`;
 // - the form a change row is stored in (whole, stub, redacted, quoted text blanked): `Log(x)`,
-//   `StoredChange.Form`;
+//   `StoredChange.Form`; on a stub `Payload` is null, and a revision stub's payload of graph
+//   fields is `RevisionGraph`;
 // - incarnations and fences as the site evaluates them: `Replication(x).Incarnations`; the
 //   `SiteRows` of the registers are the replicated input;
 // - a projection: `State(x).Projections`, compared with `RecomputedProjections(x)` for P-1;

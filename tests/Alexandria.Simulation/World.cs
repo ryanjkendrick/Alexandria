@@ -146,8 +146,8 @@ public sealed record SiteRef(string Name, int Instance = 1)
     public override string ToString() => Instance == 1 ? Name : $"{Name}#{Instance}";
 }
 
-/// <summary>A change, by its identifier and its coordinates.</summary>
-public readonly record struct ChangeRef(ChangeId Id, Coordinates Coordinates) : IComparable<ChangeRef>
+/// <summary>A change, by its identifier, its coordinates and its HLC.</summary>
+public readonly record struct ChangeRef(ChangeId Id, Coordinates Coordinates, Hlc Hlc) : IComparable<ChangeRef>
 {
     public int CompareTo(ChangeRef other)
     {

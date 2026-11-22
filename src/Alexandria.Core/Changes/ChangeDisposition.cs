@@ -105,7 +105,7 @@ public enum DispositionKind
 /// <summary>Why a change was rejected.</summary>
 public enum RejectionReason
 {
-    /// <summary>The creation of a random-identifier row already present under other coordinates (D-7 case 3), or a malformed change.</summary>
+    /// <summary>The creation of a random-identifier row already present under other coordinates (D-7 case 3).</summary>
     Fault,
 
     /// <summary>A second write to an existing row of user history, which is not a creation (R-5).</summary>

@@ -52,6 +52,8 @@ public class DerivedValuesTests
     [Fact]
     public void The_empty_output_hash_is_the_hash_of_nothing_and_means_no_chunks()
     {
+        // This pins the output-hash encoding: an empty chunk list hashes as zero bytes (ruling Q12).
+        // If P0-15's encoding frames an empty list in any way, this constant and that encoding disagree.
         Assert.Equal(ContentHash.FromBytes(SHA256.HashData([])), GenerationOutput.EmptyOutputHash);
         Assert.False(GenerationOutput.HasChunks(GenerationOutput.EmptyOutputHash));
         Assert.True(GenerationOutput.HasChunks(ContentHash.FromBytes(SHA256.HashData([1]))));

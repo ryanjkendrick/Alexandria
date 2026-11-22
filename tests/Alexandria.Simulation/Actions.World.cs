@@ -55,7 +55,9 @@ public enum SiteJob
 /// <summary>
 /// Replaces the build an instance runs, as an upgrade or a downgrade does: its rule versions, the
 /// change types it does not know and its removal versions (P-9, D-9). A raised rule version runs
-/// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9).
+/// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9),
+/// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
+/// or by <see cref="AcceptSkew"/>.
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;
 
@@ -184,12 +186,14 @@ public abstract record PullSelection
 }
 
 /// <summary>
-/// Rounds of pulls until quiet. In each round, for every ordered pair (X, Y) of running instances of
-/// different sites whose link is up and where X's site has Y's site registered as an enabled peer,
-/// X pulls <see cref="PullSelection.Everything"/> from Y; pairs are taken in order of site name, then
+/// Rounds of pulls until quiet. In each round, for every ordered pair (X, Y) of open instances of
+/// different sites (running, and neither in maintenance nor opened isolated) whose link is up and
+/// where X's site has Y's site registered as an enabled peer, X pulls
+/// <see cref="PullSelection.Everything"/> from Y; pairs are taken in order of site name, then
 /// instance number, puller first. It stops after a round in which no exchange brought a change, a
 /// fence or an incarnation, or after <see cref="MaxRounds"/>. Refusals happen as in <see cref="Pull"/>.
-/// Buffered changes that cannot apply stay buffered.
+/// Buffered changes that cannot apply stay buffered. An instance in maintenance is never a puller
+/// here; its replay is driven by explicit pulls.
 /// </summary>
 public sealed record Settle : SimulationAction<ValueList<DeliveryReport>>
 {
@@ -198,7 +202,10 @@ public sealed record Settle : SimulationAction<ValueList<DeliveryReport>>
 
 /// <summary>
 /// Delivers to an instance a change that no correct stream would carry, built from an existing
-/// change: a faulty or hostile peer. It is judged like any received change but does not move a cursor.
+/// change: a faulty or hostile peer. It is admitted and judged like any received change but does not
+/// move a cursor. Its coordinates lie beyond any its origin will reach, so they never collide with a
+/// genuine change; on the stream of a retired incarnation they are above the fence and are rejected
+/// at admission (I-2) before D-7 is consulted, so a test of D-7 or R-5 forges on a current stream.
 /// </summary>
 public sealed record DeliverForged(SiteRef Receiver, ChangeRef Original, Forgery Forgery) : SimulationAction<DeliveryReport>;
 
@@ -210,27 +217,28 @@ public abstract record Forgery
 
     /// <summary>
     /// A new change identifier, the same row and content, at the original's coordinates: the failure
-    /// I-9 prevents. Rejected as coordinates reused where the receiver's log holds the original;
-    /// skipped as a replay where it does not (ruling Q1).
+    /// I-9 prevents. Rejected at admission as coordinates reused where the receiver's log holds the
+    /// original; skipped as replayed where it does not (ruling Q1).
     /// </summary>
     public sealed record ReusedCoordinates : Forgery;
 
     /// <summary>
-    /// A new change identifier creating the same row again at other, unused coordinates of the
-    /// original's stream: for a random-identifier row a fault (D-7 case 3); for a derived-identifier
-    /// row an independent creation, resolved by its row's rule (D-7 case 2).
+    /// A new change identifier creating the same row again, at coordinates of the original's stream
+    /// that its origin will never reach: for a random-identifier row a fault (D-7 case 3); for a
+    /// derived-identifier row an independent creation, resolved by its row's rule (D-7 case 2).
     /// </summary>
     public sealed record OtherCoordinates : Forgery;
 
     /// <summary>
-    /// A new change identifier, at other, unused coordinates of the original's stream, writing
-    /// other content to the row the original created: for a row of user history, a second write (R-5).
+    /// A new change identifier, at coordinates of the original's stream that its origin will never
+    /// reach, writing other content to the row the original created by an operation that is not a
+    /// creation: for a row of user history, a second write (R-5). D-7 judges creations only.
     /// </summary>
     public sealed record SecondWrite : Forgery;
 
     /// <summary>
-    /// The same change under a new identifier and new coordinates, also depending on an entity that
-    /// will never arrive: the shape lost history takes (D-10).
+    /// The same change under a new identifier, at coordinates its origin will never reach, also
+    /// depending on an entity that will never arrive: the shape lost history takes (D-10).
     /// </summary>
     public sealed record ExtraDependency(EntityRef Dependency) : Forgery;
 }
@@ -247,6 +255,7 @@ public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 /// <see cref="StopBeforeReplay"/>: isolated, opens isolated; with <see cref="Rejoin"/>, runs the
 /// pruned-history check, replays by pulling from the peer to the high-water mark captured then,
 /// and opens, or opens degraded if the peer is unreachable and <see cref="OpenDegradedIfUnreachable"/>.
+/// The new instance is judged by T-5 as after a reboot.
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -257,15 +266,16 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 
     /// <summary>
     /// Stop after adoption and, with <see cref="Rejoin"/>, after the pruned-history check, before the
-    /// replay: the instance is in maintenance, the test replays with ordinary pulls in the order it
-    /// chooses, and <see cref="CompleteRestore"/> opens it.
+    /// replay: the high-water mark is captured before the action returns, the instance is in
+    /// maintenance, the test replays with explicit pulls in the order it chooses, and
+    /// <see cref="CompleteRestore"/> opens it.
     /// </summary>
     public bool StopBeforeReplay { get; init; }
 
     /// <summary>
     /// The earlier instance is stopped first and the new one takes its links. Without it the earlier
-    /// instance keeps running (a stale instance, I-8, ruling N3), and the new one takes the links its
-    /// site's earlier instance has at that moment.
+    /// instance keeps running (a stale instance, I-8), and the new one takes the links that the
+    /// instance the backup was taken from (<see cref="BackupRef.Site"/>) has at that moment.
     /// </summary>
     public bool ReplaceInstance { get; init; } = true;
 
@@ -300,10 +310,12 @@ public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreRep
 public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 
 /// <summary>
-/// Rebuilds one of the world's two sites from a seed export into a new instance (phase 0 worlds have
-/// two sites, ruling Q2): the earlier instance of that site is stopped, the new one starts with empty
-/// site-local tables, serves no embedding space, loads the rows and starting cursors, adopts a fresh
-/// incarnation, then catches up and opens, or stops before catching up.
+/// Rebuilds one of the world's two sites from a seed export taken at the other into a new instance
+/// (phase 0 worlds have two sites, ruling Q2): the earlier instance of that site is stopped, the new
+/// one starts with empty site-local tables, serves no embedding space, loads the rows and starting
+/// cursors, adopts a fresh incarnation (judged by T-5 as after a reboot), then catches up and opens,
+/// or stops before catching up with the high-water mark captured. If the exporter had deregistered
+/// the rebuilt site, it must be registered again before the first exchange (K-4).
 /// </summary>
 public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {

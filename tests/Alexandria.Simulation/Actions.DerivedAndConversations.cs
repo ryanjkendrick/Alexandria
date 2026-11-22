@@ -31,19 +31,23 @@ public sealed record SetGlobalSetting(SiteRef Site, EntityRef Actor, string Key,
 /// (<c>SiteEmbeddingSpaceState</c>, site-local): warming, active (a cut-over) or retired. Writes the
 /// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7). A restored or
 /// seeded site serves no space until this is done.
-/// Logs: <c>Site.Update</c>; then, for a cut-over or a retirement, an administrative audit event.
+/// Logs: <c>Site.Update</c>; then, for a cut-over or a retirement, an administrative audit event
+/// (<see cref="AuditActions.EmbeddingRoleChanged"/>).
 /// </summary>
 public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef Space, EntityRef Profile, EmbeddingSpaceRole Role)
     : SiteWrite<Done>(Site, Actor);
 
 /// <summary>
 /// Publishes a derivation generation of a source (a page revision, document version or
-/// attachment) as this site's ingestion would (<c>PublishGeneration</c>): the generation identifier
-/// is derived from source, tool-chain versions and configuration (G-1), and the output hash from
-/// <paramref name="Chunks"/>, which stand in for the extractor's output so that a test can make two
-/// sites derive different texts (G-3). Where the generation row already exists and this is a
-/// re-derivation (G-8), the site stores the chunks only under the recorded hash and publishes
-/// nothing; <see cref="GenerationPublished.ChunksStored"/> says whether it stored them, and the
+/// attachment) as this site's ingestion would (<c>PublishGeneration</c>). The source's page or
+/// document, <paramref name="Root"/>, is named so that the write can be refused as purged once the
+/// rows are gone (X-2). The generation identifier is derived from source, tool-chain versions and
+/// configuration (G-1), and the output hash from <paramref name="Chunks"/>, which stand in for the
+/// extractor's output so that a test can make two sites derive different texts (G-3). Where the
+/// generation row already exists: at the origin site of the source, its derivation publishes and
+/// replaces a row another site published (G-3, ruling R2); elsewhere it is a re-derivation (G-8),
+/// which stores the chunks only under the recorded hash and publishes nothing.
+/// <see cref="GenerationPublished.ChunksStored"/> says whether chunks were stored, and the
 /// outcome's changes whether it published.
 /// Logs: <c>DerivationGeneration.PublishGeneration</c>, with its chunks, when this site publishes.
 /// </summary>
@@ -51,6 +55,7 @@ public sealed record PublishGeneration(
     SiteRef Site,
     EntityRef Actor,
     EntityRef Source,
+    EntityRef Root,
     int ExtractorVersion,
     int ChunkerVersion,
     EntityRef Configuration,
@@ -58,13 +63,16 @@ public sealed record PublishGeneration(
 
 /// <summary>
 /// Publishes an embedding set of one generation in one space as this site's embedding job would
-/// (<c>PublishEmbeddings</c>). It carries the output hash of the text it embedded: by default the
+/// (<c>PublishEmbeddings</c>). It names the generation's source and the source's page or document,
+/// so that it can be refused as purged once the rows are gone (X-2, X-9; finding N-H1). It carries
+/// the output hash of the text it embedded: by default the
 /// hash of the chunks this site holds for the generation; a test may name another to stand for a
 /// set computed before the site learned its text lost (G-3, D-4). Vectors are generated from
 /// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ.
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
-public sealed record PublishEmbeddings(SiteRef Site, EntityRef Actor, EntityRef Generation, EntityRef Space)
+public sealed record PublishEmbeddings(
+    SiteRef Site, EntityRef Actor, EntityRef Source, EntityRef Root, EntityRef Generation, EntityRef Space)
     : SiteWrite<Done>(Site, Actor)
 {
     public ContentHash? EmbeddedOutputHash { get; init; }
@@ -97,11 +105,11 @@ public enum EmbeddingSpaceRole
 // ---- Conversations ---------------------------------------------------------------------------
 
 /// <summary>
-/// Creates a conversation owned by the actor with its first message, a user message (ruling N2).
-/// Logs: <c>Conversation.Create</c>, then <c>Message.Create</c>.
+/// Creates an empty conversation owned by the actor; each message is a change of its own (ruling D7).
+/// Logs: <c>Conversation.Create</c>.
 /// </summary>
-public sealed record CreateConversation(SiteRef Site, EntityRef Actor, ConversationKind Kind, string FirstMessage)
-    : SiteWrite<ConversationCreated>(Site, Actor)
+public sealed record CreateConversation(SiteRef Site, EntityRef Actor, ConversationKind Kind)
+    : SiteWrite<EntityRef>(Site, Actor)
 {
     public string Title { get; init; } = "Conversation";
 
@@ -111,9 +119,11 @@ public sealed record CreateConversation(SiteRef Site, EntityRef Actor, Conversat
 
 /// <summary>
 /// Adds a message with its citations, written in the same change (X-8). Each prompt source and
-/// each citation records the page or document its source belongs to (X-7). The prompt sources'
-/// and citations' roots are purge references of the write (X-2): after such a purge the message
-/// is stored with blank quoted text and, after an expunge, redacted.
+/// each citation records the page or document its source belongs to (X-7). The source of every
+/// citation is added to the prompt sources, as the data model requires (finding N-M5), so a test
+/// that gives citations only gets redaction by them under X-7. The prompt sources' and citations'
+/// roots are purge references of the write (X-2): after such a purge the message is stored with
+/// blank quoted text and, after an expunge, redacted.
 /// Logs: <c>Message.Create</c>, its citations in its payload.
 /// </summary>
 public sealed record AddMessage(SiteRef Site, EntityRef Actor, EntityRef Conversation, MessageRole Role, string Content)
@@ -168,7 +178,7 @@ public enum MessageOutcome
 /// Logs, each in a transaction of its own (X-4): for named entities, one purge per entity, a
 /// project's pages and documents before the project, then an administrative audit event
 /// (<see cref="AuditActions.Expunge"/>) with the reason; for a principal's conversations, one purge
-/// per conversation held, then the request's administrative audit event
+/// per conversation held, then, after them, the request's administrative audit event
 /// (<see cref="AuditActions.ConversationsOfExpunged"/>), whose HLC the flag of X-8 compares with.
 /// A purge's entity type is the purged kind (finding H4).
 /// </summary>
@@ -204,8 +214,13 @@ public abstract record ExpungeTarget
 public sealed record DeleteConversation(SiteRef Site, EntityRef Actor, EntityRef Conversation)
     : SiteWrite<Done>(Site, Actor);
 
-/// <summary>A conversation and its first message.</summary>
-public sealed record ConversationCreated(EntityRef Conversation, EntityRef FirstMessage);
+/// <summary>
+/// An administrator's dismissal of a conversation's flag for one request (X-8, ruling D5): it names
+/// the conversation and the request's audit event, and clears the flag for that request only.
+/// Logs: an administrative audit event (<see cref="AuditActions.ConversationFlagDismissed"/>).
+/// </summary>
+public sealed record DismissConversationFlag(SiteRef Site, EntityRef Actor, EntityRef Conversation, EntityRef Request)
+    : SiteWrite<Done>(Site, Actor);
 
 /// <summary>The purges an expunge issued, in the order they were applied.</summary>
 public sealed record ExpungeResult(ValueList<EntityRef> Purged);

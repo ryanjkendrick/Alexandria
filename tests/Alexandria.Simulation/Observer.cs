@@ -85,7 +85,8 @@ public sealed record SeedContents(RegisterState Registers, ValueMap<OriginStream
 public sealed record ChangeLogState(ValueList<StoredChange> Changes);
 
 /// <summary>
-/// One stored change row: the envelope as stored now (a stub has no payload), its form, the site's
+/// One stored change row: the envelope as stored now (on a stub <c>Payload</c> is null, and a revision
+/// stub's payload of graph fields is <c>RevisionGraph</c>, as <see cref="ChangeEnvelope"/> says), its form, the site's
 /// own <c>StoredAt</c> and <c>StoredRunTime</c>, and its <c>Disposition</c> (ruling M8): null for
 /// the site's own writes and for a change still in the buffer.
 /// </summary>
@@ -95,7 +96,7 @@ public sealed record StoredChange(
     DateTimeOffset StoredAt,
     RunningTime StoredRunTime)
 {
-    public ChangeRef Ref => new(Envelope.Id, Envelope.Coordinates);
+    public ChangeRef Ref => new(Envelope.Id, Envelope.Coordinates, Envelope.Hlc);
 
     public ChangeDisposition? Disposition { get; init; }
 }
@@ -132,11 +133,21 @@ public sealed record SiteReport(ValueList<Alert> Alerts)
     /// <summary>X-2: content whose project is purged.</summary>
     public ValueSet<EntityRef> Orphaned { get; init; } = ValueSet<EntityRef>.Empty;
 
-    /// <summary>X-8 (ruling Q4): conversations flagged for a further request.</summary>
-    public ValueSet<EntityRef> ConversationsFlaggedForFurtherRequest { get; init; } = ValueSet<EntityRef>.Empty;
+    /// <summary>X-8: conversations flagged for a further request, each with the request that flags it.</summary>
+    public ValueSet<FlaggedConversation> ConversationsFlaggedForFurtherRequest { get; init; } = ValueSet<FlaggedConversation>.Empty;
 
     /// <summary>K-4: per peer, the age of the oldest change it is holding back.</summary>
     public ValueMap<SiteId, TimeSpan> OldestHeldBackByPeer { get; init; } = ValueMap<SiteId, TimeSpan>.Empty;
+}
+
+/// <summary>A conversation flagged by a request (the request's audit event), until a further request or a dismissal.</summary>
+public readonly record struct FlaggedConversation(EntityRef Conversation, EntityRef Request) : IComparable<FlaggedConversation>
+{
+    public int CompareTo(FlaggedConversation other)
+    {
+        var byConversation = Conversation.CompareTo(other.Conversation);
+        return byConversation != 0 ? byConversation : Request.CompareTo(other.Request);
+    }
 }
 
 public sealed record Alert(AlertKind Kind, bool IsActive)
@@ -179,7 +190,7 @@ public enum AlertKind
     /// <summary>T-8: the wall clock has parted from the monotonic clock since the last corroboration.</summary>
     WallClockParted,
 
-    /// <summary>I-8 (ruling N3): this instance's incarnation is retired; it is read-only.</summary>
+    /// <summary>I-8: this instance's incarnation is retired; it raised its fence to what it wrote and is read-only.</summary>
     SelfFenced,
 
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
@@ -193,6 +204,12 @@ public enum AlertKind
 
     /// <summary>D-10: a change waiting for an entity named by a purge that is buffered as unknown, with that purge.</summary>
     WaitingForUnknownPurge,
+
+    /// <summary>
+    /// D-10: changes received as stubs whose entity is still not in the purge set once the bound has
+    /// passed in running time; the alert names the entity and the stubs (ruling D1, C-116).
+    /// </summary>
+    StubWithoutPurge,
 
     /// <summary>D-7, R-5, I-2: a change rejected (its disposition says why).</summary>
     ChangeRejected,
