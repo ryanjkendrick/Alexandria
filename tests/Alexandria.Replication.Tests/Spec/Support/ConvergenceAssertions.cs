@@ -15,6 +15,8 @@ public static class ConvergenceAssertions
     /// <c>S(A) == S(B)</c>: the replicated state of the named instances is equal, registers and
     /// projections (P-1). There is no default: after a restore or seed the first instance of a site
     /// may be stopped, so the test names the instances it expects to agree, at least two distinct.
+    /// It needs the projections of P0-12; a test of an earlier package asserts registers with
+    /// <see cref="AssertRegistersEqual"/>.
     /// </summary>
     public static async Task AssertConverged(this SpecWorld world, SiteRef first, SiteRef second, params SiteRef[] more)
     {
@@ -34,7 +36,11 @@ public static class ConvergenceAssertions
         AssertSame(await world.Registers(a), await world.Registers(b), $"S({a}).R", $"S({b}).R", "the registers (P-9 keeps them equal)");
     }
 
-    /// <summary><c>S(x).P == P'(x)</c>: the incremental projections equal a full recomputation (P-1).</summary>
+    /// <summary>
+    /// <c>S(x).P == P'(x)</c>: the incremental projections equal a full recomputation (P-1). It needs
+    /// the projections of P0-12; a test of an earlier package asserts registers with
+    /// <see cref="AssertRegistersEqual"/>.
+    /// </summary>
     public static async Task AssertProjectionsMatchRecomputation(this SpecWorld world, SiteRef instance)
     {
         ArgumentNullException.ThrowIfNull(world);
@@ -49,6 +55,8 @@ public static class ConvergenceAssertions
     /// <summary>
     /// <c>fresh-ok</c>: settles the world first, then asserts that the named instances (at least two
     /// distinct) agree, and that at every running instance the projections equal their recomputation.
+    /// It needs the projections of P0-12; a test of an earlier package settles and asserts registers
+    /// with <see cref="AssertRegistersEqual"/>.
     /// </summary>
     public static async Task AssertFreshOk(this SpecWorld world, SiteRef first, SiteRef second, params SiteRef[] more)
     {
