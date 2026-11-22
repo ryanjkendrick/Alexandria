@@ -9,6 +9,8 @@ namespace Alexandria.Replication.Tests.Spec.Support.Examples;
 // words of the rule, the world from SpecWorld, the shorthand of the coverage through the support
 // helpers, and assertions on observations. They are real tests of their cases and stay on the
 // pending list until their cases pass. A group's author adds further tests to the same case.
+// The examples of groups before P0-12 assert convergence on registers: projections and their
+// recomputation arrive with P0-12.
 //
 // Cases: C-003 (T-5; group P0-8), C-013 (R-1, R-2; P0-9), C-004 (T-4, T-6; P0-10),
 // C-012 (I-8; P0-11), C-029 (P-5; P0-12), C-043 (X-1; P0-13), C-092 (X-1, X-8; P0-14),
@@ -21,12 +23,11 @@ public sealed class ExampleCaseTests
     public async Task C003_a_wall_clock_that_jumps_thirty_days_ahead_while_running_refuses_the_write()
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
         var logBefore = await w.Log(w.A);
         var lastHlcBefore = (await w.Replication(w.A)).LastHlc;
 
         await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromDays(30)));
-        var outcome = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the jump" });
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the jump"));
 
         outcome.AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockJumped);
         (await w.Report(w.A)).AssertAlertActive(AlertKind.ClockJumped);
@@ -72,7 +73,8 @@ public sealed class ExampleCaseTests
         (await w.Disposition(w.B, a.Last())).AssertDisposition(ChangeDisposition.Superseded, "A's older title at B");
         (await w.Disposition(w.B, x.Last())).AssertDisposition(ChangeDisposition.Applied, "A's position at B");
         (await w.Disposition(w.A, b.Last())).AssertDisposition(ChangeDisposition.Applied, "B's title at A");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- P0-10 -------------------------------------------------------------------------------
