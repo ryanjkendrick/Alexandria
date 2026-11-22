@@ -1,0 +1,40 @@
+# Ledger
+
+The state of every work package of the [implementation plan](../implementation-plan.md). The lead
+reads this at the start of every working session and before every delegation, and updates it in
+the pull request that changes a package's state.
+
+States: not started, briefed, tests frozen, in implementation, in review, merged.
+
+## Phase 0
+
+| Package | State | Branch | Pull request | Model, effort used | Review record | Evidence | Open findings |
+|---------|-------|--------|--------------|--------------------|---------------|----------|---------------|
+| P0-0 | merged | `feature/implementation-plan` | - | Lead | [P0-0](reviews/P0-0.md) | document checks, 2026-11-22 | The phase column is checked by P0-4 |
+| P0-1 | briefed | `feature/p0-1-skeleton` | - | - | - | - | - |
+| P0-2 | briefed | `feature/p0-2-ci` | - | - | - | - | - |
+| P0-3 | briefed | `feature/p0-3-catalogue` | - | - | - | - | - |
+| P0-4 | briefed | `feature/p0-4-contract` | - | - | - | - | - |
+| P0-5 | not started | - | - | - | - | - | - |
+| P0-6 | not started | - | - | - | - | - | - |
+| P0-7 | not started | - | - | - | - | - | - |
+| P0-8 | not started | - | - | - | - | - | - |
+| P0-9 | not started | - | - | - | - | - | - |
+| P0-10 | not started | - | - | - | - | - | - |
+| P0-11 | not started | - | - | - | - | - | - |
+| P0-12 | not started | - | - | - | - | - | - |
+| P0-13 | not started | - | - | - | - | - | - |
+| P0-14 | not started | - | - | - | - | - | - |
+| P0-15 | not started | - | - | - | - | - | - |
+| P0-16 | not started | - | - | - | - | - | - |
+| P0-17 | not started | - | - | - | - | - | - |
+| P0-18 | not started | - | - | - | - | - | - |
+| P0-19 | not started | - | - | - | - | - | - |
+
+## Notes for whoever picks this up
+
+- Briefs are in [briefs/](briefs/). A brief is the whole instruction for a package apart from
+  the owner's rules for what may be written in this repository, which the lead gives each agent
+  directly.
+- Pull requests begin with P0-1. P0-0 was merged as the design-review rounds were, before any
+  continuous integration existed.

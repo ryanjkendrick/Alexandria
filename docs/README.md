@@ -19,6 +19,8 @@
   [fifteenth](architecture/reviews/2026-11-21-fifteenth-review.md),
   [sixteenth](architecture/reviews/2026-11-21-sixteenth-review.md)
 - [Roadmap](roadmap.md)
+- [Implementation plan](implementation-plan.md), with its working records in
+  [implementation/](implementation/ledger.md)
 
 Deep dives:
 

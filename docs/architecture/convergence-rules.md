@@ -18,7 +18,8 @@ implementation or a test is held to is here.
 - **Tests name rules.** Every test in `Alexandria.Replication.Tests` carries the identifiers of
   the rules it exercises as traits. A meta-test fails the build when a rule in this document has no
   test, or a test names a rule that does not exist. The [case table](#cases) maps each
-  counterexample found in review to the rules that settle it.
+  counterexample found in review to the rules that settle it, with an identifier of its own and
+  the phase of the [roadmap](../roadmap.md) in which it is demonstrated.
 - **The rule version is part of the protocol.** A change to any rule that alters what a site
   computes from the same replicated rows raises the rule version at the head of this document
   (rule P-9).
@@ -692,119 +693,132 @@ a pin says so. The `Blob` row is site-local and is written when the bytes are st
 Each row is a counterexample or scenario raised in a design review and kept as a regression test
 named after the rules it exercises.
 
-| Case | Rules |
-|------|-------|
-| Transactions that commit out of allocation order | T-1, T-2 |
-| A site clock 90 seconds fast; no row ends with different HLCs at the two sites and no local follow-up write is dropped | T-3, T-4 |
-| A clock that jumps thirty days forward while running; the guard refuses the write | T-5 |
-| A deferred stream accepted with the override, after which the origin accepts the receiver's writes without a second override | T-4, T-6 |
-| A reboot longer than the skew bound, with and without corroboration; a service restart within one boot | T-5 |
-| A backward clock jump at the origin followed by a delete; the purge still waits the full minimum age | K-2, X-3 |
-| Restoring the same backup twice; two concurrent restores | I-1, I-4, I-5 |
-| A second restore on a slow clock that explicitly retires the first; exactly one current incarnation remains | I-4, I-5, I-6 |
-| A restore performed while the link is down, then reconnection | I-2, I-3 |
-| A retired incarnation's unreplicated backup changes reaching the peer under the fence | I-2 |
-| A fence that rises after its cursor was complete; a complete retired stream not re-pulled | I-3, I-7 |
-| A stale instance fencing itself | I-8 |
-| Last-writer-wins with changes delivered in reverse order | R-1, R-2 |
-| A member removed at one site and re-added at the other during a partition, in both HLC orders and both delivery orders; a removal arriving after an older update | R-1, R-3 |
-| A local group member and a label removed and re-added concurrently | R-3 |
-| A local password changed at one site and the account disabled at the other | R-2, R-3 |
-| One permanently buffered change followed by more than a batch of later changes | D-5 |
-| A buffered change whose blob is condemned while it waits | D-6, K-5 |
-| A transient page-tree cycle created across a partition, in every delivery permutation | P-2 |
-| A requested parent that is deleted, purged or moved to another project | P-2, X-2 |
-| A key created, renamed and concurrently reused | P-3 |
-| Requested keys `ops`, `ops` and `ops-2` through creation, rename, deletion and restoration in different delivery orders; deleting and restoring the first holder moves no key | P-3 |
-| Key allocation across delete, restore and purge | P-3, X-1 |
-| A merge revision arriving before one of its parents | D-3, P-4 |
-| A merge revision arriving at a site whose current head differs from the merge's first parent | P-4 |
-| A delete concurrent with an unseen revision, in both delivery orders and with the delete later than the edit | P-5 |
-| Two concurrent deletes observing different heads | P-5, R-4 |
-| A replicated revision arriving after a delete raises the banner and does not clear it; the keep action clears it | P-5 |
-| A concurrent drag-reorder of a deleted page | P-5 |
-| A project deleted at one site after content was created at, moved to or attached within it at the other, in both delivery orders; the flag is identical at both sites and cleared by a confirming delete | P-6, N-3 |
-| An attachment deleted at one site and restored at the other | P-7 |
-| A restored site receiving its own page before the peer's project | D-1, D-2 |
-| A seed export's cursor for the exporter's own stream | I-1, D-5 |
-| Generations with different output hashes, and embeddings of the losing text, delivered in opposite orders | G-3, D-4 |
-| A restored site replaying the peer's embeddings of the winning text before its own winning generation | D-4 |
-| A generation published, its change-log entry pruned, another site seeded, and embedding catch-up completing there | D-4, N-4 |
-| An embedding set arriving for a source that was superseded, or moved into a lexical-only project, meanwhile | D-4, G-5 |
-| Two sites embedding the same chunk in the same space | G-4 |
-| The chunking configuration changed differently at both sites during a partition | G-2, P-8 |
-| A superseded revision's chunks collected at one site and still held at the other; selection for the current revision is identical | G-6 |
-| A purge delivered before and after a late edit, restore or move touching the purged entity | X-1, X-2 |
-| A page moved into a project that is purged meanwhile; orphaned at both sites | X-2, X-4 |
-| The same entity purged at both sites | X-1 |
-| The head revision of a page expunged: the parent becomes current at both sites | X-6, P-4 |
-| A middle revision expunged: no new head appears | X-6, P-4 |
-| A merge revision expunged: its parents are heads again and the page is in conflict | X-6, P-4 |
-| The observed head of a deleted page expunged: the page stays deleted | X-6, P-5 |
-| A late revision naming an expunged revision as its parent | X-6, D-2 |
-| A peer deregistered with unacknowledged changes; pruning resumes and the peer must be seeded | K-4, K-1 |
-| Incremental projections compared with a full recomputation after every random run | P-1 |
-| A rule-version change: both sites re-project and agree | P-9 |
-| Identifiers generated at two disconnected sites never collide; the same directory principal, chunking configuration and embedding space created at both are one row, with the probe vectors of the lowest site id | N-1, N-2 |
-| A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1 |
-| A batch delivered twice, and a crash in the middle of a batch followed by a replay; every change is applied once | D-7 |
-| A change applied before the membership that authorised it arrives | D-8 |
-| A change with an operation the receiver does not know, buffered and applied after the upgrade | D-9 |
-| A change whose dependency never arrives, reported after the bound | D-10 |
-| A second write to a revision, a message or an audit event is rejected | R-5 |
-| Schema check: no replicated row carries a count or a fact about one site | R-6, R-7 |
-| Schema check: every replicated relation has a removed value, and no handler deletes a replicated row outside the three listed removals | R-3, K-3 |
-| A stream stamped far in the future and accepted by override; lag is still reported from wall-clock fields and removals are only delayed | T-7, K-2 |
-| The same generation derived at both sites with identical output; the second publication changes nothing but the recorded publisher | G-1, D-7 |
-| An origin that cuts over, retires a space or is restored after its peer began waiting for its vectors; the peer embeds locally | G-7 |
-| A page purged: its rows, revisions, attachments, generations, chunks and vectors are gone, citations are blanked, change payloads are stubs with sequences still gap-free, and a seed taken afterwards carries none of the content | X-5, T-1 |
-| An expunge redacts the messages that drew on the source at both sites and releases a seed-export pin | X-7 |
-| The same system role granted at both sites during a partition, then revoked once; there is one row and it is revoked at both | R-3, N-2 |
-| A profile removed from a restricted project's allow-list at one site while another is added at the other; the removed profile stays removed. The same for the principals of a restricted profile | R-8, R-3 |
-| Schema check: no replicated collection that grants is a single list register, and every relation row has a derived identifier | R-8, N-2 |
-| A restored site that receives the purge of a revision before the revision itself and before its child; effective heads and liveness equal the peer's | X-6, D-3, P-4 |
-| A site that reboots with its wall clock a hundred days fast and accepts the time; nothing is purged and no log is pruned until the window has passed in running time | K-2, T-5 |
-| A clock gaining fifty seconds every few minutes; every step is accepted and the drift alert fires at both sites | T-8 |
-| A superseded generation collected at both sites, its revision made current again by an expunge, and a site whose re-derivation gives another hash; it stores nothing and obtains the recorded chunks from its peer | G-8, G-3 |
-| A source deleted and restored within a minute at one site while its origin's embedding set is in flight; the set is discarded and the reconciler replaces it | D-4, G-7 |
-| A tool-chain upgrade; the older generation keeps answering vector queries until the newer one is embedded | G-6, P-8 |
-| Two sites on different rule versions and an entity one computes as deleted and the other as delete-conflicted; retention purges nothing, and a peer below the minimum compatible version is refused | P-9, X-3 |
-| An embedding set that arrives before its embedding space row, and one for a space this site does not serve | D-4 |
-| A deregistered peer that keeps running; it is refused, fences itself and alerts | K-4, I-8 |
-| A conversation deleted at one site while a message is sent in it at the other, in both delivery orders; it is gone at both, and the late message's change is stored without its payload | X-8, X-2 |
-| A restored site that receives the purge of a conversation before its creation and its messages; no row of it is stored and the late changes are stubs | X-8, X-1, D-2 |
-| A conversation purged: its row, messages and citations are gone, change payloads are stubs with sequences still gap-free, buffered changes have become stubs, and a seed taken afterwards carries none of its text | X-8, X-5 |
-| An administrator's request to purge every conversation of a principal; those held are purged, and one that arrives from the peer afterwards stays and is flagged at both sites | X-8, X-4, X-7 |
-| A purge applied while the site is generating an answer in the conversation, and a question sent from a view opened before the purge; nothing is stored at either site | X-8, X-2 |
-| An answer that arrives after its conversation's purge and whose question was never received; it is a no-op at once, is not buffered and is never reported as lost history | X-2, D-1, D-10 |
-| A restored site that meets a stubbed change before the purge that caused it; the stub is a no-op and the purge then removes the entity | X-2, X-1 |
-| A restored site replaying a purge from its peer's copy of its own retired stream, after the peer stubbed the entity's other changes; the purge kept its payload and the entity is removed | X-2, X-5, X-1 |
-| A late attachment change for a purged page that names a blob; it is stored as a stub, the blob is not kept live by it and is not fetched | X-2, K-5 |
-| A generation and an embedding set for a revision of a page that is purged meanwhile; both are no-ops at once, nothing is buffered and the vector blob is not kept | X-9, X-2, D-4 |
-| A revision buffered for a missing parent when its page is purged; it becomes a stub, leaves the buffer, and the applied watermark advances | X-5, D-5 |
-| An audit event and a label assignment that arrive after the purge of the entity they concern; the audit event is stored at both sites and the label assignment is a no-op | X-9 |
-| Schema check: every change type has a purge scope in the table, and every stub is marked | X-9, X-2 |
-| Retention purges a page at one site while an administrator expunges it at the other; both sites end with the same purge row, redact the same messages and condemn the same blobs | X-1, X-7 |
-| The same conversation purged by its owner at one site and expunged by an administrator at the other; both sites end with the same purge row, expunged, with the lower HLC | X-1, X-8 |
-| A message that drew on an expunged source and arrives after the expunge, at the peer and at a restored site; it is stored redacted, its citation has no quoted text, and the payload of its change is the redacted form | X-7, X-5 |
-| An editor saving into a page purged while it was open, and an embedding job publishing for a purged source; both are refused, and the job finishes without a retry | X-2 |
-| A local writer and the application of a purge run against each other repeatedly; no row is ever left in a purged entity | X-2 |
-| A purge carrying a removal version the receiver does not implement; it is buffered as unknown and applied whole after the upgrade, writes accepted meanwhile are removed with it, and it is never reported as lost history | D-9, D-10, X-8 |
-| A citation's quoted text and a redaction are the only changes a purge makes to a row that refers to the purged entity; no purge fails because of a reference | N-5, X-5 |
-| A replicated revision applied at a site at the moment an administrator there expunges its page, run repeatedly; no row and no payload of the page is left | X-2 |
-| A page purged at one site while one of its revisions is expunged at the other; both sites hold both purge rows and no stub row | X-6, X-5, X-1 |
-| A project expunged: the purge of each of its pages is an expunge, the messages that drew on them are redacted at both sites, and a page moved out at the other site meanwhile is purged at both | X-4, X-7 |
-| A change that depends on an entity whose purge is buffered as unknown; it is reported with that purge and not as lost history, and applies after the upgrade | D-9, D-10 |
-| A page orphaned by the purge of its project: its later edits and derived data apply, a late membership of the project is a no-op, and both sites agree | X-2, X-9, X-4 |
-| A cited source purged by retention: the citation's quoted text is blank in its row and in the payload of the message's change, at both sites | X-5 |
-| A delete acknowledged by the peer, then a partition during which the peer restores the entity and the minimum age passes; the deleting site issues no purge until it is current again, receives the restore and purges nothing. The same for a site restored and opened isolated | X-3, X-1 |
-| An assistant's answer stored locally, and a replicated message applied, each raced repeatedly against an expunge and a retention purge of a page it cites; no unredacted message, quoted text or change payload survives at either site | X-2, X-5, X-7 |
-| An embedding set for a generation that a tool-chain upgrade or a seed has left behind, and one for a generation whose chunks no site can supply and that a newer generation replaces; each is discarded, nothing stays buffered and the applied watermark advances | D-4, G-6, G-8 |
-| Two embedding profiles of one space, one allowed by a restricted project and one not, and the allowed one retired; a site running the other never sends that project's text to it, and an external profile never has a built-in profile's space | G-5 |
-| A project deleted while an unrelated change in the same stream is buffered, and after the deleting site retired an incarnation of its own; confirming the deletion clears the unseen-content flag, and content that arrives later still raises it | P-6, I-7 |
-| A seed taken while a change is buffered at the exporter; catch-up replays revisions, messages and audit events the seed already holds and completes, and a conflicting write to an existing revision is rejected | D-7, R-5 |
-| A local page creation and a move into a project, each raced against an expunge of that project; the write is refused or the page is purged with the project, and no orphan is left at the expunging site | X-2, X-4 |
-| A backup taken at sequence 100 is restored while the peer holds later changes of that incarnation; the credential reset is audited and a break-glass password set, both under the new incarnation; no coordinates are used for two changes and the sites converge after replay | I-9, I-1 |
-| The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3 |
-| A backup paused just after its snapshot, an expunge of a document the snapshot references, a collection run, and the backup resumed; nothing is swept until the backup's pins exist, and the backup holds every byte it references | K-5, X-7 |
-| A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 |
+- **Identifiers are stable.** A case keeps its identifier for life, as a rule does. New cases
+  take the next number; a case that is withdrawn keeps its number and is marked so. A test
+  carries the identifier of its case beside the identifiers of its rules.
+- **The phase says where the case is demonstrated.** The first phase listed is where the outcome
+  the rules require is shown, in the simulation harness for phase 0. A later phase in the same
+  cell means the case also names a mechanism that arrives then (a job, a file, a transfer, the
+  platform's clock), and its test is extended there under the same identifier. A case whose
+  first phase is later than 0 cannot be shown at all without that mechanism. Phase 3 runs every
+  case again over the real protocol, so it is listed only where it adds something.
+- **A gate is held to its own phase.** The meta-test fails at the gate of a phase when a case
+  listing that phase has no passing test. A rule is held to the earliest gate at which one of
+  its cases is due.
+
+| Id | Case | Rules | Phase |
+|----|------|-------|-------|
+| C-001 | Transactions that commit out of allocation order | T-1, T-2 | 0 |
+| C-002 | A site clock 90 seconds fast; no row ends with different HLCs at the two sites and no local follow-up write is dropped | T-3, T-4 | 0 |
+| C-003 | A clock that jumps thirty days forward while running; the guard refuses the write | T-5 | 0 |
+| C-004 | A deferred stream accepted with the override, after which the origin accepts the receiver's writes without a second override | T-4, T-6 | 0 |
+| C-005 | A reboot longer than the skew bound, with and without corroboration; a service restart within one boot | T-5 | 0, 1B |
+| C-006 | A backward clock jump at the origin followed by a delete; the purge still waits the full minimum age | K-2, X-3 | 0 |
+| C-007 | Restoring the same backup twice; two concurrent restores | I-1, I-4, I-5 | 0, 1A |
+| C-008 | A second restore on a slow clock that explicitly retires the first; exactly one current incarnation remains | I-4, I-5, I-6 | 0 |
+| C-009 | A restore performed while the link is down, then reconnection | I-2, I-3 | 0 |
+| C-010 | A retired incarnation's unreplicated backup changes reaching the peer under the fence | I-2 | 0 |
+| C-011 | A fence that rises after its cursor was complete; a complete retired stream not re-pulled | I-3, I-7 | 0 |
+| C-012 | A stale instance fencing itself | I-8 | 0 |
+| C-013 | Last-writer-wins with changes delivered in reverse order | R-1, R-2 | 0 |
+| C-014 | A member removed at one site and re-added at the other during a partition, in both HLC orders and both delivery orders; a removal arriving after an older update | R-1, R-3 | 0 |
+| C-015 | A local group member and a label removed and re-added concurrently | R-3 | 0 |
+| C-016 | A local password changed at one site and the account disabled at the other | R-2, R-3 | 0 |
+| C-017 | One permanently buffered change followed by more than a batch of later changes | D-5 | 0 |
+| C-018 | A buffered change whose blob is condemned while it waits | D-6, K-5 | 1A |
+| C-019 | A transient page-tree cycle created across a partition, in every delivery permutation | P-2 | 0 |
+| C-020 | A requested parent that is deleted, purged or moved to another project | P-2, X-2 | 0 |
+| C-021 | A key created, renamed and concurrently reused | P-3 | 0 |
+| C-022 | Requested keys `ops`, `ops` and `ops-2` through creation, rename, deletion and restoration in different delivery orders; deleting and restoring the first holder moves no key | P-3 | 0 |
+| C-023 | Key allocation across delete, restore and purge | P-3, X-1 | 0 |
+| C-024 | A merge revision arriving before one of its parents | D-3, P-4 | 0 |
+| C-025 | A merge revision arriving at a site whose current head differs from the merge's first parent | P-4 | 0 |
+| C-026 | A delete concurrent with an unseen revision, in both delivery orders and with the delete later than the edit | P-5 | 0 |
+| C-027 | Two concurrent deletes observing different heads | P-5, R-4 | 0 |
+| C-028 | A replicated revision arriving after a delete raises the banner and does not clear it; the keep action clears it | P-5 | 0 |
+| C-029 | A concurrent drag-reorder of a deleted page | P-5 | 0 |
+| C-030 | A project deleted at one site after content was created at, moved to or attached within it at the other, in both delivery orders; the flag is identical at both sites and cleared by a confirming delete | P-6, N-3 | 0 |
+| C-031 | An attachment deleted at one site and restored at the other | P-7 | 0 |
+| C-032 | A restored site receiving its own page before the peer's project | D-1, D-2 | 0 |
+| C-033 | A seed export's cursor for the exporter's own stream | I-1, D-5 | 0, 1B |
+| C-034 | Generations with different output hashes, and embeddings of the losing text, delivered in opposite orders | G-3, D-4 | 0 |
+| C-035 | A restored site replaying the peer's embeddings of the winning text before its own winning generation | D-4 | 0 |
+| C-036 | A generation published, its change-log entry pruned, another site seeded, and embedding catch-up completing there | D-4, N-4 | 0 |
+| C-037 | An embedding set arriving for a source that was superseded, or moved into a lexical-only project, meanwhile | D-4, G-5 | 0 |
+| C-038 | Two sites embedding the same chunk in the same space | G-4 | 0 |
+| C-039 | The chunking configuration changed differently at both sites during a partition | G-2, P-8 | 0 |
+| C-040 | A superseded revision's chunks collected at one site and still held at the other; selection for the current revision is identical | G-6 | 0 |
+| C-041 | A purge delivered before and after a late edit, restore or move touching the purged entity | X-1, X-2 | 0 |
+| C-042 | A page moved into a project that is purged meanwhile; orphaned at both sites | X-2, X-4 | 0 |
+| C-043 | The same entity purged at both sites | X-1 | 0 |
+| C-044 | The head revision of a page expunged: the parent becomes current at both sites | X-6, P-4 | 0 |
+| C-045 | A middle revision expunged: no new head appears | X-6, P-4 | 0 |
+| C-046 | A merge revision expunged: its parents are heads again and the page is in conflict | X-6, P-4 | 0 |
+| C-047 | The observed head of a deleted page expunged: the page stays deleted | X-6, P-5 | 0 |
+| C-048 | A late revision naming an expunged revision as its parent | X-6, D-2 | 0 |
+| C-049 | A peer deregistered with unacknowledged changes; pruning resumes and the peer must be seeded | K-4, K-1 | 0 |
+| C-050 | Incremental projections compared with a full recomputation after every random run | P-1 | 0 |
+| C-051 | A rule-version change: both sites re-project and agree | P-9 | 0 |
+| C-052 | Identifiers generated at two disconnected sites never collide; the same directory principal, chunking configuration and embedding space created at both are one row, with the probe vectors of the lowest site id | N-1, N-2 | 0 |
+| C-053 | A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1 | 0 |
+| C-054 | A batch delivered twice, and a crash in the middle of a batch followed by a replay; every change is applied once | D-7 | 0 |
+| C-055 | A change applied before the membership that authorised it arrives | D-8 | 0 |
+| C-056 | A change with an operation the receiver does not know, buffered and applied after the upgrade | D-9 | 0 |
+| C-057 | A change whose dependency never arrives, reported after the bound | D-10 | 0 |
+| C-058 | A second write to a revision, a message or an audit event is rejected | R-5 | 0 |
+| C-059 | Schema check: no replicated row carries a count or a fact about one site | R-6, R-7 | 0, then every phase |
+| C-060 | Schema check: every replicated relation has a removed value, and no handler deletes a replicated row outside the three listed removals | R-3, K-3 | 0, then every phase |
+| C-061 | A stream stamped far in the future and accepted by override; lag is still reported from wall-clock fields and removals are only delayed | T-7, K-2 | 0 |
+| C-062 | The same generation derived at both sites with identical output; the second publication changes nothing but the recorded publisher | G-1, D-7 | 0 |
+| C-063 | An origin that cuts over, retires a space or is restored after its peer began waiting for its vectors; the peer embeds locally | G-7 | 0, 2 |
+| C-064 | A page purged: its rows, revisions, attachments, generations, chunks and vectors are gone, citations are blanked, change payloads are stubs with sequences still gap-free, and a seed taken afterwards carries none of the content | X-5, T-1 | 0, 1B |
+| C-065 | An expunge redacts the messages that drew on the source at both sites and releases a seed-export pin | X-7 | 0, 1B |
+| C-066 | The same system role granted at both sites during a partition, then revoked once; there is one row and it is revoked at both | R-3, N-2 | 0 |
+| C-067 | A profile removed from a restricted project's allow-list at one site while another is added at the other; the removed profile stays removed. The same for the principals of a restricted profile | R-8, R-3 | 0 |
+| C-068 | Schema check: no replicated collection that grants is a single list register, and every relation row has a derived identifier | R-8, N-2 | 0, then every phase |
+| C-069 | A restored site that receives the purge of a revision before the revision itself and before its child; effective heads and liveness equal the peer's | X-6, D-3, P-4 | 0 |
+| C-070 | A site that reboots with its wall clock a hundred days fast and accepts the time; nothing is purged and no log is pruned until the window has passed in running time | K-2, T-5 | 0, 1B |
+| C-071 | A clock gaining fifty seconds every few minutes; every step is accepted and the drift alert fires at both sites | T-8 | 0 |
+| C-072 | A superseded generation collected at both sites, its revision made current again by an expunge, and a site whose re-derivation gives another hash; it stores nothing and obtains the recorded chunks from its peer | G-8, G-3 | 0, 3 |
+| C-073 | A source deleted and restored within a minute at one site while its origin's embedding set is in flight; the set is discarded and the reconciler replaces it | D-4, G-7 | 0, 2 |
+| C-074 | A tool-chain upgrade; the older generation keeps answering vector queries until the newer one is embedded | G-6, P-8 | 0, 2 |
+| C-075 | Two sites on different rule versions and an entity one computes as deleted and the other as delete-conflicted; retention purges nothing, and a peer below the minimum compatible version is refused | P-9, X-3 | 0, 3 |
+| C-076 | An embedding set that arrives before its embedding space row, and one for a space this site does not serve | D-4 | 0 |
+| C-077 | A deregistered peer that keeps running; it is refused, fences itself and alerts | K-4, I-8 | 0, 3 |
+| C-078 | A conversation deleted at one site while a message is sent in it at the other, in both delivery orders; it is gone at both, and the late message's change is stored without its payload | X-8, X-2 | 0 |
+| C-079 | A restored site that receives the purge of a conversation before its creation and its messages; no row of it is stored and the late changes are stubs | X-8, X-1, D-2 | 0 |
+| C-080 | A conversation purged: its row, messages and citations are gone, change payloads are stubs with sequences still gap-free, buffered changes have become stubs, and a seed taken afterwards carries none of its text | X-8, X-5 | 0, 2 |
+| C-081 | An administrator's request to purge every conversation of a principal; those held are purged, and one that arrives from the peer afterwards stays and is flagged at both sites | X-8, X-4, X-7 | 0 |
+| C-082 | A purge applied while the site is generating an answer in the conversation, and a question sent from a view opened before the purge; nothing is stored at either site | X-8, X-2 | 0, 2 |
+| C-083 | An answer that arrives after its conversation's purge and whose question was never received; it is a no-op at once, is not buffered and is never reported as lost history | X-2, D-1, D-10 | 0 |
+| C-084 | A restored site that meets a stubbed change before the purge that caused it; the stub is a no-op and the purge then removes the entity | X-2, X-1 | 0 |
+| C-085 | A restored site replaying a purge from its peer's copy of its own retired stream, after the peer stubbed the entity's other changes; the purge kept its payload and the entity is removed | X-2, X-5, X-1 | 0 |
+| C-086 | A late attachment change for a purged page that names a blob; it is stored as a stub, the blob is not kept live by it and is not fetched | X-2, K-5 | 1A, 3 |
+| C-087 | A generation and an embedding set for a revision of a page that is purged meanwhile; both are no-ops at once, nothing is buffered and the vector blob is not kept | X-9, X-2, D-4 | 0, 1A |
+| C-088 | A revision buffered for a missing parent when its page is purged; it becomes a stub, leaves the buffer, and the applied watermark advances | X-5, D-5 | 0 |
+| C-089 | An audit event and a label assignment that arrive after the purge of the entity they concern; the audit event is stored at both sites and the label assignment is a no-op | X-9 | 0 |
+| C-090 | Schema check: every change type has a purge scope in the table, and every stub is marked | X-9, X-2 | 0, then every phase |
+| C-091 | Retention purges a page at one site while an administrator expunges it at the other; both sites end with the same purge row, redact the same messages and condemn the same blobs | X-1, X-7 | 0, 1B |
+| C-092 | The same conversation purged by its owner at one site and expunged by an administrator at the other; both sites end with the same purge row, expunged, with the lower HLC | X-1, X-8 | 0 |
+| C-093 | A message that drew on an expunged source and arrives after the expunge, at the peer and at a restored site; it is stored redacted, its citation has no quoted text, and the payload of its change is the redacted form | X-7, X-5 | 0 |
+| C-094 | An editor saving into a page purged while it was open, and an embedding job publishing for a purged source; both are refused, and the job finishes without a retry | X-2 | 0, 2 |
+| C-095 | A local writer and the application of a purge run against each other repeatedly; no row is ever left in a purged entity | X-2 | 0 |
+| C-096 | A purge carrying a removal version the receiver does not implement; it is buffered as unknown and applied whole after the upgrade, writes accepted meanwhile are removed with it, and it is never reported as lost history | D-9, D-10, X-8 | 0 |
+| C-097 | A citation's quoted text and a redaction are the only changes a purge makes to a row that refers to the purged entity; no purge fails because of a reference | N-5, X-5 | 0 |
+| C-098 | A replicated revision applied at a site at the moment an administrator there expunges its page, run repeatedly; no row and no payload of the page is left | X-2 | 0 |
+| C-099 | A page purged at one site while one of its revisions is expunged at the other; both sites hold both purge rows and no stub row | X-6, X-5, X-1 | 0 |
+| C-100 | A project expunged: the purge of each of its pages is an expunge, the messages that drew on them are redacted at both sites, and a page moved out at the other site meanwhile is purged at both | X-4, X-7 | 0 |
+| C-101 | A change that depends on an entity whose purge is buffered as unknown; it is reported with that purge and not as lost history, and applies after the upgrade | D-9, D-10 | 0 |
+| C-102 | A page orphaned by the purge of its project: its later edits and derived data apply, a late membership of the project is a no-op, and both sites agree | X-2, X-9, X-4 | 0 |
+| C-103 | A cited source purged by retention: the citation's quoted text is blank in its row and in the payload of the message's change, at both sites | X-5 | 0 |
+| C-104 | A delete acknowledged by the peer, then a partition during which the peer restores the entity and the minimum age passes; the deleting site issues no purge until it is current again, receives the restore and purges nothing. The same for a site restored and opened isolated | X-3, X-1 | 0 |
+| C-105 | An assistant's answer stored locally, and a replicated message applied, each raced repeatedly against an expunge and a retention purge of a page it cites; no unredacted message, quoted text or change payload survives at either site | X-2, X-5, X-7 | 0, 2 |
+| C-106 | An embedding set for a generation that a tool-chain upgrade or a seed has left behind, and one for a generation whose chunks no site can supply and that a newer generation replaces; each is discarded, nothing stays buffered and the applied watermark advances | D-4, G-6, G-8 | 0 |
+| C-107 | Two embedding profiles of one space, one allowed by a restricted project and one not, and the allowed one retired; a site running the other never sends that project's text to it, and an external profile never has a built-in profile's space | G-5 | 0, 2 |
+| C-108 | A project deleted while an unrelated change in the same stream is buffered, and after the deleting site retired an incarnation of its own; confirming the deletion clears the unseen-content flag, and content that arrives later still raises it | P-6, I-7 | 0 |
+| C-109 | A seed taken while a change is buffered at the exporter; catch-up replays revisions, messages and audit events the seed already holds and completes, and a conflicting write to an existing revision is rejected | D-7, R-5 | 0, 1B |
+| C-110 | A local page creation and a move into a project, each raced against an expunge of that project; the write is refused or the page is purged with the project, and no orphan is left at the expunging site | X-2, X-4 | 0 |
+| C-111 | A backup taken at sequence 100 is restored while the peer holds later changes of that incarnation; the credential reset is audited and a break-glass password set, both under the new incarnation; no coordinates are used for two changes and the sites converge after replay | I-9, I-1 | 0, 1A |
+| C-112 | The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3 | 0 |
+| C-113 | A backup paused just after its snapshot, an expunge of a document the snapshot references, a collection run, and the backup resumed; nothing is swept until the backup's pins exist, and the backup holds every byte it references | K-5, X-7 | 1A |
+| C-114 | A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 | 1A, 3 |
