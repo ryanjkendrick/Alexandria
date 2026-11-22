@@ -7,10 +7,11 @@ namespace Alexandria.Replication.Tests.Spec.P0_9;
 
 // Rules D-7 and R-5 at a seeded site: the replay of a creation whose row is present with the same
 // coordinates, the replay of a change at or below the received cursor with no log row, a second
-// write and reused coordinates after catch-up. With them, the tests of D-7 that need a restore or
-// the skew check: a change above the fence of a retired incarnation is rejected at admission, and
-// the skew check comes before the check for an unknown type.
-// Cases: C-109 (D-7, R-5).
+// write and reused coordinates after catch-up; and, beside them, the first admission rule of D-7:
+// a change above the fence of a retired incarnation is rejected and reported (I-2), which needs a
+// restore (P0-11). That the skew check comes before the check for an unknown type is tested by
+// group P0-10 on C-002.
+// Cases: C-109 (D-7, R-5); C-010 (I-2).
 public sealed class SeedCatchUpTests
 {
     // ---- C-109 -----------------------------------------------------------------------------------
@@ -53,28 +54,34 @@ public sealed class SeedCatchUpTests
         Assert.Equal(atA.AuditEvents[audit.Value.Id], atB2.AuditEvents[audit.Value.Id]);
         Assert.Equal(atA.Principals[directoryUser.Value.Id], atB2.Principals[directoryUser.Value.Id]);
         Assert.Equal(new Register<string>("after the label", title.Last().Hlc), atB2.Pages[page.Id].Title);
+        (await w.Disposition(b2, title.Last())).AssertDisposition(
+            ChangeDisposition.Replayed, "a title update arriving again at a register that holds its own HLC");
         var cursor = Assert.IsType<StreamCursor>((await w.Replication(b2)).CursorOf(oldStream));
         Assert.Equal(title.Last().Coordinates.Sequence, cursor.Applied);
         (await w.Replication(b2)).AssertBufferEmpty();
 
         var secondWrite = Assert.Single((await w.DeliverForged(b2, revision.Last(), new Forgery.SecondWrite())).Delivered);
         secondWrite.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.SecondWrite), "a second write to the replayed revision");
+        Assert.Contains((await w.Report(b2)).AssertAlertActive(AlertKind.ChangeRejected), a => a.Changes.Contains(secondWrite.Change));
         var reused = Assert.Single((await w.DeliverForged(b2, revision.Last(), new Forgery.ReusedCoordinates())).Delivered);
         reused.AssertDisposition(
             ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), "a forgery at the coordinates of a revision the catch-up stored");
+        Assert.Contains((await w.Report(b2)).AssertAlertActive(AlertKind.ChangeRejected), a => a.Changes.Contains(reused.Change));
         var belowCursor = Assert.Single((await w.DeliverForged(b2, earlier.Last(), new Forgery.ReusedCoordinates())).Delivered);
         belowCursor.AssertDisposition(
             ChangeDisposition.Replayed, "a forgery at the coordinates of a revision at or below the seed's cursor, which B#2 has no log row to compare with");
         Assert.DoesNotContain((await w.Log(b2)).Changes, c => c.Ref.Id == belowCursor.Change.Id);
         Assert.Equal(atA.Revisions[earlier.Value.Id], (await w.Registers(b2)).Revisions[earlier.Value.Id]);
 
-        await w.AssertFreshOk(w.A, b2);
+        await w.SetBuild(w.A, SiteBuild.Current);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, b2);
     }
 
-    // ---- C-109: rule tests of D-7 that need a restore or the skew check --------------------------
+    // ---- C-010: rule test of I-2 at admission ----------------------------------------------------
 
-    [CaseFact("C-109", "D-7")]
-    public async Task C109_a_change_above_the_fence_of_a_retired_incarnation_is_rejected_at_admission_before_it_is_judged()
+    [CaseFact("C-010", "I-2")]
+    public async Task C010_a_change_above_the_fence_of_a_retired_incarnation_is_rejected_at_admission_before_it_is_judged()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.CreateProjectWithPageAssertCommitted(w.A);
@@ -95,25 +102,8 @@ public sealed class SeedCatchUpTests
                 ChangeDisposition.Rejected(RejectionReason.AboveFence),
                 "a creation forged above the fence, which judgement would call a fault")
             .AssertMovedClock(false, "a change turned away at admission");
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.ChangeRejected), a => a.Changes.Contains(forged.Change));
         Assert.DoesNotContain((await w.Log(w.B)).Changes, c => c.Ref.Id == forged.Change.Id);
         Assert.Equal(before, await w.Registers(w.B));
-    }
-
-    [CaseFact("C-109", "D-7")]
-    public async Task C109_a_change_beyond_the_skew_bound_is_buffered_for_skew_before_its_unknown_type_is_judged_and_does_not_move_the_clock()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
-        await w.Settle();
-        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Attachment, OperationKind.Create));
-        await w.Skew(w.A, TimeSpan.FromHours(2));
-
-        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "file.txt", "content"))).Last();
-        (await w.Pull(w.B, w.A)).Got(attachment)
-            .AssertBuffered(BufferReason.ClockSkew, "an attachment of unknown type stamped two hours ahead")
-            .AssertMovedClock(false, "a change buffered for skew");
-
-        var lastHlc = (await w.Replication(w.B)).LastHlc;
-        Assert.True(lastHlc < attachment.Hlc, $"D-7: only a change that passed the skew check moves the clock; B's HLC is {lastHlc}, the change's {attachment.Hlc}.");
     }
 }

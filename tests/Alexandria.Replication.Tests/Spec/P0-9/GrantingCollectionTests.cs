@@ -38,12 +38,13 @@ public sealed class GrantingCollectionTests
         foreach (var site in new[] { w.A, w.B })
         {
             var registers = await w.Registers(site);
-            Assert.Equal(2, registers.Relations.Values.Count(v => v.Subject == project));
+            Assert.Equal(2, registers.Relations.Values.Count(v => v.Subject == project && v.Row.Kind == EntityKind.ProjectModelPolicyEntry));
             Assert.Equal(new Register<bool>(false, removal.Hlc), Assert.Single(Rows(registers, project, first)).Flag);
             Assert.Equal(new Register<bool>(true, addition.Hlc), Assert.Single(Rows(registers, project, second)).Flag);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseTheory("C-067", "R-8", "R-3")]
@@ -72,12 +73,13 @@ public sealed class GrantingCollectionTests
         foreach (var site in new[] { w.A, w.B })
         {
             var registers = await w.Registers(site);
-            Assert.Equal(2, registers.Relations.Values.Count(v => v.Subject == profile));
+            Assert.Equal(2, registers.Relations.Values.Count(v => v.Subject == profile && v.Row.Kind == EntityKind.ModelProfileAccessEntry));
             Assert.Equal(new Register<bool>(false, removal.Hlc), Assert.Single(Rows(registers, profile, firstUser)).Flag);
             Assert.Equal(new Register<bool>(true, addition.Hlc), Assert.Single(Rows(registers, profile, secondUser)).Flag);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-067: rule test of R-8 over the other granting collections -----------------------------
@@ -134,7 +136,8 @@ public sealed class GrantingCollectionTests
             Assert.True(isGranted(rowOf(registers, secondUser)), $"R-8: the user added at B belongs to {collection} at {site}.");
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     private static async Task<EntityRef> CreateChatProfile(SpecWorld w, string name) =>

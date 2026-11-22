@@ -6,13 +6,15 @@ using Alexandria.Testing;
 namespace Alexandria.Replication.Tests.Spec.P0_9;
 
 // Rule D-7 (apply is idempotent and ordered per origin): admission (already seen, coordinates
-// reused), the order of judgement as far as it needs no later package, and the three kinds of a
-// creation of a row already present (an independent creation of a derived-identifier row, and a
-// fault). The tests of D-7 that need a restore, a seed, the skew check or a purge are in
-// SeedCatchUpTests (C-109).
+// reused), the order of judgement as far as it needs no later package, which changes move the
+// clock, and the kinds of a creation of a row already present (an independent creation of a
+// derived-identifier row, and a fault). The replay of a creation at a seeded site is C-109's.
 // Cases: C-054 (D-7).
 public sealed class ApplyTests
 {
+    private static readonly EntityRef NeverArrives =
+        new(EntityKind.Page, new EntityId(Guid.Parse("0190a000-0000-7000-8000-00000000beef")));
+
     // ---- C-054 -----------------------------------------------------------------------------------
 
     [CaseFact("C-054", "D-7")]
@@ -33,8 +35,8 @@ public sealed class ApplyTests
         }
 
         await AssertEachStoredOnce(w, w.B, written);
-        await w.AssertConverged(w.A, w.B);
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-054", "D-7")]
@@ -50,18 +52,15 @@ public sealed class ApplyTests
 
         foreach (var change in written)
         {
-            var disposition = await w.Disposition(w.B, change);
-            Assert.True(
-                disposition == ChangeDisposition.Applied || disposition == ChangeDisposition.Replayed,
-                $"D-7: after the replay every change is applied once; {change.Coordinates} is recorded as {disposition?.ToString() ?? "nothing"}.");
+            (await w.Disposition(w.B, change)).AssertDisposition(ChangeDisposition.Applied, $"{change.Coordinates} after the replay");
         }
 
         await AssertEachStoredOnce(w, w.B, written);
         var cursor = Assert.IsType<StreamCursor>((await w.Replication(w.B)).CursorOf(await w.CurrentStream(w.A)));
         Assert.Equal(written[^1].Coordinates.Sequence, cursor.Received);
         Assert.Equal(written[^1].Coordinates.Sequence, cursor.Applied);
-        await w.AssertConverged(w.A, w.B);
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-054: rule tests of D-7 ----------------------------------------------------------------
@@ -174,7 +173,47 @@ public sealed class ApplyTests
             ChangeDisposition.Superseded, "the higher site's creation at the lower site, where the content and coordinates stay");
         (await w.Disposition(higher, lowerChange)).AssertDisposition(
             ChangeDisposition.Applied, "the lower site's creation at the higher site, whose coordinates it takes");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
+    }
+
+    [CaseFact("C-054", "D-7")]
+    public async Task C054_dependencies_are_judged_before_the_rows_own_rule_so_a_creation_already_present_that_needs_an_absent_entity_waits_and_is_no_fault()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        var page = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "Text"));
+        await w.Settle();
+        var before = await w.Registers(w.B);
+
+        var report = await w.DeliverForged(w.B, page.Changes[0], new Forgery.ExtraDependency(NeverArrives));
+
+        var forged = Assert.Single(report.Delivered);
+        forged.AssertBuffered(BufferReason.MissingDependencies, "the page created again under other coordinates and needing an absent page")
+            .AssertMovedClock(true, "a change buffered for a dependency, after the skew check");
+        Assert.Contains(NeverArrives, (await w.Replication(w.B)).AssertBufferHolds(forged.Change, BufferReason.MissingDependencies).MissingDependencies);
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.ChangeRejected);
+        Assert.Equal(before, await w.Registers(w.B));
+    }
+
+    [CaseFact("C-054", "D-7")]
+    public async Task C054_a_superseded_change_and_a_rejected_second_write_have_passed_the_skew_check_and_move_the_clock()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var revision = await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, first, "second text"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var older = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "older" })).Last();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        await w.ActAssertCommitted(new UpdatePage(w.B, w.Admin, page) { Title = "newer" });
+        await w.Heal(w.A, w.B);
+
+        (await w.Pull(w.B, w.A)).Got(older).AssertDisposition(ChangeDisposition.Superseded, "A's older title at B")
+            .AssertMovedClock(true, "a superseded change");
+        Assert.Single((await w.DeliverForged(w.B, revision.Last(), new Forgery.SecondWrite())).Delivered)
+            .AssertDisposition(ChangeDisposition.Rejected(RejectionReason.SecondWrite), "a second write to the revision")
+            .AssertMovedClock(true, "a change rejected by its own rule");
     }
 
     /// <summary>Thirty changes at A: revisions, messages, audit events, updates and a document with versions.</summary>

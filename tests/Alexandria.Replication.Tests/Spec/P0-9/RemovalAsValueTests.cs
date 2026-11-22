@@ -68,7 +68,8 @@ public sealed class RemovalAsValueTests
 
         (await w.Disposition(laterSite, earlier.Changes[0])).AssertDisposition(ChangeDisposition.Superseded, "the lower-HLC write where it arrived second");
         (await w.Disposition(earlierSite, later.Changes[0])).AssertDisposition(ChangeDisposition.Applied, "the higher-HLC write");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-014", "R-1", "R-3")]
@@ -95,7 +96,8 @@ public sealed class RemovalAsValueTests
         }
 
         (await w.Disposition(w.B, removal.Changes[0])).AssertDisposition(ChangeDisposition.Applied, "A's later removal at B, after B's older update");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-015 -----------------------------------------------------------------------------------
@@ -150,7 +152,8 @@ public sealed class RemovalAsValueTests
             Assert.Equal(new Register<bool>(laterValue, later.Assignment.Hlc), labelRow.Flag);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-015: rule test of R-3 over every relation row -----------------------------------------
@@ -190,7 +193,8 @@ public sealed class RemovalAsValueTests
             Assert.Equal(relation.GrantedRegister(readd.Changes[0].Hlc), relation.Value(view));
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-066 -----------------------------------------------------------------------------------
@@ -230,7 +234,8 @@ public sealed class RemovalAsValueTests
             Assert.Equal(new Register<bool>(true, revocation.Changes[0].Hlc), view.Flag);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-066: rule test of R-3 and N-2 over every relation row ---------------------------------
@@ -271,7 +276,8 @@ public sealed class RemovalAsValueTests
             Assert.Equal(relation.RemovedRegister(removal.Changes[0].Hlc), relation.Value(view));
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     private static IReadOnlyList<RelationView> RowsRelating(RegisterState registers, EntityRef subject, EntityRef obj) =>

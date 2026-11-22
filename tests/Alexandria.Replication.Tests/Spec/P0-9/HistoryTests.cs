@@ -41,6 +41,7 @@ public sealed class HistoryTests
 
         var delivered = Assert.Single(report.Delivered);
         delivered.Disposition.AssertDisposition(ChangeDisposition.Rejected(RejectionReason.SecondWrite), $"a second write to the {history}");
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.ChangeRejected), a => a.Changes.Contains(delivered.Change));
         var after = await w.Registers(w.B);
         Assert.Equal(RowOf(before, row), RowOf(after, row));
         Assert.Equal(before, after);

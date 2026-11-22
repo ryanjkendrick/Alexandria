@@ -9,7 +9,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_9;
 // stored, applied or buffered and drives the next pull; the applied watermark is the highest
 // sequence below which nothing is buffered and drives lag and acknowledgement). A change of a type
 // the receiver does not know (D-9) is the buffered change that never applies on its own.
-// Cases: C-017 (D-5).
+// Cases: C-017 (D-5); the rule test that needs two streams at one receiver, and so a restore, is
+// attached to C-033 (I-1, D-5).
 public sealed class CursorTests
 {
     private static readonly SiteBuild AttachmentsUnknown = Builds.Unknown(EntityKind.Attachment, OperationKind.Create);
@@ -146,7 +147,12 @@ public sealed class CursorTests
 
         await w.Pull(w.B, w.A);
 
-        var lag = (await w.Report(w.B)).Lag[await w.CurrentStream(w.A)];
+        var stream = await w.CurrentStream(w.A);
+        if (!(await w.Report(w.B)).Lag.TryGetValue(stream, out var lag))
+        {
+            Assert.Fail($"D-5: B reports no lag for A's stream {stream}, from which it has received changes.");
+        }
+
         Assert.True(
             lag >= TimeSpan.FromHours(1),
             $"D-5: the applied watermark drives lag, and it is held below the buffered change made an hour ago, so the lag is at least an hour; it is {lag}.");
@@ -176,6 +182,37 @@ public sealed class CursorTests
         cursor = Assert.IsType<StreamCursor>((await w.Replication(w.B)).CursorOf(await w.CurrentStream(w.A)));
         Assert.Equal(writes[^1].Coordinates.Sequence, cursor.Received);
         Assert.Equal(writes[^1].Coordinates.Sequence, cursor.Applied);
+    }
+
+    // ---- C-033: rule test of D-5 with two streams at one receiver ---------------------------------
+
+    [CaseFact("C-033", "D-5")]
+    public async Task C033_each_origin_incarnation_has_its_own_cursors_so_a_change_buffered_in_one_stream_holds_back_no_other()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var oldStreamOfA = await w.CurrentStream(w.A);
+        var lastOfA = (await WriteTitles(w, page, 3))[^1];
+        await w.Settle();
+        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.B, w.Admin, page, "file.txt", "content"))).Last();
+        var lastOfB = (await w.ActAssertCommitted(new UpdatePage(w.B, w.Admin, page) { Position = "from B" })).Last();
+        await w.Settle();
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        Assert.Equal(RestoreStep.Adopted, restored.Step);
+        await w.SetBuild(restored.Instance, AttachmentsUnknown);
+        await w.Pull(restored.Instance, w.B);
+
+        var replication = await w.Replication(restored.Instance);
+        replication.AssertBufferHolds(attachment, BufferReason.UnknownOperation);
+        var ofB = Assert.IsType<StreamCursor>(replication.CursorOf(await w.CurrentStream(w.B)));
+        Assert.Equal(lastOfB.Coordinates.Sequence, ofB.Received);
+        Assert.Equal(Before(attachment), ofB.Applied);
+        var ofA = Assert.IsType<StreamCursor>(replication.CursorOf(oldStreamOfA));
+        Assert.Equal(lastOfA.Coordinates.Sequence, ofA.Received);
+        Assert.Equal(lastOfA.Coordinates.Sequence, ofA.Applied);
     }
 
     private static Sequence Before(ChangeRef change) => new(change.Coordinates.Sequence.Value - 1);

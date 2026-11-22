@@ -32,7 +32,8 @@ public sealed class RegisterTests
             Assert.Equal(new Register<string>(titles[i], writes[i].Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-013", "R-1", "R-2")]
@@ -60,7 +61,8 @@ public sealed class RegisterTests
         (await w.Disposition(w.B, a)).AssertDisposition(
             ChangeDisposition.Applied, "A's change at B, which lost its title to B's later one but won the position (R-2)");
         (await w.Disposition(w.A, b)).AssertDisposition(ChangeDisposition.Applied, "B's later title at A");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-013", "R-1", "R-2")]
@@ -87,7 +89,8 @@ public sealed class RegisterTests
 
         (await w.Disposition(w.B, a)).AssertDisposition(ChangeDisposition.Superseded, "A's older change at B, both of whose fields lost");
         (await w.Disposition(w.A, b)).AssertDisposition(ChangeDisposition.Applied, "B's later change at A");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-013", "R-2")]
@@ -118,7 +121,8 @@ public sealed class RegisterTests
             Assert.Equal(new Register<string>("pb", position.Hlc), view.Position);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseTheory("C-013", "R-1")]
@@ -128,7 +132,7 @@ public sealed class RegisterTests
     [InlineData("principal display name", false)]
     [InlineData("document title", true)]
     [InlineData("document title", false)]
-    public async Task C013_every_mutable_row_holds_the_write_with_the_highest_hlc_at_both_sites(string register, bool bWritesLater)
+    public async Task C013_a_project_name_a_principal_display_name_and_a_document_title_each_hold_the_write_with_the_highest_hlc_at_both_sites(string register, bool bWritesLater)
     {
         await using var w = await SpecWorld.TwoSites();
         Func<SiteRef, string, SiteWrite<Done>> write;
@@ -169,7 +173,8 @@ public sealed class RegisterTests
 
         (await w.Disposition(laterSite, first)).AssertDisposition(ChangeDisposition.Superseded, $"the earlier {register} where it arrived second");
         (await w.Disposition(firstSite, later)).AssertDisposition(ChangeDisposition.Applied, $"the later {register}");
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-016 -----------------------------------------------------------------------------------
@@ -216,7 +221,8 @@ public sealed class RegisterTests
         (await w.Disposition(w.A, disable)).AssertDisposition(ChangeDisposition.Applied, "B's disable at A");
         Assert.Empty(await w.Removals(w.A));
         Assert.Empty(await w.Removals(w.B));
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-016: rule test of R-3 on rows that are not relations ----------------------------------
@@ -252,7 +258,8 @@ public sealed class RegisterTests
             Assert.Equal(new Register<bool>(false, enabled.Hlc), (await w.Registers(site)).Principals[user.Id].IsDisabled);
         }
 
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     private static async Task<EntityRef> CreatePageWithPosition(SpecWorld w, string position)

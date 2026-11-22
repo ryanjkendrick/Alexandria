@@ -8,7 +8,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_9;
 // Rule R-4 (sets only grow: delete records and the purge set merge by union, never by
 // last-writer-wins, and an element leaves only when its entity is purged). The retired-incarnation
 // map, the third set R-4 names, is tested with I-3 by the cases of group P0-11.
-// Rule tests attached to case C-027 (P-5, R-4), the case of the table that exercises R-4.
+// Rule tests attached to case C-027 (P-5, R-4), the case of the table that exercises R-4; the
+// union of the purge set needs a purge (P0-13) and is attached to C-043 (X-1), naming X-1.
 public sealed class GrowOnlySetTests
 {
     [CaseTheory("C-027", "R-4")]
@@ -79,8 +80,8 @@ public sealed class GrowOnlySetTests
         await w.AssertFreshOk(w.A, w.B);
     }
 
-    [CaseFact("C-027", "R-4")]
-    public async Task C027_two_different_entities_purged_at_the_two_sites_during_a_partition_are_both_in_the_purge_set_at_both()
+    [CaseFact("C-043", "X-1")]
+    public async Task C043_two_different_entities_purged_at_the_two_sites_during_a_partition_are_both_in_the_purge_set_at_both()
     {
         await using var w = await SpecWorld.TwoSites();
         var (project, first, _) = await w.CreateProjectWithPageAssertCommitted(w.A);

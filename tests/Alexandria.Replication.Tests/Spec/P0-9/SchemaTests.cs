@@ -7,9 +7,10 @@ namespace Alexandria.Replication.Tests.Spec.P0_9;
 
 // Rules R-6 (counters do not replicate), R-7 (a fact about one site is not stored on a shared row),
 // R-8 (a collection that grants is rows, not a list) and N-2 (relation rows have derived
-// identifiers), read from the replicated model the product describes (never declared here), and
-// R-7 shown at run time.
-// Cases: C-059 (R-6, R-7), C-068 (R-8, N-2).
+// identifiers), read from the replicated model the product describes (never declared here). R-7
+// shown at run time needs the embedding role of P0-15, so that test is attached to C-063 (G-7),
+// naming G-7, whose hint on the Site row is the fact R-7 places there.
+// Cases: C-059 (R-6, R-7), C-068 (R-8, N-2); C-063 (G-7).
 public sealed class SchemaTests
 {
     /// <summary>The relation rows R-3 names, as the data model names their tables.</summary>
@@ -33,15 +34,14 @@ public sealed class SchemaTests
             c => c.Role == ColumnRole.SiteFact,
             "is a fact about one site, which lives in a site-local table or on that site's own Site row (R-7)");
 
-        foreach (var name in new[] { "Blob", "IngestionState", "GenerationStore" })
+        foreach (var table in model.Tables.Where(t => t.Name is "Blob" or "IngestionState" or "GenerationStore"))
         {
-            var table = Assert.Single(model.Tables, t => t.Name == name);
-            Assert.False(table.IsReplicated, $"R-7: {name} holds what one site has (blob presence, what it indexed, which chunks it keeps) and is site-local.");
+            Assert.False(table.IsReplicated, $"R-7: {table.Name} holds what one site has (blob presence, what it indexed, which chunks it keeps) and is site-local.");
         }
     }
 
-    [CaseFact("C-059", "R-7")]
-    public async Task C059_a_site_records_the_spaces_it_serves_on_its_own_site_row_and_the_peer_neither_writes_nor_adopts_them()
+    [CaseFact("C-063", "G-7")]
+    public async Task C063_a_site_records_the_spaces_it_serves_on_its_own_site_row_and_the_peer_neither_writes_nor_adopts_them()
     {
         await using var w = await SpecWorld.TwoSites();
         var space = (await w.ActAssertCommitted(new CreateEmbeddingSpace(

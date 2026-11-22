@@ -8,8 +8,10 @@ namespace Alexandria.Replication.Tests.Spec.P0_9;
 // Rule D-9 (unknown is buffered, never dropped; a purge of a removal version the receiver does not
 // implement is an unknown operation; the purge check and the skew check come before it and the
 // dependency check after it), with the order of D-7 where it places D-9.
-// Cases: C-056 (D-9); rule tests where the purge check meets D-9 are attached to C-096 (D-9,
-// D-10, X-8), the case of the table about a purge and D-9.
+// Cases: C-056 (D-9). The rule tests where the purge check meets D-9 need a purge and stubs
+// (P0-13), so they are attached to cases of that package naming its rule: C-041 (X-1, X-2) with
+// X-2, C-084 (X-2, X-1) with X-2 and C-043 (X-1) with X-1. The test that the purge check comes after
+// admission is with them, on C-041.
 public sealed class UnknownChangeTests
 {
     private static readonly EntityRef NeverArrives =
@@ -47,7 +49,8 @@ public sealed class UnknownChangeTests
         (await w.Pull(w.B, w.A)).FromBufferOf(created.Last()).AssertDisposition(ChangeDisposition.Applied, "the attachment after the upgrade");
         (await w.Replication(w.B)).AssertBufferEmpty();
         Assert.True((await w.Registers(w.B)).Attachments.ContainsKey(created.Value.Id));
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     // ---- C-056: rule tests of D-9 ----------------------------------------------------------------
@@ -87,7 +90,8 @@ public sealed class UnknownChangeTests
         after.FromBufferOf(page.Changes[0]).AssertDisposition(ChangeDisposition.Applied, "the page after the upgrade");
         after.FromBufferOf(page.Changes[1]).AssertDisposition(ChangeDisposition.Applied, "the first revision after the upgrade");
         (await w.Replication(w.B)).AssertBufferEmpty();
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-056", "D-9")]
@@ -107,7 +111,8 @@ public sealed class UnknownChangeTests
         report.FromBufferOf(first).AssertDisposition(ChangeDisposition.Applied, "the first title, applied before the second (D-7)");
         report.FromBufferOf(second).AssertDisposition(ChangeDisposition.Applied, "the second title");
         Assert.Equal(new Register<string>("second", second.Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
-        await w.AssertFreshOk(w.A, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
     [CaseFact("C-056", "D-9")]
@@ -144,10 +149,10 @@ public sealed class UnknownChangeTests
         Assert.True(lastHlc >= attachment.Hlc, $"D-7: the clock moves with every change that passed the skew check (T-3); B's HLC is {lastHlc}, the change's {attachment.Hlc}.");
     }
 
-    // ---- C-096: rule tests where the purge check meets D-9 ---------------------------------------
+    // ---- P0-13 cases: rule tests where the purge check meets D-9 and admission --------------------
 
-    [CaseFact("C-096", "D-9")]
-    public async Task C096_a_change_whose_purge_scope_is_purged_is_a_no_op_and_is_not_buffered_as_unknown()
+    [CaseFact("C-041", "X-2")]
+    public async Task C041_a_change_whose_purge_scope_is_purged_is_a_no_op_and_is_not_buffered_as_unknown()
     {
         await using var w = await SpecWorld.TwoSites();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
@@ -163,8 +168,8 @@ public sealed class UnknownChangeTests
         (await w.Replication(w.B)).AssertBufferEmpty();
     }
 
-    [CaseFact("C-096", "D-9")]
-    public async Task C096_a_stub_is_a_no_op_even_when_its_type_is_unknown_to_the_receiver()
+    [CaseFact("C-084", "X-2")]
+    public async Task C084_a_stub_is_a_no_op_even_when_its_type_is_unknown_to_the_receiver()
     {
         await using var w = await SpecWorld.TwoSites();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
@@ -180,8 +185,8 @@ public sealed class UnknownChangeTests
         (await w.Replication(w.B)).AssertBufferEmpty();
     }
 
-    [CaseFact("C-096", "D-9")]
-    public async Task C096_a_receiver_that_implements_a_higher_removal_version_applies_a_purge_of_a_lower_one()
+    [CaseFact("C-043", "X-1")]
+    public async Task C043_a_receiver_that_implements_a_higher_removal_version_applies_a_purge_of_a_lower_one()
     {
         await using var w = await SpecWorld.TwoSites();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
@@ -194,5 +199,24 @@ public sealed class UnknownChangeTests
         var registers = await w.Registers(w.B);
         Assert.True(registers.PurgeSet.ContainsKey(page.Id));
         Assert.False(registers.Pages.ContainsKey(page.Id));
+    }
+
+    [CaseFact("C-041", "X-2")]
+    public async Task C041_admission_comes_before_the_purge_check_so_a_forgery_at_held_coordinates_of_a_purged_entitys_change_is_rejected_for_reused_coordinates()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        var update = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "before the purge" })).Last();
+        await w.Settle();
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "shared by mistake"));
+        await w.Settle();
+
+        var forged = Assert.Single((await w.DeliverForged(w.B, update, new Forgery.ReusedCoordinates())).Delivered);
+
+        forged.AssertDisposition(
+                ChangeDisposition.Rejected(RejectionReason.CoordinatesReused),
+                "a forgery at the coordinates of a stored change whose page is purged")
+            .AssertMovedClock(false, "a change turned away at admission");
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.ChangeRejected), a => a.Changes.Contains(forged.Change));
     }
 }
