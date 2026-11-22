@@ -13,3 +13,24 @@ C-038 0
 C-043 0
 C-077 0
 C-092 0
+
+# Group P0-9 (Spec/P0-9). C-013 is listed above with the examples. C-024, C-027, C-048 and C-096
+# belong to later groups and carry rule tests of D-3, R-4, D-2 and D-9 written by group P0-9.
+C-014 0
+C-015 0
+C-016 0
+C-017 0
+C-024 0
+C-027 0
+C-032 0
+C-048 0
+C-053 0
+C-054 0
+C-056 0
+C-058 0
+C-059 0
+C-066 0
+C-067 0
+C-068 0
+C-096 0
+C-109 0
