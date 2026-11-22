@@ -66,6 +66,72 @@ Three facts shape many entries:
 - **A restored or seeded instance serves no embedding space it did not serve in its backup**, and
   a seeded one serves none at all, until `SetEmbeddingRole` says so.
 
+## Helpers
+
+Each shorthand is implemented once, in `tests/Alexandria.Replication.Tests/Spec/Support`: the
+fixture `SpecWorld` and its members, the extensions of `Reading`, `OutcomeAssertions` and
+`ConvergenceAssertions`, and `Builds`, `Marker` and `Orders`. A member whose name contains
+`Assert` asserts; no other member does, except that `AssertFreshOk` settles first.
+
+- `w = TwoSites`, `w = TwoSites { .. }`: `SpecWorld.TwoSites(configure)`; a chosen order of site
+  identifiers: `SpecWorld.TwoSitesWithLowerIdentifier("A" or "B")`.
+- `X(A, ...)`: `w.Act(new X(A, w.Admin, ...))`; a setup write that must commit:
+  `w.ActAssertCommitted(...)`; `P = CreateProject(A); p, r0 = CreatePage(A, P)`:
+  `w.CreateProjectWithPageAssertCommitted(A)`, whose key defaults to "ops" (a test of P-3 passes
+  its keys explicitly).
+- `.ok`, `.refused(K)`: `AssertCommitted()`, `AssertRefused(kind, readOnlyReason)`.
+- `.ch[i]`, `.ch[last]`, `.hlc`: `outcome.Changes[i]`, `outcome.Last()`, `outcome.Hlc`; each
+  change's own HLC is `ChangeRef.Hlc`.
+- `PublishGeneration(..)`, `PublishEmbeddings(..)`: the contract's records, naming the source and
+  its root.
+- `pull B<-A [sel]`: `w.Pull(B, A)`, `w.Pull(B, A, selection, options)`, `w.PullInOrder`,
+  `w.PullThrough`, `w.PullBatch`; `hs B<-A`: `w.Handshake(B, A)`.
+- `settle`, `cut A|B`, `heal A|B`: `w.Settle()`, `w.Cut(A, B)`, `w.Heal(A, B)`; a forgery:
+  `w.DeliverForged`; `StopInstance`, `StartInstance`: `w.StopInstance(x)`, `w.StartInstance(x)`.
+- `clock A step`, `clock * step`: `w.Clock`, `w.ClockEverywhere`, `w.Elapse(d)`,
+  `w.Elapse(A, d)`; `skew A +d`: `w.Skew(A, d)`; `clock A Reboot(d, ..); clock B Elapse(d)`:
+  `w.RebootWhileOtherRuns(A, B, d, synchronised)`; `clock A RestartService(d); clock B
+  Elapse(d)`: `w.RestartServiceWhileOtherRuns(A, B, d)`.
+- `job A kind`: `w.RunJob(A, kind)`; `Unknown(T)`, `Removal(K: n)`, `Rules(n, min m)`:
+  `Builds.Unknown`, `Builds.Removal`, `Builds.Rules`, with `w.SetBuild`.
+- `bk = TakeBackup(A)`, `A#2 = Restore(bk){..}`: `w.TakeBackup(A)`,
+  `w.Restore(new RestoreBackup(bk) { .. })`; `complete X`: `w.CompleteAssertOpen(X, from)`, which
+  holds only when `from` holds everything up to the high-water mark; otherwise the test first
+  pulls from the instance that does.
+- `sd = ExportSeed(A)`: `w.ExportSeed(A)`; a seed from it: `w.SeedFrom(sd, B, stop)`; `seed B
+  from A`, exporting at that moment: `w.SeedFrom(A, B, stop)`; `Seed(sd)`: `w.SeedContents(sd)`.
+- `S(A)`, `S(A).R`, `S(A).P`, `P'(A)`: `w.State`, `w.Registers`, `w.Projections`,
+  `w.RecomputedProjections`; `R(A)`, `D(A)`, `L(A)`, `Rep(A)`: `w.Replication`, `w.Derived`,
+  `w.Log`, `w.Report`; `Removals(A)`: `w.Removals(A)`; `Model()`: `w.Model()`.
+- `disp(A, ch)`: `w.Disposition(A, ch)`; a change row and its form: `w.StoredChange(A, ch)` and
+  its `Form`.
+- `got(ch)`: `report.Got(ch)`, the change as delivered in that exchange (the second delivery
+  after `DeliverTwice`), or, if it was not delivered in it, as it left the buffer; also over a
+  settle's reports. `FromBufferOf(ch)` and "in FromBuffer": `report.FromBufferOf(ch)`. Both are
+  asserted with `AssertDisposition`, `AssertBuffered`, `AssertMovedClock`.
+- `R(B).Buffer has ch`, a buffer entry: `AssertBufferHolds(ch, reason)`, `AssertBufferEmpty()`,
+  `BufferEntryOf(ch)`. A delivered change carries no missing-dependency set: a test that asserts
+  the set splits the pull (through the dependent change, read the buffer entry's
+  `MissingDependencies`, then through the dependency), as C-024 and C-032 do.
+- `A's stream`, `Cursors[..]`: `w.CurrentStream(A)`, `CursorOf(stream)`; `A's head`: the
+  sequence of the last write's `ChangeRef.Coordinates`, or the peer's `ReportedHeads` in
+  `PeerOf(siteId)`; the log is no source for it, since K-1 prunes it; a known incarnation and its
+  fence: `IncarnationOf(id)`; a peer as a site sees it: `PeerOf(siteId)`.
+- `Rep(A) kind active`, `no kind`: `AssertAlertActive(kind)`, `AssertNoActiveAlert(kind)`; an
+  exchange's result and facts: `AssertExchange`, `AssertResponderFenced`, `AssertPullerFenced`.
+- `txt(A, m)`, `txt(*, m) empty`: `w.FindText`, `w.AssertNoText`, `w.AssertNoTextAnywhere`; in a
+  seed export: `w.FindTextInSeed`, `w.AssertNoTextInSeed`; markers such as `"M1"`:
+  `Marker.Of("M1")`.
+- `S(A) == S(B)`, `S(A).R == S(B).R`, `S(x).P == P'(x)`: `w.AssertConverged(first, second, ..)`,
+  `w.AssertRegistersEqual`, `w.AssertProjectionsMatchRecomputation`; `fresh-ok`:
+  `w.AssertFreshOk(first, second, ..)`, which settles first. Both take the instances to compare,
+  at least two; after a restore or seed the test names the instances it expects to agree.
+  "Every running instance": `w.RunningInstances()`.
+- `fresh` over orders: a theory, or a loop with a new world each time, over
+  `Orders.Interleavings` (the orders a restored observer can receive streams in) or
+  `Orders.Permutations`.
+- `Race(prepare, First, Second) xN; verify`: `w.Race(name, prepare, verify, repetitions)`.
+
 ## Cases
 
 ### C-001 Transactions that commit out of allocation order (T-1, T-2)
@@ -84,7 +150,7 @@ act     skew A +90 s; a = UpdatePage(A, p){Title="a"}; pull B<-A
 assert  got(a): Buffered ClockSkew, MovedClock false; R(B).Buffer has a; Rep(B) ClockSkewDeferred
         with Origin A; R(B).Cursors[A].Applied < a.ch[0].Sequence
 act     clock * Elapse(31 s); pull B<-A            // a is now 59 s ahead of B's wall clock
-assert  a in FromBuffer: Applied, MovedClock true; S(B).R.Pages[p].Title == ("a", a.hlc)
+assert  FromBufferOf(a) Applied, MovedClock true; S(B).R.Pages[p].Title == ("a", a.hlc)
 act     b = UpdatePage(B, p){Title="b"}; UpdatePage(A, p){Position="x"}; settle
 assert  b.hlc > a.hlc; Title == ("b", b.hlc) at both; disp(A, b) Applied; S(A).R == S(B).R
 ```
@@ -348,9 +414,12 @@ setup   w = TwoSites; p, r0 = CreatePage(A, P); settle; bk = TakeBackup(B); cut 
         r1 = AddRevision(A, p, r0); r2 = AddRevision(B, p, r0); heal; settle
         rM = AddRevision(A, p, r1){MergedFrom=[r2]}; settle
 act     B#2 = Restore(bk){Rejoin, stop}    // r2 is now in B's old stream, held by A
-        pull B#2<-A InOrder([rM.ch[0], r2.ch[0]]); complete B#2
-assert  got(rM) Buffered MissingDependencies {r2}; r2 Applied, then rM in FromBuffer Applied;
-        S(B#2).P.Content[p]: EffectiveHeads {rM}, CurrentRevision rM, not in conflict;
+        pull B#2<-A Through(rM.ch[0])
+assert  got(rM) Buffered MissingDependencies; R(B#2).Buffer entry of rM: MissingDependencies {r2}
+act     pull B#2<-A Through(r2.ch[0])
+assert  got(r2) Applied; FromBufferOf(rM) Applied
+act     complete B#2
+assert  S(B#2).P.Content[p]: EffectiveHeads {rM}, CurrentRevision rM, not in conflict;
         S(B#2) == S(A)
 ```
 
@@ -431,9 +500,12 @@ act     Delete(A, p); settle -> AttachmentIsDeleted[a] true (it takes its page's
 ```
 setup   w = TwoSites; bk = TakeBackup(A); P = CreateProject(B); settle;
         p, r0 = CreatePage(A, P); settle
-act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([p.ch[1], P.ch[0]])
-assert  p's creation and r0 Buffered MissingDependencies (P, then p); once P is Applied both
-        are in FromBuffer, Applied; no exception from the harness
+act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B Through(p.ch[1])
+assert  got(p.ch[0]) and got(p.ch[1]) Buffered MissingDependencies; R(A#2).Buffer entries:
+        p's creation {P}, r0 {p}
+act     pull A#2<-B Through(P.ch[0])
+assert  got(P.ch[0]) Applied; FromBufferOf(p.ch[0]) and FromBufferOf(p.ch[1]) Applied; no
+        exception from the harness
 act     complete A#2
 ```
 
@@ -475,7 +547,7 @@ setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A
         g = PublishGeneration(A, r, ...); settle; e = PublishEmbeddings(B, g, s); settle
 act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([e, g])   // g in A's old stream
 assert  got(e) Buffered AwaitingGeneration (D-4 step 9: no generation row yet); after g is
-        Applied, e is in FromBuffer, Applied (step 6); D(A#2).Embeddings for g's chunks have
+        Applied, FromBufferOf(e) Applied (step 6); D(A#2).Embeddings for g's chunks have
         OutputHash g's; R(A#2).Buffer empty
 act     complete A#2
 ```
@@ -673,7 +745,7 @@ assert  got(x) Buffered UnknownOperation, MovedClock true (it passed the skew ch
         Received cursor past x; the later writes applied; clock * Elapse(25 h):
         Rep(B) BufferedUnknown, no LostHistory
 act     SetBuild(B, SiteBuild.Current); pull B<-A
-assert  x in FromBuffer, Applied; R(B).Buffer empty
+assert  FromBufferOf(x) Applied; R(B).Buffer empty
 ```
 
 ### C-057 A dependency that never arrives, reported after the bound (D-10)
@@ -893,8 +965,9 @@ before  w = TwoSites; p, r (origin A); g; settle; bk = TakeBackup(A);
         s = CreateEmbeddingSpace(A); settle; SetEmbeddingRole(A and B, s, prof, Active);
         e = PublishEmbeddings(B, g, s); settle
         A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([e.ch[0], s.ch[0]])
-assert  got(e) Buffered MissingDependencies (step 2: no space row); when s's row arrives, e is
-        judged again: Discarded(3), A#2 having been restored from before it served s
+assert  got(e) Buffered MissingDependencies (step 2: no space row); when s's row arrives in the
+        same pull, e is judged again: FromBufferOf(e) Discarded(3), A#2 having been restored from
+        before it served s
 act     complete A#2                  // A's old SetEmbeddingRole changes are pulled first
 unserved  s2 served by B only; e2 = PublishEmbeddings(B, g, s2); pull A<-B -> Discarded(3)
 ```
@@ -1015,9 +1088,11 @@ Phase 0 asserts rows. Later (1A): that the collector does not keep the vector bl
 setup   w = TwoSites; p, r0 at A; settle; bk = TakeBackup(B); r1 = AddRevision(B, p, r0); settle
         r2 = AddRevision(A, p, r1); settle
 act     B#2 = Restore(bk){Rejoin, stop}; pull B#2<-A Through(r2.ch[0])
-assert  got(r2) Buffered MissingDependencies {r1}: r1 is in B's old stream, not yet pulled
+assert  got(r2) Buffered MissingDependencies; R(B#2).Buffer entry of r2: MissingDependencies {r1}:
+        r1 is in B's old stream, not yet pulled
 act     x = Expunge(A, Of(p)); pull B#2<-A Through(x.ch[0])
-assert  x Applied; r2 left the buffer as a stub (NoOpPurged, Form Stub); R(B#2).Buffer empty;
+assert  x Applied; r2 left the buffer as a stub (FromBufferOf(r2) NoOpPurged, Form Stub);
+        R(B#2).Buffer empty;
         R(B#2).Cursors[A].Applied == x.ch[0].Sequence
 act     complete B#2                  // pulls B's old stream, r1 now a no-op, and the rest
 ```
@@ -1096,7 +1171,7 @@ act     x = DeleteConversation(A as u, c); pull B<-A -> got(x) Buffered UnknownO
         m = AddMessage(B as u, c, User, "M6").ok; clock * Elapse(25 h)
 assert  Rep(B) BufferedUnknown, no LostHistory
 act     SetBuild(B, Removal(Conversation: 2)); pull B<-A   // the buffer is judged in an exchange
-assert  x applied whole at B (FromBuffer Applied); after settle: c and m gone at both;
+assert  x applied whole at B (FromBufferOf(x) Applied); after settle: c and m gone at both;
         disp(A, m) NoOpPurged; txt(*, "M6") empty
 ```
 
@@ -1140,7 +1215,8 @@ setup   w = TwoSites; SetBuild(A, Removal(PageRevision: 2)); p, r0; settle; cut 
         r1 = AddRevision(A, p, r0); x = Expunge(A, Of(r1)); r2 = AddRevision(A, p, r1); heal
 act     pull B<-A
 assert  got(r1) NoOpStub (A's purge stubbed it); got(x) Buffered UnknownOperation; got(r2)
-        Buffered MissingDependencies {r1}; clock * Elapse(25 h): Rep(B) WaitingForUnknownPurge
+        Buffered MissingDependencies; R(B).Buffer entry of r2: MissingDependencies {r1};
+        clock * Elapse(25 h): Rep(B) WaitingForUnknownPurge
         naming r2 and x; r1's stub is reported with x, in x's BufferedUnknown alert, and not
         as StubWithoutPurge; no LostHistory
 act     SetBuild(B, Removal(PageRevision: 2)); pull B<-A
