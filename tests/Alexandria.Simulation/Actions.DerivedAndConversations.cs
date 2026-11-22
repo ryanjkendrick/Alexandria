@@ -2,14 +2,18 @@ namespace Alexandria.Simulation;
 
 // ---- Derived data ----------------------------------------------------------------------------
 
-/// <summary>Creates a chunking configuration; its identifier is the hash of its settings (G-2, N-2).</summary>
+/// <summary>
+/// Creates a chunking configuration; its identifier is derived from its settings (G-2, N-2).
+/// Logs: <c>ChunkingConfiguration.Create</c>.
+/// </summary>
 public sealed record CreateChunkingConfiguration(SiteRef Site, EntityRef Actor, ChunkingSettings Settings)
     : SiteWrite<EntityRef>(Site, Actor);
 
 /// <summary>
 /// Creates an embedding space; its identifier is derived from the model identity and settings
 /// (N-2). The creating site computes probe vectors of its own, distinct per site, so that which
-/// site's probes were kept is observable.
+/// site's probes were kept is observable (N-2, ruling N4).
+/// Logs: <c>EmbeddingSpace.Create</c>.
 /// </summary>
 public sealed record CreateEmbeddingSpace(SiteRef Site, EntityRef Actor, EmbeddingSpaceSpec Space)
     : SiteWrite<EntityRef>(Site, Actor);
@@ -17,6 +21,7 @@ public sealed record CreateEmbeddingSpace(SiteRef Site, EntityRef Actor, Embeddi
 /// <summary>
 /// Writes a global setting register (R-1), such as <see cref="SettingKeys.ActiveChunkingConfigurationId"/>
 /// (G-2).
+/// Logs: <c>Setting.Create</c> the first time, <c>Setting.Update</c> after.
 /// </summary>
 public sealed record SetGlobalSetting(SiteRef Site, EntityRef Actor, string Key, string Value)
     : SiteWrite<Done>(Site, Actor);
@@ -24,7 +29,9 @@ public sealed record SetGlobalSetting(SiteRef Site, EntityRef Actor, string Key,
 /// <summary>
 /// Sets the role a space has at this site and the exact profile this site runs for it
 /// (<c>SiteEmbeddingSpaceState</c>, site-local): warming, active (a cut-over) or retired. Writes the
-/// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7).
+/// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7). A restored or
+/// seeded site serves no space until this is done.
+/// Logs: <c>Site.Update</c>; then, for a cut-over or a retirement, an administrative audit event.
 /// </summary>
 public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef Space, EntityRef Profile, EmbeddingSpaceRole Role)
     : SiteWrite<Done>(Site, Actor);
@@ -35,7 +42,8 @@ public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef S
 /// is derived from source, tool-chain versions and configuration (G-1), and the output hash from
 /// <paramref name="Chunks"/>, which stand in for the extractor's output so that a test can make two
 /// sites derive different texts (G-3). Where the generation row already exists, the site stores the
-/// chunks only under the recorded hash (G-8), which the result reports.
+/// chunks only under the recorded hash (G-8), which the result reports, and logs nothing.
+/// Logs: <c>DerivationGeneration.PublishGeneration</c>, with its chunks, when this site publishes.
 /// </summary>
 public sealed record PublishGeneration(
     SiteRef Site,
@@ -52,6 +60,7 @@ public sealed record PublishGeneration(
 /// hash of the chunks this site holds for the generation; a test may name another to stand for a
 /// set computed before the site learned its text lost (G-3, D-4). Vectors are generated from
 /// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ.
+/// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
 public sealed record PublishEmbeddings(SiteRef Site, EntityRef Actor, EntityRef Generation, EntityRef Space)
     : SiteWrite<Done>(Site, Actor)
@@ -85,9 +94,12 @@ public enum EmbeddingSpaceRole
 
 // ---- Conversations ---------------------------------------------------------------------------
 
-/// <summary>Creates a conversation owned by the actor.</summary>
-public sealed record CreateConversation(SiteRef Site, EntityRef Actor, ConversationKind Kind)
-    : SiteWrite<EntityRef>(Site, Actor)
+/// <summary>
+/// Creates a conversation owned by the actor with its first message, a user message (ruling N2).
+/// Logs: <c>Conversation.Create</c>, then <c>Message.Create</c>.
+/// </summary>
+public sealed record CreateConversation(SiteRef Site, EntityRef Actor, ConversationKind Kind, string FirstMessage)
+    : SiteWrite<ConversationCreated>(Site, Actor)
 {
     public string Title { get; init; } = "Conversation";
 
@@ -100,6 +112,7 @@ public sealed record CreateConversation(SiteRef Site, EntityRef Actor, Conversat
 /// each citation records the page or document its source belongs to (X-7). The prompt sources'
 /// and citations' roots are purge references of the write (X-2): after such a purge the message
 /// is stored with blank quoted text and, after an expunge, redacted.
+/// Logs: <c>Message.Create</c>, its citations in its payload.
 /// </summary>
 public sealed record AddMessage(SiteRef Site, EntityRef Actor, EntityRef Conversation, MessageRole Role, string Content)
     : SiteWrite<EntityRef>(Site, Actor)
@@ -150,6 +163,12 @@ public enum MessageOutcome
 /// A project's expunge issues one expunge per page and document it holds, then the project's own
 /// (X-4). The result lists every purge issued, in order. Retention purges are issued by
 /// <see cref="RunJob"/> with <see cref="SiteJob.Retention"/>.
+/// Logs, each in a transaction of its own (X-4): for named entities, one purge per entity, a
+/// project's pages and documents before the project, then an administrative audit event
+/// (<see cref="AuditActions.Expunge"/>) with the reason; for a principal's conversations, one purge
+/// per conversation held, then the request's administrative audit event
+/// (<see cref="AuditActions.ConversationsOfExpunged"/>), whose HLC the flag of X-8 compares with.
+/// A purge's entity type is the purged kind (finding H4).
 /// </summary>
 public sealed record Expunge(SiteRef Site, EntityRef Actor, ExpungeTarget Target, string Reason)
     : SiteWrite<ExpungeResult>(Site, Actor);
@@ -176,9 +195,15 @@ public abstract record ExpungeTarget
     public static ExpungeTarget Of(params EntityRef[] targets) => new Entities(new ValueList<EntityRef>(targets));
 }
 
-/// <summary>The owner's delete of a conversation: a purge, final at once, with no actor recorded (X-8).</summary>
+/// <summary>
+/// The owner's delete of a conversation: a purge, final at once, with no actor recorded (X-8).
+/// Logs: <c>Conversation.Purge</c>, then an activity audit event (<see cref="AuditActions.ConversationDeleted"/>).
+/// </summary>
 public sealed record DeleteConversation(SiteRef Site, EntityRef Actor, EntityRef Conversation)
     : SiteWrite<Done>(Site, Actor);
+
+/// <summary>A conversation and its first message.</summary>
+public sealed record ConversationCreated(EntityRef Conversation, EntityRef FirstMessage);
 
 /// <summary>The purges an expunge issued, in the order they were applied.</summary>
 public sealed record ExpungeResult(ValueList<EntityRef> Purged);

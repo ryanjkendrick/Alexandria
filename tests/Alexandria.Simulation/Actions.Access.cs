@@ -6,11 +6,15 @@ namespace Alexandria.Simulation;
 /// Creates a principal. A directory principal's identifier is derived from provider, realm and
 /// external identifier (N-2), so the same one created at two sites is one row; a local one is a
 /// UUID v7 (N-1).
+/// Logs: <c>Principal.Create</c>.
 /// </summary>
 public sealed record CreatePrincipal(SiteRef Site, EntityRef Actor, PrincipalSpec Principal)
     : SiteWrite<EntityRef>(Site, Actor);
 
-/// <summary>Writes principal registers. Disabling writes <c>IsDisabled</c> (R-3).</summary>
+/// <summary>
+/// Writes principal registers. Disabling writes <c>IsDisabled</c> (R-3).
+/// Logs: <c>Principal.Update</c>.
+/// </summary>
 public sealed record UpdatePrincipal(SiteRef Site, EntityRef Actor, EntityRef Principal) : SiteWrite<Done>(Site, Actor)
 {
     public Edit<string> DisplayName { get; init; }
@@ -21,7 +25,8 @@ public sealed record UpdatePrincipal(SiteRef Site, EntityRef Actor, EntityRef Pr
 /// <summary>
 /// Writes a local credential's registers, each with its own HLC (R-2). The first write for a
 /// principal creates the credential. Disabling writes <c>IsEnabled = false</c> (R-3). Also the
-/// console's <c>account set-password</c> after a restore (I-9).
+/// console's <c>account set-password</c> after a restore (I-9; phase 1A).
+/// Logs: <c>LocalCredential.Create</c> the first time, <c>LocalCredential.Update</c> after.
 /// </summary>
 public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Principal) : SiteWrite<Done>(Site, Actor)
 {
@@ -37,6 +42,10 @@ public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Prin
 /// <summary>
 /// Writes one relation register (<c>SetMember</c>): a role, a flag, or the removed value, on the
 /// one row whose identifier is derived from what it relates (R-3, R-8, N-2). The result is that row.
+/// Logs: <c>ProjectMembership.SetMember</c>, <c>LocalGroupMembership.SetMember</c>,
+/// <c>LabelAssignment.SetMember</c>, <c>RoleAssignment.SetMember</c>,
+/// <c>ProjectModelPolicyEntry.SetMember</c> or <c>ModelProfileAccessEntry.SetMember</c>; then, except
+/// for a label assignment, an administrative audit event (<see cref="AuditActions.PermissionChanged"/>).
 /// </summary>
 public sealed record SetMember(SiteRef Site, EntityRef Actor, Relation Relation) : SiteWrite<EntityRef>(Site, Actor);
 
@@ -66,11 +75,17 @@ public abstract record Relation
     public sealed record ModelProfileAccessEntry(EntityRef Profile, EntityRef Principal, bool IsAllowed) : Relation;
 }
 
-/// <summary>Creates a model profile (replicated; retired, never deleted, R-3).</summary>
+/// <summary>
+/// Creates a model profile (replicated; retired, never deleted, R-3).
+/// Logs: <c>ModelProfile.Create</c>.
+/// </summary>
 public sealed record CreateModelProfile(SiteRef Site, EntityRef Actor, ModelProfileSpec Profile)
     : SiteWrite<EntityRef>(Site, Actor);
 
-/// <summary>Writes model profile registers.</summary>
+/// <summary>
+/// Writes model profile registers.
+/// Logs: <c>ModelProfile.Update</c>.
+/// </summary>
 public sealed record UpdateModelProfile(SiteRef Site, EntityRef Actor, EntityRef Profile) : SiteWrite<Done>(Site, Actor)
 {
     public Edit<bool> IsRetired { get; init; }
@@ -78,7 +93,11 @@ public sealed record UpdateModelProfile(SiteRef Site, EntityRef Actor, EntityRef
     public Edit<bool> IdentityVerified { get; init; }
 }
 
-/// <summary>Writes a policy register that is not a relation row.</summary>
+/// <summary>
+/// Writes a policy register that is not a relation row.
+/// Logs: <c>ProjectModelPolicy.Update</c> or <c>ModelProfileAccess.Update</c> (<c>Create</c> the first
+/// time), then an administrative audit event (<see cref="AuditActions.PermissionChanged"/>).
+/// </summary>
 public sealed record SetPolicy(SiteRef Site, EntityRef Actor, Policy Policy) : SiteWrite<Done>(Site, Actor);
 
 public abstract record Policy
@@ -102,7 +121,8 @@ public abstract record Policy
 /// <summary>
 /// Writes an audit event concerning a target. Its purge scope is empty whatever the target (X-9).
 /// Other actions write their own audit events as the product does; this one exists so that a test
-/// can place one concerning a chosen entity.
+/// can place one concerning a chosen entity, such as the dismissal of a flag (ruling Q4).
+/// Logs: <c>AuditEvent.Create</c>.
 /// </summary>
 public sealed record WriteAuditEvent(SiteRef Site, EntityRef Actor, AuditClass Class, string Action)
     : SiteWrite<EntityRef>(Site, Actor)
@@ -136,7 +156,8 @@ public sealed record ModelProfileSpec(string Name, ModelRole Role, ModelBackend 
     /// <summary>For an embedding profile: its space.</summary>
     public EntityRef? EmbeddingSpace { get; init; }
 
-    public bool IdentityVerified { get; init; } = true;
+    /// <summary>Verified by default for a built-in profile, never by default for an external one (finding M12).</summary>
+    public bool IdentityVerified { get; init; } = Backend == ModelBackend.Builtin;
 }
 
 public enum ProjectRole

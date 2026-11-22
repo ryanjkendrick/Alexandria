@@ -4,7 +4,9 @@ namespace Alexandria.Simulation;
 
 /// <summary>
 /// Registers, enables, disables or deregisters a peer at a site (K-4). Deregistering reports how
-/// many of the peer's changes have not been received; it is audited.
+/// many of the peer's changes this site has not received, from the head sequences the peer last
+/// reported (a site cannot count changes it never heard of).
+/// Logs: an administrative audit event (<see cref="AuditActions.PeerChanged"/>).
 /// </summary>
 public sealed record ConfigurePeer(SiteRef Site, EntityRef Actor, SiteRef Peer, PeerAction Action)
     : SiteWrite<PeerResult>(Site, Actor);
@@ -19,18 +21,25 @@ public enum PeerAction
 
 public sealed record PeerResult(long UnreceivedChanges);
 
-/// <summary>The audited <c>accept-skew</c> override for a deferred origin, run at the deferring site (T-6).</summary>
+/// <summary>
+/// The <c>accept-skew</c> override for a deferred origin, run at the deferring site (T-6): the
+/// deferred changes are applied unaltered and the site's HLC advances to them.
+/// Logs: an administrative audit event (<see cref="AuditActions.SkewAccepted"/>).
+/// </summary>
 public sealed record AcceptSkew(SiteRef Site, EntityRef Actor, SiteRef Origin) : SiteWrite<Done>(Site, Actor);
 
 /// <summary>
-/// Runs one pass of a site's background job now, to completion. Jobs never run on their own in
-/// the simulation: time passing does nothing until a test runs the job.
+/// Runs one pass of a site's background job now, to completion, through the product's job code.
+/// Jobs never run on their own in the simulation.
+/// Logs, for retention: per purge issued, the purge and an administrative audit event
+/// (<see cref="AuditActions.RetentionPurge"/>), each purge in a transaction of its own (X-4).
+/// The other jobs log nothing replicated.
 /// </summary>
 public sealed record RunJob(SiteRef Site, SiteJob Job) : SimulationAction<JobReport>;
 
 public enum SiteJob
 {
-    /// <summary>Issues the purges X-3 allows, one transaction each (X-4).</summary>
+    /// <summary>Issues the purges X-3 allows.</summary>
     Retention,
 
     /// <summary>Prunes change rows K-1 allows.</summary>
@@ -44,21 +53,22 @@ public enum SiteJob
 }
 
 /// <summary>
-/// Replaces the build a site instance runs, as an upgrade or a downgrade does: its rule versions,
-/// the change types it does not know and its removal versions (P-9, D-9). A raised rule version
-/// runs the re-projection step.
+/// Replaces the build an instance runs, as an upgrade or a downgrade does: its rule versions, the
+/// change types it does not know and its removal versions (P-9, D-9). A raised rule version runs
+/// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9).
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;
 
 // ---- Clocks ----------------------------------------------------------------------------------
 
-/// <summary>Moves one site's clocks, or every site's when <paramref name="Site"/> is null.</summary>
+/// <summary>Moves one instance's clocks, or every instance's, running or stopped, when <paramref name="Site"/> is null.</summary>
 public sealed record ChangeClock(SiteRef? Site, ClockStep Step) : SimulationAction<Done>;
 
 /// <summary>
-/// A step of a site's clocks. A site has three: the wall clock, the suspend-counting monotonic
-/// clock of the current boot, and the running-time counter of K-2 kept from it while the service
-/// runs. Each step says which of them move.
+/// A step of an instance's clocks. Each instance runs on a machine of its own with four clocks: the
+/// wall clock, the two monotonic readings of the current boot (including suspend, and awake time),
+/// and the running-time counter of K-2, which advances with the awake reading only while the
+/// service runs (ruling Q6). Each step says which move. A stopped instance's machine stays on.
 /// </summary>
 public abstract record ClockStep
 {
@@ -66,42 +76,51 @@ public abstract record ClockStep
     {
     }
 
-    /// <summary>Time passes with the service running: all three advance together.</summary>
+    /// <summary>
+    /// Time passes: the wall clock and both monotonic readings advance; the running-time counter
+    /// advances too if the service is running, and not if the instance is stopped.
+    /// </summary>
     public sealed record Elapse(TimeSpan Duration) : ClockStep;
 
-    /// <summary>The wall clock alone jumps, forward or backward, while the service runs (T-5).</summary>
+    /// <summary>The wall clock alone jumps, forward or backward (T-5).</summary>
     public sealed record JumpWallClock(TimeSpan Offset) : ClockStep;
 
     /// <summary>The wall clock alone is set to a value.</summary>
     public sealed record SetWallClock(DateTimeOffset Value) : ClockStep;
 
     /// <summary>
-    /// The machine is suspended: the wall clock and the monotonic clock advance. Whether the
-    /// running-time counter counts the interval is open (see the coverage file, rule questions).
+    /// The machine is suspended for the duration: the wall clock and the suspend-counting reading
+    /// advance; the awake reading and the running-time counter do not (ruling Q6).
     /// </summary>
     public sealed record Suspend(TimeSpan Duration) : ClockStep;
 
-    /// <summary>The service stops and starts within one boot: the boot and its evidence survive (T-5).</summary>
+    /// <summary>
+    /// The service stops for the downtime and starts within the same boot: the wall clock and both
+    /// monotonic readings advance by the downtime, running time does not, and the evidence stored
+    /// beside the last HLC survives (T-5). A stopped instance is started.
+    /// </summary>
     public sealed record RestartService(TimeSpan Downtime) : ClockStep;
 
     /// <summary>
-    /// The machine reboots: a new boot, the monotonic clock starts again, the running-time counter
-    /// does not advance for <paramref name="Downtime"/>, and the wall clock comes back
-    /// <paramref name="Downtime"/> later plus <see cref="WallClockError"/>. Corroboration (T-5) is
-    /// the operating system's flag here and, separately, the peer's clock on the next handshake.
+    /// The machine reboots: a new boot whose monotonic readings start at zero, the running-time
+    /// counter unchanged, and the wall clock back <paramref name="Downtime"/> later plus
+    /// <see cref="WallClockError"/>. The service starts (a stopped instance is started) and T-5
+    /// judges the time: no further ahead of the last HLC than the skew bound, it is accepted at once
+    /// (ruling N8); beyond it, it needs corroboration by the operating system's flag, read now, or by
+    /// the peer's clock on the next handshake, or the site has no peer.
     /// </summary>
     public sealed record Reboot(TimeSpan Downtime, bool OperatingSystemSynchronised) : ClockStep
     {
         public TimeSpan WallClockError { get; init; }
     }
 
-    /// <summary>The operating system's synchronised flag changes.</summary>
+    /// <summary>The operating system's synchronised flag changes. It is read only when T-5 corroborates (ruling Q5).</summary>
     public sealed record SetOperatingSystemSynchronised(bool IsSynchronised) : ClockStep;
 }
 
 // ---- Network and delivery --------------------------------------------------------------------
 
-/// <summary>Brings the link between two sites up or down (partition and heal). Links start as the world says.</summary>
+/// <summary>Brings the link between two instances up or down (partition and heal).</summary>
 public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction<Done>
 {
     public static SetLink Partition(SiteRef a, SiteRef b) => new(a, b, false);
@@ -110,13 +129,13 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 }
 
 /// <summary>
-/// One pull exchange, as the product's puller makes it: the handshake (protocol and rule versions,
-/// the responder's wall clock, every incarnation it knows with head sequences, adoption HLCs and
-/// fences, the puller's applied watermarks as its acknowledgement), then the selected changes,
-/// with their blobs, applied in batches, then any generation chunk sets the puller asks for under
-/// G-8 and the peer holds under the recorded hash. Changes of one origin incarnation are always applied in
-/// sequence order (T-1, D-7): naming a change delivers whatever of its stream precedes it first.
-/// The order across streams is the test's to choose.
+/// One pull exchange between two instances, through the product's puller and responder procedures
+/// (see Semantics.cs): the handshake (protocol and rule versions, the responder's wall clock, every
+/// incarnation it knows with heads, adoption HLCs and fences, the puller's applied watermarks as its
+/// acknowledgement), then the selected changes applied in batches, then the generation chunk sets
+/// the puller asks for under G-8. Changes of one origin incarnation are always applied in sequence
+/// order (T-1, D-7): naming a change delivers whatever of its stream precedes it first. The order
+/// across streams is the test's to choose. Each change is judged in the order of ruling N1.
 /// </summary>
 public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selection) : SimulationAction<DeliveryReport>
 {
@@ -128,23 +147,27 @@ public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selec
 
     /// <summary>
     /// The puller's instance stops after applying this many changes of a batch, before the batch
-    /// commits, as a crash does. <see cref="StartInstance"/> brings it back (D-7).
+    /// commits, as a crash does: the batch rolls back. <see cref="StartInstance"/> brings it back.
     /// </summary>
     public int? StopAfterApplying { get; init; }
 
     public static Pull Everything(SiteRef puller, SiteRef responder) => new(puller, responder, new PullSelection.Everything());
 }
 
+/// <summary>
+/// What a pull takes. <see cref="Everything"/> is what the product's puller selects: every stream the
+/// responder holds, whoever its origin, each to its head, or to its fence for a retired incarnation
+/// (I-7, ruling Q2). The other selections narrow that and never widen it.
+/// </summary>
 public abstract record PullSelection
 {
     private PullSelection()
     {
     }
 
-    /// <summary>Every stream the responder holds, to its head.</summary>
     public sealed record Everything : PullSelection;
 
-    /// <summary>The handshake only: incarnations, fences, clocks and acknowledgements, no changes.</summary>
+    /// <summary>The handshake only: incarnations, fences, clocks, versions and acknowledgements, no changes.</summary>
     public sealed record HandshakeOnly : PullSelection;
 
     /// <summary>The change's stream up to and including it.</summary>
@@ -161,8 +184,12 @@ public abstract record PullSelection
 }
 
 /// <summary>
-/// Every connected pair of peers pulls from each other until an exchange brings nothing new, or
-/// until <see cref="MaxRounds"/>. Buffered changes that cannot apply stay buffered.
+/// Rounds of pulls until quiet. In each round, for every ordered pair (X, Y) of running instances of
+/// different sites whose link is up and where X's site has Y's site registered as an enabled peer,
+/// X pulls <see cref="PullSelection.Everything"/> from Y; pairs are taken in order of site name, then
+/// instance number, puller first. It stops after a round in which no exchange brought a change, a
+/// fence or an incarnation, or after <see cref="MaxRounds"/>. Refusals happen as in <see cref="Pull"/>.
+/// Buffered changes that cannot apply stay buffered.
 /// </summary>
 public sealed record Settle : SimulationAction<ValueList<DeliveryReport>>
 {
@@ -170,9 +197,8 @@ public sealed record Settle : SimulationAction<ValueList<DeliveryReport>>
 }
 
 /// <summary>
-/// Delivers to a site a change that no correct stream would carry, built from an existing change:
-/// a faulty or hostile peer (D-7 case 3, R-5), or a replay with other coordinates. It is applied
-/// outside any stream's order and does not move a cursor.
+/// Delivers to an instance a change that no correct stream would carry, built from an existing
+/// change: a faulty or hostile peer. It is judged like any received change but does not move a cursor.
 /// </summary>
 public sealed record DeliverForged(SiteRef Receiver, ChangeRef Original, Forgery Forgery) : SimulationAction<DeliveryReport>;
 
@@ -182,43 +208,66 @@ public abstract record Forgery
     {
     }
 
-    /// <summary>A new change id naming the same row with altered content, at the original's coordinates or not.</summary>
-    public sealed record OtherContent(bool KeepCoordinates) : Forgery;
-
-    /// <summary>A new change id naming the same row with the same content at other coordinates.</summary>
-    public sealed record OtherCoordinates(Coordinates Coordinates) : Forgery;
+    /// <summary>
+    /// A new change identifier, the same row and content, at the original's coordinates: the failure
+    /// I-9 prevents. Rejected as coordinates reused where the receiver's log holds the original;
+    /// skipped as a replay where it does not (ruling Q1).
+    /// </summary>
+    public sealed record ReusedCoordinates : Forgery;
 
     /// <summary>
-    /// The same change under a new id, also depending on an entity that will never arrive: the
-    /// shape lost history takes (D-10) without building the loss it comes from.
+    /// A new change identifier creating the same row at other, unused coordinates of the original's
+    /// stream: for a random-identifier row a fault (D-7 case 3); for history with other content a
+    /// second write (R-5).
+    /// </summary>
+    public sealed record OtherCoordinates(bool OtherContent) : Forgery;
+
+    /// <summary>
+    /// The same change under a new identifier and new coordinates, also depending on an entity that
+    /// will never arrive: the shape lost history takes (D-10).
     /// </summary>
     public sealed record ExtraDependency(EntityRef Dependency) : Forgery;
 }
 
 // ---- Backup, restore, seed, instances --------------------------------------------------------
 
-/// <summary>Takes a backup of a site instance: database with its change log, counters and cursors.</summary>
+/// <summary>Takes a backup of an instance: its database with the change log, counters and cursors.</summary>
 public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 
 /// <summary>
-/// Runs the restore state machine from a backup into a new instance of the backed-up site. Isolated
-/// unless <see cref="Rejoin"/>; the peer is reachable or not as the links say. With
-/// <see cref="ReplaceInstance"/> the earlier instance is stopped first; without it the earlier
-/// instance keeps running (a stale instance, I-8) and two restores of one backup may coexist (I-5).
+/// Restores a backup into a new instance of the backed-up site (see Semantics.cs for the steps that
+/// exist in phase 0). It loads the backup, adopts a fresh incarnation through the product's
+/// adoption procedure (merging the peer's HLCs first if it is reachable, I-6), and then, unless
+/// <see cref="StopBeforeReplay"/>: isolated, opens isolated; with <see cref="Rejoin"/>, runs the
+/// pruned-history check, replays by pulling from the peer to the high-water mark captured then,
+/// and opens, or opens degraded if the peer is unreachable and <see cref="OpenDegradedIfUnreachable"/>.
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
     public bool Rejoin { get; init; }
 
+    /// <summary>Phase 1A: skip the reset of site-local credentials.</summary>
     public bool KeepSiteCredentials { get; init; }
 
+    /// <summary>
+    /// Stop after adoption and, with <see cref="Rejoin"/>, after the pruned-history check, before the
+    /// replay: the instance is in maintenance, the test replays with ordinary pulls in the order it
+    /// chooses, and <see cref="CompleteRestore"/> opens it.
+    /// </summary>
+    public bool StopBeforeReplay { get; init; }
+
+    /// <summary>
+    /// The earlier instance is stopped first and the new one takes its links. Without it the earlier
+    /// instance keeps running (a stale instance, I-8, ruling N3), and the new one takes the links its
+    /// site's earlier instance has at that moment.
+    /// </summary>
     public bool ReplaceInstance { get; init; } = true;
 
     /// <summary>With <see cref="Rejoin"/> and the peer unreachable: the operator's acknowledgement to open degraded.</summary>
     public bool OpenDegradedIfUnreachable { get; init; }
 
     /// <summary>
-    /// The wall-clock offset of the machine the new instance runs on, from world time. Null keeps the
+    /// The wall-clock offset, from world time, of the machine the new instance runs on. Null keeps the
     /// replaced instance's clocks (same machine) or, without replacement, uses world time.
     /// </summary>
     public TimeSpan? WallClockOffset { get; init; }
@@ -226,43 +275,53 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 
 /// <summary>
 /// <c>replication enable</c> after an isolated restore: the read-only incarnation call, a fresh
-/// incarnation if the peer holds a higher one (I-6), the pruned-history check, replay, open.
+/// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
+/// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay.
 /// </summary>
-public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>;
-
-/// <summary>Takes a seed export at a site: replicated tables only, with the cursors a new site starts from.</summary>
-public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
-
-/// <summary>Creates a site instance from a seed export (a new site or a rebuilt one) and catches up.</summary>
-public sealed record SeedSite(SeedRef Seed, SeedTarget Target) : SimulationAction<RestoreReport>
+public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
-    /// <summary>The wall-clock offset of the seeded instance's machine, from world time.</summary>
-    public TimeSpan? WallClockOffset { get; init; }
+    public bool StopBeforeReplay { get; init; }
 }
 
-public abstract record SeedTarget
+/// <summary>
+/// Ends a restore or seed stopped before its replay: checks that the cursors reached the high-water
+/// mark and nothing below it is buffered, and opens the instance; otherwise reports
+/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance.
+/// </summary>
+public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
+
+/// <summary>Takes a seed export at an instance through the product's seed procedure: replicated rows and starting cursors.</summary>
+public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
+
+/// <summary>
+/// Rebuilds one of the world's two sites from a seed export into a new instance (phase 0 worlds have
+/// two sites, ruling Q2): the earlier instance of that site is stopped, the new one starts with empty
+/// site-local tables, serves no embedding space, loads the rows and starting cursors, adopts a fresh
+/// incarnation, then catches up and opens, or stops before catching up.
+/// </summary>
+public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {
-    private SeedTarget()
-    {
-    }
+    public bool StopBeforeReplay { get; init; }
 
-    public sealed record NewSite(string Name) : SeedTarget;
-
-    public sealed record Rebuild(SiteRef Site) : SeedTarget;
+    /// <summary>The wall-clock offset of the seeded instance's machine, from world time; null keeps the rebuilt one's.</summary>
+    public TimeSpan? WallClockOffset { get; init; }
 }
 
 /// <summary>Stops an instance, as a crash or a shutdown does.</summary>
 public sealed record StopInstance(SiteRef Site) : SimulationAction<Done>;
 
-/// <summary>Starts a stopped instance within the same boot (a service restart).</summary>
+/// <summary>Starts a stopped instance within the same boot (a service restart with no elapsed downtime).</summary>
 public sealed record StartInstance(SiteRef Site) : SimulationAction<Done>;
 
 // ---- Races -----------------------------------------------------------------------------------
 
 /// <summary>
-/// Two actions to run against each other. <see cref="Prepare"/> builds the state for one repetition
-/// and returns the two actions; <see cref="Verify"/>, if given, inspects the world after each
-/// repetition and throws to fail it.
+/// Two actions to run against each other, <see cref="Repetitions"/> times. <see cref="Prepare"/> runs
+/// before each repetition, outside the race, may act freely to build that repetition's state, and
+/// returns the two actions. <see cref="Verify"/>, if given, runs after each repetition and must only
+/// observe; it throws to fail the repetition. Each repetition's schedule is drawn from its own seed,
+/// reported in <see cref="RaceRun{TFirst,TSecond}.Seed"/>, so a failing one can be replayed alone with
+/// <c>Repetitions = 1</c> and that <see cref="Seed"/>.
 /// </summary>
 public sealed record RaceSpec<TFirst, TSecond>(
     string Name,
@@ -277,7 +336,7 @@ public sealed record RaceSpec<TFirst, TSecond>(
 
 public sealed record RacePair<TFirst, TSecond>(SimulationAction<TFirst> First, SimulationAction<TSecond> Second);
 
-/// <summary>One repetition: the interleaving the scheduler chose, described, and both outcomes.</summary>
-public sealed record RaceRun<TFirst, TSecond>(int Repetition, string Schedule, TFirst First, TSecond Second);
+/// <summary>One repetition: its seed, the interleaving the scheduler chose, described, and both outcomes.</summary>
+public sealed record RaceRun<TFirst, TSecond>(int Repetition, ulong Seed, string Schedule, TFirst First, TSecond Second);
 
 public sealed record RaceReport<TFirst, TSecond>(ValueList<RaceRun<TFirst, TSecond>> Runs);

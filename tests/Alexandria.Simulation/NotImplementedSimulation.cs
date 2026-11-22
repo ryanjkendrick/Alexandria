@@ -29,7 +29,7 @@ public sealed class NotImplementedSimulation : ISimulation, ISimulationObserver
 
     public Task<ReplicatedState> State(SiteRef site) => throw Missing();
 
-    public Task<ReplicatedState> RecomputedState(SiteRef site) => throw Missing();
+    public Task<ProjectionState> RecomputedProjections(SiteRef site) => throw Missing();
 
     public Task<DerivedDataState> Derived(SiteRef site) => throw Missing();
 
@@ -38,6 +38,8 @@ public sealed class NotImplementedSimulation : ISimulation, ISimulationObserver
     public Task<ChangeLogState> Log(SiteRef site) => throw Missing();
 
     public Task<SiteReport> Report(SiteRef site) => throw Missing();
+
+    public Task<ValueList<RowRemoval>> Removals(SiteRef site) => throw Missing();
 
     public Task<TextOccurrences> FindText(TextScope scope, string marker) => throw Missing();
 

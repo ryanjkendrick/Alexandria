@@ -1,8 +1,8 @@
 namespace Alexandria.Simulation;
 
 /// <summary>
-/// One site's replication machinery: mode, clocks, incarnations and fences, cursors, the buffer
-/// and its peers. Site-local; two sites are not expected to agree on it.
+/// One instance's replication machinery: mode, clocks, incarnations and fences, cursors, the
+/// buffer and its peers. Site-local; two sites are not expected to agree on it.
 /// </summary>
 public sealed record ReplicationState(
     SiteId Site,
@@ -16,10 +16,13 @@ public sealed record ReplicationState(
     /// <summary>Why writes are refused, when they are.</summary>
     public ReadOnlyReason? ReadOnly { get; init; }
 
-    /// <summary>The HLC of the site's last stamped write or applied change (T-3).</summary>
+    /// <summary>The site's HLC: the last it stamped or applied (T-3; ruling N1 says which changes move it).</summary>
     public Hlc? LastHlc { get; init; }
 
-    /// <summary>Every incarnation of every site this site knows, with adoption HLC and fence (I-3 to I-5).</summary>
+    /// <summary>
+    /// Every incarnation of every site this instance knows: the current one of each site with its
+    /// adoption HLC, and the retired ones with their fences (I-3 to I-5; ruling M3).
+    /// </summary>
     public ValueList<KnownIncarnation> Incarnations { get; init; } = ValueList<KnownIncarnation>.Empty;
 
     /// <summary>Per origin incarnation, current and retired, the site's own retired ones included (D-5, I-7).</summary>
@@ -31,50 +34,61 @@ public sealed record ReplicationState(
 
     /// <summary>Where a restore or seed state machine stands, while one is in progress or after it ended.</summary>
     public RestoreStep? RestoreStep { get; init; }
+
+    /// <summary>The high-water mark a restore's replay drains to, captured when the replay began.</summary>
+    public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
 
 public enum SiteMode
 {
     Open,
+
+    /// <summary>A restore or seed between adoption and <see cref="CompleteRestore"/>.</summary>
     Maintenance,
+
     OpenIsolated,
     OpenDegraded,
     Stopped,
 }
 
-/// <summary>A site's clocks as it reads them now.</summary>
+/// <summary>
+/// An instance's clocks as it reads them now: the wall clock, the two monotonic readings of the
+/// current boot (ruling Q6), the running-time counter, and the readings taken at the last
+/// corroboration (T-5, T-8; rulings Q5, M4).
+/// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,
     BootId Boot,
-    TimeSpan SinceBoot,
+    TimeSpan SinceBootIncludingSuspend,
+    TimeSpan SinceBootAwake,
     RunningTime RunningTime,
-    bool OperatingSystemSynchronised);
+    bool OperatingSystemSynchronised)
+{
+    public DateTimeOffset? LastCorroboratedWallClock { get; init; }
 
-/// <summary>An incarnation known to a site: a candidate, the current one, or retired with its fence.</summary>
+    public TimeSpan? LastCorroboratedSinceBoot { get; init; }
+}
+
+/// <summary>An incarnation known to a site: current, with its adoption HLC, or retired, with its fence.</summary>
 public sealed record KnownIncarnation(SiteId Site, IncarnationId Incarnation, bool IsCurrent)
 {
     public Hlc? AdoptionHlc { get; init; }
 
     /// <summary>Present when retired (I-2, I-3).</summary>
     public Sequence? Fence { get; init; }
-
-    /// <summary>The head sequence last reported for it.</summary>
-    public Sequence? HeadSequence { get; init; }
 }
 
 /// <summary>The two cursors of D-5 for one origin incarnation.</summary>
 public sealed record StreamCursor(Sequence Received, Sequence Applied);
 
-/// <summary>A buffered change and why it waits.</summary>
-public sealed record BufferEntry(ChangeRef Change, ChangeType Type, BufferReason Reason, DateTimeOffset ReceivedAt)
+/// <summary>
+/// A buffered change and why it waits. That a change waits on an entity named by a purge buffered as
+/// unknown is not stored (it keeps <see cref="BufferReason.MissingDependencies"/>); the report works
+/// it out (D-10, <see cref="AlertKind.WaitingForUnknownPurge"/>).
+/// </summary>
+public sealed record BufferEntry(ChangeRef Change, ChangeType Type, BufferReason Reason, DateTimeOffset ReceivedAt, RunningTime ReceivedRunTime)
 {
     public ValueSet<EntityRef> MissingDependencies { get; init; } = ValueSet<EntityRef>.Empty;
-
-    /// <summary>For a <c>PublishEmbeddings</c>: the step of D-4 it waits at (2 or 9).</summary>
-    public int? EmbeddingStep { get; init; }
-
-    /// <summary>D-10: the purge, buffered as unknown, that names an entity this change waits for.</summary>
-    public ChangeRef? WaitingForPurge { get; init; }
 }
 
 /// <summary>A registered peer as this site sees it (K-4, X-3).</summary>
@@ -85,8 +99,11 @@ public sealed record PeerView(SiteId Peer, PeerStatus Status)
     /// <summary>What the peer last acknowledged as applied (<c>LastReportedWatermarks</c>).</summary>
     public ValueMap<OriginStream, Sequence> AcknowledgedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The head sequences the peer reported in the last completed pull.</summary>
+    /// <summary>The head sequences the peer reported in the last completed pull (ruling M15).</summary>
     public ValueMap<OriginStream, Sequence> ReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
+
+    /// <summary>The rule versions the peer reported in the last completed pull (rulings N9, M15).</summary>
+    public RuleVersions? ReportedRules { get; init; }
 
     /// <summary>X-3's "current" condition as this site evaluates it now.</summary>
     public bool IsCurrent { get; init; }
@@ -117,7 +134,7 @@ public sealed record DerivedDataState
     /// <summary>What the reconciler has queued for local embedding (G-7).</summary>
     public ValueSet<SourceInSpace> DueForLocalEmbedding { get; init; } = ValueSet<SourceInSpace>.Empty;
 
-    /// <summary>The role each space has here, and the profile run for it.</summary>
+    /// <summary>The role each space has here, and the profile run for it. A restored or seeded site serves none until told.</summary>
     public ValueMap<EntityId, SpaceAtSite> Spaces { get; init; } = ValueMap<EntityId, SpaceAtSite>.Empty;
 }
 
@@ -127,8 +144,8 @@ public sealed record HeldGeneration(EntityRef Generation, bool ChunksPresent, bo
     public ContentHash? ChunksHash { get; init; }
 }
 
-/// <summary>One stored vector (an <c>Embedding</c> row).</summary>
-public sealed record EmbeddingView(EntityId Chunk, EntityRef Space, SiteId OriginSiteId, ContentHash OutputHash, ContentHash Vector);
+/// <summary>One stored vector (an <c>Embedding</c> row), with the coordinates recorded for its set (ruling M9).</summary>
+public sealed record EmbeddingView(EntityId Chunk, EntityRef Space, SiteId OriginSiteId, ContentHash OutputHash, ContentHash Vector, Coordinates Origin);
 
 public sealed record SpaceAtSite(EntityRef Space, EntityRef Profile, EmbeddingSpaceRole Role);
 
@@ -150,12 +167,21 @@ public readonly record struct ChunkInSpace(EntityId Chunk, EntityRef Space) : IC
     }
 }
 
+/// <summary>One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060).</summary>
+public sealed record RowRemoval(string Table, RemovalKind Cause)
+{
+    public EntityRef? Row { get; init; }
+
+    /// <summary>The purge, when the cause is one.</summary>
+    public EntityRef? PurgedEntity { get; init; }
+}
+
 // ---- The replicated model, for the schema checks -----------------------------------------------
 
 /// <summary>
-/// The replicated model as the product's own metadata describes it: tables and the role of every
-/// column, how each change type's purge scope is formed, and every handler path that removes a
-/// replicated row. The schema-check cases assert over this.
+/// The replicated model, read from the product's EF Core model and its handlers' registrations,
+/// never declared by hand: a column of a replicated table without a role is reported as
+/// <see cref="ColumnRole.Undeclared"/>, which every schema check fails on (finding M13).
 /// </summary>
 public sealed record ReplicatedModelDescription(
     ValueList<TableDescription> Tables,
@@ -175,6 +201,7 @@ public sealed record ColumnDescription(string Name, ColumnRole Role)
 
 public enum ColumnRole
 {
+    Undeclared,
     Key,
     Coordinates,
     Register,
@@ -195,10 +222,10 @@ public enum IdentityKind
     /// <summary>A UUID v7 made at the origin (N-1).</summary>
     Random,
 
-    /// <summary>Derived from what the row is or relates (N-2).</summary>
+    /// <summary>Derived from what the row is or relates (N-2), by <see cref="DerivedIdentifier"/>.</summary>
     Derived,
 
-    /// <summary>Keyed by another row's identifier (one row per project, per profile, per key).</summary>
+    /// <summary>Keyed by what it belongs to: a project's policy, a profile's access, a principal's credential, a setting, a site (ruling M10).</summary>
     KeyedByOwner,
 }
 

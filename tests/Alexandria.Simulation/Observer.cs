@@ -2,22 +2,24 @@ namespace Alexandria.Simulation;
 
 /// <summary>
 /// Read-only observations. Each returns an immutable snapshot with value equality and changes
-/// nothing, so observing never alters an outcome and two snapshots compare with one equality.
+/// nothing, so observing never alters an outcome and two snapshots compare with one equality. A
+/// stopped instance can still be observed. Where a fact can be read in two places, Semantics.cs says
+/// which a test asserts.
 /// </summary>
 public interface ISimulationObserver
 {
     /// <summary>
-    /// What the rules claim converges: registers with their HLCs, grow-only sets, revision graphs,
-    /// the purge set, and every projection computed from them. Two sites with the same inputs and
-    /// the same rule version return equal values (P-1).
+    /// What the rules claim converges: registers, sets, graphs and the purge set
+    /// (<see cref="ReplicatedState.Registers"/>), and the projections as the site maintains them
+    /// incrementally (<see cref="ReplicatedState.Projections"/>).
     /// </summary>
     Task<ReplicatedState> State(SiteRef site);
 
     /// <summary>
-    /// The same state recomputed from scratch from registers, sets and graphs (P-1's oracle and
-    /// P-9's re-projection), for comparison with <see cref="State"/>.
+    /// Every projection recomputed from scratch from the site's registers, sets and graphs by the
+    /// product's re-projection procedure (P-1's oracle, P-9's re-projection).
     /// </summary>
-    Task<ReplicatedState> RecomputedState(SiteRef site);
+    Task<ProjectionState> RecomputedProjections(SiteRef site);
 
     /// <summary>Derived rows a site keeps by its own predicate (G-6): chunks held, vectors, semantic activity.</summary>
     Task<DerivedDataState> Derived(SiteRef site);
@@ -25,11 +27,14 @@ public interface ISimulationObserver
     /// <summary>Incarnations, fences, cursors, watermarks, the buffer, peers, clocks and mode.</summary>
     Task<ReplicationState> Replication(SiteRef site);
 
-    /// <summary>Every change row the site stores, and in what form.</summary>
+    /// <summary>Every change row the site stores, in what form, and what the site did with it.</summary>
     Task<ChangeLogState> Log(SiteRef site);
 
     /// <summary>Alerts and dashboard figures.</summary>
     Task<SiteReport> Report(SiteRef site);
+
+    /// <summary>Every removal of a replicated row at the site so far, with its cause (K-3).</summary>
+    Task<ValueList<RowRemoval>> Removals(SiteRef site);
 
     /// <summary>
     /// Every place a marker string is stored: any column of any row, any change payload, in a site's
@@ -41,7 +46,7 @@ public interface ISimulationObserver
     /// <summary>What a seed export contains.</summary>
     Task<SeedContents> Seed(SeedRef seed);
 
-    /// <summary>The replicated model, described from the product's own metadata, for the schema checks.</summary>
+    /// <summary>The replicated model, read from the product's own model and handlers, for the schema checks.</summary>
     Task<ReplicatedModelDescription> Model();
 }
 
@@ -72,15 +77,17 @@ public sealed record TextOccurrence(string Place)
 }
 
 /// <summary>A seed export: its replicated rows and the cursors the seeded site starts from.</summary>
-public sealed record SeedContents(ReplicatedState State, ValueMap<OriginStream, Sequence> StartingCursors);
+public sealed record SeedContents(RegisterState Registers, ValueMap<OriginStream, Sequence> StartingCursors);
 
 // ---- The site's change log -------------------------------------------------------------------
 
+/// <summary>Every change row the site stores, ordered by stream and sequence.</summary>
 public sealed record ChangeLogState(ValueList<StoredChange> Changes);
 
 /// <summary>
-/// One stored change row: the envelope as stored now (a stub has no payload), its form, the
-/// receiver's own <c>StoredAt</c> and <c>StoredRunTime</c>, and what the receiver did with it.
+/// One stored change row: the envelope as stored now (a stub has no payload), its form, the site's
+/// own <c>StoredAt</c> and <c>StoredRunTime</c>, and its <c>Disposition</c> (ruling M8): null for
+/// the site's own writes and for a change still in the buffer.
 /// </summary>
 public sealed record StoredChange(
     ChangeEnvelope Envelope,
@@ -90,10 +97,10 @@ public sealed record StoredChange(
 {
     public ChangeRef Ref => new(Envelope.Id, Envelope.Coordinates);
 
-    /// <summary>For a change received from another stream: its disposition. Null for the site's own writes.</summary>
-    public ApplyDisposition? Disposition { get; init; }
+    public ChangeDisposition? Disposition { get; init; }
 }
 
+/// <summary>The form a stored change row is in. The forms do not overlap.</summary>
 public enum StoredForm
 {
     Whole,
@@ -101,8 +108,11 @@ public enum StoredForm
     /// <summary>Payload removed because an entity in its scope is purged (X-2, X-5, X-8).</summary>
     Stub,
 
-    /// <summary>A message's change after an expunge of a source it drew on (X-7), or with blanked quoted text (X-5).</summary>
+    /// <summary>A message's change in the redacted form, after an expunge of a source it drew on (X-7).</summary>
     Redacted,
+
+    /// <summary>A message's change whose citations' quoted text is blank, its source purged without an expunge (X-5).</summary>
+    QuotedTextBlanked,
 }
 
 // ---- Alerts and dashboard --------------------------------------------------------------------
@@ -110,7 +120,7 @@ public enum StoredForm
 /// <summary>Alerts and dashboard figures at one site.</summary>
 public sealed record SiteReport(ValueList<Alert> Alerts)
 {
-    /// <summary>Lag per origin incarnation: the site's wall clock minus <c>CreatedAt</c> at the applied watermark.</summary>
+    /// <summary>Lag per origin incarnation: never negative (ruling Q15).</summary>
     public ValueMap<OriginStream, TimeSpan> Lag { get; init; } = ValueMap<OriginStream, TimeSpan>.Empty;
 
     /// <summary>T-8: how far the site's own HLC is ahead of its wall clock, as the dashboard shows it.</summary>
@@ -122,7 +132,7 @@ public sealed record SiteReport(ValueList<Alert> Alerts)
     /// <summary>X-2: content whose project is purged.</summary>
     public ValueSet<EntityRef> Orphaned { get; init; } = ValueSet<EntityRef>.Empty;
 
-    /// <summary>X-8: conversations of a principal that arrived after a request for all of them.</summary>
+    /// <summary>X-8 (ruling Q4): conversations flagged for a further request.</summary>
     public ValueSet<EntityRef> ConversationsFlaggedForFurtherRequest { get; init; } = ValueSet<EntityRef>.Empty;
 
     /// <summary>K-4: per peer, the age of the oldest change it is holding back.</summary>
@@ -142,6 +152,10 @@ public sealed record Alert(AlertKind Kind, bool IsActive)
     public TimeSpan? Figure { get; init; }
 }
 
+/// <summary>
+/// The alerts the rules require. Where a rule asks for an audit event instead (T-5 with no peer) or
+/// for the owner to be told (P-3), that is observed as the audit event or the projection, not here.
+/// </summary>
 public enum AlertKind
 {
     /// <summary>T-4: an origin's changes are deferred for skew.</summary>
@@ -153,22 +167,19 @@ public enum AlertKind
     /// <summary>T-5: after a reboot nothing corroborates the time; writes refused.</summary>
     ClockUncorroborated,
 
-    /// <summary>T-5: a site with no peer accepted an uncorroborated time (an audit event too).</summary>
-    ClockAcceptedWithoutPeer,
-
     /// <summary>T-5: the logical counter would overflow.</summary>
     LogicalCounterExhausted,
 
-    /// <summary>T-6: the override was run.</summary>
+    /// <summary>T-6: the override was run, and its consequence explained.</summary>
     SkewAccepted,
 
     /// <summary>T-8: an HLC, own or received, is ahead of the wall clock by more than the bound.</summary>
     HlcAheadOfWallClock,
 
-    /// <summary>T-8: the wall clock has parted from the monotonic clock since last corroborated.</summary>
+    /// <summary>T-8: the wall clock has parted from the monotonic clock since the last corroboration.</summary>
     WallClockParted,
 
-    /// <summary>I-8: this instance's incarnation is retired; it is read-only.</summary>
+    /// <summary>I-8 (ruling N3): this instance's incarnation is retired; it is read-only.</summary>
     SelfFenced,
 
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
@@ -180,20 +191,17 @@ public enum AlertKind
     /// <summary>D-9: a change buffered as unknown, awaiting an upgrade.</summary>
     BufferedUnknown,
 
-    /// <summary>D-10: a change waiting for an entity named by a purge that is buffered as unknown.</summary>
+    /// <summary>D-10: a change waiting for an entity named by a purge that is buffered as unknown, with that purge.</summary>
     WaitingForUnknownPurge,
 
-    /// <summary>D-7 case 3 and R-5: a change rejected as a fault.</summary>
-    ApplyFault,
+    /// <summary>D-7, R-5, I-2: a change rejected (its disposition says why).</summary>
+    ChangeRejected,
 
     /// <summary>G-3: two publications of one generation with different output hashes.</summary>
     GenerationOutputDiffers,
 
     /// <summary>G-8: no site can supply chunks with the recorded hash.</summary>
     NoChunksWithRecordedHash,
-
-    /// <summary>P-3: a project's requested key was taken; the holder is not named.</summary>
-    KeyTaken,
 
     /// <summary>P-9: a peer's rule version is below this site's minimum compatible version.</summary>
     PeerBelowMinimumRuleVersion,

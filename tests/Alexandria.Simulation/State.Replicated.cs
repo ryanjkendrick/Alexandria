@@ -1,12 +1,20 @@
 namespace Alexandria.Simulation;
 
 /// <summary>
-/// The replicated state of one site, keyed by entity identifier: what P-1 says is equal at every
-/// site with the same inputs and rule version. A purged entity's rows are absent; its purge row is
-/// in <see cref="PurgeSet"/>, and a purged revision's stub is in <see cref="Revisions"/>.
-/// Site-local facts are not here (R-7): see <see cref="DerivedDataState"/> and <see cref="ReplicationState"/>.
+/// The replicated state of one site: what P-1 says is equal at every site with the same inputs
+/// and rule version. <see cref="Registers"/> holds what was written and merged, and is equal
+/// across sites even while their rule versions differ (P-9); <see cref="Projections"/> holds what
+/// is computed from it. No fact is in both.
 /// </summary>
-public sealed record ReplicatedState
+public sealed record ReplicatedState(RegisterState Registers, ProjectionState Projections);
+
+/// <summary>
+/// Registers with their HLCs, grow-only sets, revision graphs, immutable history and the purge
+/// set, keyed by entity identifier. A purged entity's rows are absent; its purge row is in
+/// <see cref="PurgeSet"/>, and a purged revision's stub is in <see cref="Revisions"/> while its page
+/// or document is not purged (X-6). Site-local facts are not here (R-7).
+/// </summary>
+public sealed record RegisterState
 {
     public ValueMap<EntityId, ProjectView> Projects { get; init; } = ValueMap<EntityId, ProjectView>.Empty;
 
@@ -47,11 +55,9 @@ public sealed record ReplicatedState
     /// <summary>Every <c>DerivationGeneration</c> row, kept until its source is purged (G-6).</summary>
     public ValueMap<EntityId, GenerationView> Generations { get; init; } = ValueMap<EntityId, GenerationView>.Empty;
 
-    /// <summary>Per source (revision, version, attachment): the projections of P-4 to P-8 and G-5.</summary>
-    public ValueMap<EntityId, SourceView> Sources { get; init; } = ValueMap<EntityId, SourceView>.Empty;
-
     public ValueMap<EntityId, ConversationView> Conversations { get; init; } = ValueMap<EntityId, ConversationView>.Empty;
 
+    /// <summary>Messages as stored: a redacted message (X-7) is stored redacted, a blanked citation blank (X-5).</summary>
     public ValueMap<EntityId, MessageView> Messages { get; init; } = ValueMap<EntityId, MessageView>.Empty;
 
     public ValueMap<EntityId, AuditEventView> AuditEvents { get; init; } = ValueMap<EntityId, AuditEventView>.Empty;
@@ -65,7 +71,103 @@ public sealed record ReplicatedState
     public ValueMap<SiteId, SiteRowView> SiteRows { get; init; } = ValueMap<SiteId, SiteRowView>.Empty;
 }
 
-/// <summary>A project: its registers, its delete records, and the projections of P-3 and P-6.</summary>
+/// <summary>
+/// Every projection the rules define, computed from <see cref="RegisterState"/> (P-1): keys,
+/// project liveness and unseen content, the page tree, current revisions, conflict and liveness
+/// of pages and documents, attachment liveness, orphaning, and per source the lexically active
+/// generation and embeddability. Equal at two sites with equal registers and one rule version.
+/// </summary>
+public sealed record ProjectionState
+{
+    public ValueMap<EntityId, ProjectProjection> Projects { get; init; } = ValueMap<EntityId, ProjectProjection>.Empty;
+
+    /// <summary>The page tree (P-2), per page.</summary>
+    public ValueMap<EntityId, TreeProjection> Tree { get; init; } = ValueMap<EntityId, TreeProjection>.Empty;
+
+    /// <summary>P-4, P-5 and orphaning (X-2), per page and per document.</summary>
+    public ValueMap<EntityId, ContentProjection> Content { get; init; } = ValueMap<EntityId, ContentProjection>.Empty;
+
+    /// <summary>P-7, per attachment: deleted by its own registers or with its page.</summary>
+    public ValueMap<EntityId, bool> AttachmentIsDeleted { get; init; } = ValueMap<EntityId, bool>.Empty;
+
+    /// <summary>Per source (revision, version, attachment): P-4 to P-8 and G-5.</summary>
+    public ValueMap<EntityId, SourceProjection> Sources { get; init; } = ValueMap<EntityId, SourceProjection>.Empty;
+}
+
+/// <summary>
+/// P-3 and P-6 for a project. <c>Key</c> is in normalised form; <c>KeyTaken</c> is what the owner
+/// is told when the requested key was held by an earlier allocation, and names no holder (P-3).
+/// </summary>
+public sealed record ProjectProjection(string Key, bool KeyTaken, bool IsDeleted, bool HasUnseenContent);
+
+/// <summary>P-2 for a page: its effective parent (null is the project's root) and whether it is displaced.</summary>
+public sealed record TreeProjection(EntityRef? Parent, bool IsDisplaced);
+
+/// <summary>P-4 and P-5 for a page or document, and whether its project is purged (X-2).</summary>
+public sealed record ContentProjection(
+    ValueSet<EntityId> EffectiveHeads,
+    EntityRef? CurrentRevision,
+    bool IsInConflict,
+    bool IsDeleted,
+    bool IsDeleteConflicted,
+    bool IsOrphaned);
+
+/// <summary>
+/// For one source: whether it is current (P-4; an attachment is its own current source while not
+/// deleted, ruling N6) and live (P-5, P-6, P-7), its lexically active generation (P-8), and the
+/// spaces it is embeddable in (G-5).
+/// </summary>
+public sealed record SourceProjection(
+    EntityRef Source,
+    EntityRef Root,
+    bool IsCurrent,
+    bool IsLive,
+    EntityRef? LexicallyActiveGeneration,
+    ValueSet<EntityRef> EmbeddableIn);
+
+/// <summary>
+/// A delete record of a page or document (P-5): its HLC, the heads it observed, its coordinates
+/// and its origin's creation time (ruling M1). Ordered by HLC, then coordinates.
+/// </summary>
+public sealed record ContentDeleteRecord(Hlc DeletedHlc, ValueSet<EntityId> DeletedHeads, Coordinates Origin, DateTimeOffset CreatedAt)
+    : IComparable<ContentDeleteRecord>
+{
+    public int CompareTo(ContentDeleteRecord? other)
+    {
+        if (other is null)
+        {
+            return 1;
+        }
+
+        var byHlc = DeletedHlc.CompareTo(other.DeletedHlc);
+        return byHlc != 0 ? byHlc : Origin.CompareTo(other.Origin);
+    }
+}
+
+/// <summary>A delete record of a project (P-6), with its coordinates and creation time (ruling M1).</summary>
+public sealed record ProjectDeleteRecord(
+    Hlc DeletedHlc,
+    ValueMap<OriginStream, Sequence> ObservedWatermarks,
+    ValueSet<Coordinates> ObservedAbove,
+    Coordinates Origin,
+    DateTimeOffset CreatedAt) : IComparable<ProjectDeleteRecord>
+{
+    public int CompareTo(ProjectDeleteRecord? other)
+    {
+        if (other is null)
+        {
+            return 1;
+        }
+
+        var byHlc = DeletedHlc.CompareTo(other.DeletedHlc);
+        return byHlc != 0 ? byHlc : Origin.CompareTo(other.Origin);
+    }
+}
+
+/// <summary>The write an attachment's <c>DeletedHlc</c> register holds (P-7), with its coordinates and creation time.</summary>
+public sealed record AttachmentDelete(Hlc DeletedHlc, Coordinates Origin, DateTimeOffset CreatedAt);
+
+/// <summary>A project's registers and delete records.</summary>
 public sealed record ProjectView(
     EntityRef Project,
     Coordinates Origin,
@@ -73,36 +175,12 @@ public sealed record ProjectView(
     Register<string> Name,
     Register<ProjectVisibility> Visibility,
     ValueSet<ProjectDeleteRecord> Deletes,
-    Hlc? RestoreHlc)
-{
-    /// <summary>P-3, in normalised form.</summary>
-    public required string Key { get; init; }
-
-    /// <summary>P-6.</summary>
-    public required bool IsDeleted { get; init; }
-
-    /// <summary>P-6.</summary>
-    public required bool HasUnseenContent { get; init; }
-}
-
-/// <summary>One element of a project's <c>Deletes</c> set (P-6).</summary>
-public sealed record ProjectDeleteRecord(
-    Hlc DeletedHlc,
-    ValueMap<OriginStream, Sequence> ObservedWatermarks,
-    ValueSet<Coordinates> ObservedAbove) : IComparable<ProjectDeleteRecord>
-{
-    public int CompareTo(ProjectDeleteRecord? other) => other is null ? 1 : DeletedHlc.CompareTo(other.DeletedHlc);
-}
-
-/// <summary>One element of a page's or document's <c>Deletes</c> set (P-5).</summary>
-public sealed record ContentDeleteRecord(Hlc DeletedHlc, ValueSet<EntityId> DeletedHeads) : IComparable<ContentDeleteRecord>
-{
-    public int CompareTo(ContentDeleteRecord? other) => other is null ? 1 : DeletedHlc.CompareTo(other.DeletedHlc);
-}
+    Hlc? RestoreHlc);
 
 /// <summary>
-/// A page: registers with their HLCs (R-2), the coordinates of the change that last wrote its
-/// <c>ProjectId</c> (N-3), its delete records, and the projections of P-2, P-4 and P-5.
+/// A page's registers with their HLCs (R-2) and delete records. <see cref="ProjectIdOrigin"/> is the
+/// coordinates of the write the <c>ProjectId</c> register holds, not of the last write applied (N-3,
+/// ruling N5).
 /// </summary>
 public sealed record PageView(
     EntityRef Page,
@@ -113,18 +191,9 @@ public sealed record PageView(
     Register<string> Title,
     Register<string> Position,
     ValueSet<ContentDeleteRecord> Deletes,
-    Hlc? RestoreHlc)
-{
-    /// <summary>P-2: the effective parent; null is the project's root.</summary>
-    public required EntityRef? Parent { get; init; }
+    Hlc? RestoreHlc);
 
-    /// <summary>P-2: placed at the root by an ineffective parent or the cycle rule.</summary>
-    public required bool IsDisplaced { get; init; }
-
-    public required ContentProjection Content { get; init; }
-}
-
-/// <summary>A document: like a page, without the tree.</summary>
+/// <summary>A document's registers and delete records; its heads are versions.</summary>
 public sealed record DocumentView(
     EntityRef Document,
     Coordinates Origin,
@@ -133,19 +202,7 @@ public sealed record DocumentView(
     Register<string> Title,
     Register<string> FolderPath,
     ValueSet<ContentDeleteRecord> Deletes,
-    Hlc? RestoreHlc)
-{
-    public required ContentProjection Content { get; init; }
-}
-
-/// <summary>The projections of P-4 and P-5 for a page or document, and orphaning (X-2).</summary>
-public sealed record ContentProjection(
-    ValueSet<EntityId> EffectiveHeads,
-    EntityRef? CurrentRevision,
-    bool IsInConflict,
-    bool IsDeleted,
-    bool IsDeleteConflicted,
-    bool IsOrphaned);
+    Hlc? RestoreHlc);
 
 /// <summary>
 /// A page revision or document version, or its stub (X-6). A stub keeps identity, owner, edges,
@@ -167,30 +224,31 @@ public sealed record RevisionView(
     public string? FileName { get; init; }
 }
 
-/// <summary>An attachment: its two registers and the liveness of P-7, which includes its page's.</summary>
-public sealed record AttachmentView(EntityRef Attachment, EntityRef Page, Coordinates Origin, Hlc? DeletedHlc, Hlc? RestoreHlc)
+/// <summary>An attachment's two registers (P-7): the write each holds.</summary>
+public sealed record AttachmentView(EntityRef Attachment, EntityRef Page, Coordinates Origin, AttachmentDelete? Deleted, Hlc? RestoreHlc)
 {
     public string? FileName { get; init; }
-
-    public required bool IsDeleted { get; init; }
 }
 
 public sealed record LabelView(EntityRef Label, string Name, Coordinates Origin);
 
 /// <summary>
-/// A relation row (R-3): its kind is <see cref="Row"/>'s, it relates <see cref="Subject"/> to
-/// <see cref="Object"/>, and holds either a role register (<c>ProjectMembership.Role</c>) or the
-/// flag register the data model names for its kind (<c>IsMember</c>, <c>IsAssigned</c>,
-/// <c>IsRevoked</c>, <c>IsAllowed</c>).
+/// A relation row (R-3); its kind is <see cref="Row"/>'s. <see cref="Subject"/> is the first thing
+/// it relates (project, group, label, subject of a role, project, profile) and <see cref="Object"/>
+/// the second (principal, member, target, profile, principal); a role assignment has no object
+/// entity and names its <see cref="SystemRole"/> instead. It holds either the role register
+/// (<c>ProjectMembership.Role</c>) or the flag register the data model names for its kind
+/// (<c>IsMember</c>, <c>IsAssigned</c>, <c>IsRevoked</c>, <c>IsAllowed</c>).
 /// </summary>
-public sealed record RelationView(EntityRef Row, EntityRef Subject, EntityRef Object, Coordinates Origin)
+public sealed record RelationView(EntityRef Row, EntityRef Subject, Coordinates Origin)
 {
+    public EntityRef? Object { get; init; }
+
+    public SystemRole? SystemRole { get; init; }
+
     public Register<ProjectRole>? Role { get; init; }
 
     public Register<bool>? Flag { get; init; }
-
-    /// <summary>For a role assignment: the role.</summary>
-    public SystemRole? SystemRole { get; init; }
 }
 
 public sealed record PrincipalView(
@@ -223,13 +281,12 @@ public sealed record ModelProfileAccessView(EntityRef Profile, Register<bool> Is
 
 public sealed record ChunkingConfigurationView(EntityRef Configuration, ChunkingSettings Settings, Coordinates Origin);
 
-/// <summary>An embedding space and which site's probe vectors it holds (N-2).</summary>
+/// <summary>An embedding space and which site's probe vectors it holds (N-2, ruling N4).</summary>
 public sealed record EmbeddingSpaceView(EntityRef Space, EmbeddingSpaceSpec Spec, Coordinates Origin, SiteId ProbeSiteId, ContentHash ProbeVectors);
 
 /// <summary>
-/// A generation row (G-1): identity, output hash, publisher (G-3, N-3), and whether it has at
-/// least one chunk, which G-5 reads at every site whatever chunks that site still keeps. It is a
-/// flag and not a count (R-6); where it is stored is a data-model question (see the coverage file).
+/// A generation row (G-1): identity, output hash, publisher (G-3, N-3). Whether it has at least
+/// one chunk is <see cref="GenerationOutput.HasChunks"/> of its output hash (ruling Q12).
 /// </summary>
 public sealed record GenerationView(
     EntityRef Generation,
@@ -239,26 +296,15 @@ public sealed record GenerationView(
     EntityRef Configuration,
     ContentHash OutputHash,
     SiteId PublishedBySiteId,
-    bool HasChunks,
     Coordinates Origin);
 
-/// <summary>
-/// The projections for one source: whether it is current (P-4) and live (P-5, P-6, P-7), its
-/// lexically active generation (P-8), and the spaces it is embeddable in (G-5).
-/// </summary>
-public sealed record SourceView(
-    EntityRef Source,
-    EntityRef Root,
-    bool IsCurrent,
-    bool IsLive,
-    EntityRef? LexicallyActiveGeneration,
-    ValueSet<EntityRef> EmbeddableIn);
-
-public sealed record ConversationView(EntityRef Conversation, EntityRef Owner, ConversationKind Kind, Coordinates Origin, Register<string> Title);
+/// <summary>A conversation with its title register (one HLC per independent field, ruling M11).</summary>
+public sealed record ConversationView(EntityRef Conversation, EntityRef Owner, ConversationKind Kind, Hlc CreatedHlc, Coordinates Origin, Register<string> Title);
 
 /// <summary>
-/// A message. A redacted message (X-7) has no content and its citations no quoted text; a citation
-/// whose source or root is purged has blank quoted text (X-5).
+/// A message as stored. A redacted message (X-7) has no content and its citations no quoted text;
+/// a citation whose source or root is purged has blank quoted text (X-5) whether or not the message
+/// is redacted.
 /// </summary>
 public sealed record MessageView(
     EntityRef Message,
@@ -279,6 +325,7 @@ public sealed record CitationView(int Index, EntityRef Source, EntityRef Root, E
 
 public sealed record AuditEventView(EntityRef AuditEvent, AuditClass Class, string Action, SiteId Site, Hlc Hlc, Coordinates Origin)
 {
+    /// <summary>The entity the event concerns, by identifier only (X-9).</summary>
     public EntityRef? Target { get; init; }
 }
 
