@@ -13,3 +13,16 @@ C-038 0
 C-043 0
 C-077 0
 C-092 0
+
+# P0-8: identity, the sequence and HLC in commit order, the clock-jump guard, lag, counters.
+# C-001, C-005 and C-052 are the group's cases (C-003 is listed above with the examples); the
+# others carry P0-8 rule tests attached to cases of later groups.
+C-001 0
+C-005 0
+C-052 0
+C-002 0
+C-030 0
+C-036 0
+C-053 0
+C-059 0
+C-061 0
