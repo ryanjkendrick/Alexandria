@@ -1,0 +1,70 @@
+using Alexandria.Core;
+using Alexandria.Simulation;
+using Alexandria.Simulation.Hosting;
+using static Alexandria.Replication.Tests.Engine.Worlds;
+
+namespace Alexandria.Replication.Tests.Engine;
+
+// The engine's own tests (P0-5): a member the site host does not implement yet surfaces as the
+// NotImplementedException the contract's stand-in throws. They name no rule and no case.
+public class NotImplementedTests
+{
+    [Fact]
+    public async Task A_write_the_host_does_not_implement_is_not_implemented()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        site[A].Missing.Add(nameof(ISiteHost.Write));
+
+        var error = await Assert.ThrowsAsync<NotImplementedException>(() => world.Act(Project(world, A, "k")));
+
+        Assert.IsType<SiteHostNotImplementedException>(error.InnerException);
+        Assert.Contains("Write", error.Message, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task An_observation_or_an_exchange_the_host_does_not_implement_is_not_implemented()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        site[B].Missing.Add(nameof(ISiteHost.State));
+        site[A].Missing.Add(nameof(ISiteHost.OpenPull));
+
+        await Assert.ThrowsAsync<NotImplementedException>(() => world.Observe.State(B));
+        await Assert.ThrowsAsync<NotImplementedException>(() => world.Act(Pull.Everything(A, B)));
+        await Assert.ThrowsAsync<NotImplementedException>(() => world.Act(new Settle()));
+    }
+
+    [Fact]
+    public async Task A_world_whose_host_cannot_start_is_not_implemented()
+    {
+        await Assert.ThrowsAsync<NotImplementedException>(() => Create(configure: host => host.Missing.Add(nameof(ISiteHost.Initialise))));
+        await Assert.ThrowsAsync<NotImplementedException>(() => Create(configure: host => host.Missing.Add(nameof(ISiteHost.LoadSeed))));
+    }
+
+    [Fact]
+    public async Task An_action_of_a_race_the_host_does_not_implement_is_not_implemented()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        site[A].Missing.Add(nameof(ISiteHost.Write));
+        var spec = new RaceSpec<WriteOutcome<EntityRef>, Done>(
+            "write and clock",
+            (w, i) => Task.FromResult(new RacePair<WriteOutcome<EntityRef>, Done>(
+                Project(w, A, "k"), new ChangeClock(null, new ClockStep.Elapse(TimeSpan.FromSeconds(1))))));
+
+        await Assert.ThrowsAsync<NotImplementedException>(() => world.Race(spec));
+    }
+
+    [Fact]
+    public async Task The_entry_point_gives_the_engine_over_a_product_that_implements_nothing_yet()
+    {
+        var error = await Assert.ThrowsAsync<NotImplementedException>(
+            () => Simulations.For(null).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+
+        Assert.IsType<SiteHostNotImplementedException>(error.InnerException);
+        Assert.Throws<NotSupportedException>(() => Simulations.For("postgres"));
+        Assert.Throws<InvalidOperationException>(() => Simulations.For("oracle"));
+        Assert.IsType<Alexandria.Simulation.Engine.SimulationEngine>(Simulations.For("SQLite"));
+    }
+}
