@@ -71,3 +71,16 @@ C-009 0
 C-011 0
 C-111 0
 C-117 0
+
+# Group P0-12 (Spec/P0-12): projections, deletes and restores of content. C-024, C-027, C-029 and
+# C-030 are listed above.
+C-019 0
+C-021 0
+C-022 0
+C-025 0
+C-026 0
+C-028 0
+C-031 0
+C-050 0
+C-051 0
+C-108 0
