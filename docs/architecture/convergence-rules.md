@@ -92,12 +92,13 @@ the sequence and is stamped on every change, register and field the transaction 
 transaction therefore stamps everything it writes with one HLC.
 
 **T-3. An HLC is total and is never altered.** An HLC is (physical milliseconds, logical counter,
-site id, incarnation), and no two transactions share one. Wherever a projection compares the HLCs
-of registers on different rows and finds them equal, the lower row identifier wins (P-2, P-3). A
-site's clock advances with its wall clock and with the HLC of every change it **applies**. A
-recorded no-op, a stub and a discarded embedding set (D-4) do not move it: otherwise a no-op
-stamped a month ahead would carry the receiver's clock past T-4. Once assigned, an HLC is not
-changed: not on the change, not on a row, and not when a receiver advances its own clock.
+site id, incarnation), and no two transactions share one. Wherever a rule compares the HLCs of
+two rows, or of registers on different rows, and finds them equal, the lower row identifier wins.
+A site's clock advances with its wall clock and with the HLC of every received change that has
+**passed the skew check** (T-4), whatever becomes of the change afterwards. A recorded no-op of
+X-2 and a stub are judged before that check and do not move it: otherwise a no-op stamped a month
+ahead would carry the receiver's clock past T-4. Once assigned, an HLC is not changed: not on the
+change, not on a row, and not when a receiver advances its own clock.
 
 **T-4. Skew is deferred, not rewritten.** A received change whose physical time is more than the
 skew bound (default 60 seconds) ahead of the receiver's **reference time** is stored in the buffer
@@ -400,12 +401,16 @@ collector while it is buffered, and every apply, including a retry from the buff
 they are present and re-fetches any that are missing under a pin.
 
 **D-7. Apply is idempotent and ordered per origin.** Changes are applied in sequence order per
-origin incarnation; a change already seen by `Id` is skipped. A change whose coordinates the site
-already holds in its log under another `Id` is a fault, the one I-9 exists to prevent: where the
-log still holds that row, the change is rejected and reported. A site that no longer holds the row
-(seeded, or pruned) cannot detect it, and skips the change.
+origin incarnation. Before a change is judged it is admitted or turned away, in this order:
 
-**The order of judgement at apply is fixed:**
+- a change above the fence of a retired incarnation is rejected (I-2);
+- a change already seen by `Id` is skipped;
+- a change whose coordinates the site already holds in its log under another `Id` is a fault, the
+  one I-9 exists to prevent: it is rejected and reported;
+- a change at or below the received cursor of its stream, whose log row the site no longer holds
+  (it was seeded, or the row was pruned), cannot be told from a replay and is skipped.
+
+**The order of judgement of an admitted change is fixed:**
 
 1. the purge check (X-2): a change with a purged entity in its purge scope is a recorded no-op,
    and so is a stub, always;
@@ -413,8 +418,8 @@ log still holds that row, the change is rejected and reported. A site that no lo
 3. an unknown entity type, operation or removal version (D-9);
 4. dependencies (D-1).
 
-Only then is the change applied by its own rule. A site's clock moves only with a change it
-applies (T-3).
+Only then is the change applied by its own rule. The site's clock moves with every change that
+has passed step 2 (T-3).
 
 A change that creates a row which is already present is one of three things, told apart by how the
 row is identified and by its coordinates, and they are judged in this order:
@@ -829,7 +834,7 @@ named after the rules it exercises.
 | C-002 | A site clock 90 seconds fast; no row ends with different HLCs at the two sites and no local follow-up write is dropped | T-3, T-4 | 0 |
 | C-003 | A clock that jumps thirty days forward while running; the guard refuses the write | T-5 | 0 |
 | C-004 | A deferred stream accepted with the override, after which the origin accepts the receiver's writes without a second override | T-4, T-6 | 0 |
-| C-005 | A reboot longer than the skew bound, with and without corroboration; a service restart within one boot | T-5 | 0, 1B |
+| C-005 | A reboot longer than the skew bound, with and without corroboration; one within the bound, accepted without corroboration; a service restart within one boot | T-5 | 0, 1B |
 | C-006 | A backward clock jump at the origin followed by a delete; the purge still waits the full minimum age | K-2, X-3 | 0 |
 | C-007 | Restoring the same backup twice; two concurrent restores | I-1, I-4, I-5 | 0, 1A |
 | C-008 | A second restore on a slow clock that explicitly retires the first; exactly one current incarnation remains | I-4, I-5, I-6 | 0 |

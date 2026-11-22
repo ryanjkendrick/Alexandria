@@ -266,9 +266,11 @@ otherwise.
 
 ## 8. Phase 0: skeleton and convergence kernel
 
-Goal: every rule in [convergence-rules.md](architecture/convergence-rules.md) implemented in the
-product's own projects, and every case that phase 0 can demonstrate a passing test, on SQLite
-and on PostgreSQL, before any portal feature exists.
+Goal: every rule in [convergence-rules.md](architecture/convergence-rules.md) that phase 0 can
+demonstrate implemented in the product's own projects, and every case of that phase a passing
+test, on SQLite and on PostgreSQL, before any portal feature exists. Three rules wait for
+phase 1A, where the machinery they need arrives: D-6 and K-5 for the blob collector, D-8 for the
+first evaluation of a permission.
 
 **Where the code lives.** Phase 0 writes production code:
 
@@ -315,7 +317,7 @@ due.
 | **P0-5** | The harness engine behind the contract: two sites in one process, each on its own in-memory SQLite database; a deterministic scheduler; partitions; delivery in chosen orders and in random orders from a seed; a site stopped and brought back from a snapshot | Convergence (Opus, high) | P0-4 |
 | **P0-6** | Specification tests, one group for each of the packages P0-8 to P0-16, written in three waves of three groups. Each case belongs to exactly one group: that of the package in which the last of its rules is implemented. Each group is reviewed before it merges | Test author (Opus, high); reviewer (Opus, high) | P0-3, P0-4 |
 | **P0-7** | The reference model: every site's state recomputed from nothing out of the set of changes it has received, with no incremental apply and no database. Covers the rules that are functions of that set (R, P, X, G and the D rules of ordering) | Reference modeller (Sonnet, high) | P0-4 |
-| **P0-8** | The log, the counter and the clock: change rows and coordinates, one locked counter, sequence and HLC in commit order, the clock-jump guard (N-1 to N-5; T-1, T-2, T-3, T-5, T-7; R-6). The counter sits behind an interface that admits either mechanism | Convergence (Opus, high) | P0-5, P0-6 |
+| **P0-8** | The log, the counter and the clock: change rows and coordinates, one locked counter, sequence and HLC in commit order, the clock-jump guard (N-1 to N-5; T-1, T-2, T-3, T-5, T-7; R-6). The peer's clock, one of the guard's two corroborating sources, is injected here and supplied by the exchange of P0-9. The counter sits behind an interface that admits either mechanism | Convergence (Opus, high) | P0-5, P0-6 |
 | **P0-9** | Apply, cursors, buffering, registers and sets (D-1, D-2, D-3, D-5, D-7, D-9; R-1 to R-5, R-7, R-8). Of the product procedures: the exchange, that is what a responder reports and serves, and what a puller selects and how it evaluates and applies the reply | Convergence (Opus, xhigh) | P0-8 |
 | **P0-10** | Skew deferral, the override and the drift alert, which need the buffer (T-4, T-6, T-8) | Convergence (Opus, high) | P0-9 |
 | **P0-11** | Incarnations: fences, the fixed evaluation order, merge before adopt, retired streams, self-fencing, no write before adoption (I-1 to I-9). Of the product procedures: the handshake merge of incarnations and the selection of streams up to their fences in the exchange, the refusal to pull from a stale instance, how a restored or seeded database adopts its incarnation, and how a seed is taken from rows and loaded with its starting cursors | Convergence (Opus, xhigh) | P0-10 |
@@ -454,6 +456,7 @@ made in the documents first.
 | 1A | Snapshot-scoped pinning on each database engine; the backup barrier and the per-blob sweep lock under the harness's interleavings | P1A-5, P1A-14 |
 | 1A | The PostgreSQL logging settings that keep content out of the server log | Claims checker |
 | 1B | The two .NET 11 circuit capabilities the roadmap names; Kerberos with the application host name on HTTP/1.1 | Claims checker, then the tracks that use them |
+| 1B | The two monotonic clocks the rules need on each platform: one that counts time suspended (T-5), one that does not (K-2), and a boot identity | Claims checker, then the site-clocks track |
 | 2 | The engine's options for context shift, shared cache, prompt cache, slot saving and prompt logging; the per-slot context read-back; token counting through the host | Claims checker, then the inference host track |
 | 2 | The vector index at one and ten million chunks | Vector index track |
 | 3 | The freshness window of rule X-3; client certificates per server name on shared ports | Phase 3 |

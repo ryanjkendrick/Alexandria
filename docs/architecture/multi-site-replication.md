@@ -92,12 +92,13 @@ the previous one; this guarantees that a change with sequence *n* is visible onl
 change below *n* is visible or rolled back, and a rollback re-uses nothing because the counter
 update rolls back with it.
 
-The **HLC is taken under the same lock** and is stamped on every change, register row and field
-the transaction writes, so the writes of one transaction share one HLC (T-2, T-3). This ties HLC
-order to commit order at the origin: a transaction that started earlier but commits later gets
-the later HLC, so a local write never overwrites a newer local value with an older timestamp, and
-local writes use the same compare-and-write rule as the replication applier. Without this, two local transactions could leave the origin holding a
-value that last-writer-wins at the peer would reject, and the sites would diverge.
+The **HLC is taken under the same lock** and is stamped on every change, register row and field the
+transaction writes, so the writes of one transaction share one HLC (T-2, T-3). This ties HLC order
+to commit order at the origin: a transaction that started earlier but commits later gets the later
+HLC, so a local write never overwrites a newer local value with an older timestamp, and local writes
+use the same compare-and-write rule as the replication applier. Without this, two local transactions
+could leave the origin holding a value that last-writer-wins at the peer would reject, and the sites
+would diverge.
 
 Because the stamped rows are written after the counter is taken, the lock is necessarily held
 across them. Transactions therefore do all unstamped work **first** and take the counter **as late
@@ -183,12 +184,12 @@ accepted after a reboot, and when the site first starts, are kept on `SiteCounte
 alert of T-8 measures from them. The 32-bit logical counter allows four billion writes within one
 millisecond of physical time.
 
-**The running-time counter** of rule K-2 reads a second monotonic clock, one that does **not**
-count suspend (`CLOCK_MONOTONIC` on Linux, unbiased interrupt time on Windows), and advances only
-while the service runs. A resumed virtual machine takes its suspended time from a clock that is in
-the end a wall clock, which this counter must not read, so time suspended is left out as time
-switched off is. The clock source production code is given offers both monotonic readings, so the
-harness controls each.
+**The running-time counter** of rule K-2 reads a second monotonic clock, one that does **not** count
+suspend (expected to be `CLOCK_MONOTONIC` on Linux and unbiased interrupt time on Windows, to be
+confirmed on each platform before it is relied on), and advances only while the service runs. A
+resumed virtual machine takes its suspended time from a clock that is in the end a wall clock, which
+this counter must not read, so time suspended is left out as time switched off is. The clock source
+production code is given offers both monotonic readings, so the harness controls each.
 
 **The override.** `alexandria replication accept-skew --origin <site>` is audited and its alert
 explains the consequence: both sites then carry the same future physical component, which is safe
@@ -280,8 +281,9 @@ has caught up on B's stream. Rules D-1 to D-10 in
 
 - Each change is judged in a **fixed order** (D-7): the purge check, then clock skew, then an
   unknown type or removal version, then dependencies, and only then is it applied by its own rule.
-  Only a change that is applied moves the site's clock (T-3), so a no-op stamped far ahead cannot
-  carry the receiver past the skew bound.
+  Before that a change is admitted or turned away: one above a fence is rejected, and one
+  already held is skipped. A change moves the site's clock only once it has passed the skew
+  check (T-3), so a no-op stamped far ahead cannot carry the receiver past the skew bound.
 - A change is **buffered** until what it names exists, live, tombstoned or purged (D-1, D-2).
   Graph edges are dependencies, so a projection is never computed over a partial graph (D-3).
 - An embedding set is judged against the state of rows, never against a change identifier
