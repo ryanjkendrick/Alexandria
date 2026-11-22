@@ -114,7 +114,7 @@ nothing. The skew check comes after the purge check and before every other judge
 recorded no-op of X-2 and a stub are never buffered for skew.
 
 **T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises
-an alert, when its wall clock is ahead of its last HLC plus the time elapsed since on a monotonic
+an alert that stands while it refuses, when its wall clock is ahead of its last HLC plus the time elapsed since on a monotonic
 clock that counts suspend, by more than the skew bound. This clock counts suspend because the wall
 clock rightly moves while the machine is suspended. The guard is judged at each write and is not a
 latched state: the site writes again once its clock is put right, or once a time is accepted after
@@ -971,7 +971,7 @@ named after the rules it exercises.
 | C-049 | A peer deregistered with unacknowledged changes; pruning resumes and the peer must be seeded | K-4, K-1 | 0 |
 | C-050 | Incremental projections compared with a full recomputation after every random run | P-1 | 0 |
 | C-051 | A rule-version change: both sites re-project and agree | P-9 | 0 |
-| C-052 | Identifiers generated at two disconnected sites never collide, and a derived identifier differs whenever its inputs do | N-1, N-2 | 0 |
+| C-052 | Identifiers generated at two disconnected sites never collide | N-1 | 0 |
 | C-053 | A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1, X-5, X-7 | 0 |
 | C-054 | A batch delivered twice, and a crash in the middle of a batch followed by a replay; every change is applied once | D-7 | 0 |
 | C-055 | A change applied before the membership that authorised it arrives | D-8 | 1A |
@@ -1031,7 +1031,7 @@ named after the rules it exercises.
 | C-109 | A seed taken while a change is buffered at the exporter; catch-up replays revisions, messages and audit events the seed already holds and completes, and a conflicting write to an existing revision is rejected | D-7, R-5 | 0, 1B |
 | C-110 | A local page creation and a move into a project, each raced against an expunge of that project; the write is refused or the page is purged with the project, and no orphan is left at the expunging site | X-2, X-4 | 0 |
 | C-111 | A backup taken at sequence 100 is restored while the peer holds later changes of that incarnation; the credential reset is audited and a break-glass password set, both under the new incarnation; no coordinates are used for two changes and the sites converge after replay | I-9, I-1 | 0, 1A |
-| C-112 | The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3 | 0 |
+| C-112 | The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3, N-1 | 0 |
 | C-113 | A backup paused just after its snapshot, an expunge of a document the snapshot references, a collection run, and the backup resumed; nothing is swept until the backup's pins exist, and the backup holds every byte it references | K-5, X-7 | 1A |
 | C-114 | A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 | 1A, 3 |
 | C-115 | A stale instance that keeps running after a restore and expunges an entity before it learns it is retired; at the next exchange it fences itself and raises its fence to what it wrote, the peer pulls the purge with the rest, and the entity is purged at the peer and at the restored instance | I-8, I-3, X-1 | 0 |
@@ -1040,7 +1040,7 @@ named after the rules it exercises.
 | C-118 | A transaction's changes, registers and fields all carry its one HLC, at the origin and at the peer; a receiver stamps its next write above every HLC it has accepted and never alters one it received | T-2, T-3, D-7 | 0 |
 | C-119 | A site whose time awaits corroboration after a reboot accepts it when an exchange shows its peer's clock agreeing, whether it pulled or answered; a peer whose clock disagrees corroborates nothing | T-5 | 0 |
 | C-120 | Lag is zero for a stream that is caught up, and otherwise the receiver's wall clock less the creation time of the change at the applied watermark; it is never negative and never read from an HLC | T-7, D-5 | 0 |
-| C-121 | Every row created by a change of its own records that change's coordinates, the same at its origin and at its peer, and a later write to the row leaves them | N-3 | 0 |
+| C-121 | Every row created by a change of its own records that change's coordinates, the same at its origin and at its peer, and a later write to the row leaves them | N-1, N-3 | 0 |
 | C-122 | A seeded site, which has no log of what came before, applies a change whose dependencies arrived as rows in its seed | N-4, D-2 | 0 |
 | C-123 | After the change log is pruned at both sites, every register and projection is unchanged and later changes still apply | N-4, K-1 | 0 |
 | C-124 | The same directory principal, chunking configuration and embedding space created at both sites are one row, with the probe vectors of the lowest site id | N-2, D-7 | 0 |
