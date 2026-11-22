@@ -1,0 +1,13 @@
+<Project Sdk="Microsoft.NET.Sdk.Web">
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Infrastructure\Alexandria.Infrastructure.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Documents\Alexandria.Documents.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Assistant\Alexandria.Assistant.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Replication\Alexandria.Replication.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Jobs\Alexandria.Jobs.csproj" />
+    <ProjectReference Include="..\..\src\Alexandria.Inference.Contracts\Alexandria.Inference.Contracts.csproj" />
+  </ItemGroup>
+
+</Project>

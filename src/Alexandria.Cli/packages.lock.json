@@ -1,0 +1,43 @@
+{
+  "version": 2,
+  "dependencies": {
+    "net11.0": {
+      "alexandria.assistant": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      },
+      "alexandria.core": {
+        "type": "Project"
+      },
+      "alexandria.documents": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      },
+      "alexandria.inference.contracts": {
+        "type": "Project"
+      },
+      "alexandria.infrastructure": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      },
+      "alexandria.jobs": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      },
+      "alexandria.replication": {
+        "type": "Project",
+        "dependencies": {
+          "Alexandria.Core": "[1.0.0, )"
+        }
+      }
+    }
+  }
+}

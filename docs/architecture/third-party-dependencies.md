@@ -69,7 +69,7 @@ with proprietary or non-commercial clauses, other than the two exception classes
 
 | Component | Purpose | Licence |
 |-----------|---------|---------|
-| xUnit | Tests | Apache 2.0 |
+| xUnit version 3, in the variant without the newer test platform (`xunit.v3.mtp-off`), and `xunit.runner.visualstudio` | Tests | Apache 2.0 |
 | `Microsoft.NET.Test.Sdk` | Test host | MIT |
 | FsCheck | Property-based tests for the replication harness | BSD-3 |
 | CUDA toolkit (build-time, for the `llama-server` CUDA backend) | Native build | NVIDIA SDK licence; the runtime libraries it produces are the exception-class entry above |
