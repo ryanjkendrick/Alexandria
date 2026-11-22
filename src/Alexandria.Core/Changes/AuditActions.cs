@@ -13,6 +13,9 @@ public static class AuditActions
     /// <summary>T-5: a site with no peer accepted an uncorroborated time after a reboot. Administrative.</summary>
     public const string ClockAcceptedWithoutPeer = "ClockAcceptedWithoutPeer";
 
+    /// <summary>A first site of a mesh was initialised, with its first incarnation and bootstrap administrator. Administrative.</summary>
+    public const string SiteInitialised = "SiteInitialised";
+
     /// <summary>A restored or seeded site adopted a new incarnation (I-1, I-8). Administrative.</summary>
     public const string IncarnationAdopted = "IncarnationAdopted";
 

@@ -57,10 +57,11 @@ public class NotImplementedTests
     }
 
     [Fact]
-    public async Task The_entry_point_gives_the_engine_over_a_product_that_implements_nothing_yet()
+    public async Task The_entry_point_gives_the_engine_over_the_product_whose_missing_members_are_not_implemented()
     {
-        var error = await Assert.ThrowsAsync<NotImplementedException>(
-            () => Simulations.For(null).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        // From P0-8 the product builds a world; what a later package provides is still missing.
+        await using var world = await Simulations.For(null).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken);
+        var error = await Assert.ThrowsAsync<NotImplementedException>(() => world.Observe.State(A));
 
         Assert.IsType<SiteHostNotImplementedException>(error.InnerException);
         Assert.Throws<NotSupportedException>(() => Simulations.For("postgres"));

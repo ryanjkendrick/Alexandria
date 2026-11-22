@@ -1,0 +1,121 @@
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+
+namespace Alexandria.Replication.Sites;
+
+/// <summary>
+/// One instance of a site: the product procedures a composition root, a command or a transport
+/// calls (decision 17). Every rule is decided here or in <c>Alexandria.Core</c>; persistence is
+/// behind <see cref="ISiteStore"/>, and time, identifiers and chance come only from the
+/// <see cref="SiteEnvironment"/>. This part holds the life of the service and the local writes;
+/// the seed and the adoption, the responder and the observations are in the other parts.
+/// </summary>
+public sealed partial class SiteService
+{
+    private readonly SiteEnvironment _environment;
+    private readonly ISiteStore _store;
+    private RunningSince? _running;
+
+    public SiteService(SiteEnvironment environment, ISiteStore store)
+    {
+        _environment = environment ?? throw new ArgumentNullException(nameof(environment));
+        _store = store ?? throw new ArgumentNullException(nameof(store));
+    }
+
+    public SiteEnvironment Environment => _environment;
+
+    /// <summary>Whether the service runs.</summary>
+    public bool IsRunning => _running is not null;
+
+    // ---- The life of the service ------------------------------------------------------------
+
+    /// <summary>
+    /// Starts the service and initialises the first site of a mesh on an empty database, in one
+    /// transaction: its first incarnation (I-1), its own site row, and the bootstrap System
+    /// Administrator, a local user with a local credential that is not break-glass (no password set
+    /// yet) and the system role, the principal background jobs act as, and an administrative audit
+    /// event recording the initialisation. Its first start corroborates its time (T-5).
+    /// </summary>
+    public async Task<SiteBootstrapResult> Initialise(CancellationToken cancellationToken = default)
+    {
+        await _store.CreateSchema(cancellationToken);
+        StartRunning(RunningTime.Zero);
+        return await _store.Transactions.Run(new InitialiseTransaction(this), cancellationToken);
+    }
+
+    /// <summary>
+    /// Starts the service again on the database it ran on, and judges the time (T-5): within the
+    /// boot it stopped in, the elapsed-time evidence stands and nothing happens; after a reboot the
+    /// guard accepts the time or leaves it awaiting corroboration.
+    /// </summary>
+    public async Task Start(CancellationToken cancellationToken = default)
+    {
+        var (counter, state) = await _store.Read(
+            async r => (await r.Counter(cancellationToken), await r.State(cancellationToken)), cancellationToken);
+        StartRunning(counter?.RunTime ?? RunningTime.Zero);
+        if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance)
+        {
+            await _store.Transactions.Run(new ClockAcceptanceWrite(_environment, CurrentRunTime), cancellationToken);
+        }
+    }
+
+    /// <summary>Stops the service, as a shutdown or a crash does, keeping the running time it reached (K-2).</summary>
+    public async Task Stop(CancellationToken cancellationToken = default)
+    {
+        if (_running is null)
+        {
+            return;
+        }
+
+        var runTime = CurrentRunTime();
+        _running = null;
+        await _store.Transactions.Run(new CounterUpdate(c => c is null ? null : c with { RunTime = runTime }), cancellationToken);
+    }
+
+    // ---- Local writes -----------------------------------------------------------------------
+
+    /// <summary>Creates a project (<c>Project.Create</c>).</summary>
+    public Task<LocalWriteOutcome<EntityRef>> CreateProject(
+        EntityRef actor, string requestedKey, string name, CancellationToken cancellationToken = default) =>
+        _store.Transactions.Run(new CreateProjectWrite(_environment, CurrentRunTime, actor.Id, requestedKey, name), cancellationToken);
+
+    /// <summary>Registers a site as a peer, with its audit event (K-4).</summary>
+    public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, CancellationToken cancellationToken = default) =>
+        _store.Transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer), cancellationToken);
+
+    // ---- Running time (K-2) -----------------------------------------------------------------
+
+    /// <summary>
+    /// The running-time counter now: what was persisted when the service started, plus the awake
+    /// time elapsed since, while it runs; never the wall clock.
+    /// </summary>
+    internal RunningTime CurrentRunTime() =>
+        _running is { } running ? running.Now(_environment.Monotonic) : RunningTime.Zero;
+
+    private RunningTime RunTimeOf(SiteCounter? counter) =>
+        _running is not null ? CurrentRunTime() : counter?.RunTime ?? RunningTime.Zero;
+
+    private void StartRunning(RunningTime persisted) =>
+        _running = new RunningSince(_environment.Monotonic.CurrentBoot, _environment.Monotonic.SinceBootAwake, persisted);
+
+    /// <summary>The awake reading when the service started and the running time it had then.</summary>
+    private sealed record RunningSince(BootId Boot, TimeSpan AwakeAtStart, RunningTime AtStart)
+    {
+        public RunningTime Now(IMonotonicClock clock)
+        {
+            var awake = clock.CurrentBoot == Boot ? clock.SinceBootAwake - AwakeAtStart : TimeSpan.Zero;
+            return new RunningTime(AtStart.Elapsed + (awake > TimeSpan.Zero ? awake : TimeSpan.Zero));
+        }
+    }
+
+    /// <summary>A transaction that changes only the counter, under the exclusion.</summary>
+    private sealed class CounterUpdate(Func<SiteCounter?, SiteCounter?> update) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken) =>
+            Task.FromResult(update(counter) is { } updated
+                ? TransactionEnd<bool>.Committed(true, updated)
+                : TransactionEnd<bool>.RolledBack(false));
+    }
+}

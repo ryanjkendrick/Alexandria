@@ -4,7 +4,6 @@
 # specification tests. A line that matches no test, or no case, fails the meta-test.
 
 # The worked examples of the specification-test support (Spec/Support/Examples), one per group.
-C-003 0
 C-004 0
 C-012 0
 C-013 0
@@ -51,9 +50,6 @@ C-076 0
 # worked examples; C-001, C-005 and C-052 pass at P0-8. C-118 to C-121 are P0-8 cases placed at
 # P0-9. C-030, C-112, C-122, C-123 and C-124 carry P0-8 rule tests that can first pass in later
 # packages; the P0-8 tests on C-002, C-017, C-059, C-066 and C-097 rely on the lines above.
-C-001 0
-C-005 0
-C-052 0
 C-118 0
 C-119 0
 C-120 0
@@ -63,6 +59,24 @@ C-112 0
 C-122 0
 C-123 0
 C-124 0
+
+# P0-13, first half (Spec/P0-13: the purge set, later changes, scope and atomicity). C-041, C-043
+# and C-084 are listed above and carry this half's tests too. C-087 (P0-15) carries this half's
+# tests of a purged source's embedding job (C-094) and of an orphaned page's derived data (C-102),
+# which need a derivation generation.
+C-020 0
+C-023 0
+C-042 0
+C-085 0
+C-087 0
+C-089 0
+C-090 0
+C-094 0
+C-095 0
+C-098 0
+C-102 0
+C-110 0
+C-115 0
 
 # P0-11 (I-1 to I-9; Spec/P0-11). C-010, C-012, C-033 and C-122 are listed above.
 C-007 0
@@ -84,3 +98,16 @@ C-031 0
 C-050 0
 C-051 0
 C-108 0
+
+# Group P0-13, second half (Spec/P0-13: what a purge removes, and the purge of a single revision,
+# version or attachment). C-048 and C-097 are listed above with group P0-9. C-064 and C-097 first
+# pass at P0-15 (derived data and citations), C-103 at P0-16 (retention).
+C-044 0
+C-045 0
+C-046 0
+C-047 0
+C-064 0
+C-069 0
+C-088 0
+C-099 0
+C-103 0
