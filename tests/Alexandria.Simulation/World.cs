@@ -65,7 +65,9 @@ public interface ISimulation : IAsyncDisposable
 /// and its registration of the first), and the first knows its incarnation only once it pulls: a
 /// test that needs a converged start settles first. No break-glass account exists unless a test
 /// creates one. With
-/// <see cref="RegisterPeers"/> each site registers the other as an enabled peer; with
+/// <see cref="RegisterPeers"/> each site registers the other as an enabled peer; without it neither
+/// does, so each refuses the other's requests as not registered (K-4), the second site's load
+/// treats that refusal as a peer it cannot reach (I-6), and each is a site with no peer. With
 /// <see cref="Connected"/> the link is up.
 /// </summary>
 public sealed record WorldSpec(ValueList<SiteSpec> Sites)

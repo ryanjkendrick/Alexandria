@@ -121,10 +121,19 @@ public enum StoredForm
 /// <summary>Alerts and dashboard figures at one site.</summary>
 public sealed record SiteReport(ValueList<Alert> Alerts)
 {
-    /// <summary>Lag per origin incarnation: never negative (ruling Q15).</summary>
+    /// <summary>
+    /// Lag per origin incarnation (T-7, ruling Q15): zero when the stream's applied watermark has
+    /// reached the head the peer last reported; otherwise the site's wall clock less the creation
+    /// time of the change at the applied watermark, or zero if that is negative. It is read from
+    /// wall-clock fields, never from an HLC. A stream of which nothing is applied has no entry.
+    /// </summary>
     public ValueMap<OriginStream, TimeSpan> Lag { get; init; } = ValueMap<OriginStream, TimeSpan>.Empty;
 
-    /// <summary>T-8: how far the site's own HLC is ahead of its wall clock, as the dashboard shows it.</summary>
+    /// <summary>
+    /// T-8: the site's own HLC less its wall clock, the figure of the first condition, which the
+    /// dashboard always shows, whatever its size and whether or not its alert stands. The figure of
+    /// the second condition is carried by its alert only.
+    /// </summary>
     public TimeSpan? HlcAheadOfWallClock { get; init; }
 
     /// <summary>P-9: the dashboard says projections may differ from the peer's.</summary>
@@ -152,14 +161,18 @@ public readonly record struct FlaggedConversation(EntityRef Conversation, Entity
 
 public sealed record Alert(AlertKind Kind, bool IsActive)
 {
-    /// <summary>The origin an alert names (T-4, G-3).</summary>
+    /// <summary>
+    /// The origin an alert names (T-4, G-3); for the first condition of T-8, the origin of the
+    /// received change that last carried the site's clock ahead of its wall clock, or the site
+    /// itself when its own stamping put it there.
+    /// </summary>
     public SiteId? Origin { get; init; }
 
     public ValueSet<EntityRef> Subjects { get; init; } = ValueSet<EntityRef>.Empty;
 
     public ValueSet<ChangeRef> Changes { get; init; } = ValueSet<ChangeRef>.Empty;
 
-    /// <summary>A figure the alert carries, such as the drift of T-8.</summary>
+    /// <summary>A figure the alert carries: for each condition of T-8, its own figure.</summary>
     public TimeSpan? Figure { get; init; }
 }
 
@@ -169,13 +182,22 @@ public sealed record Alert(AlertKind Kind, bool IsActive)
 /// </summary>
 public enum AlertKind
 {
-    /// <summary>T-4: an origin's changes are deferred for skew.</summary>
+    /// <summary>
+    /// T-4: an origin's changes are deferred for skew. It names the origin, stands while a change
+    /// of that origin is deferred for skew, and clears when none is.
+    /// </summary>
     ClockSkewDeferred,
 
-    /// <summary>T-5: the wall clock jumped ahead while running; writes refused.</summary>
+    /// <summary>
+    /// T-5: the wall clock jumped ahead while running; writes refused. Judged at each write, not
+    /// latched.
+    /// </summary>
     ClockJumped,
 
-    /// <summary>T-5: after a reboot nothing corroborates the time; writes refused.</summary>
+    /// <summary>
+    /// T-5: after a reboot, a restore or a seed, nothing has corroborated the time yet; writes
+    /// refused.
+    /// </summary>
     ClockUncorroborated,
 
     /// <summary>T-5: the logical counter would overflow.</summary>
@@ -184,10 +206,19 @@ public enum AlertKind
     /// <summary>T-6: the override was run, and its consequence explained.</summary>
     SkewAccepted,
 
-    /// <summary>T-8: an HLC, own or received, is ahead of the wall clock by more than the bound.</summary>
+    /// <summary>
+    /// T-8, first condition: the site's own HLC is ahead of its wall clock by more than the bound.
+    /// <see cref="Alert.Origin"/> names the origin of the received change that last carried the
+    /// clock ahead, or the site itself; a change that never moved the clock raises nothing here.
+    /// Not latched: it stands while the condition holds and clears when it no longer does.
+    /// </summary>
     HlcAheadOfWallClock,
 
-    /// <summary>T-8: the wall clock has parted from the monotonic clock since the last corroboration.</summary>
+    /// <summary>
+    /// T-8, second condition: the wall clock has parted from the suspend-counting monotonic clock
+    /// by more than the bound since the last corroboration, in either direction, whatever the
+    /// operating system's flag says meanwhile. Not latched: it stands while the condition holds.
+    /// </summary>
     WallClockParted,
 
     /// <summary>I-8: this instance's incarnation is retired; it raised its fence to what it wrote and is read-only.</summary>
@@ -215,7 +246,10 @@ public enum AlertKind
     /// </summary>
     StubWithoutPurge,
 
-    /// <summary>D-7, R-5, I-2: a change rejected (its disposition says why).</summary>
+    /// <summary>
+    /// A change rejected, whichever rule turned it away: above a fence (I-2), a second write to
+    /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why.
+    /// </summary>
     ChangeRejected,
 
     /// <summary>G-3: two publications of one generation with different output hashes.</summary>
