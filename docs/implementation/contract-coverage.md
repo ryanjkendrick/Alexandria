@@ -66,6 +66,56 @@ Three facts shape many entries:
 - **A restored or seeded instance serves no embedding space it did not serve in its backup**, and
   a seeded one serves none at all, until `SetEmbeddingRole` says so.
 
+## Helpers
+
+Each shorthand is implemented once, in `tests/Alexandria.Replication.Tests/Spec/Support`: the
+fixture `SpecWorld` and its members, the extensions of `Reading`, `OutcomeAssertions` and
+`ConvergenceAssertions`, and `Builds`, `Marker` and `Orders`. A member whose name contains
+`Assert` asserts; no other member does.
+
+- `w = TwoSites`, `w = TwoSites { .. }`: `SpecWorld.TwoSites(configure)`; a chosen order of site
+  identifiers: `SpecWorld.TwoSitesWithLowerIdentifier("A" or "B")`.
+- `X(A, ...)`: `w.Act(new X(A, w.Admin, ...))`; a setup write that must commit:
+  `w.ActAssertCommitted(...)`; `P = CreateProject(A); p, r0 = CreatePage(A, P)`:
+  `w.CreateProjectWithPageAssertCommitted(A)`.
+- `.ok`, `.refused(K)`: `AssertCommitted()`, `AssertRefused(kind, readOnlyReason)`.
+- `.ch[i]`, `.ch[last]`, `.hlc`: `outcome.Changes[i]`, `outcome.Last()`, `outcome.Hlc`; each
+  change's own HLC is `ChangeRef.Hlc`.
+- `PublishGeneration(..)`, `PublishEmbeddings(..)`: the contract's records, naming the source and
+  its root.
+- `pull B<-A [sel]`: `w.Pull(B, A)`, `w.Pull(B, A, selection, options)`, `w.PullInOrder`,
+  `w.PullThrough`, `w.PullBatch`; `hs B<-A`: `w.Handshake(B, A)`.
+- `settle`, `cut A|B`, `heal A|B`: `w.Settle()`, `w.Cut(A, B)`, `w.Heal(A, B)`; a forgery:
+  `w.DeliverForged`.
+- `clock A step`, `clock * step`: `w.Clock`, `w.ClockEverywhere`, `w.Elapse(d)`,
+  `w.Elapse(A, d)`; `skew A +d`: `w.Skew(A, d)`; `clock A Reboot(d, ..); clock B Elapse(d)`:
+  `w.RebootWhileOtherRuns(A, B, d, synchronised)`.
+- `job A kind`: `w.RunJob(A, kind)`; `Unknown(T)`, `Removal(K: n)`, `Rules(n, min m)`:
+  `Builds.Unknown`, `Builds.Removal`, `Builds.Rules`, with `w.SetBuild`.
+- `bk = TakeBackup(A)`, `A#2 = Restore(bk){..}`: `w.TakeBackup(A)`,
+  `w.Restore(new RestoreBackup(bk) { .. })`; `complete X`: `w.CompleteAssertOpen(X, from)`;
+  `seed B from A`: `w.SeedFrom(A, B, stop)`.
+- `S(A)`, `S(A).R`, `S(A).P`, `P'(A)`: `w.State`, `w.Registers`, `w.Projections`,
+  `w.RecomputedProjections`; `R(A)`, `D(A)`, `L(A)`, `Rep(A)`: `w.Replication`, `w.Derived`,
+  `w.Log`, `w.Report`.
+- `disp(A, ch)`: `w.Disposition(A, ch)`; `got(ch)`: `report.Got(ch)`, also over a settle's
+  reports; asserted with `AssertDisposition`, `AssertBuffered`, `AssertMovedClock`.
+- `R(B).Buffer has ch`: `AssertBufferHolds(ch, reason)`, `AssertBufferEmpty()`, `BufferEntryOf`;
+  `A's stream`, `A's head`, `Cursors[..]`: `w.CurrentStream(A)`, `w.Head(A)`, `CursorOf(stream)`;
+  a known incarnation and its fence: `IncarnationOf(id)`.
+- `Rep(A) kind active`, `no kind`: `AssertAlertActive(kind)`, `AssertNoActiveAlert(kind)`; an
+  exchange's result and facts: `AssertExchange`, `AssertResponderFenced`, `AssertPullerFenced`.
+- `txt(A, m)`, `txt(*, m) empty`: `w.FindText`, `w.AssertNoText`, `w.AssertNoTextAnywhere`; in a
+  seed export: `w.FindTextInSeed`, `w.AssertNoTextInSeed`; markers such as `"M1"`:
+  `Marker.Of("M1")`.
+- `S(A) == S(B)`, `S(A).R == S(B).R`, `S(x).P == P'(x)`: `w.AssertConverged(instances)`,
+  `w.AssertRegistersEqual`, `w.AssertProjectionsMatchRecomputation`; `fresh-ok`:
+  `w.AssertFreshOk(instances)`; "every running instance": `w.RunningInstances()`.
+- `fresh` over orders: a theory, or a loop with a new world each time, over
+  `Orders.Interleavings` (the orders a restored observer can receive streams in) or
+  `Orders.Permutations`.
+- `Race(prepare, First, Second) xN; verify`: `w.Race(name, prepare, verify, repetitions)`.
+
 ## Cases
 
 ### C-001 Transactions that commit out of allocation order (T-1, T-2)
