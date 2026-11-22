@@ -7,6 +7,8 @@ decides is asked of the product through one seam, the site host (`Hosting/ISiteH
 `SiteHostNotImplementedException`, which the engine turns into the contract's
 `NotImplementedException`. Tests obtain the engine from `Simulations.Factory`; the variable
 `ALEXANDRIA_TEST_PROVIDER` (`sqlite`, the default, or `postgres` from P0-19) chooses the database.
+The value `reference` chooses the reference model of P0-7 instead of the product: its own site host
+and its own provider, whose "database" is only a key to an in-memory store (`tests/Alexandria.Simulation/Reference`).
 
 ## The seam, member by member
 

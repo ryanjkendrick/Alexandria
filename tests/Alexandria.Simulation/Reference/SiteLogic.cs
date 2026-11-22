@@ -1,0 +1,403 @@
+using System.Text.Json.Nodes;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Reference;
+
+// Everything one site does, synchronously, on a store the host hands it: a copy for a transaction,
+// or the store itself for an observation. The host commits the copy when the work succeeds.
+
+internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore store)
+{
+    private const int DefaultBatchLimit = 50;
+
+    public SiteHostContext Context { get; } = context;
+
+    public ReferenceStore Store { get; } = store;
+
+    public SiteId Site => Context.Site;
+
+    public static int BatchLimit => DefaultBatchLimit;
+
+    public DateTimeOffset Now => Context.Sources.WallClock.GetUtcNow();
+
+    public long WallMilliseconds => Now.ToUnixTimeMilliseconds();
+
+    public SiteBuild Build => Store.Build ?? Context.Build;
+
+    public OriginStream CurrentStream => new(Site, Store.Incarnation ?? throw new InvalidOperationException("The site has no incarnation yet."));
+
+    /// <summary>K-2: the running-time counter: persisted, advances with the awake reading only while the service runs.</summary>
+    public RunningTime RunTime =>
+        new(Store.RunTimeBase + (Store.Running ? Context.Sources.Monotonic.SinceBootAwake - Store.AwakeAtStart : TimeSpan.Zero));
+
+    // ---- The set, and what is computed from it --------------------------------------------------
+
+    /// <summary>D-1, D-2, D-9: the changes that count now.</summary>
+    public List<ChangeRecord> Counted() => Recomputation.Counted(Store.Records, Store.BaseRows, Build);
+
+    /// <summary>The registers, recomputed from nothing.</summary>
+    public RegisterState Rows() => Recomputation.Registers(Counted(), Store.BaseRows);
+
+    /// <summary>D-1: a change held and not counted is buffered.</summary>
+    public List<ChangeRecord> Buffered()
+    {
+        var counted = Counted().ToHashSet();
+        return [.. Store.Records.Where(r => !r.Excluded && !counted.Contains(r))];
+    }
+
+    /// <summary>The received cursor of D-5: for the stream this site writes, what it has written.</summary>
+    public Sequence Received(OriginStream stream) =>
+        Store.Incarnation is { } own && stream == new OriginStream(Site, own)
+            ? new Sequence(Store.OwnSequence)
+            : Store.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received : Sequence.Zero;
+
+    /// <summary>D-5: the applied watermark is the highest sequence below which nothing is buffered.</summary>
+    public Sequence Applied(OriginStream stream, IReadOnlyList<ChangeRecord>? buffered = null)
+    {
+        var received = Received(stream);
+        var lowest = (buffered ?? Buffered()).Where(r => r.Stream == stream).Select(r => r.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(long.MaxValue).Min();
+        return lowest == long.MaxValue || lowest > received.Value ? received : new Sequence(lowest - 1);
+    }
+
+    /// <summary>Every stream this site keeps a cursor for, and the one it writes.</summary>
+    public IEnumerable<OriginStream> Streams() => Store.Cursors.Keys;
+
+    // ---- Clocks and stamping (T-1, T-2, T-3) ------------------------------------------------------
+
+    /// <summary>T-5 is stage 3: a write that the guard would refuse is not covered.</summary>
+    private void GuardWrite()
+    {
+        if (Store.LastHlc is not { } last)
+        {
+            return;
+        }
+
+        var bound = (long)Context.Settings.SkewBound.TotalMilliseconds;
+        var monotonic = Context.Sources.Monotonic;
+        var ahead = Store.GuardBoot == monotonic.CurrentBoot
+            ? WallMilliseconds - (last.PhysicalMilliseconds + (long)(monotonic.SinceBootIncludingSuspend - Store.GuardMono).TotalMilliseconds)
+            : WallMilliseconds - last.PhysicalMilliseconds;
+        if (ahead > bound)
+        {
+            throw new SiteHostNotImplementedException("the clock guard of T-5", "stage 3 of P0-7 (clocks)");
+        }
+    }
+
+    /// <summary>
+    /// T-5: after a reboot, a wall clock no further ahead of the last HLC than the bound is accepted at
+    /// once, and acceptance is a corroboration event. One further ahead awaits corroboration: stage 3.
+    /// </summary>
+    public void OnStart()
+    {
+        var monotonic = Context.Sources.Monotonic;
+        if (Store.LastHlc is { } last && Store.GuardBoot != monotonic.CurrentBoot
+            && (WallMilliseconds - last.PhysicalMilliseconds <= (long)Context.Settings.SkewBound.TotalMilliseconds
+                || Context.Sources.Synchronisation.IsSynchronised))
+        {
+            Store.GuardBoot = monotonic.CurrentBoot;
+            Store.GuardMono = monotonic.SinceBootIncludingSuspend;
+            Store.CorroboratedWall = Now;
+            Store.CorroboratedSinceBoot = monotonic.SinceBootIncludingSuspend;
+        }
+    }
+
+    /// <summary>T-2, T-3: one HLC for a transaction, above the last the site stamped or accepted.</summary>
+    public Hlc Stamp()
+    {
+        GuardWrite();
+        var last = Store.LastHlc;
+        var physical = Math.Max(WallMilliseconds, last?.PhysicalMilliseconds ?? 0);
+        uint logical;
+        if (last is { } held && held.PhysicalMilliseconds == physical)
+        {
+            if (held.IsLogicalCounterExhausted)
+            {
+                throw new SiteHostNotImplementedException("the logical counter overflow of T-5", "stage 3 of P0-7 (clocks)");
+            }
+
+            logical = held.Logical + 1;
+        }
+        else
+        {
+            logical = 0;
+        }
+
+        var hlc = new Hlc(physical, logical, Site, CurrentStream.Incarnation);
+        Store.LastHlc = hlc;
+        Store.GuardBoot = Context.Sources.Monotonic.CurrentBoot;
+        Store.GuardMono = Context.Sources.Monotonic.SinceBootIncludingSuspend;
+        return hlc;
+    }
+
+    /// <summary>T-3: the site's clock advances to every received change that passed the skew check.</summary>
+    private void AdvanceTo(Hlc received)
+    {
+        Store.LastHlc = Store.LastHlc is { } last && last >= received ? last : received;
+    }
+
+    public EntityId NewId() => new(Context.Sources.Identifiers.NewVersion7());
+
+    // ---- Appending a change this site writes -----------------------------------------------------
+
+    /// <summary>Appends one change of this site's own stream: the next sequence, the transaction's HLC.</summary>
+    public ChangeRef Append(
+        Hlc hlc,
+        EntityKind kind,
+        EntityId id,
+        OperationKind operation,
+        JsonObject body,
+        IEnumerable<EntityRef> dependencies,
+        IEnumerable<EntityRef> scope,
+        EntityId? actor,
+        RevisionGraphFields? graph = null)
+    {
+        var entity = new EntityRef(kind, id);
+        var dependsOn = dependencies.ToList();
+        if (!Recomputation.CreatesRow(operation))
+        {
+            dependsOn.Add(entity);
+        }
+
+        var coordinates = new Coordinates(Site, CurrentStream.Incarnation, new Sequence(++Store.OwnSequence));
+        var envelope = new ChangeEnvelope(
+            new ChangeId(Context.Sources.Identifiers.NewVersion7()),
+            coordinates,
+            hlc,
+            Now,
+            kind,
+            id,
+            new PurgeScope(scope),
+            operation,
+            body.ToJsonString(),
+            new ValueSet<EntityRef>(dependsOn),
+            actor,
+            ValueSet<ContentHash>.Empty,
+            false,
+            graph);
+        Store.Records.Add(new ChangeRecord(envelope, true, Store.NextArrival++, Now, RunTime));
+        return new ChangeRef(envelope.Id, coordinates, hlc);
+    }
+
+    // ---- Admission and judgement of a received change (D-7) ----------------------------------------
+
+    /// <summary>
+    /// D-7: a received change is admitted or turned away, then judged. Returns what became of it;
+    /// changes that left the buffer meanwhile are added to <paramref name="fromBuffer"/>.
+    /// </summary>
+    public DeliveredChange Admit(ChangeEnvelope change, bool moveCursor, List<DeliveredChange> fromBuffer)
+    {
+        var reference = new ChangeRef(change.Id, change.Coordinates, change.Hlc);
+        var stream = change.Coordinates.Stream;
+        DeliveredChange Turned(ChangeDisposition disposition, bool reported)
+        {
+            if (reported)
+            {
+                Store.AdmissionRejections.Add(reference);
+            }
+
+            return new DeliveredChange(reference, change.Type) { Disposition = disposition };
+        }
+
+        // I-2: above the fence of a retired incarnation.
+        if (Store.Retired.TryGetValue(stream.Incarnation, out var fence) && change.Coordinates.Sequence > fence.Fence)
+        {
+            return Turned(ChangeDisposition.Rejected(RejectionReason.AboveFence), true);
+        }
+
+        // D-7: already seen by identifier.
+        if (Store.Records.Any(r => r.Envelope.Id == change.Id))
+        {
+            return Turned(ChangeDisposition.Replayed, false);
+        }
+
+        // D-7, I-9: coordinates held in the log under another identifier.
+        if (Store.Records.Any(r => r.Envelope.Coordinates == change.Coordinates))
+        {
+            return Turned(ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), true);
+        }
+
+        // D-7: at or below the received cursor with no log row left: cannot be told from a replay.
+        if (change.Coordinates.Sequence <= Received(stream))
+        {
+            return Turned(ChangeDisposition.Replayed, false);
+        }
+
+        var record = new ChangeRecord(change, false, Store.NextArrival++, Now, RunTime) { JudgedUnder = Build };
+        Store.Records.Add(record);
+        if (moveCursor && stream != CurrentStream)
+        {
+            Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var held) ? held.AppliedCreatedAtOfSeed : null);
+        }
+
+        // D-7 step 1: the purge check. A stub is a recorded no-op; a purge is stage 3.
+        if (change.IsStub)
+        {
+            record.Disposition = ChangeDisposition.NoOpStub;
+            record.Form = StoredForm.Stub;
+            return new DeliveredChange(reference, change.Type) { Disposition = record.Disposition };
+        }
+
+        if (change.Operation == OperationKind.Purge)
+        {
+            throw new SiteHostNotImplementedException("the application of a purge (X-1)", "stage 3 of P0-7 (the purge)");
+        }
+
+        // D-7 step 2: the skew check (T-4). Deferral is stage 3.
+        var referenceTime = Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0);
+        if (change.Hlc.PhysicalMilliseconds > referenceTime + (long)Context.Settings.SkewBound.TotalMilliseconds)
+        {
+            throw new SiteHostNotImplementedException("the deferral of a change for clock skew (T-4)", "stage 3 of P0-7 (skew)");
+        }
+
+        // T-3: the clock moves with every change that passed the skew check, whatever becomes of it.
+        AdvanceTo(change.Hlc);
+        return Rejudge(record, fromBuffer)!;
+    }
+
+    /// <summary>
+    /// D-1, D-9: judges the buffer again. Every change that counts now and has no disposition yet
+    /// joins the set, one at a time in the order it came to count; its disposition is found by
+    /// comparing the rows before and after it joins (D-7). Returns the fate of
+    /// <paramref name="subject"/>, which is buffered if it did not join.
+    /// </summary>
+    public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer)
+    {
+        var counted = Counted();
+        var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
+        var rows = Recomputation.Registers(prefix, Store.BaseRows);
+        DeliveredChange? result = null;
+        foreach (var record in counted.Where(r => !r.Own && r.Disposition is null).ToList())
+        {
+            var (disposition, next) = Join(record, prefix, rows);
+            record.Disposition = disposition;
+            if (!record.Excluded)
+            {
+                prefix.Add(record);
+                rows = next;
+            }
+
+            var delivered = new DeliveredChange(new ChangeRef(record.Envelope.Id, record.Envelope.Coordinates, record.Envelope.Hlc), record.Envelope.Type)
+            {
+                Disposition = disposition,
+                MovedClock = ReferenceEquals(record, subject),
+            };
+            if (ReferenceEquals(record, subject))
+            {
+                result = delivered;
+            }
+            else
+            {
+                fromBuffer.Add(delivered);
+            }
+        }
+
+        if (subject is not null && result is null)
+        {
+            var env = subject.Envelope;
+            result = new DeliveredChange(new ChangeRef(env.Id, env.Coordinates, env.Hlc), env.Type)
+            {
+                Buffered = Recomputation.IsUnknown(subject, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
+                MovedClock = true,
+            };
+        }
+
+        return result;
+    }
+
+    /// <summary>D-7: the change's own rule, and its disposition from the rows before and after.</summary>
+    private (ChangeDisposition Disposition, RegisterState Rows) Join(ChangeRecord record, List<ChangeRecord> prefix, RegisterState before)
+    {
+        var change = record.Envelope;
+        var kind = change.EntityType.Name;
+        var operation = change.Operation.Name;
+
+        // R-5: history is immutable; any write to a row of user history that is not its creation is rejected.
+        var isHistory = kind is "PageRevision" or "DocumentVersion" or "Message" or "AuditEvent";
+        var isCreation = operation is "Create" or "AddRevision";
+        if (isHistory && !isCreation)
+        {
+            return (ChangeDisposition.Rejected(RejectionReason.SecondWrite), before);
+        }
+
+        // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
+        if (isCreation || operation == "SetMember")
+        {
+            var held = RowOrigin(before, change.Entity);
+            var derived = IsDerived(change, record.Body);
+            if (held is { } origin && isCreation && !derived)
+            {
+                return origin == change.Coordinates
+                    ? (ChangeDisposition.Replayed, before)
+                    : (ChangeDisposition.Rejected(RejectionReason.Fault), before);
+            }
+
+            if (held is { } known && derived && known == change.Coordinates && (isCreation || (Payload.Has(record.Body, "Created") && Payload.Flag(record.Body, "Created"))))
+            {
+                return (ChangeDisposition.Replayed, before);
+            }
+        }
+
+        var after = Recomputation.Registers([.. prefix, record], Store.BaseRows);
+        if (!before.Equals(after))
+        {
+            return (ChangeDisposition.Applied, after);
+        }
+
+        return (HoldsHlc(after, change) ? ChangeDisposition.Replayed : ChangeDisposition.Superseded, after);
+    }
+
+    /// <summary>N-2: whether the row of this change has a derived identifier.</summary>
+    private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch
+    {
+        "Label" or "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment"
+            or "LocalCredential" or "Site" => true,
+        "Principal" => Payload.Has(body, "Provider"),
+        _ => false,
+    };
+
+    /// <summary>N-3: the coordinates a held row records, or null when the row is absent.</summary>
+    private static Coordinates? RowOrigin(RegisterState rows, EntityRef entity)
+    {
+        var id = entity.Id;
+        return entity.Kind.Name switch
+        {
+            "Project" => rows.Projects.TryGetValue(id, out var p) ? p.Origin : null,
+            "Page" => rows.Pages.TryGetValue(id, out var g) ? g.Origin : null,
+            "Document" => rows.Documents.TryGetValue(id, out var d) ? d.Origin : null,
+            "PageRevision" or "DocumentVersion" => rows.Revisions.TryGetValue(id, out var r) ? r.Origin : null,
+            "Attachment" => rows.Attachments.TryGetValue(id, out var a) ? a.Origin : null,
+            "Label" => rows.Labels.TryGetValue(id, out var l) ? l.Origin : null,
+            "Principal" => rows.Principals.TryGetValue(id, out var u) ? u.Origin : null,
+            "Conversation" => rows.Conversations.TryGetValue(id, out var c) ? c.Origin : null,
+            "Message" => rows.Messages.TryGetValue(id, out var m) ? m.Origin : null,
+            "AuditEvent" => rows.AuditEvents.TryGetValue(id, out var e) ? e.Origin : null,
+            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
+                rows.Relations.TryGetValue(id, out var x) ? x.Origin : null,
+            _ => null,
+        };
+    }
+
+    /// <summary>R-1: the same write arriving again: a register or a record of the row already holds this change's HLC.</summary>
+    private static bool HoldsHlc(RegisterState rows, ChangeEnvelope change)
+    {
+        var hlc = change.Hlc;
+        var id = change.EntityId;
+        return change.EntityType.Name switch
+        {
+            "Project" => rows.Projects.TryGetValue(id, out var p)
+                && (p.RequestedKey.Hlc == hlc || p.Name.Hlc == hlc || p.Visibility.Hlc == hlc || p.RestoreHlc == hlc || p.Deletes.Any(d => d.DeletedHlc == hlc)),
+            "Page" => rows.Pages.TryGetValue(id, out var g)
+                && (g.ProjectId.Hlc == hlc || g.RequestedParent.Hlc == hlc || g.Title.Hlc == hlc || g.Position.Hlc == hlc || g.RestoreHlc == hlc
+                    || g.Deletes.Any(d => d.DeletedHlc == hlc)),
+            "Document" => rows.Documents.TryGetValue(id, out var d)
+                && (d.ProjectId.Hlc == hlc || d.Title.Hlc == hlc || d.FolderPath.Hlc == hlc || d.RestoreHlc == hlc || d.Deletes.Any(x => x.DeletedHlc == hlc)),
+            "Attachment" => rows.Attachments.TryGetValue(id, out var a) && (a.RestoreHlc == hlc || a.Deleted?.DeletedHlc == hlc),
+            "Principal" => rows.Principals.TryGetValue(id, out var u) && (u.DisplayName.Hlc == hlc || u.IsDisabled.Hlc == hlc),
+            "LocalCredential" => rows.Credentials.TryGetValue(id, out var c)
+                && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc),
+            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
+                rows.Relations.TryGetValue(id, out var x) && (x.Role?.Hlc == hlc || x.Flag?.Hlc == hlc),
+            _ => false,
+        };
+    }
+}
