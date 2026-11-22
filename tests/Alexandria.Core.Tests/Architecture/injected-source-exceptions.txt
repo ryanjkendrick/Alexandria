@@ -1,0 +1,4 @@
+# Permitted direct uses of the wall clock, a stopwatch or tick count, a new identifier or a random
+# source in src. One per line: file (relative to src, forward slashes) | token | reason.
+# Composition roots (Program.cs of Alexandria.Web, Alexandria.Cli and Alexandria.Inference) may name
+# TimeProvider.System without a line here. Nothing else is excepted today.

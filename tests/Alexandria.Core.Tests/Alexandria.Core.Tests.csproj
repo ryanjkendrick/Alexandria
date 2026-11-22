@@ -12,6 +12,7 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
+    <ProjectReference Include="..\..\tests\Alexandria.Testing\Alexandria.Testing.csproj" />
   </ItemGroup>
 
 </Project>

@@ -1,3 +1,12 @@
 <Project Sdk="Microsoft.NET.Sdk">
 
+  <ItemGroup>
+    <PackageReference Include="xunit.v3.extensibility.core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- The rules document is the only source of the catalogue; it is embedded, never copied. -->
+    <EmbeddedResource Include="..\..\docs\architecture\convergence-rules.md" LogicalName="convergence-rules.md" />
+  </ItemGroup>
+
 </Project>

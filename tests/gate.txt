@@ -1,0 +1,2 @@
+# Phases whose gate is enforced, separated by spaces, commas or lines (0, 1A, 1B, 2, 3).
+# Empty while no gate is enforced: the meta-test reports what is missing and does not fail on it.
