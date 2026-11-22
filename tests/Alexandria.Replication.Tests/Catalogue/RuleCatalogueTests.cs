@@ -63,9 +63,10 @@ public class RuleCatalogueTests
     {
         var catalogue = RuleCatalogue.Load();
 
-        // A sanity check only. What protects against a dropped row or rule is the parser: it fails on any
-        // line that looks like a row or a heading but is not read, on gaps in the numbering, and on a
-        // rule-shaped token that no rule defines.
+        // What protects against a dropped row or rule in the middle is the parser: it fails on any line that
+        // looks like a row or a heading but is not read, on gaps in the numbering, and on a rule-shaped
+        // token that no rule defines. A deleted last row or last rule of a letter leaves no gap, and these
+        // pinned counts are the catch for it: change them with the document, on purpose.
         Assert.Equal(71, catalogue.Rules.Count);
         Assert.Equal(114, catalogue.Cases.Count);
         Assert.Equal(110, catalogue.Cases.Count(c => c.Phases.Contains("0")));
@@ -313,21 +314,44 @@ public class RuleCatalogueTests
     }
 
     [Fact]
-    public void The_ignore_variable_makes_pending_tests_run()
+    public void Pending_tests_run_instead_of_skipping_when_asked_to_ignore_the_list()
     {
-        var before = Environment.GetEnvironmentVariable(PendingSkip.IgnoreVariable);
-        try
-        {
-            Environment.SetEnvironmentVariable(PendingSkip.IgnoreVariable, "1");
-            Assert.True(PendingSkip.IgnoreRequested);
-            Assert.Null(PendingSkip.ForCurrent("C-001", "0"));
+        var pending = PendingList.Parse("C-001 0");
 
-            Environment.SetEnvironmentVariable(PendingSkip.IgnoreVariable, null);
-            Assert.False(PendingSkip.IgnoreRequested);
-        }
-        finally
-        {
-            Environment.SetEnvironmentVariable(PendingSkip.IgnoreVariable, before);
-        }
+        Assert.NotNull(PendingSkip.Reason(pending, "C-001", "0", ignorePending: false));
+        Assert.Null(PendingSkip.Reason(pending, "C-001", "0", ignorePending: true));
+    }
+
+    [Fact]
+    public void A_rule_heading_that_starts_with_withdrawn_must_be_exactly_the_marker()
+    {
+        Assert.Contains("not exactly", Message(Document.Replace("**A-2. Second rule.**", "**A-2. Withdrawn**")));
+        Assert.Contains("not exactly", Message(Document.Replace("**A-2. Second rule.**", "**A-2. Withdrawn. Old title.**")));
+        Assert.Contains("not exactly", Message(Document.Replace("**A-2. Second rule.**", "**A-2. withdrawn.**")));
+    }
+
+    [Fact]
+    public void The_letter_C_is_not_a_rule_letter()
+    {
+        var document = Document.Replace("**A-1. First rule.**", "**C-1. First rule.**").Replace("A-1", "C-1");
+
+        Assert.Contains("letter C", Message(document));
+    }
+
+    [Fact]
+    public void Nothing_in_a_fenced_block_is_read()
+    {
+        var fenced = string.Join((char)10, "```", "**Z-1. Not a rule.** Z-9 and | C-050 | not | A-1 | 0 |", "```", string.Empty);
+        var inCases = Document.Replace("Prose.", fenced);
+        var beforeCases = Document.Replace("## Cases", fenced + (char)10 + "## Cases");
+
+        Assert.Equal(3, RuleCatalogue.Parse(inCases).Cases.Count);
+        Assert.Equal(2, RuleCatalogue.Parse(beforeCases).Rules.Count);
+    }
+
+    [Fact]
+    public void Inline_code_spans_are_still_read()
+    {
+        Assert.Contains("Z-9", Message(Document.Replace("More text.", "More `Z-9` text.")));
     }
 }

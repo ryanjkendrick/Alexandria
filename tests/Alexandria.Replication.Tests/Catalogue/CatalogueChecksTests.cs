@@ -348,4 +348,24 @@ public class CatalogueChecksTests
         Assert.Equal("by hand", ((Xunit.v3.IFactAttribute)attribute).Skip);
         Assert.Equal("1B", attribute.Phase);
     }
+
+    [Theory]
+    [InlineData(Host.OverriddenWithoutAttribute)]
+    [InlineData(Host.OverriddenWithAttribute)]
+    public void An_override_is_run_by_xunit_whether_or_not_it_repeats_the_attribute(Host host)
+    {
+        var report = Run(new FakeAssembly().CaseFact("C-001", ["A-1"], host: host), gate: GateList.Of("0"));
+
+        Assert.DoesNotContain(report.Failures, f => f.Kind == FindingKind.UnreachableTest);
+        Assert.DoesNotContain(report.Failures, f => f.Kind == FindingKind.CaseWithoutTest && f.Message.Contains("C-001"));
+        Assert.Equal(1, report.TestsFound);
+    }
+
+    [Fact]
+    public void A_skip_argument_on_an_overridden_attribute_is_still_found()
+    {
+        var report = Run(new FakeAssembly().CaseFact("C-001", ["A-1"], host: Host.OverriddenWithoutAttribute, named: ("Skip", "later")));
+
+        Assert.Contains(report.Failures, f => f.Kind == FindingKind.SkipDeclared);
+    }
 }

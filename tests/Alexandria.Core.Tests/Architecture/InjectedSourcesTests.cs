@@ -151,4 +151,87 @@ public class InjectedSourcesTests
         Assert.Single(InjectedSourceExceptions.Stale([scan], exceptions));
         Assert.Throws<CatalogueException>(() => InjectedSourceExceptions.Parse("A | T | System.Guid::NewGuid\n"));
     }
+
+    [Fact]
+    public void The_scanner_finds_every_wait_with_a_timeout_the_compiler_names_the_declaring_base_for_derived_handles()
+    {
+        var members = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + "WaitCalls").Select(u => u.Member).Order(StringComparer.Ordinal).ToList();
+
+        Assert.Equal(
+            new[]
+            {
+                "System.Threading.Monitor::TryEnter",
+                "System.Threading.Monitor::Wait",
+                "System.Threading.ManualResetEventSlim::Wait",
+                "System.Threading.SemaphoreSlim::Wait",
+                "System.Threading.SemaphoreSlim::WaitAsync",
+                "System.Threading.SpinWait::SpinUntil",
+                "System.Threading.Tasks.Task::Wait",
+                "System.Threading.Tasks.Task::Wait",
+                "System.Threading.Tasks.Task::WaitAll",
+                "System.Threading.Tasks.Task::WaitAny",
+                "System.Threading.Tasks.Task::WaitAsync",
+                "System.Threading.Tasks.Task::WaitAsync",
+                "System.Threading.Thread::Join",
+                "System.Threading.WaitHandle::WaitAll",
+                "System.Threading.WaitHandle::WaitAny",
+                "System.Threading.WaitHandle::WaitOne",
+                "System.Threading.WaitHandle::WaitOne",
+                "System.Threading.WaitHandle::WaitOne",
+            }.Order(StringComparer.Ordinal),
+            members);
+    }
+
+    [Fact]
+    public void The_scanner_allows_waits_with_no_timeout_or_with_a_time_provider()
+    {
+        Assert.DoesNotContain(FixtureScan.Value.Uses, u => u.Type == Fixtures + "AllowedWaits");
+    }
+
+    [Fact]
+    public void The_scanner_finds_banned_types_named_as_tokens_type_arguments_and_instantiations()
+    {
+        var members = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + "TypeTokens").Select(u => u.Member).Order().ToList();
+        Assert.Contains("System.Random::<type>", members);
+        Assert.Contains("System.Diagnostics.Stopwatch::<type>", members);
+        Assert.Contains("System.Security.Cryptography.RandomNumberGenerator::<type>", members);
+        Assert.True(members.Count(m => m == "System.Random::<type>") >= 3, "typeof, CreateInstance<Random> and List<Random> should each be seen");
+    }
+
+    [Fact]
+    public void The_scanner_finds_database_clock_and_identifier_functions_in_string_literals()
+    {
+        var members = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + "SqlStrings").Select(u => u.Member).Order().ToList();
+
+        Assert.Equal(
+            ["sql::current_timestamp", "sql::datetime('now'", "sql::gen_random_uuid", "sql::now()", "sql::strftime('now')"],
+            members);
+    }
+
+    [Fact]
+    public void A_compiler_generated_type_counts_as_its_user_declared_owner_and_a_nested_user_type_is_its_own()
+    {
+        var types = FixtureScan.Value.Uses
+            .Where(u => u.Type.StartsWith(Fixtures + "Outer", StringComparison.Ordinal))
+            .Select(u => $"{u.Type[Fixtures.Length..]}|{u.Member}")
+            .Order();
+
+        Assert.Equal(["Outer+Inner|System.Guid::NewGuid", "Outer|System.DateTime::get_Now"], types);
+    }
+
+    [Fact]
+    public void An_exception_for_an_outer_type_does_not_excuse_its_nested_type()
+    {
+        var scan = new IlScan("A", null, [new BannedUse("A", "N.Outer+Inner", "System.Guid::NewGuid", "M")]);
+        var exceptions = InjectedSourceExceptions.Parse("A | N.Outer | System.Guid::NewGuid | reason");
+
+        Assert.Single(InjectedSourceExceptions.Unexcused(scan, exceptions));
+    }
+
+    [Fact]
+    public void The_banned_list_is_reportable()
+    {
+        Assert.Contains("System.Threading.Tasks.Task::WaitAsync (overloads without a time provider / with a timeout)", IlScanner.BannedMembers());
+        Assert.Contains("sql::now() (string literal)", IlScanner.BannedMembers());
+    }
 }

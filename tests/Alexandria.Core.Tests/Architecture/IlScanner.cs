@@ -4,10 +4,11 @@ using System.Reflection.Emit;
 using System.Reflection.Metadata;
 using System.Reflection.Metadata.Ecma335;
 using System.Reflection.PortableExecutable;
+using System.Text.RegularExpressions;
 
 namespace Alexandria.Core.Tests.Architecture;
 
-/// <summary>One use of a banned member: the assembly and outermost type that uses it, and what it uses.</summary>
+/// <summary>One use of a banned member: the assembly and type that uses it, and what it uses.</summary>
 internal sealed record BannedUse(string Assembly, string Type, string Member, string Method);
 
 /// <summary>What a scan of one assembly found.</summary>
@@ -15,19 +16,39 @@ internal sealed record IlScan(string Assembly, string? EntryPointType, IReadOnly
 
 /// <summary>
 /// Finds, in the compiled IL of an assembly, every call of a member that reaches the wall clock, a
-/// stopwatch or tick count, a new identifier, a random source, or a timer that bypasses an injected
-/// <c>TimeProvider</c>. The IL is read directly (System.Reflection.Metadata), so no way of writing the
-/// call in C# hides it: <c>using static</c>, aliases, line breaks, target-typed <c>new()</c>, method
-/// groups, lambdas, async methods and local functions all compile to the same instructions, and Razor
-/// files are scanned as the C# they compile to. A use is attributed to the outermost type that holds
-/// the method, so the closures and state machines the compiler generates count as their owner.
+/// stopwatch or tick count, a new identifier, a random source, or a timer or wait that bypasses an
+/// injected <c>TimeProvider</c>, and every string literal that names a database-side clock or identifier
+/// function. The IL is read directly (System.Reflection.Metadata), so no way of writing the call in C#
+/// hides it: <c>using static</c>, aliases, line breaks, target-typed <c>new()</c>, method groups,
+/// lambdas, async methods and local functions all compile to the same instructions, and Razor files are
+/// scanned as the C# they compile to.
 /// </summary>
-internal static class IlScanner
+/// <remarks>
+/// A use is attributed to the nearest type the author declared: the closures and state machines the
+/// compiler generates (names starting with an angle bracket) count as the type that holds them, while a
+/// nested type the author wrote is its own type (<c>Outer+Inner</c>).
+///
+/// Knowingly out of scope: reflection by name (<c>Type.GetType("System.Random")</c>, <c>GetMethod</c>),
+/// P/Invoke, the internals of libraries (for example <c>HttpClient.Timeout</c>, caches without an
+/// injected clock, host-level timers), code compiled only in a configuration other than the one under
+/// test, and code that runs in the database (a stored function, a column default, a trigger).
+/// </remarks>
+internal static partial class IlScanner
 {
     private const string TimeProvider = "System.TimeProvider";
+    private const string TypeUse = "<type>";
 
     private sealed record Rule(string Type, string Member, Func<IReadOnlyList<string>, bool>? Applies = null);
 
+    private static bool HasTimeout(IReadOnlyList<string> p) => p.Any(t => t is "System.Int32" or "System.TimeSpan");
+
+    private static bool HasTimeoutAndNoProvider(IReadOnlyList<string> p) => HasTimeout(p) && !p.Contains(TimeProvider);
+
+    /// <summary>
+    /// The banned members. <c>*</c> matches any member of the type; a predicate narrows a rule to the
+    /// overloads whose parameter types it accepts. Types the receiver derives from are listed by their
+    /// own names, because the compiler names the type of the expression, not the declaring base.
+    /// </summary>
     private static readonly Rule[] Banned =
     [
         new("System.DateTime", "get_Now"),
@@ -47,13 +68,76 @@ internal static class IlScanner
         new("System.IO.Path", "GetTempFileName"),
         new(TimeProvider, "get_System"),
         new("System.Threading.Thread", "Sleep"),
+        new("System.Threading.Thread", "Join", HasTimeout),
         new("System.Threading.Tasks.Task", "Delay", p => !p.Contains(TimeProvider)),
+        new("System.Threading.Tasks.Task", "WaitAsync", HasTimeoutAndNoProvider),
+        new("System.Threading.Tasks.Task", "Wait", HasTimeout),
+        new("System.Threading.Tasks.Task", "WaitAll", HasTimeout),
+        new("System.Threading.Tasks.Task", "WaitAny", HasTimeout),
         new("System.Threading.PeriodicTimer", ".ctor", p => !p.Contains(TimeProvider)),
         new("System.Threading.Timer", ".ctor"),
         new("System.Timers.Timer", ".ctor"),
-        new("System.Threading.CancellationTokenSource", ".ctor",
-            p => !p.Contains(TimeProvider) && p.Any(t => t is "System.Int32" or "System.TimeSpan")),
+
+        // A source created without a TimeProvider and then armed would bypass injection. The sanctioned
+        // pattern is new CancellationTokenSource(delay, timeProvider).
+        new("System.Threading.CancellationTokenSource", ".ctor", HasTimeoutAndNoProvider),
         new("System.Threading.CancellationTokenSource", "CancelAfter"),
+
+        // Waits with a timeout read the real clock. Overloads with no timeout, or only a CancellationToken, are allowed.
+        new("System.Threading.SemaphoreSlim", "Wait", HasTimeout),
+        new("System.Threading.SemaphoreSlim", "WaitAsync", HasTimeout),
+        new("System.Threading.ManualResetEventSlim", "Wait", HasTimeout),
+        new("System.Threading.WaitHandle", "WaitOne", HasTimeout),
+        new("System.Threading.WaitHandle", "WaitAll", HasTimeout),
+        new("System.Threading.WaitHandle", "WaitAny", HasTimeout),
+        new("System.Threading.EventWaitHandle", "WaitOne", HasTimeout),
+        new("System.Threading.ManualResetEvent", "WaitOne", HasTimeout),
+        new("System.Threading.AutoResetEvent", "WaitOne", HasTimeout),
+        new("System.Threading.Semaphore", "WaitOne", HasTimeout),
+        new("System.Threading.Mutex", "WaitOne", HasTimeout),
+        new("System.Threading.Monitor", "Wait", HasTimeout),
+        new("System.Threading.Monitor", "TryEnter", HasTimeout),
+        new("System.Threading.SpinWait", "SpinUntil", HasTimeout),
+    ];
+
+    // Types that must not be named at all as a type token, a type argument or a generic instantiation:
+    // that closes Activator.CreateInstance<Random>(), typeof(Random) and new T() with T = Random.
+    private static readonly string[] BannedTypes =
+    [
+        "System.Random",
+        "System.Diagnostics.Stopwatch",
+        "System.Security.Cryptography.RandomNumberGenerator",
+    ];
+
+    // Database-side clock and identifier functions, matched in string literals without regard to case.
+    // Each is reported as sql::<name>, so an exception can be granted to one type for one function.
+    private static readonly (string Name, string[] AllOf)[] SqlFunctions =
+    [
+        ("now()", ["now()"]),
+        ("current_timestamp", ["current_timestamp"]),
+        ("clock_timestamp", ["clock_timestamp"]),
+        ("statement_timestamp", ["statement_timestamp"]),
+        ("transaction_timestamp", ["transaction_timestamp"]),
+        ("gen_random_uuid", ["gen_random_uuid"]),
+        ("uuid_generate", ["uuid_generate"]),
+        ("uuidv7(", ["uuidv7("]),
+        ("uuidv4(", ["uuidv4("]),
+        ("random()", ["random()"]),
+        ("datetime('now'", ["datetime('now'"]),
+        ("julianday('now'", ["julianday('now'"]),
+        ("strftime('now')", ["strftime(", "'now'"]),
+        ("randomblob(", ["randomblob("]),
+        ("newid(", ["newid("]),
+        ("getutcdate(", ["getutcdate("]),
+        ("getdate(", ["getdate("]),
+    ];
+
+    /// <summary>The banned members as the scanner sees them, for reports and for documentation.</summary>
+    public static IReadOnlyList<string> BannedMembers() =>
+    [
+        .. Banned.Select(r => $"{r.Type}::{r.Member}{(r.Applies is null ? string.Empty : " (overloads without a time provider / with a timeout)")}"),
+        .. BannedTypes.Select(t => $"{t}::{TypeUse} (type token, type argument, generic instantiation)"),
+        .. SqlFunctions.Select(f => $"sql::{f.Name} (string literal)"),
     ];
 
     private static readonly Dictionary<ushort, OperandType> Operands = typeof(OpCodes)
@@ -74,7 +158,7 @@ internal static class IlScanner
         foreach (var typeHandle in reader.TypeDefinitions)
         {
             var type = reader.GetTypeDefinition(typeHandle);
-            var owner = OutermostName(reader, typeHandle);
+            var owner = UserTypeName(reader, typeHandle);
             foreach (var methodHandle in type.GetMethods())
             {
                 var method = reader.GetMethodDefinition(methodHandle);
@@ -85,13 +169,9 @@ internal static class IlScanner
 
                 var body = pe.GetMethodBody(method.RelativeVirtualAddress);
                 var methodName = $"{TypeName(reader, typeHandle)}.{reader.GetString(method.Name)}";
-                foreach (var token in MethodTokens(body.GetILReader()))
+                foreach (var member in BannedMembersUsed(reader, body.GetILReader()))
                 {
-                    var target = Resolve(reader, MetadataTokens.EntityHandle(token));
-                    if (target is { } call && Matches(call.Type, call.Member, call.Parameters))
-                    {
-                        uses.Add(new BannedUse(assembly, owner, $"{call.Type}::{call.Member}", methodName));
-                    }
+                    uses.Add(new BannedUse(assembly, owner, member, methodName));
                 }
             }
         }
@@ -99,10 +179,49 @@ internal static class IlScanner
         return new IlScan(assembly, EntryPointType(pe, reader), uses);
     }
 
-    private static bool Matches(string type, string member, IReadOnlyList<string> parameters) =>
-        Banned.Any(r => r.Type == type
-            && (r.Member == "*" || r.Member == member)
-            && (r.Applies is null || r.Applies(parameters)));
+    private static IEnumerable<string> BannedMembersUsed(MetadataReader reader, BlobReader il)
+    {
+        foreach (var (operand, token) in Instructions(il))
+        {
+            if (operand == OperandType.InlineString)
+            {
+                var text = reader.GetUserString(MetadataTokens.UserStringHandle(token & 0x00FFFFFF));
+                foreach (var (name, allOf) in SqlFunctions)
+                {
+                    if (allOf.All(part => text.Contains(part, StringComparison.OrdinalIgnoreCase)))
+                    {
+                        yield return $"sql::{name}";
+                    }
+                }
+
+                continue;
+            }
+
+            var handle = MetadataTokens.EntityHandle(token);
+            if (operand == OperandType.InlineTok)
+            {
+                foreach (var banned in TypesNamed(reader, handle))
+                {
+                    yield return $"{banned}::{TypeUse}";
+                }
+            }
+
+            if (Resolve(reader, handle) is { } call)
+            {
+                if (Banned.Any(r => r.Type == call.Type
+                    && (r.Member == "*" || r.Member == call.Member)
+                    && (r.Applies is null || r.Applies(call.Parameters))))
+                {
+                    yield return $"{call.Type}::{call.Member}";
+                }
+
+                foreach (var banned in call.BannedTypeArguments)
+                {
+                    yield return $"{banned}::{TypeUse}";
+                }
+            }
+        }
+    }
 
     private static string? EntryPointType(PEReader pe, MetadataReader reader)
     {
@@ -114,20 +233,20 @@ internal static class IlScanner
 
         var handle = MetadataTokens.EntityHandle(header.EntryPointTokenOrRelativeVirtualAddress);
         return handle.Kind == HandleKind.MethodDefinition
-            ? OutermostName(reader, reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType())
+            ? UserTypeName(reader, reader.GetMethodDefinition((MethodDefinitionHandle)handle).GetDeclaringType())
             : null;
     }
 
-    // The metadata tokens of every method an instruction names: call, callvirt, newobj, ldftn and
-    // ldvirtftn, and ldtoken when it names a method.
-    private static IEnumerable<int> MethodTokens(BlobReader il)
+    // The operands of every instruction that carries a metadata token: methods, tokens and strings.
+    private static List<(OperandType Operand, int Token)> Instructions(BlobReader il)
     {
-        var tokens = new List<int>();
+        var tokens = new List<(OperandType, int)>();
         while (il.RemainingBytes > 0)
         {
             var first = il.ReadByte();
             var code = first == 0xFE ? (ushort)(0xFE00 | il.ReadByte()) : first;
-            switch (Operands[code])
+            var operand = Operands[code];
+            switch (operand)
             {
                 case OperandType.InlineNone:
                     break;
@@ -151,7 +270,8 @@ internal static class IlScanner
                     break;
                 case OperandType.InlineMethod:
                 case OperandType.InlineTok:
-                    tokens.Add(il.ReadInt32());
+                case OperandType.InlineString:
+                    tokens.Add((operand, il.ReadInt32()));
                     break;
                 default:
                     il.Offset += 4;
@@ -162,32 +282,82 @@ internal static class IlScanner
         return tokens;
     }
 
-    private static (string Type, string Member, IReadOnlyList<string> Parameters)? Resolve(MetadataReader reader, EntityHandle handle)
+    private sealed record Call(string Type, string Member, IReadOnlyList<string> Parameters, IReadOnlyList<string> BannedTypeArguments);
+
+    private static Call? Resolve(MetadataReader reader, EntityHandle handle)
     {
         switch (handle.Kind)
         {
             case HandleKind.MethodSpecification:
-                return Resolve(reader, reader.GetMethodSpecification((MethodSpecificationHandle)handle).Method);
+                var specification = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
+                var arguments = specification.DecodeSignature(SignatureNames.Instance, null).SelectMany(BannedTypesIn).ToList();
+                var inner = Resolve(reader, specification.Method);
+                return (inner ?? new Call(string.Empty, string.Empty, [], [])) with
+                {
+                    BannedTypeArguments = [.. inner?.BannedTypeArguments ?? [], .. arguments],
+                };
 
             case HandleKind.MemberReference:
                 var member = reader.GetMemberReference((MemberReferenceHandle)handle);
-                if (member.GetKind() != MemberReferenceKind.Method || member.Parent.Kind != HandleKind.TypeReference)
+                if (member.GetKind() != MemberReferenceKind.Method)
+                {
+                    return null;
+                }
+
+                var parent = member.Parent;
+                string type;
+                IReadOnlyList<string> bannedArguments = [];
+                if (parent.Kind == HandleKind.TypeReference)
+                {
+                    type = TypeName(reader, (TypeReferenceHandle)parent);
+                }
+                else if (parent.Kind == HandleKind.TypeSpecification)
+                {
+                    var decoded = reader.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(SignatureNames.Instance, null);
+                    type = GenericDefinition(decoded);
+                    bannedArguments = [.. BannedTypesIn(decoded)];
+                }
+                else
                 {
                     return null;
                 }
 
                 var parameters = member.DecodeMethodSignature(SignatureNames.Instance, null).ParameterTypes;
-                return (TypeName(reader, (TypeReferenceHandle)member.Parent), reader.GetString(member.Name), parameters);
+                return new Call(type, reader.GetString(member.Name), parameters, bannedArguments);
 
             default:
                 return null;
         }
     }
 
-    private static string OutermostName(MetadataReader reader, TypeDefinitionHandle handle)
+    // The banned types a type token names, as typeof(Random) or typeof(List<Random>) does.
+    private static IEnumerable<string> TypesNamed(MetadataReader reader, EntityHandle handle) => handle.Kind switch
     {
-        var declaring = reader.GetTypeDefinition(handle).GetDeclaringType();
-        return declaring.IsNil ? TypeName(reader, handle) : OutermostName(reader, declaring);
+        HandleKind.TypeReference => BannedTypesIn(TypeName(reader, (TypeReferenceHandle)handle)),
+        HandleKind.TypeSpecification => BannedTypesIn(
+            reader.GetTypeSpecification((TypeSpecificationHandle)handle).DecodeSignature(SignatureNames.Instance, null)),
+        _ => [],
+    };
+
+    // A generic type is written Name`1<Argument,...>: the definition is the part before the arguments,
+    // without the arity, so that Task<T> is matched as Task.
+    private static string GenericDefinition(string type)
+    {
+        var open = type.IndexOf('<', StringComparison.Ordinal);
+        var definition = open < 0 ? type : type[..open];
+        return ArityRegex().Replace(definition, string.Empty);
+    }
+
+    private static IEnumerable<string> BannedTypesIn(string text) =>
+        BannedTypes.Where(t => Regex.IsMatch(text, @"(?<![\w.])" + Regex.Escape(t) + @"(?![\w.])"));
+
+    private static string UserTypeName(MetadataReader reader, TypeDefinitionHandle handle)
+    {
+        var type = reader.GetTypeDefinition(handle);
+        var declaring = type.GetDeclaringType();
+        return !declaring.IsNil && reader.GetString(type.Name).StartsWith('<')
+            ? UserTypeName(reader, declaring)
+            : TypeName(reader, handle);
     }
 
     private static string TypeName(MetadataReader reader, TypeDefinitionHandle handle)
@@ -210,6 +380,9 @@ internal static class IlScanner
     }
 
     private static string Join(string ns, string name) => ns.Length == 0 ? name : $"{ns}.{name}";
+
+    [GeneratedRegex(@"`\d+")]
+    private static partial Regex ArityRegex();
 
     // Names the types of a method signature, so that overloads can be told apart.
     private sealed class SignatureNames : ISignatureTypeProvider<string, object?>

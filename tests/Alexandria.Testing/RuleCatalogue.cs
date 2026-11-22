@@ -68,9 +68,15 @@ public sealed partial class RuleCatalogue
         var number = 0;
         var lines = document.Split('\n').Select(l => l.TrimEnd('\r')).ToArray();
 
+        var fenced = FencedLines(lines);
+
         foreach (var line in lines)
         {
             number++;
+            if (fenced[number - 1])
+            {
+                continue;
+            }
 
             if (line.StartsWith("## ", StringComparison.Ordinal))
             {
@@ -124,12 +130,23 @@ public sealed partial class RuleCatalogue
             }
 
             var id = match.Groups["id"].Value;
+            if (id[0] == 'C')
+            {
+                throw new CatalogueException($"Line {number}: rule {id} uses the letter C, which belongs to case identifiers.");
+            }
+
             if (rules.Any(r => r.Id == id))
             {
                 throw new CatalogueException($"Line {number}: duplicate rule identifier {id}.");
             }
 
             var title = match.Groups["title"].Value;
+            if (title.StartsWith("Withdrawn", StringComparison.OrdinalIgnoreCase) && title != WithdrawnTitle)
+            {
+                throw new CatalogueException(
+                    $"Line {number}: rule {id} has a title that starts with Withdrawn but is not exactly '{WithdrawnTitle}'.");
+            }
+
             rules.Add(new RuleDefinition(id, title, title == WithdrawnTitle));
         }
 
@@ -166,6 +183,11 @@ public sealed partial class RuleCatalogue
         foreach (var line in lines)
         {
             number++;
+            if (fenced[number - 1])
+            {
+                continue;
+            }
+
             foreach (Match token in RuleTokenRegex().Matches(line))
             {
                 if (!token.Value.StartsWith("C-", StringComparison.Ordinal) && !known.ContainsKey(token.Value))
@@ -203,6 +225,24 @@ public sealed partial class RuleCatalogue
             .SelectMany(c => c.Phases)
             .OrderBy(Phases.Order)
             .FirstOrDefault() ?? Phases.All[0];
+    }
+
+    // Lines between fences, and the fence lines themselves: nothing in them is read.
+    private static bool[] FencedLines(string[] lines)
+    {
+        var fenced = new bool[lines.Length];
+        var inside = false;
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var fence = lines[i].TrimStart().StartsWith("```", StringComparison.Ordinal);
+            fenced[i] = inside || fence;
+            if (fence)
+            {
+                inside = !inside;
+            }
+        }
+
+        return fenced;
     }
 
     private static void CheckNumbering(List<RuleDefinition> rules, List<CaseDefinition> cases)

@@ -27,15 +27,15 @@ public static class PendingSkip
     /// <summary>True when pending tests are to run, so that anyone can see which already pass.</summary>
     public static bool IgnoreRequested => Environment.GetEnvironmentVariable(IgnoreVariable) == "1";
 
-    /// <summary>The skip reason for a case test the list marks as pending, or null.</summary>
-    public static string? Reason(PendingList pending, string caseId, string phase) =>
-        pending.IsPending(caseId, phase)
+    /// <summary>The skip reason for a case test the list marks as pending, or null (always null when pending tests are to run).</summary>
+    public static string? Reason(PendingList pending, string caseId, string phase, bool ignorePending = false) =>
+        !ignorePending && pending.IsPending(caseId, phase)
             ? $"Pending: {caseId} phase {phase} is listed in tests/pending-cases.txt; the work it needs is not yet implemented."
             : null;
 
     /// <summary>The skip reason from the repository's pending list, honouring <see cref="IgnoreVariable"/>.</summary>
     public static string? ForCurrent(string caseId, string phase) =>
-        IgnoreRequested ? null : Reason(PendingList.Current, caseId, phase);
+        Reason(PendingList.Current, caseId, phase, IgnoreRequested);
 }
 
 internal static class CatalogueTraits

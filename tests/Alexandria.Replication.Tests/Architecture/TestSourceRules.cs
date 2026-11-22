@@ -42,6 +42,97 @@ public static partial class TestSourceRules
         return hits;
     }
 
+    /// <summary>The marker xUnit v3 puts in the reason of a test that skips itself while it runs.</summary>
+    public const string DynamicSkipMarker = "$Xunit" + "DynamicSkip$";
+
+    /// <summary>Attributes allowed on an assembly of a test project; anything else could change how tests run.</summary>
+    public static IReadOnlyList<string> AllowedAssemblyAttributes { get; } = ["InternalsVisibleTo"];
+
+    /// <summary>
+    /// The other ways a test can fail to run that reflection does not show, found in a file outside
+    /// <c>tests/Alexandria.Testing</c>: any mention of <c>SkipException</c>; the dynamic-skip marker (searched in
+    /// the raw text); <c>Skip =</c> or <c>Explicit =</c> in a file that uses <c>TheoryDataRow</c> (a deliberately
+    /// blunt match: it also catches such an initialiser in any attribute of that file); an assembly-level
+    /// attribute not on <see cref="AllowedAssemblyAttributes"/>; and a class deriving from
+    /// <c>BeforeAfterTestAttribute</c>.
+    /// </summary>
+    public static IReadOnlyList<SourceHit> FindOtherSkipMechanisms(string file, string source)
+    {
+        var text = SourceText.StripCommentsAndStrings(source);
+        var hits = new List<SourceHit>();
+
+        foreach (Match match in SkipExceptionRegex().Matches(text))
+        {
+            hits.Add(new SourceHit(file, LineOf(text, match.Index), "SkipException"));
+        }
+
+        var marker = source.IndexOf(DynamicSkipMarker, StringComparison.Ordinal);
+        if (marker >= 0)
+        {
+            hits.Add(new SourceHit(file, LineOf(source, marker), DynamicSkipMarker));
+        }
+
+        if (TheoryDataRowRegex().IsMatch(text))
+        {
+            foreach (Match match in RowSkipRegex().Matches(text))
+            {
+                hits.Add(new SourceHit(file, LineOf(text, match.Index), $"TheoryDataRow file with {match.Groups["name"].Value} ="));
+            }
+        }
+
+        foreach (Match match in AssemblyAttributeRegex().Matches(text))
+        {
+            foreach (var name in AttributeNames(match.Groups["body"].Value))
+            {
+                var simple = name[(name.LastIndexOf('.') + 1)..];
+                simple = simple.EndsWith("Attribute", StringComparison.Ordinal) ? simple[..^"Attribute".Length] : simple;
+                if (!AllowedAssemblyAttributes.Contains(simple))
+                {
+                    hits.Add(new SourceHit(file, LineOf(text, match.Index), "[assembly: " + name + "]"));
+                }
+            }
+        }
+
+        foreach (Match match in BeforeAfterRegex().Matches(text))
+        {
+            hits.Add(new SourceHit(file, LineOf(text, match.Index), "class deriving from BeforeAfterTestAttribute"));
+        }
+
+        return hits;
+    }
+
+    // The attribute names in the body of an attribute list, ignoring argument lists.
+    private static IEnumerable<string> AttributeNames(string body)
+    {
+        var depth = 0;
+        var current = new System.Text.StringBuilder();
+        foreach (var c in body)
+        {
+            if (c == '(')
+            {
+                depth++;
+            }
+            else if (c == ')')
+            {
+                depth--;
+            }
+            else if (c == ',' && depth == 0)
+            {
+                yield return current.ToString().Trim();
+                current.Clear();
+            }
+            else if (depth == 0)
+            {
+                current.Append(c);
+            }
+        }
+
+        if (current.ToString().Trim().Length > 0)
+        {
+            yield return current.ToString().Trim();
+        }
+    }
+
     /// <summary>
     /// Uses of the four catalogue attributes. The caller decides which projects are expected to hold them.
     /// </summary>
@@ -56,6 +147,21 @@ public static partial class TestSourceRules
 
     /// <summary>The project a file belongs to: the first directory under <c>tests</c>.</summary>
     public static string ProjectOf(string relative) => relative.Split('/')[0];
+
+    [GeneratedRegex(@"\bSkipException\b")]
+    private static partial Regex SkipExceptionRegex();
+
+    [GeneratedRegex(@"\bTheoryDataRow\b")]
+    private static partial Regex TheoryDataRowRegex();
+
+    [GeneratedRegex(@"\b(?<name>Skip|Explicit)\s*=(?!=)")]
+    private static partial Regex RowSkipRegex();
+
+    [GeneratedRegex(@"\[\s*assembly\s*:(?<body>[^\]]*)\]")]
+    private static partial Regex AssemblyAttributeRegex();
+
+    [GeneratedRegex(@"\bclass\s+\w+[^{;=]*:[^{;=]*\bBeforeAfterTest(?:Attribute)?\b")]
+    private static partial Regex BeforeAfterRegex();
 
     [GeneratedRegex(@"\bAssert\s*\.\s*Skip(?:When|Unless)?\b")]
     private static partial Regex RuntimeSkipRegex();

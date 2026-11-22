@@ -16,6 +16,12 @@ public enum Host
     /// <summary>An abstract class whose method a concrete subclass inherits: xUnit runs it.</summary>
     InheritedByConcrete,
 
+    /// <summary>An abstract base with a virtual method; a concrete subclass overrides it without the attribute.</summary>
+    OverriddenWithoutAttribute,
+
+    /// <summary>An abstract base with a virtual method; a concrete subclass overrides it and repeats the attribute.</summary>
+    OverriddenWithAttribute,
+
     /// <summary>An open generic class: xUnit never runs the method.</summary>
     OpenGeneric,
 
@@ -54,14 +60,17 @@ public sealed class FakeAssembly
         {
             var spec = _methods[i];
             var visibility = spec.Host == Host.NonPublic ? TypeAttributes.NotPublic : TypeAttributes.Public;
-            var abstractness = spec.Host is Host.Abstract or Host.InheritedByConcrete ? TypeAttributes.Abstract : 0;
+            var overridden = spec.Host is Host.OverriddenWithoutAttribute or Host.OverriddenWithAttribute;
+            var abstractness = spec.Host is Host.Abstract or Host.InheritedByConcrete || overridden ? TypeAttributes.Abstract : 0;
             var type = module.DefineType($"FakeTests{i}", visibility | TypeAttributes.Class | abstractness);
             if (spec.Host == Host.OpenGeneric)
             {
                 type.DefineGenericParameters("T");
             }
 
-            var method = type.DefineMethod($"Test{i}", MethodAttributes.Public);
+            var method = type.DefineMethod(
+                $"Test{i}",
+                overridden ? MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig | MethodAttributes.NewSlot : MethodAttributes.Public);
             method.GetILGenerator().Emit(OpCodes.Ret);
             method.SetCustomAttribute(Attribute(spec));
             if (spec.SkippedDataRow)
@@ -78,6 +87,19 @@ public sealed class FakeAssembly
             if (spec.Host == Host.InheritedByConcrete)
             {
                 derived.Add(module.DefineType($"FakeDerived{i}", TypeAttributes.Public | TypeAttributes.Class, type));
+            }
+
+            if (overridden)
+            {
+                var subclass = module.DefineType($"FakeDerived{i}", TypeAttributes.Public | TypeAttributes.Class, type);
+                var over = subclass.DefineMethod($"Test{i}", MethodAttributes.Public | MethodAttributes.Virtual | MethodAttributes.HideBySig);
+                over.GetILGenerator().Emit(OpCodes.Ret);
+                if (spec.Host == Host.OverriddenWithAttribute)
+                {
+                    over.SetCustomAttribute(Attribute(spec));
+                }
+
+                derived.Add(subclass);
             }
         }
 

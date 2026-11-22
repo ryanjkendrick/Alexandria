@@ -109,3 +109,90 @@ public static class Clean
         return new object[] { provider.GetUtcNow(), provider.GetTimestamp(), Parse("00000000-0000-0000-0000-000000000000"), Empty, new DateTime(2020, 1, 1) };
     }
 }
+
+public static class WaitCalls
+{
+    public static void Run(
+        Task task, Task<int> typed, SemaphoreSlim semaphoreSlim, ManualResetEventSlim slim, ManualResetEvent handle,
+        Mutex mutex, Semaphore semaphore, object gate, Thread thread, CancellationToken token)
+    {
+        task.Wait(1);
+        typed.Wait(TimeSpan.Zero);
+        Task.WaitAll([task], 1);
+        Task.WaitAny([task], TimeSpan.Zero);
+        semaphoreSlim.Wait(1);
+        _ = semaphoreSlim.WaitAsync(TimeSpan.Zero);
+        slim.Wait(1);
+        handle.WaitOne(1);
+        mutex.WaitOne(1);
+        semaphore.WaitOne(TimeSpan.Zero);
+        WaitHandle.WaitAll([handle], 1);
+        WaitHandle.WaitAny([handle], 1);
+        Monitor.Wait(gate, 1);
+        Monitor.TryEnter(gate, 1);
+        thread.Join(1);
+        SpinWait.SpinUntil(() => true, 1);
+        _ = task.WaitAsync(TimeSpan.Zero);
+        _ = typed.WaitAsync(TimeSpan.Zero, token);
+    }
+}
+
+public static class AllowedWaits
+{
+    public static void Run(
+        Task task, Task<int> typed, SemaphoreSlim semaphoreSlim, ManualResetEventSlim slim, ManualResetEvent handle,
+        object gate, Thread thread, TimeProvider provider, CancellationToken token)
+    {
+        task.Wait();
+        task.Wait(token);
+        semaphoreSlim.Wait();
+        semaphoreSlim.Wait(token);
+        slim.Wait();
+        handle.WaitOne();
+        Monitor.Wait(gate);
+        Monitor.TryEnter(gate);
+        thread.Join();
+        SpinWait.SpinUntil(() => true);
+        new SpinWait().SpinOnce();
+        _ = task.WaitAsync(token);
+        _ = task.WaitAsync(TimeSpan.Zero, provider);
+        _ = typed.WaitAsync(TimeSpan.Zero, provider, token);
+    }
+}
+
+public static class TypeTokens
+{
+    private static T Echo<T>() => default!;
+
+    public static object Run() => new object?[]
+    {
+        typeof(Random),
+        Activator.CreateInstance<Random>(),
+        typeof(Stopwatch),
+        Echo<System.Security.Cryptography.RandomNumberGenerator>(),
+        new List<Random>(),
+    };
+}
+
+public static class SqlStrings
+{
+    public static string[] Run() =>
+    [
+        "SELECT NOW()",
+        "select Current_Timestamp",
+        "insert default gen_random_uuid()",
+        "SELECT strftime('%s', 'now')",
+        "SELECT datetime('now')",
+        "SELECT 1",
+    ];
+}
+
+public static class Outer
+{
+    public static object Run() => DateTime.Now;
+
+    public static class Inner
+    {
+        public static Func<object> Run() => () => Guid.NewGuid();
+    }
+}

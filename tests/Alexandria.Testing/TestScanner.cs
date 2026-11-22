@@ -44,23 +44,31 @@ public static class TestScanner
                     BindingFlags.FlattenHierarchy;
                 foreach (var method in type.GetMethods(runnable))
                 {
-                    var attributes = method.GetCustomAttributes(inherit: false).OfType<ICatalogueTest>().ToList();
-                    if (attributes.Count == 0)
+                    // xUnit looks attributes up through the chain of overrides, so an override that does
+                    // not repeat the attribute is still run, and one that repeats it is run once.
+                    var chain = OverrideChain(method);
+                    var holder = chain.FirstOrDefault(HasCatalogueAttribute);
+                    if (holder is null)
                     {
                         continue;
                     }
 
+                    foreach (var link in chain.Where(HasCatalogueAttribute))
+                    {
+                        exposed.Add((link.Module, link.MetadataToken));
+                    }
+
                     var key = (method.Module, method.MetadataToken);
-                    exposed.Add(key);
                     var location = $"{type.FullName}.{method.Name}";
-                    var broken = reported.Contains(key) || InspectAttributes(method, location, problems);
+                    var broken = reported.Contains(key) || InspectAttributes(holder, chain, location, problems);
                     reported.Add(key);
                     if (broken)
                     {
                         continue;
                     }
 
-                    tests.AddRange(attributes.Select(a => new DeclaredTest(location, a.CaseId, a.Rules, a.Phase)));
+                    tests.AddRange(holder.GetCustomAttributes(inherit: false).OfType<ICatalogueTest>()
+                        .Select(a => new DeclaredTest(location, a.CaseId, a.Rules, a.Phase)));
                 }
             }
 
@@ -86,6 +94,33 @@ public static class TestScanner
         return new ScanResult(tests, problems);
     }
 
+    // The method and the methods it overrides, nearest first.
+    private static List<MethodInfo> OverrideChain(MethodInfo method)
+    {
+        var chain = new List<MethodInfo> { method };
+        if (!method.IsVirtual || (method.Attributes & MethodAttributes.NewSlot) != 0)
+        {
+            return chain;
+        }
+
+        const BindingFlags all = BindingFlags.Public | BindingFlags.NonPublic | BindingFlags.Instance | BindingFlags.DeclaredOnly;
+        var parameters = method.GetParameters().Select(p => p.ParameterType).ToArray();
+        for (var type = method.DeclaringType?.BaseType; type is not null; type = type.BaseType)
+        {
+            var next = type.GetMethod(method.Name, all, null, parameters, null);
+            if (next is { IsVirtual: true })
+            {
+                chain.Add(next);
+                if ((next.Attributes & MethodAttributes.NewSlot) != 0)
+                {
+                    break;
+                }
+            }
+        }
+
+        return chain;
+    }
+
     private static bool IsRunnable(Type type) =>
         type.IsClass && type.IsVisible && !type.IsGenericTypeDefinition && (!type.IsAbstract || type.IsSealed);
 
@@ -94,11 +129,12 @@ public static class TestScanner
 
     // Returns true when the method must not count as a test. Reads attribute data, not attribute
     // properties, so that what the author wrote is what is checked.
-    private static bool InspectAttributes(MethodInfo method, string location, List<ScanProblem> problems)
+    private static bool InspectAttributes(MethodInfo method, List<MethodInfo> chain, string location, List<ScanProblem> problems)
     {
         var broken = false;
-        var data = method.GetCustomAttributesData();
-        var catalogue = data.Where(d => typeof(ICatalogueTest).IsAssignableFrom(d.AttributeType)).ToList();
+        var catalogue = method.GetCustomAttributesData()
+            .Where(d => typeof(ICatalogueTest).IsAssignableFrom(d.AttributeType)).ToList();
+        var data = chain.SelectMany(m => m.GetCustomAttributesData()).ToList();
         var isTheory = catalogue.Any(d => typeof(TheoryAttribute).IsAssignableFrom(d.AttributeType));
 
         foreach (var attribute in catalogue)
@@ -123,7 +159,7 @@ public static class TestScanner
 
         if (isTheory)
         {
-            foreach (var attribute in data.Except(catalogue))
+            foreach (var attribute in data.Where(d => !typeof(ICatalogueTest).IsAssignableFrom(d.AttributeType)))
             {
                 foreach (var argument in attribute.NamedArguments.Where(a => SkippingDataArguments.Contains(a.MemberName)))
                 {

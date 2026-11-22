@@ -12,13 +12,16 @@ public class TestSourceRulesTests
     {
         var exceptions = ExceptionList.Parse(File.ReadAllText(ExceptionsPath), 2, "skip-exceptions.txt");
         var hits = TestSourceRules.Files()
-            .SelectMany(f => TestSourceRules.FindRuntimeSkips(f.Relative, f.Text))
+            .SelectMany(f => TestSourceRules.FindRuntimeSkips(f.Relative, f.Text)
+                .Concat(TestSourceRules.ProjectOf(f.Relative) == "Alexandria.Testing"
+                    ? []
+                    : TestSourceRules.FindOtherSkipMechanisms(f.Relative, f.Text)))
             .ToList();
 
         var unexcused = hits.Where(h => !exceptions.Any(e => e[0] == h.File)).ToList();
         Assert.True(
             unexcused.Count == 0,
-            string.Join(Environment.NewLine, unexcused.Select(h => $"tests/{h.File}({h.Line}): {h.What} skips a test from its body, where no report can see it; list the case in pending-cases.txt instead, or list the file in skip-exceptions.txt with a reason.")));
+            string.Join(Environment.NewLine, unexcused.Select(h => $"tests/{h.File}({h.Line}): {h.What} skips or disables tests in a way reflection cannot see; list the case in pending-cases.txt instead, or list the file in skip-exceptions.txt with a reason.")));
 
         var stale = exceptions.Where(e => !hits.Any(h => h.File == e[0])).ToList();
         Assert.True(
@@ -93,5 +96,44 @@ public class TestSourceRulesTests
     public void A_file_belongs_to_the_first_directory_under_tests()
     {
         Assert.Equal("Alexandria.Core.Tests", TestSourceRules.ProjectOf("Alexandria.Core.Tests/Architecture/X.cs"));
+    }
+
+    [Theory]
+    [InlineData("throw new SkipException(\"later\");", "SkipException")]
+    [InlineData("catch (Xunit.Sdk.SkipException) { }", "SkipException")]
+    [InlineData("var r = new TheoryDataRow(1) { Skip = \"later\" };", "TheoryDataRow file with Skip =")]
+    [InlineData("var r = new TheoryDataRow(1) { Explicit = true };", "TheoryDataRow file with Explicit =")]
+    [InlineData("[assembly: Xunit.CollectionBehavior(DisableTestParallelization = true)]", "[assembly: Xunit.CollectionBehavior]")]
+    [InlineData("[assembly: InternalsVisibleTo(\"X\"), Custom]", "[assembly: Custom]")]
+    [InlineData("public sealed class Mine : BeforeAfterTestAttribute { }", "class deriving from BeforeAfterTestAttribute")]
+    [InlineData("class Mine : Xunit.v3.BeforeAfterTestAttribute, IDisposable { }", "class deriving from BeforeAfterTestAttribute")]
+    public void Finds_other_ways_a_test_can_be_disabled(string code, string what)
+    {
+        var hit = Assert.Single(TestSourceRules.FindOtherSkipMechanisms("P/X.cs", code));
+
+        Assert.Equal(what, hit.What);
+    }
+
+    [Fact]
+    public void Finds_the_dynamic_skip_marker_in_the_raw_text_even_inside_a_string()
+    {
+        var code = "var reason = \"" + TestSourceRules.DynamicSkipMarker + " later\";";
+
+        var hit = Assert.Single(TestSourceRules.FindOtherSkipMechanisms("P/X.cs", code));
+
+        Assert.Equal(TestSourceRules.DynamicSkipMarker, hit.What);
+    }
+
+    [Theory]
+    [InlineData("[assembly: InternalsVisibleTo(\"X\")]")]
+    [InlineData("[assembly: System.Runtime.CompilerServices.InternalsVisibleTo(\"X\")]")]
+    [InlineData("[assembly: InternalsVisibleToAttribute(\"X\")]")]
+    [InlineData("// throw new SkipException();")]
+    [InlineData("var r = new SkipLater(); var skip = 1;")]
+    [InlineData("var x = new Row { Skip = 1 };")]
+    [InlineData("class Mine : Base { }")]
+    public void Ignores_allowed_attributes_comments_and_lookalikes(string code)
+    {
+        Assert.Empty(TestSourceRules.FindOtherSkipMechanisms("P/X.cs", code));
     }
 }
