@@ -13,7 +13,7 @@ States: not started, briefed, tests frozen, in implementation, in review, merged
 | P0-0 | merged | `feature/implementation-plan` | - | Lead | [P0-0](reviews/P0-0.md) | document checks, 2026-11-22 | The phase column is checked by P0-4 |
 | P0-1 | merged | `feature/p0-1-skeleton` | [1](https://github.com/ryanjkendrick/Alexandria/pull/1) | Haiku, low; finished by the lead | [P0-1](reviews/P0-1.md) | CI did not exist yet; the lead's clean-checkout run, 2026-11-22 | - |
 | P0-2 | merged | `feature/p0-2-ci` | [2](https://github.com/ryanjkendrick/Alexandria/pull/2) | Sonnet, medium | [P0-2](reviews/P0-2.md) | the checks of pull request 2: both runners and the freeze check passed | - |
-| P0-3 | briefed | `feature/p0-3-catalogue` | - | - | - | - | - |
+| P0-3 | merged | `feature/p0-3-catalogue` | [3](https://github.com/ryanjkendrick/Alexandria/pull/3) | Sonnet, medium; reviewed twice by Opus, high; guards by the lead | [P0-3](reviews/P0-3.md) | the checks of pull request 3 | - |
 | P0-4 | briefed | `feature/p0-4-contract` | - | - | - | - | - |
 | P0-5 | not started | - | - | - | - | - | - |
 | P0-6 | not started | - | - | - | - | - | - |

@@ -1,0 +1,42 @@
+name: Pull request guards
+
+# This workflow runs from the base branch (pull_request_target), so a pull request can neither
+# edit nor remove the check it is subject to. It is safe to run that way because it executes
+# nothing from the pull request: it checks out the base branch, fetches the pull request's
+# commits, and compares lists of changed paths with the base branch's copy of the script.
+on:
+  pull_request_target:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: pr-guards-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  pr-guards:
+    name: Production code apart from what judges it
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Check out the base branch with history
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - name: Fetch the commits of the pull request, without checking them out
+        env:
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: git fetch --no-tags origin "+refs/pull/${PR_NUMBER}/head:refs/remotes/pr/head"
+      - name: Check what the pull request changes together
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [ ! -f tools/ci/pr-guards.sh ]; then
+            echo "The base branch has no guard script yet; nothing to check."
+            exit 0
+          fi
+          bash tools/ci/pr-guards.sh "${BASE_SHA}" "${HEAD_SHA}"

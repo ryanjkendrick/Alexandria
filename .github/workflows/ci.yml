@@ -52,6 +52,13 @@ jobs:
         run: dotnet format --verify-no-changes --no-restore
       - name: Test
         run: dotnet test --no-build --logger trx
+      # A test that is skipped by anything but the pending list would count as covering its case
+      # without running. The framework can skip in ways no static check sees, so the results are
+      # read: any skip whose reason is not the pending list's fails the job.
+      - name: Check that nothing was skipped outside the pending list
+        if: success() || failure()
+        shell: pwsh
+        run: ./tools/ci/check-test-results.ps1
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -79,6 +86,13 @@ jobs:
         run: dotnet format --verify-no-changes --no-restore
       - name: Test
         run: dotnet test --no-build --logger trx
+      # A test that is skipped by anything but the pending list would count as covering its case
+      # without running. The framework can skip in ways no static check sees, so the results are
+      # read: any skip whose reason is not the pending list's fails the job.
+      - name: Check that nothing was skipped outside the pending list
+        if: success() || failure()
+        shell: pwsh
+        run: ./tools/ci/check-test-results.ps1
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
@@ -86,28 +100,3 @@ jobs:
           name: test-results-windows
           path: "**/TestResults/**"
           if-no-files-found: ignore
-
-  spec-freeze:
-    name: Specification tests change on their own
-    if: github.event_name == 'pull_request'
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    steps:
-      - name: Check out with history
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          fetch-depth: 0
-      - name: Reject a pull request that changes Spec tests and src together
-        env:
-          BASE_REF: ${{ github.base_ref }}
-        run: |
-          git diff --name-only "origin/${BASE_REF}...HEAD" > "${RUNNER_TEMP}/changed.txt"
-          spec_changes=$(grep -E '^tests/(.+/)?Spec/' "${RUNNER_TEMP}/changed.txt" || true)
-          src_changes=$(grep -E '^src/' "${RUNNER_TEMP}/changed.txt" || true)
-          if [ -n "${spec_changes}" ] && [ -n "${src_changes}" ]; then
-            echo "::error::Specification tests change in a pull request of their own. This pull request changes files under a Spec directory in tests/ and files under src/. Split it in two."
-            echo "Changed Spec files:"; echo "${spec_changes}"
-            echo "Changed src files:"; echo "${src_changes}"
-            exit 1
-          fi
-          echo "This pull request does not mix Spec tests with src/ changes."
