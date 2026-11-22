@@ -49,9 +49,11 @@ settings), derivation generations and chunks (hash of their inputs), embedding s
 model file and settings), labels (hash of the normalised name) and **relation rows** (hash of what
 they relate; R-3, R-8) are the same row wherever they are created, so two creations are idempotent.
 A derived identifier is a version-8 UUID holding the first 122 bits of the SHA-256 of its inputs.
-What these rows need is that nobody can construct a second input for a given identifier, and 122
-bits keep that out of reach. A blob's address and a generation's output hash are not identifiers,
-and stay full SHA-256 values.
+The inputs are hashed in a fixed order, each preceded by its length, after a tag for the kind of row, so
+that no two different inputs give the same bytes; the 122 bits sit in the UUID in the layout the
+identifier type of `Alexandria.Core` implements. What these rows need is that nobody can construct
+a second input for a given identifier, and 122 bits keep that out of reach. A blob's address and a
+generation's output hash are not identifiers, and stay full SHA-256 values.
 
 Rows keyed by what they belong to are likewise one row wherever they are created: a project's model
 policy, a profile's access restriction, a principal's credential, a global setting by name, a
@@ -102,58 +104,91 @@ change, not on a row, and not when a receiver advances its own clock.
 
 **T-4. Skew is deferred, not rewritten.** A received change whose physical time is more than the
 skew bound (default 60 seconds) ahead of the receiver's **reference time** is stored in the buffer
-with reason `ClockSkew` and not applied; the applied watermark does not pass it; an alert names the
-origin; it is retried every cycle. The reference time is the later of the receiver's wall clock
-and the physical component of the receiver's own last HLC: if the receiver's clock is already
-there, accepting the change costs nothing. The skew check comes after the purge check and before
-every other judgement (D-7), so a recorded no-op of X-2 and a stub are never buffered for skew.
+with reason `ClockSkew` and not applied; one exactly the bound ahead is accepted. The applied
+watermark does not pass a deferred change. An alert names the origin; it stands while a change of
+that origin is deferred for skew, and clears when none is. The buffer is judged again in every
+exchange, one that is only a handshake included, so a deferred change is retried at each. The
+reference time is the later of the receiver's wall clock and the physical component of the
+receiver's own last HLC: if the receiver's clock is already there, accepting the change costs
+nothing. The skew check comes after the purge check and before every other judgement (D-7), so a
+recorded no-op of X-2 and a stub are never buffered for skew.
 
-**T-5. An origin does not stamp a write from a jumped clock.** A site refuses to write, goes
-read-only and raises an alert when its wall clock is ahead of its last HLC plus the time elapsed
-since on a monotonic clock that counts suspend, by more than the skew bound. This clock counts
-suspend because the wall clock rightly moves while the machine is suspended. When that elapsed-time
-evidence is gone (after a reboot), a wall clock no further ahead of the last HLC than the skew bound
-is accepted without corroboration. One further ahead is accepted only when an independent source
-corroborates it: the operating system reports its clock synchronised, or the peer's clock agrees
-within the bound. A site with no peer accepts it with an audit event. Corroboration is an event, not
-a standing state: it happens when a time is accepted after a reboot, when a site first starts, and
-whenever an exchange shows the peer's clock agreeing with this site's within the bound. A restored
-or seeded instance is judged as after a reboot. The operating system's flag is read at a reboot and
-at first start and never continuously. The site keeps the wall-clock and monotonic readings taken at
-the last corroboration (T-8). A backward jump needs no guard: the HLC continues from its last value
-on the logical counter. A logical counter that would overflow stops writes rather than wrapping.
+**T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises
+an alert, when its wall clock is ahead of its last HLC plus the time elapsed since on a monotonic
+clock that counts suspend, by more than the skew bound. This clock counts suspend because the wall
+clock rightly moves while the machine is suspended. The guard is judged at each write and is not a
+latched state: the site writes again once its clock is put right, or once a time is accepted after
+a reboot.
+
+When that elapsed-time evidence is gone (after a reboot), a wall clock no further ahead of the
+last HLC than the skew bound is accepted without corroboration. One further ahead awaits
+corroboration by an independent source: the operating system reports its clock synchronised, or
+the peer's clock agrees within the bound, the bound included; a site with no peer accepts it with
+an audit event. While a time awaits corroboration the site looks at the operating system's flag at
+every write and at its peer's clock at every exchange. Either side of an exchange may be
+corroborated by it: the request carries the puller's wall clock and the answer the responder's.
+Once a time is accepted, the flag is not read again until the next reboot. After a reboot whose
+time is accepted, the guard measures from the accepted time, since the monotonic time elapsed since
+the last HLC is unknown.
+
+Corroboration is an event, not a standing state: it happens when a time is accepted after a
+reboot, when a site first starts, and whenever an exchange shows the peer's clock agreeing with
+this site's within the bound. A restored or seeded instance is judged as after a reboot. The site
+keeps the wall-clock and monotonic readings taken at the last corroboration (T-8). A backward jump
+needs no guard: the HLC continues from its last value on the logical counter. A logical counter
+that would overflow stops writes rather than wrapping.
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
-applies the deferred changes as they are and advances the receiver's HLC to them. By T-4 the
-origin then accepts the receiver's later writes without a second override.
+passes the changes deferred for skew through the skew check as they are, and does nothing else:
+their judgement continues (D-7), so a deferred change of an unknown type then waits as unknown.
+The receiver's HLC advances to every change the override passes (T-3). By T-4 the origin then
+accepts the receiver's later writes without a second override. The override is not a standing
+exemption for the origin: while the origin's clock still runs ahead, a later change more than the
+bound past the receiver's reference time is deferred again. The remedy is to correct the origin's
+clock. Its HLC then continues from its last value (T-5), and its changes stay within the bound of
+the receiver, which the override brought up to it.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
-Ages are measured by K-2. Lag is read from wall-clock fields and is never negative: it is zero, or
-the receiver's wall clock less the change's `CreatedAt`, whichever is greater. A stream that is
-ahead is reported by T-8.
+Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
+negative. A stream's lag is zero when its applied watermark has reached the head the peer last
+reported; otherwise it is zero or the receiver's wall clock less the creation time of the change
+at the applied watermark, whichever is greater. The cursor keeps that creation time, because the
+log is pruned and a seed carries none. A stream of which nothing is applied has no lag to report.
+A stream that is ahead is reported by T-4 or T-8, not as a lag.
 
 **T-8. Accepted skew is still reported.** T-4 and T-5 each compare a step with the step before it,
 so a clock that gains a little at a time passes both while changes keep arriving, and two sites can
-ratchet each other's HLCs hours ahead of real time. A site therefore raises a non-blocking alert,
-and shows the figure on its dashboard, whenever the physical component of its own HLC or of a change
-it receives is ahead of its wall clock by more than the skew bound, naming the stream that is ahead;
-and whenever its wall clock has parted from its suspend-counting monotonic clock by more than the
-bound since the last corroboration (T-5), whatever the operating system's flag says meanwhile.
-Nothing is refused on this alert. Two sites whose wall clocks move together, as when both follow one
-faulty time source, corroborate each other and raise neither condition: the alert does not see a
-drift that the sites share. It exists so that the drift is seen while it is small, because a site
-restored or seeded without its peer stamps from real time and loses last-writer-wins to every HLC
-that ran ahead.
+ratchet each other's HLCs hours ahead of real time. A site therefore raises a non-blocking alert
+under either of two conditions.
+
+- **Its own HLC is ahead.** The physical component of the site's own HLC is ahead of its wall
+  clock by more than the skew bound. The alert names the origin of the received change that last
+  carried the site's clock ahead of its wall clock, which the site remembers, or the site itself
+  when its own stamping put it there. A change that never moved the clock raises nothing here: one
+  deferred for skew is reported by the alert of T-4, and a recorded no-op or a stub raises nothing.
+- **Its wall clock has parted.** The wall clock has parted from the suspend-counting monotonic
+  clock by more than the bound since the last corroboration (T-5), in either direction, whatever
+  the operating system's flag says meanwhile. A wall clock that falls behind is drift too.
+
+Neither condition latches: each alert stands while its condition holds and clears when it no longer
+does. Each alert carries the figure of its own condition, and the dashboard always shows the figure
+of the first, the site's HLC less its wall clock, whatever its size. Nothing is refused on this
+alert. Two sites whose wall clocks move together, as when both follow one faulty time source,
+corroborate each other and raise neither condition: the alert does not see a drift that the sites
+share. It exists so that the drift is seen while it is small, because a site restored or seeded
+without its peer stamps from real time and loses last-writer-wins to every HLC that ran ahead.
 
 ## Incarnations
 
 **I-1. Every restore and every seed is a new incarnation.** It allocates a fresh random 128-bit
-identifier. Sequences and cursors are per `(site, incarnation)` and a new incarnation starts at
-sequence 0. The incarnation is part of the HLC, so two incarnations of a site never produce equal
-HLCs.
+identifier. Sequences and cursors are per `(site, incarnation)`. Cursors, watermarks and fences
+start at zero, which means none: a watermark of zero is nothing applied, a fence of zero is
+nothing accepted. The first change of an incarnation has sequence 1. The incarnation is part of
+the HLC, so two incarnations of a site never produce equal HLCs.
 
 **I-2. A fence is a high-water mark.** A change under a retired incarnation with a sequence at or
-below that incarnation's fence is accepted from any holder; one above the fence is rejected.
+below that incarnation's fence is accepted from any holder; one above the fence is rejected and
+reported, as every rejection is (D-7).
 
 **I-3. Fences only rise.** `Site.RetiredIncarnations` is a grow-only map from incarnation to fence,
 merged by per-key maximum. Whenever a site learns that an incarnation is retired, it sets the fence
@@ -172,7 +207,7 @@ stored current incarnation and the incoming one, each with its adoption HLC
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports into its own HLC before adopting its new
-incarnation.
+incarnation. A peer that refuses the request as not registered (K-4) is one it cannot reach.
 
 **I-7. Retired streams are ordinary streams.** Every cycle pulls every known incarnation of every
 site up to its fence, including the puller's own retired incarnations held by the peer. A cursor
@@ -182,15 +217,15 @@ had reached, so that its own earlier changes count as applied (P-6). A responder
 stream it holds, whoever its origin: that is what makes a site's own retired streams reachable. It
 is not forwarding between three live sites, which is out of scope.
 
-**I-8. A retired instance fences itself.** A running instance that learns its incarnation is
-retired stops writing and raises an alert. It still serves its streams up to its fence, and its
-peer still pulls from it. It learns in an exchange: every pull request carries the puller's
-retired map with its fences, and a responder that finds its own current incarnation there fences
-itself before it answers. Fencing sets the fence to what the instance has written (I-3) and stops
-writing **under the same exclusion that allocates sequences** (T-1), so that no write of its own
-commits above the fence it reports. It reports that fence in the same answer, and the puller
-merges it before it admits the changes, so the peer takes everything the instance wrote, a purge
-included.
+**I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
+stops writing and raises an alert. It still serves its streams up to its fence, and its peer still
+pulls from it. It learns in an exchange: every pull request carries the puller's retired map with
+its fences, which the responder merges as it would any incarnation update (I-5), and a responder
+that finds its own current incarnation there fences itself before it answers. Fencing sets the fence
+to what the instance has written (I-3) and stops writing **under the same exclusion that allocates
+sequences** (T-1), so that no write of its own commits above the fence it reports. It reports that
+fence in the same answer, and the puller merges it before it admits the changes, so the peer takes
+everything the instance wrote, a purge included.
 
 A restore therefore does not supersede an old instance that is still running: it merges with it,
 however late that instance's writes arrive, provided the instance reports them before it is lost.
@@ -206,9 +241,12 @@ peer may already hold for a different change.
 ## Registers and sets
 
 **R-1. A mutable row is a last-writer-wins register.** It stores `UpdatedHlc`. A write, local or
-replicated, is applied only when its HLC is higher than the stored one; otherwise it is recorded
-as superseded. The register therefore holds the requested value with the highest HLC whatever the
-arrival order.
+replicated, is applied only when its HLC is higher than the stored one. A write whose HLC equals
+the one a field it writes holds is that same write arriving again, since no two transactions share
+an HLC (T-3), and is recorded as replayed. Otherwise it is recorded as superseded. A write that
+arrives again after a higher one has overwritten it cannot be told from a losing write, and is
+recorded as superseded too, so "replayed" is not a complete record of replays. The register
+therefore holds the requested value with the highest HLC whatever the arrival order.
 
 **R-2. Independent fields have independent clocks.** Where fields of a row are merged separately,
 each has its own HLC (`FieldHlcs`) and R-1 applies per field.
@@ -235,9 +273,9 @@ is purged.
 audit events, purge records and changes are never modified once written, except as a purge defines
 (X-5, X-6, X-8), as an expunge redacts messages (X-7), as the fields of a purge record merge
 (X-1), and as origin-wins resolution replaces a losing publication of a generation or a vector
-(G-3, G-4). A second write to a row of user history
-is rejected; the replay of a row's own creation is skipped, and the independent creation of a row
-with a derived identifier is resolved by that row's rule (D-7).
+(G-3, G-4). A second write to a row of user history is rejected and reported, as every rejection
+is (D-7); the replay of a row's own creation is skipped, and the independent creation of a row with
+a derived identifier is resolved by that row's rule (D-7).
 
 **R-6. Counters do not replicate.** Nothing that is a count is replicated as a value; counts are
 derived by query at each site, and per-site counters (failed logins) are site-local.
@@ -292,28 +330,30 @@ revision has no current revision and is shown as removed content. Neither the cu
 nor the conflict flag is a stored register.
 
 **P-5. Liveness of a page or document** (`IsDeleted`, `IsDeleteConflicted`). Inputs: the grow-only
-set `Deletes = {(DeletedHlc, DeletedHeads)}`, the register `RestoreHlc` and the revision graph.
-Each `Delete` adds a record with its HLC and the heads the deleting site could see. Let *D* be the
-records with `DeletedHlc > RestoreHlc`. A record *covers* a revision when the revision is one of
-its `DeletedHeads` or an ancestor of one. `IsDeleted`: *D* is non-empty and every effective head
-(P-4) is covered by a record in *D*. `IsDeleteConflicted`: *D* is non-empty and the entity is not
-deleted. Only `Restore` writes `RestoreHlc`: the explicit restore, the banner's keep action, and a
-save made through the UI on an entity the user can see is deleted or conflicted (in the same
-transaction as the revision). A replicated `AddRevision` never writes it, and nor does a save
-through the API: on a deleted entity it makes the entity delete-conflicted, as a replicated
-revision does. The API has an explicit restore. Metadata changes never affect liveness.
+set `Deletes = {(DeletedHlc, DeletedHeads)}`, the register `RestoreHlc` and the revision graph. Each
+`Delete` adds a record with its HLC and the heads the deleting site could see. Since a delete
+records what the deleting site can see, the handlers that write one need the projections: the
+effective heads of P-4. Let *D* be the records with `DeletedHlc > RestoreHlc`. A record *covers* a
+revision when the revision is one of its `DeletedHeads` or an ancestor of one. `IsDeleted`: *D* is
+non-empty and every effective head (P-4) is covered by a record in *D*. `IsDeleteConflicted`: *D* is
+non-empty and the entity is not deleted. Only `Restore` writes `RestoreHlc`: the explicit restore,
+the banner's keep action, and a save made through the UI on an entity the user can see is deleted or
+conflicted (in the same transaction as the revision). A replicated `AddRevision` never writes it,
+and nor does a save through the API: on a deleted entity it makes the entity delete-conflicted, as a
+replicated revision does. The API has an explicit restore. Metadata changes never affect liveness.
 
 **P-6. Liveness of a project** (`IsDeleted`, `HasUnseenContent`). Inputs: the grow-only set
 `Deletes = {(DeletedHlc, ObservedWatermarks, ObservedAbove)}`, the register `RestoreHlc`, and the
 membership coordinates of the project's content. Each `DeleteProject` records the deleting site's
 applied watermark per origin incarnation: its own sequence for its own stream, and for an
-incarnation of its own that it has retired, the sequence that incarnation had reached (I-7). It
-also records, in `ObservedAbove`, the membership coordinates of the live content of the project
-that the site holds **above** those watermarks, which is empty unless an unrelated change in a
-stream is buffered. A record *covers* coordinates that are at or below its watermark for their
-origin incarnation, or that it lists. The **live content** of a project is every page and
-document in it that is not deleted (P-5), and every revision, version and undeleted attachment
-(P-7) of one.
+incarnation of its own that it has retired, the sequence that incarnation had reached (I-7). It also
+records, in `ObservedAbove`, the membership coordinates of the live content of the project that the
+site holds **above** those watermarks, which is empty unless an unrelated change in a stream is
+buffered. As for a page, a project's delete records what the deleting site can see, so the handler
+that writes it needs the projections: the liveness of the content (P-5, P-7). A record *covers*
+coordinates that are at or below its watermark for their origin incarnation, or that it lists. The
+**live content** of a project is every page and document in it that is not deleted (P-5), and every
+revision, version and undeleted attachment (P-7) of one.
 
 Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty.
 `HasUnseenContent`: *D* is non-empty and some live content of the project has membership
@@ -358,11 +398,11 @@ minimum, as for a protocol mismatch. The check is made in the handshake, not lef
 ## Dependencies and apply
 
 **D-1. A change waits for what it needs.** Every change lists the entities it requires to exist
-(`Dependencies`): the project of a new page, a requested parent, the parents of a revision, the
-heads a delete observed, the source of a generation, the conversation of a message. The applier
-buffers a change whose dependencies are absent; it never fails the change and never applies it
-against a placeholder. A change with a purged entity in its purge scope (X-9) is not buffered:
-X-2 is checked first (D-7).
+(`Dependencies`): the project of a new page, a requested parent, the page of a revision and its
+parents, the document of a version and its parents, the heads a delete observed, the source of a
+generation, the conversation of a message. The applier buffers a change whose dependencies are
+absent; it never fails the change and never applies it against a placeholder. A change with a
+purged entity in its purge scope (X-9) is not buffered: X-2 is checked first (D-7).
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
@@ -421,9 +461,12 @@ origin incarnation. Before a change is judged it is admitted or turned away, in 
 - a change above the fence of a retired incarnation is rejected (I-2);
 - a change already seen by `Id` is skipped;
 - a change whose coordinates the site already holds in its log under another `Id` is a fault, the
-  one I-9 exists to prevent: it is rejected and reported;
+  one I-9 exists to prevent: it is rejected;
 - a change at or below the received cursor of its stream, whose log row the site no longer holds
   (it was seeded, or the row was pruned), cannot be told from a replay and is skipped.
+
+Every rejection is reported, whichever rule turned the change away (I-2, R-5 or the faults of
+this rule): a rejected change is a fault or a forgery.
 
 **The order of judgement of an admitted change is fixed:**
 
@@ -434,10 +477,16 @@ origin incarnation. Before a change is judged it is admitted or turned away, in 
 4. dependencies (D-1).
 
 Only then is the change applied by its own rule. The site's clock moves with every change that
-has passed step 2 (T-3).
+has passed step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and
+as superseded only when it alters nothing; so the losing creation of a relation row whose write
+still wins the register is applied. An update whose HLC equals the one a field it writes already
+holds is recorded as replayed (R-1).
 
-A change that creates a row which is already present is one of three things, told apart by how the
-row is identified and by its coordinates, and they are judged in this order:
+A change that writes a row with a derived identifier says whether it created the row at its
+origin. Only a creation contests the row's coordinates: a later write to a row the receiver
+already holds is an update, and leaves them. A change that creates a row which is already present
+is one of three things, told apart by how the row is identified and by its coordinates, and they
+are judged in this order:
 
 1. **A replay.** The row is present with the same origin coordinates: skipped. Only the
    coordinates are compared. A seed taken while an earlier change in a stream was buffered holds
@@ -691,7 +740,7 @@ visible.
 
 **G-2. Chunking settings are content-addressed.** A `ChunkingConfiguration` is immutable and its
 derived identifier (N-2) is the hash of its settings. Which one is active is the replicated
-register `Setting(ActiveChunkingConfigurationId)` (R-1).
+register `GlobalSetting(ActiveChunkingConfigurationId)` (R-1).
 
 **G-3. One text per generation, chosen by origin.** If two sites publish the same generation with
 different output hashes, the publication from the origin site of the source wins (ties by lowest
@@ -817,6 +866,13 @@ wrote from then on would reach nobody: unlike a peer under I-8, the deregisterin
 more from it. A site with no peer has no acknowledgement to wait for, and only the age conditions
 apply.
 
+Every replication request from a site that was never registered is refused as not registered,
+the read-only incarnation call included; a deregistered site gets the refusal above, which is
+distinct. A site that is loading a seed or restoring treats "not registered" as a peer it cannot
+reach (I-6). A running site that receives it does the same for that exchange and raises an
+alert, and does not fence itself: the other site has not registered it yet, which is a state of
+configuration and not a fault.
+
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
 (D-6), or while a pin holds it. **No blob is deleted, with or without the grace period, while a
@@ -864,7 +920,7 @@ named after the rules it exercises.
 
 | Id | Case | Rules | Phase |
 |----|------|-------|-------|
-| C-001 | Transactions that commit out of allocation order | T-1, T-2 | 0 |
+| C-001 | Transactions that commit out of allocation order | T-1, T-2, T-3 | 0 |
 | C-002 | A site clock 90 seconds fast; no row ends with different HLCs at the two sites and no local follow-up write is dropped | T-3, T-4 | 0 |
 | C-003 | A clock that jumps thirty days forward while running; the guard refuses the write | T-5 | 0 |
 | C-004 | A deferred stream accepted with the override, after which the origin accepts the receiver's writes without a second override | T-4, T-6 | 0 |
@@ -915,8 +971,8 @@ named after the rules it exercises.
 | C-049 | A peer deregistered with unacknowledged changes; pruning resumes and the peer must be seeded | K-4, K-1 | 0 |
 | C-050 | Incremental projections compared with a full recomputation after every random run | P-1 | 0 |
 | C-051 | A rule-version change: both sites re-project and agree | P-9 | 0 |
-| C-052 | Identifiers generated at two disconnected sites never collide; the same directory principal, chunking configuration and embedding space created at both are one row, with the probe vectors of the lowest site id | N-1, N-2 | 0 |
-| C-053 | A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1 | 0 |
+| C-052 | Identifiers generated at two disconnected sites never collide, and a derived identifier differs whenever its inputs do | N-1, N-2 | 0 |
+| C-053 | A change stored before the row it references exists, and a referenced row purged; no constraint fails, and the referring row is changed only as X-5 and X-7 allow | N-5, D-1, X-5, X-7 | 0 |
 | C-054 | A batch delivered twice, and a crash in the middle of a batch followed by a replay; every change is applied once | D-7 | 0 |
 | C-055 | A change applied before the membership that authorised it arrives | D-8 | 1A |
 | C-056 | A change with an operation the receiver does not know, buffered and applied after the upgrade | D-9 | 0 |
@@ -981,3 +1037,10 @@ named after the rules it exercises.
 | C-115 | A stale instance that keeps running after a restore and expunges an entity before it learns it is retired; at the next exchange it fences itself and raises its fence to what it wrote, the peer pulls the purge with the rest, and the entity is purged at the peer and at the restored instance | I-8, I-3, X-1 | 0 |
 | C-116 | An instance that expunges an entity, serves its peer the stubs of the entity's earlier changes and stops for good before the purge is served; after the bound the peer reports the stubs that no purge accounts for | X-2, D-10 | 0 |
 | C-117 | A write racing the moment a stale instance fences itself, run repeatedly; no change of that instance is ever above the fence it reports, and none is left unserved | I-8, T-1 | 0 |
+| C-118 | A transaction's changes, registers and fields all carry its one HLC, at the origin and at the peer; a receiver stamps its next write above every HLC it has accepted and never alters one it received | T-2, T-3, D-7 | 0 |
+| C-119 | A site whose time awaits corroboration after a reboot accepts it when an exchange shows its peer's clock agreeing, whether it pulled or answered; a peer whose clock disagrees corroborates nothing | T-5 | 0 |
+| C-120 | Lag is zero for a stream that is caught up, and otherwise the receiver's wall clock less the creation time of the change at the applied watermark; it is never negative and never read from an HLC | T-7, D-5 | 0 |
+| C-121 | Every row created by a change of its own records that change's coordinates, the same at its origin and at its peer, and a later write to the row leaves them | N-3 | 0 |
+| C-122 | A seeded site, which has no log of what came before, applies a change whose dependencies arrived as rows in its seed | N-4, D-2 | 0 |
+| C-123 | After the change log is pruned at both sites, every register and projection is unchanged and later changes still apply | N-4, K-1 | 0 |
+| C-124 | The same directory principal, chunking configuration and embedding space created at both sites are one row, with the probe vectors of the lowest site id | N-2, D-7 | 0 |

@@ -38,7 +38,7 @@ alexandria backup prune    [--keep-daily 14 --keep-weekly 8 --keep-monthly 12]
 alexandria restore         <backup-id> [--to <data-root>] [--database <connection>] [--rejoin] [--keep-site-credentials] [--reset-peers]
 alexandria site seed       --from <peer>
 alexandria site export     --seed <path> [--with-blobs <directory>]   # replicated tables only, for seeding; blobs pinned, optionally copied to media
-alexandria replication accept-skew --origin <site>   # apply a stream deferred for clock skew, unaltered
+alexandria replication accept-skew --origin <site>   # let a stream deferred for clock skew through, unaltered
 alexandria replication deregister  --peer <site>     # release a decommissioned peer's hold on the log and tombstones
 alexandria content restore --project <key-or-id> --before <timestamp>   # prints the resolved project id and name, then asks for confirmation
 alexandria content expunge --id <entity-id> [--id ...] --reason <text>  # replicated, audited hard deletion of entities, single revisions or conversations; by id only
@@ -246,8 +246,9 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    (`CurrentIncarnationHlc`), so a slow machine clock cannot produce an adoption HLC below one the
    peer already holds. It merges every incarnation the peer knows for this site, except the new
    one, into the grow-only retired map, each with the **maximum** of the backup's own counter and
-   the peer's received sequence for that incarnation. If the peer is unreachable, only the backup's
-   counter is known; that is safe because fences only rise, and the peer raises the fence to cover
+   the peer's received sequence for that incarnation. If the peer is unreachable, or refuses the
+   call because this site is not a registered peer there (rule K-4), only the backup's counter is
+   known; that is safe because fences only rise, and the peer raises the fence to cover
    whatever it received when the link returns (see the replication document). The identifier is
    random, not an increment of the snapshot's value, so restoring the same backup twice produces
    two distinct incarnations; the later one supersedes the earlier by HLC among the non-retired

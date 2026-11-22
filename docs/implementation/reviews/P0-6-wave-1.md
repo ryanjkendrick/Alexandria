@@ -78,6 +78,16 @@ equal their recomputation is asserted from P0-12 on, and after every random run 
 The example for C-013 is corrected by a test author in a pull request of its own; the other two
 groups of this wave check their own tests.
 
+### Second pass
+
+The second pass found everything closed except one new test, which could not tell a reference
+time carried by the receiver's own write from one carried by a received change, since both were
+at the same instant; it is corrected by making the receiver's own write later. One gap is recorded
+and not closed: two origin streams at one receiver, one deferred for skew and one not, needs a
+retired incarnation, and is left to the group of P0-11. One point goes to the contract's comments:
+a forged change with an extra dependency keeps the original's HLC, which the contract says only by
+calling it "the same change".
+
 ## Group P0-8: identity, commit order, the clock guard
 
 Commit `28f3184` on `feature/p0-6-spec-p0-8`. Seven files. Case tests for C-001 (two races, of
@@ -119,7 +129,71 @@ amended for the later waves, and the authors of this wave move the tests concern
 
 ### Adversarial review
 
-Pending.
+The reviewer worked the arithmetic of the clock-guard tests by hand and checked the three pairs
+of site identifiers against the three wrong orderings they are meant to expose: all sound. Its
+verdict: freeze after fixes. All accepted.
+
+| Finding | Ruling or fix |
+|---------|---------------|
+| **H1.** The test of the operating system's flag contradicts ruling 5: with a time awaiting corroboration, setting the flag makes the next write accepted, and the test asserts it is refused. | Corrected to ruling 5, and extended to show that a change of the flag in normal running does nothing. |
+| **H2.** Thirteen tests on this group's cases cannot pass at P0-8, where there is no exchange and there are no registers: they pull, settle, read registers or end with the projection-based convergence check. | Each is split, moved or cut down as the reviewer lists, so that every test left on C-001, C-003, C-005 and C-052 can pass at P0-8. |
+| **M1.** The gap check accepts a first sequence of 0 or 1. | Exactly 1 (ruling 1). |
+| **M2, M3.** That the guard is not latched, and that the flag is not read again once a time is accepted, were untested. | Tests added. |
+| **M4.** Neither race shows that it exercised more than one order: on a database with one writer, a hundred identical repetitions would pass. | Each race asserts that both orders occurred. |
+| **M5.** Nothing tests that two different inputs of a derived identifier cannot give the same bytes. | A pair of inputs that collide if the fields are joined without lengths. |
+| **M6.** That an exchange corroborates the responder as well as the puller was untested. | A test added. |
+| **Low.** A test that the higher site's later write also satisfies; no test that a service restart leaves the corroboration readings alone. | Fixed and added. |
+
+### What the review showed about the plan
+
+**The attachment ruling could not be met for seven rules.** A rule of P0-8 often first becomes
+observable only when a later package exists: what a receiver's clock does needs the exchange, a
+row's coordinates need rows, lag needs a pull. The catalogue lets a test name a rule only on a
+case that lists it, and the only cases listing those rules sit in much later packages. A wrong
+T-3 would have been caught at P0-10, a wrong T-7 at P0-16.
+
+**Ruling.** The case table gains a case for each of those clauses, with the rules it exercises,
+and the table of groups places each by the package at which it can first pass:
+
+| New case | Rules | First passes at |
+|----------|-------|-----------------|
+| A transaction's changes, registers and fields all carry its one HLC, at the origin and at the peer; a receiver stamps its next write above every HLC it has accepted and never alters one it received | T-2, T-3, D-7 | P0-9 |
+| A site whose time awaits corroboration after a reboot accepts it when an exchange shows its peer's clock agreeing, whether it pulled or answered; a peer whose clock disagrees corroborates nothing | T-5 | P0-9 |
+| Lag is zero for a stream that is caught up, and otherwise the receiver's wall clock less the creation time of the change at the applied watermark; it is never negative and never read from an HLC | T-7, D-5 | P0-9 |
+| Every row created by a change of its own records that change's coordinates, the same at its origin and at its peer, and a later write to the row leaves them | N-3 | P0-9 |
+| A seeded site, which has no log of what came before, applies a change whose dependencies arrived as rows in its seed | N-4, D-2 | P0-11 |
+| After the change log is pruned at both sites, every register and projection is unchanged and later changes still apply | N-4, K-1 | P0-16 |
+| The same directory principal, chunking configuration and embedding space created at both sites are one row, with the probe vectors of the lowest site id | N-2, D-7 | P0-15 |
+
+The last is the second clause of C-052, which needs the exchange and an embedding space and so
+could not pass before P0-15; C-052 keeps its first clause, which passes at P0-8. C-001 also
+gains T-3 in its list, for the clauses of T-3 that one site alone can show.
+
+**One clause of T-1 no test can show**: that a reader never sees a sequence before every lower
+one is visible. It cannot happen on a database with one writer, and on PostgreSQL it needs two
+writers and a reader, where the contract's race takes two actions. It is left to the proofs of
+P0-19, which inject the interleaving.
+
+### Rulings the review changed or added
+
+- **Ruling 5 made exact.** While a time awaits corroboration the site looks at the operating
+  system's flag at every write, and at its peer's clock at every exchange. The contract's
+  comments on the reboot step and on setting the flag say otherwise and are corrected.
+- **Ruling 4** needs the request of an exchange to carry the puller's wall clock; the contract's
+  semantics say only the answer carries one, and are corrected.
+- **After a reboot whose time is accepted, the guard measures from the accepted time.** The
+  monotonic time since the last HLC is unknown.
+- **A write that creates a relation row says that it created it.** Every such write is logged
+  under one operation, so a receiver that already holds the row could not tell a competing
+  creation, which contests the row's coordinates, from a later update, which must not. A test is
+  added.
+- **Lag, made exact.** It is zero when the applied watermark has reached the head the peer last
+  reported. The cursor keeps the creation time of the change at its applied watermark, because
+  the log is pruned and a seed carries none. A stream of which nothing is applied has no lag to
+  report.
+- **How a derived identifier's inputs are hashed.** In a fixed order, each with its length, under
+  a tag for the kind of row, so that no two different inputs give the same bytes. The layout of
+  the 122 bits is the one the Core type already implements and tests.
 
 ## Group P0-9: apply, buffering, cursors, registers and sets
 
@@ -219,3 +293,81 @@ empty has teeth only if the record catches every deletion of a replicated row wh
 stored, and does not rely on each handler to report its own.
 
 Merged as pull request 11.
+
+## What changes in the documents
+
+Every ruling above that the documents do not yet state, for the pull request that amends them.
+The rule version stays at 1.
+
+**The rules document**
+
+- **I-1.** Cursors and fences start at zero, which means none; the first change of an incarnation
+  has sequence 1.
+- **I-2, R-5.** A rejection is reported, whichever rule turned the change away.
+- **I-8.** A responder merges the retired map a puller sends, as any incarnation update (I-5).
+- **T-4.** Its alert stands while a change of that origin is deferred for skew and clears when
+  none is. More than the bound defers; exactly the bound is accepted. The buffer is judged again
+  in every exchange, one that is only a handshake included.
+- **T-5.** The guard is judged at each write and is not a latched state. While a time awaits
+  corroboration the site looks at the operating system's flag at every write and at its peer's
+  clock at every exchange; once a time is accepted the flag is not read again until the next
+  reboot. Either side of an exchange may be corroborated by it: the request carries the puller's
+  clock and the answer the responder's. After a reboot whose time is accepted, the guard measures
+  from the accepted time. Agreeing within the bound includes the bound.
+- **T-6.** The override passes the skew check and nothing else, so a deferred change of an
+  unknown type then waits as unknown. It is not a standing exemption: while the origin's clock
+  still runs ahead, a later change more than the bound past the receiver's reference time is
+  deferred again, and the remedy is to correct the origin's clock.
+- **T-7.** Lag as made exact above.
+- **T-8.** The first condition is about the site's own HLC, and names the origin of the received
+  change that last carried the site's clock ahead of its wall clock, which the site remembers, or
+  the site itself. A change that never moved the clock raises nothing under it. Neither condition
+  latches: each stands while it holds. Parting counts in both directions. The dashboard always
+  shows the figure of the first condition; the figure of the second is carried by its alert.
+- **R-1.** A write whose HLC equals the one a field holds is that write arriving again, recorded
+  as replayed. One that arrives again after a higher write cannot be told from a losing write.
+- **D-1.** The page of a revision, and the document of a version, are among the dependencies.
+- **D-7.** A change that alters anything at the receiver is recorded as applied; as superseded
+  only when it alters nothing. A change that wrote a row with a derived identifier says whether
+  it created the row at its origin, and only creations contest the row's coordinates.
+- **N-2.** How the inputs of a derived identifier are hashed.
+- **P-5, P-6.** A delete records what the deleting site can see, so the handlers that delete
+  need the projections.
+- **The case table.** C-053 gains X-5 and X-7. C-001 gains T-3. C-052 keeps its first clause.
+  The seven new cases above are added.
+
+**Other documents**
+
+- **The data model.** Site settings and global settings are two tables. The cursor keeps the
+  creation time of the change at its applied watermark. The site-local counter row remembers
+  which origin last carried the clock ahead. The values of a change's disposition say what
+  "applied", "superseded" and "replayed" mean as ruled.
+- **The replication document.** The override is not "run once" while the origin's clock still
+  runs ahead. A request carries the puller's wall clock.
+- **The contract's comments** on the reboot step, on setting the operating system's flag, on
+  what an exchange carries, and on a forged change with an extra dependency, which keeps the
+  original's HLC: corrected by a test author with the lead's approval, in a pull request of their
+  own.
+- **The plan, the table of groups and the brief of P0-6.** A rule test beyond a case is attached
+  to a case of the package at which it can first pass; a case's own test stays with its case.
+  Tests of packages before P0-12 assert convergence on registers and write no delete. P0-8
+  provides a first form of site start-up, peer registration, seed export and load with adoption,
+  the check that opens a site, and the replication observation. P0-9 builds the record of
+  removals, where rows are stored and not by each handler's report.
+
+## Rulings made while the documents were drafted
+
+The drafter reported eight places where the rulings left a gap or overlapped existing text.
+
+- **Not registered against deregistered (K-4).** A site that was never registered is refused as
+  not registered; a deregistered site gets its own, distinct refusal and fences itself. A running
+  site that is told "not registered" treats the peer as out of reach for that exchange and raises
+  an alert, and does not fence itself: the other site has not registered it yet.
+- **A first start** has no earlier HLC to judge its time against, so it cannot await
+  corroboration; it is a corroboration event, as drafted.
+- **The inputs of a derived identifier** are each preceded by their length, after the tag for the
+  kind of row.
+- **What P0-14 builds.** The redaction of messages, and conversations. The release of seed-export
+  pins and condemnation without the grace period need the blob collector and arrive in phase 1A.
+- The glosses the drafter added to P-5, P-6 and D-1, its wording of T-7, and the names it chose
+  in the data model stand.
