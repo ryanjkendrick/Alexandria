@@ -1,0 +1,102 @@
+name: CI
+
+on:
+  pull_request:
+    branches: [develop, main]
+  push:
+    branches: [develop, main]
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  # A newer push to a pull request replaces the run in progress. Runs on develop and main are
+  # evidence for a merge and always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  linux:
+    name: Build and test (Linux)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    services:
+      postgres:
+        # Official PostgreSQL 19 image, pinned by digest (tag kept for readers).
+        image: postgres:19@sha256:bb6e70add742cd868fb62cb3b2f67d1dd2bdd2b65a521e778420748753687c60
+        env:
+          POSTGRES_USER: alexandria
+          POSTGRES_PASSWORD: alexandria-ci-only
+          POSTGRES_DB: alexandria_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U alexandria -d alexandria_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 12
+    env:
+      ALEXANDRIA_TEST_POSTGRES: Host=localhost;Port=5432;Database=alexandria_test;Username=alexandria;Password=alexandria-ci-only
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the SDK named by global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore --locked-mode
+      - name: Build
+        run: dotnet build --no-restore -warnaserror
+      - name: Check formatting
+        run: dotnet format --verify-no-changes --no-restore
+      - name: Test
+        run: dotnet test --no-build --logger trx
+      # A test that is skipped by anything but the pending list would count as covering its case
+      # without running. The framework can skip in ways no static check sees, so the results are
+      # read: any skip whose reason is not the pending list's fails the job.
+      - name: Check that nothing was skipped outside the pending list
+        if: success() || failure()
+        shell: pwsh
+        run: ./tools/ci/check-test-results.ps1
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-linux
+          path: "**/TestResults/**"
+          if-no-files-found: ignore
+
+  windows:
+    name: Build and test (Windows)
+    runs-on: windows-2025
+    timeout-minutes: 30
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Install the SDK named by global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore --locked-mode
+      - name: Build
+        run: dotnet build --no-restore -warnaserror
+      - name: Check formatting
+        run: dotnet format --verify-no-changes --no-restore
+      - name: Test
+        run: dotnet test --no-build --logger trx
+      # A test that is skipped by anything but the pending list would count as covering its case
+      # without running. The framework can skip in ways no static check sees, so the results are
+      # read: any skip whose reason is not the pending list's fails the job.
+      - name: Check that nothing was skipped outside the pending list
+        if: success() || failure()
+        shell: pwsh
+        run: ./tools/ci/check-test-results.ps1
+      - name: Upload test results
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: test-results-windows
+          path: "**/TestResults/**"
+          if-no-files-found: ignore

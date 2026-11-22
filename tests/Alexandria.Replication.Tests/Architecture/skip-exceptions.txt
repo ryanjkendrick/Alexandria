@@ -1,0 +1,3 @@
+# Test files that may skip a test from its body (Assert.Skip, Assert.SkipWhen, Assert.SkipUnless).
+# One per line: file (relative to tests, forward slashes) | reason. Empty today: a catalogue test is
+# skipped only through pending-cases.txt, and PostgreSQL tests (decision 7) arrive with their own entry.

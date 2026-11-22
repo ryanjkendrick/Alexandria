@@ -12,6 +12,21 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
+    <ProjectReference Include="..\..\tests\Alexandria.Testing\Alexandria.Testing.csproj" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <!-- Build order only: the architecture tests scan the compiled assembly of every project under src
+         for banned calls, so each must be built first. Nothing from them is referenced. -->
+    <ProjectReference Include="..\..\src\Alexandria.Assistant\Alexandria.Assistant.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Cli\Alexandria.Cli.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Documents\Alexandria.Documents.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Inference\Alexandria.Inference.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Inference.Contracts\Alexandria.Inference.Contracts.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Infrastructure\Alexandria.Infrastructure.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Jobs\Alexandria.Jobs.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Replication\Alexandria.Replication.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Web\Alexandria.Web.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
 
 </Project>

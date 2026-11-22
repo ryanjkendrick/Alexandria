@@ -14,7 +14,9 @@ implementation or a test is held to is here.
 ## How the rules are used
 
 - **Identifiers are stable.** A rule keeps its identifier for life. A rule that is replaced is
-  marked withdrawn and keeps its number; numbers are never reused.
+  marked withdrawn and keeps its number; numbers are never reused. A withdrawn rule's heading
+  reads `Withdrawn.` in place of its title, with a sentence below it naming what replaced it.
+  Numbers run without gaps within each letter.
 - **Tests name rules.** Every test in `Alexandria.Replication.Tests` carries the identifiers of
   the rules it exercises as traits. A meta-test fails the build when a rule in this document has no
   test, or a test names a rule that does not exist. The [case table](#cases) maps each
@@ -694,8 +696,9 @@ Each row is a counterexample or scenario raised in a design review and kept as a
 named after the rules it exercises.
 
 - **Identifiers are stable.** A case keeps its identifier for life, as a rule does. New cases
-  take the next number; a case that is withdrawn keeps its number and is marked so. A test
-  carries the identifier of its case beside the identifiers of its rules.
+  take the next number; a case that is withdrawn keeps its number, and its Phase cell reads
+  `withdrawn`. A test carries the identifier of its case beside the identifiers of its rules.
+  Nothing live names a withdrawn rule or case.
 - **The phase says where the case is demonstrated.** The first phase listed is where the outcome
   the rules require is shown, in the simulation harness for phase 0. A later phase in the same
   cell means the case also names a mechanism that arrives then (a job, a file, a transfer, the
