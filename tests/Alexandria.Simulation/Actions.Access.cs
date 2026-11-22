@@ -1,0 +1,180 @@
+namespace Alexandria.Simulation;
+
+// ---- Principals, credentials, relations, profiles, policies, audit -------------------------
+
+/// <summary>
+/// Creates a principal. A directory principal's identifier is derived from provider, realm and
+/// external identifier (N-2), so the same one created at two sites is one row; a local one is a
+/// UUID v7 (N-1).
+/// </summary>
+public sealed record CreatePrincipal(SiteRef Site, EntityRef Actor, PrincipalSpec Principal)
+    : SiteWrite<EntityRef>(Site, Actor);
+
+/// <summary>Writes principal registers. Disabling writes <c>IsDisabled</c> (R-3).</summary>
+public sealed record UpdatePrincipal(SiteRef Site, EntityRef Actor, EntityRef Principal) : SiteWrite<Done>(Site, Actor)
+{
+    public Edit<string> DisplayName { get; init; }
+
+    public Edit<bool> IsDisabled { get; init; }
+}
+
+/// <summary>
+/// Writes a local credential's registers, each with its own HLC (R-2). The first write for a
+/// principal creates the credential. Disabling writes <c>IsEnabled = false</c> (R-3). Also the
+/// console's <c>account set-password</c> after a restore (I-9).
+/// </summary>
+public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Principal) : SiteWrite<Done>(Site, Actor)
+{
+    public Edit<string> Password { get; init; }
+
+    public Edit<bool> IsEnabled { get; init; }
+
+    public Edit<bool> IsBreakGlass { get; init; }
+
+    public Edit<bool> MustChangePassword { get; init; }
+}
+
+/// <summary>
+/// Writes one relation register (<c>SetMember</c>): a role, a flag, or the removed value, on the
+/// one row whose identifier is derived from what it relates (R-3, R-8, N-2). The result is that row.
+/// </summary>
+public sealed record SetMember(SiteRef Site, EntityRef Actor, Relation Relation) : SiteWrite<EntityRef>(Site, Actor);
+
+/// <summary>The relation rows of R-3, named as the data model names them, with their removed values.</summary>
+public abstract record Relation
+{
+    private Relation()
+    {
+    }
+
+    /// <summary><c>ProjectMembership.Role</c>; removal is <see cref="ProjectRole.None"/>.</summary>
+    public sealed record ProjectMembership(EntityRef Project, EntityRef Principal, ProjectRole Role) : Relation;
+
+    /// <summary><c>LocalGroupMembership.IsMember</c>; removal is false.</summary>
+    public sealed record LocalGroupMembership(EntityRef Group, EntityRef Member, bool IsMember) : Relation;
+
+    /// <summary><c>LabelAssignment.IsAssigned</c>; removal is false. The target is a page or document.</summary>
+    public sealed record LabelAssignment(EntityRef Label, EntityRef Target, bool IsAssigned) : Relation;
+
+    /// <summary><c>RoleAssignment.IsRevoked</c>; removal is true.</summary>
+    public sealed record RoleAssignment(EntityRef Subject, SystemRole Role, bool IsRevoked) : Relation;
+
+    /// <summary><c>ProjectModelPolicyEntry.IsAllowed</c>; removal is false.</summary>
+    public sealed record ProjectModelPolicyEntry(EntityRef Project, EntityRef Profile, bool IsAllowed) : Relation;
+
+    /// <summary><c>ModelProfileAccessEntry.IsAllowed</c>; removal is false.</summary>
+    public sealed record ModelProfileAccessEntry(EntityRef Profile, EntityRef Principal, bool IsAllowed) : Relation;
+}
+
+/// <summary>Creates a model profile (replicated; retired, never deleted, R-3).</summary>
+public sealed record CreateModelProfile(SiteRef Site, EntityRef Actor, ModelProfileSpec Profile)
+    : SiteWrite<EntityRef>(Site, Actor);
+
+/// <summary>Writes model profile registers.</summary>
+public sealed record UpdateModelProfile(SiteRef Site, EntityRef Actor, EntityRef Profile) : SiteWrite<Done>(Site, Actor)
+{
+    public Edit<bool> IsRetired { get; init; }
+
+    public Edit<bool> IdentityVerified { get; init; }
+}
+
+/// <summary>Writes a policy register that is not a relation row.</summary>
+public sealed record SetPolicy(SiteRef Site, EntityRef Actor, Policy Policy) : SiteWrite<Done>(Site, Actor);
+
+public abstract record Policy
+{
+    private Policy()
+    {
+    }
+
+    /// <summary><c>ProjectModelPolicy</c>: whether the project is restricted, and its default profile.</summary>
+    public sealed record ProjectModelPolicy(EntityRef Project) : Policy
+    {
+        public Edit<bool> IsRestricted { get; init; }
+
+        public Edit<EntityRef?> DefaultProfile { get; init; }
+    }
+
+    /// <summary><c>ModelProfileAccess</c>: whether the profile is restricted to its access entries.</summary>
+    public sealed record ModelProfileAccess(EntityRef Profile, bool IsRestricted) : Policy;
+}
+
+/// <summary>
+/// Writes an audit event concerning a target. Its purge scope is empty whatever the target (X-9).
+/// Other actions write their own audit events as the product does; this one exists so that a test
+/// can place one concerning a chosen entity.
+/// </summary>
+public sealed record WriteAuditEvent(SiteRef Site, EntityRef Actor, AuditClass Class, string Action)
+    : SiteWrite<EntityRef>(Site, Actor)
+{
+    public EntityRef? Target { get; init; }
+}
+
+public abstract record PrincipalSpec
+{
+    private PrincipalSpec()
+    {
+    }
+
+    public sealed record LocalUser(string DisplayName) : PrincipalSpec;
+
+    public sealed record LocalGroup(string DisplayName) : PrincipalSpec;
+
+    public sealed record DirectoryUser(string IdentityProvider, string Realm, string ExternalId, string DisplayName)
+        : PrincipalSpec;
+
+    public sealed record DirectoryGroup(string IdentityProvider, string Realm, string ExternalId, string DisplayName)
+        : PrincipalSpec;
+}
+
+/// <summary>
+/// A model profile. <paramref name="ModelIdentity"/> is the model file hash for a built-in profile
+/// and the endpoint identity for an external one.
+/// </summary>
+public sealed record ModelProfileSpec(string Name, ModelRole Role, ModelBackend Backend, string ModelIdentity)
+{
+    /// <summary>For an embedding profile: its space.</summary>
+    public EntityRef? EmbeddingSpace { get; init; }
+
+    public bool IdentityVerified { get; init; } = true;
+}
+
+public enum ProjectRole
+{
+    None,
+    Viewer,
+    Contributor,
+    Editor,
+    Admin,
+}
+
+public enum SystemRole
+{
+    SystemAdministrator,
+    ProjectCreator,
+}
+
+public enum PrincipalKind
+{
+    User,
+    Group,
+}
+
+public enum ModelRole
+{
+    Chat,
+    Embedding,
+    Rerank,
+}
+
+public enum ModelBackend
+{
+    Builtin,
+    External,
+}
+
+public enum AuditClass
+{
+    Administrative,
+    Activity,
+}

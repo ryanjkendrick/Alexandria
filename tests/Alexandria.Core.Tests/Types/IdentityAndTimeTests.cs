@@ -1,0 +1,169 @@
+using Alexandria.Core;
+using static Alexandria.Core.Tests.Types.TestValues;
+
+namespace Alexandria.Core.Tests.Types;
+
+public class IdentityAndTimeTests
+{
+    [Fact]
+    public void Identifiers_refuse_the_empty_value()
+    {
+        Assert.Throws<ArgumentException>(() => new SiteId(Guid.Empty));
+        Assert.Throws<ArgumentException>(() => new IncarnationId(Guid.Empty));
+        Assert.Throws<ArgumentException>(() => new EntityId(Guid.Empty));
+        Assert.Throws<ArgumentException>(() => new ChangeId(Guid.Empty));
+        Assert.Throws<ArgumentException>(() => new BootId(Guid.Empty));
+    }
+
+    [Fact]
+    public void Identifiers_order_by_big_endian_bytes_which_is_the_order_of_their_text()
+    {
+        var a = new EntityId(Guid.Parse("00000001-ffff-ffff-ffff-ffffffffffff"));
+        var b = new EntityId(Guid.Parse("00000002-0000-0000-0000-000000000000"));
+        var c = new EntityId(Guid.Parse("00000002-0000-0000-0000-000000000001"));
+
+        Assert.True(a < b);
+        Assert.True(b < c);
+        Assert.True(SiteLow < SiteHigh);
+        Assert.Equal(
+            string.CompareOrdinal(a.ToString(), c.ToString()) < 0,
+            a.CompareTo(c) < 0);
+    }
+
+    [Fact]
+    public void An_incarnation_is_drawn_from_the_injected_random_source_and_never_empty()
+    {
+        var zeroThenOther = new FixedRandom(0);
+
+        var incarnation = IncarnationId.NewRandom(zeroThenOther);
+
+        Assert.Equal(2, zeroThenOther.Calls);
+        Assert.NotEqual(Guid.Empty, incarnation.Value);
+    }
+
+    [Fact]
+    public void Entity_kinds_are_names_and_an_unknown_kind_can_be_held()
+    {
+        var unknown = new EntityKind("SomethingNewer");
+
+        Assert.False(unknown.IsKnown);
+        Assert.False(unknown.IsPurgeable);
+        Assert.Equal(EntityKind.Page, new EntityKind("Page"));
+        Assert.True(EntityKind.Page.IsKnown);
+        Assert.Throws<ArgumentException>(() => new EntityKind(" "));
+    }
+
+    [Fact]
+    public void The_purgeable_kinds_are_those_of_X9()
+    {
+        Assert.Equal(
+            ["Attachment", "Conversation", "Document", "DocumentVersion", "Page", "PageRevision", "Project"],
+            EntityKind.Purgeable.Select(k => k.Name).Order(StringComparer.Ordinal));
+        Assert.True(EntityKind.PageRevision.IsRevisionKind);
+        Assert.True(EntityKind.DocumentVersion.IsRevisionKind);
+        Assert.False(EntityKind.Attachment.IsRevisionKind);
+    }
+
+    [Fact]
+    public void A_sequence_is_never_negative()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new Sequence(-1));
+        Assert.True(new Sequence(4) < new Sequence(5));
+        Assert.Equal(Sequence.Zero, new Sequence(0));
+    }
+
+    [Fact]
+    public void Coordinates_are_equal_by_value_and_name_their_stream()
+    {
+        var a = Coordinates(7);
+        var b = Coordinates(7);
+
+        Assert.Equal(a, b);
+        Assert.Equal(new OriginStream(SiteLow, IncarnationLow), a.Stream);
+        Assert.NotEqual(a, Coordinates(7, incarnation: IncarnationHigh));
+    }
+
+    [Fact]
+    public void An_hlc_orders_by_physical_then_logical_then_site_then_incarnation()
+    {
+        var baseline = Hlc(100, 5, SiteHigh, IncarnationHigh);
+
+        Assert.True(Hlc(101, 0, SiteLow, IncarnationLow) > baseline);
+        Assert.True(Hlc(100, 6, SiteLow, IncarnationLow) > baseline);
+        Assert.True(Hlc(100, 5, SiteLow, IncarnationHigh) < baseline);
+        Assert.True(Hlc(100, 5, SiteHigh, IncarnationLow) < baseline);
+        Assert.Equal(baseline, Hlc(100, 5, SiteHigh, IncarnationHigh));
+        Assert.Equal(0, baseline.CompareTo(Hlc(100, 5, SiteHigh, IncarnationHigh)));
+    }
+
+    [Fact]
+    public void Two_incarnations_of_one_site_never_give_equal_hlcs()
+    {
+        Assert.NotEqual(Hlc(1, 1, SiteLow, IncarnationLow), Hlc(1, 1, SiteLow, IncarnationHigh));
+    }
+
+    [Fact]
+    public void The_physical_component_of_an_hlc_is_48_bits()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => Hlc(-1));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Hlc(Core.Hlc.MaxPhysicalMilliseconds + 1));
+        Assert.Equal(Core.Hlc.MaxPhysicalMilliseconds, Hlc(Core.Hlc.MaxPhysicalMilliseconds).PhysicalMilliseconds);
+    }
+
+    [Fact]
+    public void An_exhausted_logical_counter_is_visible_so_that_writes_can_stop()
+    {
+        Assert.True(Hlc(1, uint.MaxValue).IsLogicalCounterExhausted);
+        Assert.False(Hlc(1, uint.MaxValue - 1).IsLogicalCounterExhausted);
+    }
+
+    [Fact]
+    public void Running_time_is_never_negative_and_ages_are_differences_of_readings()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => new RunningTime(TimeSpan.FromTicks(-1)));
+        var stored = new RunningTime(TimeSpan.FromHours(1));
+        var now = new RunningTime(TimeSpan.FromHours(5));
+
+        Assert.Equal(TimeSpan.FromHours(4), now - stored);
+        Assert.True(stored < now);
+    }
+
+    [Fact]
+    public void A_content_hash_round_trips_through_bytes_and_text()
+    {
+        var hash = Hash(0x5A);
+
+        Assert.Equal(hash, ContentHash.Parse(hash.ToString()));
+        Assert.Equal(hash, ContentHash.FromBytes(hash.ToBytes()));
+        Assert.Equal(string.Concat(Enumerable.Repeat("5a", 32)), hash.ToString());
+        Assert.True(Hash(0x01).CompareTo(Hash(0x02)) < 0);
+        Assert.Throws<ArgumentException>(() => ContentHash.FromBytes(new byte[31]));
+        Assert.Throws<FormatException>(() => ContentHash.Parse("abc"));
+    }
+
+    [Fact]
+    public void A_version_7_identifier_carries_the_wall_clock_milliseconds_and_the_version_bits()
+    {
+        var now = DateTimeOffset.FromUnixTimeMilliseconds(0x0123_4567_89AB);
+        var source = new Version7IdentifierSource(new FixedTime(now), new FixedRandom(0xFF));
+
+        var id = source.NewVersion7();
+        Span<byte> bytes = stackalloc byte[16];
+        id.TryWriteBytes(bytes, bigEndian: true, out _);
+
+        Assert.Equal(new byte[] { 0x01, 0x23, 0x45, 0x67, 0x89, 0xAB }, bytes[..6].ToArray());
+        Assert.Equal(0x70, bytes[6] & 0xF0);
+        Assert.Equal(0x80, bytes[8] & 0xC0);
+        Assert.Equal(7, id.Version);
+    }
+
+    [Fact]
+    public void A_version_7_identifier_refuses_a_wall_clock_before_1970()
+    {
+        var source = new Version7IdentifierSource(
+            new FixedTime(DateTimeOffset.UnixEpoch.AddMilliseconds(-1)),
+            new FixedRandom(1));
+
+        Assert.Throws<InvalidOperationException>(() => source.NewVersion7());
+    }
+}
