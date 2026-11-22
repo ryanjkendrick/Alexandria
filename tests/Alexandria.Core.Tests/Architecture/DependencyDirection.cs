@@ -144,8 +144,12 @@ internal static class DependencyDirection
                     continue;
                 }
 
+                // A project entry lists its packages beside its projects. Only the projects are edges
+                // of the dependency direction; which packages a project may use is the business of the
+                // dependency list, and of the rule that Alexandria.Core uses none at all.
                 violations.AddRange(dependencies
-                    .Where(d => !allowed[canonical].Contains(d))
+                    .Where(d => (locked.ContainsKey(d) || allowed.Keys.Contains(d, StringComparer.OrdinalIgnoreCase))
+                        && !allowed[canonical].Contains(d))
                     .Select(d => $"The lock file of {project} shows {canonical} depending on {d}, which the overview does not allow."));
             }
         }
