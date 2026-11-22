@@ -1,0 +1,4 @@
+# Tests that may be reported as not executed for a reason other than the pending list.
+# One per line:  full test name prefix | reason
+# None today. Tests that need PostgreSQL will be listed here when they exist, and only for
+# the runner that has no database.

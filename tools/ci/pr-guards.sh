@@ -1,43 +1,88 @@
 #!/usr/bin/env bash
-# Guards on what one pull request may change together. Run by the pr-guards job of the CI
-# workflow, and runnable by hand:
+# Guards on what one pull request may change together. Run by the pr-guards workflow, from the
+# copy on the base branch, and runnable by hand:
 #
-#   tools/ci/pr-guards.sh <base-ref>        e.g. tools/ci/pr-guards.sh origin/develop
+#   tools/ci/pr-guards.sh <base> [<head>]      e.g. tools/ci/pr-guards.sh origin/develop
 #
-# The rules come from section 4 of docs/implementation-plan.md. They exist so that the person
-# or agent who writes production code cannot also change what judges it.
+# The rule (section 4 of docs/implementation-plan.md, decision 14): whoever writes production
+# code must not be able to change, in the same pull request, anything that judges it. So a pull
+# request that changes production code may change, besides that code, only what is on the short
+# list below. Everything else (specification tests, the test catalogue, the gate file, the
+# meta-test, architecture tests, project and build files, the CI definition, design documents)
+# changes in a pull request of its own.
+#
+# It executes nothing from the pull request: it only reads the list of changed paths and one diff.
 set -euo pipefail
 
-base="${1:?usage: pr-guards.sh <base-ref>}"
-changed="$(git diff --name-only "${base}...HEAD")"
-failed=0
+base="${1:?usage: pr-guards.sh <base> [<head>]}"
+head="${2:-HEAD}"
 
-matching() { printf '%s\n' "${changed}" | grep -E "$1" || true; }
+# --no-renames: a moved file shows both its old and its new path, so a move cannot hide one.
+changed="$(git diff --no-renames --name-only "${base}...${head}")"
 
-fail() {
-  echo "::error::$1"
-  shift
-  printf '%s\n' "$@"
-  failed=1
+is_build_file() {
+  printf '%s' "$1" | grep -qiE '(\.csproj|\.props|\.targets|\.slnx?|(^|/)packages\.lock\.json)$'
 }
 
-src="$(matching '^src/')"
-
-if [ -n "${src}" ]; then
-  spec="$(matching '^tests/(.+/)?Spec/')"
-  if [ -n "${spec}" ]; then
-    fail "Specification tests change in a pull request of their own. This one changes files under a Spec directory in tests/ and files under src/. Split it in two." "${spec}"
+# Production code: anything under src/ that is not a project or build file.
+code=""
+while IFS= read -r path; do
+  [ -z "${path}" ] && continue
+  if printf '%s' "${path}" | grep -qiE '^src/' && ! is_build_file "${path}"; then
+    code="${code}${path}"$'\n'
   fi
+done <<< "${changed}"
 
-  judges="$(matching '^(tests/Alexandria\.Testing/|tests/gate\.txt$|tests/(.+/)?CatalogueMetaTests\.cs$|tests/(.+/)?Architecture/.+\.cs$|tools/ci/|\.github/)')"
-  if [ -n "${judges}" ]; then
-    fail "The catalogue, the gate file, the meta-test, the architecture tests and the CI definition change in a pull request of their own, not together with src/." "${judges}"
-  fi
+if [ -z "${code}" ]; then
+  echo "This pull request changes no production code; nothing to keep apart."
+  exit 0
+fi
 
-  added="$(git diff "${base}...HEAD" -- tests/pending-cases.txt | grep -E '^\+[^+]' | grep -vE '^\+[[:space:]]*(#.*)?$' || true)"
-  if [ -n "${added}" ]; then
-    fail "A pull request that changes src/ may remove entries from tests/pending-cases.txt but not add them. Entries are added with the specification tests they belong to." "${added}"
-  fi
+failed=0
+not_allowed=""
+exceptions=""
+
+while IFS= read -r path; do
+  [ -z "${path}" ] && continue
+  lower="$(printf '%s' "${path}" | tr '[:upper:]' '[:lower:]')"
+  case "${lower}" in
+    src/*)
+      if is_build_file "${path}"; then not_allowed="${not_allowed}${path}"$'\n'; fi
+      ;;
+    tests/pending-cases.txt)
+      ;;
+    docs/implementation/*)
+      ;;
+    tests/*/architecture/*-exceptions.txt)
+      exceptions="${exceptions}${path}"$'\n'
+      ;;
+    tests/alexandria.testing/*|tests/*/spec/*|tests/*/architecture/*|*/cataloguemetatests.cs|*/testassemblies.cs)
+      not_allowed="${not_allowed}${path}"$'\n'
+      ;;
+    tests/*.cs)
+      ;;
+    *)
+      not_allowed="${not_allowed}${path}"$'\n'
+      ;;
+  esac
+done <<< "${changed}"
+
+if [ -n "${not_allowed}" ]; then
+  echo "::error::This pull request changes production code under src/ together with files that judge or build it. Besides the code, such a pull request may change only: test source files outside Spec, Architecture and Alexandria.Testing; removals from tests/pending-cases.txt; exception lists of architecture tests; and docs/implementation. Move these to a pull request of their own:"
+  printf '%s' "${not_allowed}"
+  failed=1
+fi
+
+added="$(git diff --no-renames "${base}...${head}" -- tests/pending-cases.txt | grep -E '^\+[^+]' | grep -vE '^\+[[:space:]]*(#.*)?[[:space:]]*$' || true)"
+if [ -n "${added}" ]; then
+  echo "::error::A pull request that changes production code may remove entries from tests/pending-cases.txt but not add or alter them. Entries are added with the specification tests they belong to."
+  printf '%s\n' "${added}"
+  failed=1
+fi
+
+if [ -n "${exceptions}" ]; then
+  echo "::warning::This pull request changes an exception list of an architecture test together with production code. That is allowed, and the reviewer must read each new exception and its reason:"
+  printf '%s' "${exceptions}"
 fi
 
 if [ "${failed}" -ne 0 ]; then
