@@ -153,7 +153,8 @@ assert  a1.hlc and a2.hlc name R(A).Site and R(A).CurrentIncarnation, b1.hlc B's
         a1.hlc; b1.hlc equals neither
 ```
 T-3's tie-break between rows of one transaction cannot be shown: no write of the contract stamps
-two rows that a rule compares.
+two rows that a rule compares. The pull half, what B's received cursor may pass, is tested on C-017
+(D-5), whose package first has the exchange; C-001's own tests write at one site and do not pull.
 Honest only with real concurrency: phase 0 demonstrates it in the PostgreSQL run of P0-19.
 
 ### C-002 A site clock 90 seconds fast (T-3, T-4)
@@ -180,9 +181,11 @@ assert  .refused(ReadOnly), ReadOnlyReason ClockJumped; Rep(A) ClockJumped activ
 ```
 setup   w = TwoSites; p; settle; skew A +1 h; a = UpdatePage(A, p){Title}; pull B<-A
         // got(a) Buffered ClockSkew
-act     AcceptSkew(B, origin A).ok; pull B<-A
-assert  a Applied with a.hlc unaltered; R(B).LastHlc >= a.hlc; Rep(B) SkewAccepted;
-        S(B).R.AuditEvents has one with Action SkewAccepted
+act     AcceptSkew(B, origin A).ok     // no pull: the override passes a through the skew
+                                       // check, and its judgement continues there and then
+assert  disp(B, a) Applied with a.hlc unaltered; R(B).Buffer empty; R(B).LastHlc >= a.hlc;
+        Rep(B) SkewAccepted, no ClockSkewDeferred; S(B).R.AuditEvents has one with Action
+        SkewAccepted
 act     b = UpdatePage(B, p){Title}; pull A<-B
 assert  got(b) Applied, not Buffered; R(A).Buffer empty; no second AcceptSkew
 ```
@@ -284,7 +287,8 @@ assert  ResponderFenced: A raised its fence to 6 and went read-only; got(x) Appl
         or below the raised fence (I-3, I-8)
 act     DeliverForged(B, c5, OtherCoordinates)   // c5: A's fifth change, a creation; the forged
                                                  // coordinates are beyond any A reached
-assert  got Rejected(AboveFence) at admission (I-2), before D-7 is consulted
+assert  got Rejected(AboveFence) at admission (I-2), before D-7 is consulted; Rep(B)
+        ChangeRejected naming it: every rejection is reported
 ```
 
 ### C-011 A fence that rises after its cursor was complete (I-3, I-7)
@@ -1373,7 +1377,7 @@ assert  A#2's adoption logged Site.Update and IncarnationAdopted in its new inca
 ```
 Phase 0 asserts rows. Later (1A): the credential reset's audit event and the break-glass wait.
 
-### C-112 The same generation published at both sites, identical and differing (D-7, G-3, N-1, N-3)
+### C-112 The same generation published at both sites, identical and differing (D-7, G-3, N-3, N-1)
 ```
 setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A); settle
 peer first  gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); pull A<-B   // A holds B's row
@@ -1600,5 +1604,3 @@ above cover the 119 cases whose cell lists `0`.
   it is left to the proofs of P0-19. T-3's tie-break between rows of one transaction needs a write
   that stamps two rows a rule compares, and none does. The overflow of the logical counter (T-5)
   needs more stamps in one millisecond than a test can make.
-- **The alert of a running site refused as not registered** (K-4) has no `AlertKind` member. The
-  refusal itself is `ExchangeResult.NotRegistered`; no phase 0 case asserts the alert.

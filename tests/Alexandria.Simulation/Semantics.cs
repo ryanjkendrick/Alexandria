@@ -31,7 +31,8 @@
 //   restored or seeded instance is judged by T-5 as after a reboot.
 // - **A stopped instance** takes part in no exchange (`ExchangeResult.Unreachable`), refuses every
 //   write (`ReadOnly`, `Stopped`), and can still be observed. `StartInstance` starts it within the
-//   same boot; `RestartService` and `Reboot` start it too.
+//   same boot; `RestartService` and `Reboot` start it too when the step names it, but not when the
+//   step is on every instance (see "Clocks").
 // - **An instance in maintenance** (a restore or seed stopped before its replay) is unreachable as
 //   a responder and is never a puller in `Settle`; explicit pulls drive its replay. **An instance
 //   opened isolated** takes part in no exchange until `EnableReplication`.
@@ -64,9 +65,10 @@
 //   it. The responder never registered the puller's site: it refuses the request as not
 //   registered (K-4, `NotRegistered`), and the read-only incarnation call too. That refusal is
 //   distinct: the puller does not fence itself, but treats the responder as unreachable for that
-//   exchange and raises an alert, and a site loading a seed or restoring treats it as a peer it
-//   cannot reach (I-6). A rule version is below the other side's minimum (P-9,
-//   `RefusedRuleVersion`). Nothing else refuses an exchange.
+//   exchange and raises `PeerNotRegistered`, which clears when an exchange with that peer
+//   succeeds; a site loading a seed or restoring treats it as a peer it cannot reach (I-6). A rule
+//   version is below the other side's minimum (P-9, `RefusedRuleVersion`). Nothing else refuses
+//   an exchange.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the
 //   request fences itself before it answers: under the same exclusion that allocates sequences
@@ -174,8 +176,10 @@
 // - `Reboot`: the wall clock by d plus its error; a new boot whose monotonic readings start at
 //   zero; running time stays.
 //
-// A step on one instance moves that instance only; `ChangeClock` with no site moves every
-// instance, running or stopped. So one site rebooting while the other runs is two steps:
+// A step on one instance moves that instance only, and `RestartService` or `Reboot` naming a
+// stopped instance starts it. `ChangeClock` with no site moves every instance's clocks, running or
+// stopped, but restarts only the instances that were running: a stopped or replaced instance stays
+// down. So one site rebooting while the other runs is two steps:
 // `ChangeClock(A, Reboot(d, ...))` and `ChangeClock(B, Elapse(d))`. Without the second, A's wall
 // clock ends d ahead of B's. A clock that is ahead of the peer without any downtime is
 // `Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true) { WallClockError = +x }`.

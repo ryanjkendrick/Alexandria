@@ -227,6 +227,14 @@ public enum AlertKind
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     DeregisteredByPeer,
 
+    /// <summary>
+    /// K-4: raised at a running site when its peer refuses a replication request of it as not
+    /// registered (<see cref="ExchangeResult.NotRegistered"/>). It stands while the last exchange
+    /// with that peer was so refused, and clears when an exchange with it succeeds. The site does
+    /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
+    /// </summary>
+    PeerNotRegistered,
+
     /// <summary>D-10: a change buffered for a missing dependency beyond the bound.</summary>
     LostHistory,
 

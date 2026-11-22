@@ -67,7 +67,13 @@ public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<
 
 // ---- Clocks ----------------------------------------------------------------------------------
 
-/// <summary>Moves one instance's clocks, or every instance's, running or stopped, when <paramref name="Site"/> is null.</summary>
+/// <summary>
+/// Moves one instance's clocks, or every instance's, running or stopped, when
+/// <paramref name="Site"/> is null. A step that starts the service
+/// (<see cref="ClockStep.RestartService"/>, <see cref="ClockStep.Reboot"/>) starts a stopped
+/// instance only when it names it: on every instance it restarts only the instances that were
+/// running, and a stopped or replaced instance stays down.
+/// </summary>
 public sealed record ChangeClock(SiteRef? Site, ClockStep Step) : SimulationAction<Done>;
 
 /// <summary>
@@ -103,14 +109,16 @@ public abstract record ClockStep
     /// <summary>
     /// The service stops for the downtime and starts within the same boot: the wall clock and both
     /// monotonic readings advance by the downtime, running time does not, and the evidence stored
-    /// beside the last HLC survives (T-5). A stopped instance is started.
+    /// beside the last HLC survives (T-5). A step naming a stopped instance starts it; a step on
+    /// every instance restarts only those that were running, and a stopped one stays down.
     /// </summary>
     public sealed record RestartService(TimeSpan Downtime) : ClockStep;
 
     /// <summary>
     /// The machine reboots: a new boot whose monotonic readings start at zero, the running-time
     /// counter unchanged, and the wall clock back <paramref name="Downtime"/> later plus
-    /// <see cref="WallClockError"/>. The service starts (a stopped instance is started). The
+    /// <see cref="WallClockError"/>. The service starts again if it was running; a step naming a
+    /// stopped instance starts it, and a step on every instance leaves a stopped one down. The
     /// elapsed-time evidence is gone, so T-5 judges the new time against the last HLC: no further
     /// ahead than the skew bound, the bound included, it is accepted at once (ruling N8). Further
     /// ahead, it awaits corroboration and writes are refused meanwhile. While it waits, the site

@@ -170,8 +170,8 @@ public enum ExchangeResult
     /// The responder never registered the puller's site, and refused the request as not registered
     /// (K-4); it refuses the read-only incarnation call the same way. Distinct from
     /// <see cref="RefusedDeregistered"/>: the puller does not fence itself. A running puller treats
-    /// the responder as unreachable for this exchange and raises an alert, which
-    /// <see cref="AlertKind"/> has no member for; a site loading a seed or restoring treats the
+    /// the responder as unreachable for this exchange and raises
+    /// <see cref="AlertKind.PeerNotRegistered"/>; a site loading a seed or restoring treats the
     /// refusal as a peer it cannot reach (I-6).
     /// </summary>
     NotRegistered,
