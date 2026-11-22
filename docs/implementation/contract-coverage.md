@@ -1,15 +1,15 @@
 # Contract coverage
 
 Every case of the [case table](../architecture/convergence-rules.md#cases) whose phase cell lists
-`0` (111 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
+`0` (112 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
 how it is set up, the action, and the observations that assert what its rules require. Where a
 case also lists a later phase, the last line says what is left to it. The semantics the calls rely
 on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
 `tests/Alexandria.Simulation/Semantics.cs`.
 
-This file follows the rules as amended after the two reviews of this package (the rulings of
-[the review record](reviews/P0-4.md), D1 to D7 among them). It is the evidence that
-the contract can express every case, not a specification of the tests: the test authors of P0-6
+This file follows the rules as amended after the three reviews of this package (the rulings of
+[the review record](reviews/P0-4.md), D1 to D7 and the third pass among them). It is the evidence
+that the contract can express every case, not a specification of the tests: the test authors of P0-6
 write the tests from the rules, and may express a case differently. After the cases come the rule
 questions of the reworks, the phase column, and, last, what phase 0 cannot express.
 
@@ -416,6 +416,7 @@ act     Delete(A, P) again                               // the confirming delet
 assert  HasUnseenContent false at every site
 ```
 B writes into P before it has seen the delete; afterwards a local write into P is invalid (D7).
+The confirming delete is one of the three writes to a deleted project that P-6 does not refuse.
 
 ### C-031 An attachment deleted at one site and restored at the other (P-7)
 ```
@@ -603,8 +604,9 @@ act     job A ChangeLogPruning -> A's 2 unacknowledged changes are not pruned
         ConfigurePeer(A, B, Deregister).ok, UnreceivedChanges == 3
         job A ChangeLogPruning -> they are pruned now
         heal; pull B<-A -> RefusedDeregistered; R(B).ReadOnly DeregisteredByPeer (C-077)
-act     B#2 = seed B from A {stop}; ConfigurePeer(A, B#2, Register)   // before its first exchange
-        complete B#2; settle
+act     ConfigurePeer(A, B, Register)   // at the surviving site, before the seed is loaded:
+                                        // loading makes the read-only incarnation call (K-4)
+        B#2 = seed B from A {stop}; complete B#2; settle
 assert  B#2 open and replicating; no exchange with B#2 refused; S(A) == S(B#2)
 ```
 
@@ -831,10 +833,13 @@ setup   w = TwoSites
 act     20 times: { 60 times: clock * Elapse(3 s); UpdatePage(A, p).ok; settle }
                   clock A JumpWallClock(+50 s); UpdatePage(A, p).ok; settle
 assert  no write refused, nothing buffered: each change is at most about 53 s ahead of B's
-        last HLC, which traffic every few seconds keeps close behind; once the drift passes
-        60 s: Rep(A) WallClockParted and Rep(B) HlcAheadOfWallClock active, each with its
-        figure; B's clock no longer agrees with A's within the bound, so no exchange
-        corroborates A again (D2)
+        last HLC, which traffic every few seconds keeps close behind
+        after the first jump (drift 50 s) every exchange shows B's clock agreeing within the
+        bound, so A's corroboration readings are re-taken with the drift at 50 s (D2)
+        at the second jump (drift 100 s): Rep(B) HlcAheadOfWallClock active with its figure; B's
+        clock no longer agrees with A's, so A is corroborated no more; Rep(A) not yet parted
+        at the third jump: Rep(A) WallClockParted active, its parting since the readings at
+        50 s now 100 s, past the bound
 ```
 
 ### C-072 Collected generation, revision current again, re-derivation differs (G-8, G-3)
@@ -946,9 +951,10 @@ act     o = Expunge(A, ConversationsOf(u)); o.Value.Purged == [c1, c2]; the requ
 assert  c1, c2 in the purge set, Expunged, at both; c3 and c4 kept at both; req at both, with HLC
         o.ch[last].Hlc; Rep(A) and Rep(B).ConversationsFlaggedForFurtherRequest == {(c3, req)}:
         c3's CreatedHlc is below req's HLC, c4's above
-act     o2 = Expunge(A, ConversationsOf(u2)) for another principal; req2 its request;
-        DismissConversationFlag(A, c3, req2); settle -> (c3, req) still flagged at both
-        DismissConversationFlag(A, c3, req); settle -> no flag at either site (D5)
+act     o2 = Expunge(A, ConversationsOf(u2)) for another principal; req2 its request
+        DismissConversationFlag(A, c3, req2).refused(Invalid): c3 is not flagged for req2;
+        (c3, req) still flagged at both
+        DismissConversationFlag(A, c3, req).ok; settle -> no flag at either site (D5)
 ```
 
 ### C-082 A purge applied while an answer is generated; a question from an old view (X-8, X-2)
@@ -1135,7 +1141,8 @@ setup   w = TwoSites; SetBuild(A, Removal(PageRevision: 2)); p, r0; settle; cut 
 act     pull B<-A
 assert  got(r1) NoOpStub (A's purge stubbed it); got(x) Buffered UnknownOperation; got(r2)
         Buffered MissingDependencies {r1}; clock * Elapse(25 h): Rep(B) WaitingForUnknownPurge
-        naming r2 and x, no LostHistory
+        naming r2 and x; r1's stub is reported with x, in x's BufferedUnknown alert, and not
+        as StubWithoutPurge; no LostHistory
 act     SetBuild(B, Removal(PageRevision: 2)); pull B<-A
 assert  x Applied (r1's stub created), then r2 Applied; R(B).Buffer empty
 ```
@@ -1289,8 +1296,8 @@ partition   as C-034's partition variant: disp(A, gB) Superseded, disp(B, gA) Ap
 seed        gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); settle; sd = ExportSeed(A)
             // A holds B's row; the seed carries it with no log
             gA = PublishGeneration(A, r, 1, 1, cfg, ["X"]); B#2 = SeedSite(sd, Rebuild: B)
-assert  got(gA) at B#2 Applied, not Rejected; at both OutputHash hash("X"), PublishedBySiteId
-        A, Origin gA's coordinates
+assert  disp(B#2, gA) Applied, not Rejected (the seed did not stop, so the outcome is read from
+        the log); at both OutputHash hash("X"), PublishedBySiteId A, Origin gA's coordinates
 ```
 
 ### C-115 A stale instance expunges before it learns it is retired (I-8, I-3, X-1)
@@ -1316,12 +1323,29 @@ act     x = Expunge(A, Of(p))         // A's purge stubs its copies of p.ch[0] a
 assert  got(p.ch[0]) and got(p.ch[1]) NoOpStub; p not in B's purge set
 act     StopInstance(A)               // for good: the purge is never served
         clock B Elapse(23 h) -> Rep(B) no StubWithoutPurge
-        clock B Elapse(2 h)  -> Rep(B) StubWithoutPurge active, Subjects {p}, Changes
-                                {p.ch[0], p.ch[1]}
+        clock B Elapse(2 h)  -> Rep(B) StubWithoutPurge active, Changes {p.ch[0], p.ch[1]},
+                                Subjects {p, r0}: the entities of the stubs' purge scopes ({p}
+                                for the page's creation, {r0, p} for its first revision)
 jump    in a fresh world, after the stubs: clock B JumpWallClock(+2 d) -> no StubWithoutPurge;
         the bound is measured in running time
 ```
-The remedy (an expunge at B, or a reseed) is the administrator's; the case asserts the report.
+`fresh-ok` does not apply: A is stopped for good. The remedy (an expunge at B, or a reseed) is the
+administrator's; the case asserts the report.
+
+### C-117 A write racing the moment a stale instance fences itself (I-8, T-1)
+```
+Race(prepare (each repetition): S = A's current instance; bk = TakeBackup(S);
+        N = Restore(bk){Rejoin, ReplaceInstance=false}; pull B<-N    // S is now stale, and B
+                                                                    // holds its incarnation retired
+     First = UpdatePage(S, p){Title}                // the stale instance writes
+     Second = pull B<-S) x100                       // the exchange in which S fences itself
+verify  the second reported ResponderFenced; the write committed or was refused (ReadOnly,
+        IncarnationRetired); no change of S's incarnation in L(S) has a sequence above the
+        fence R(B) holds for it, which is the fence S reported; after one more pull B<-S every
+        change of that incarnation in L(S) is in L(B): none above the fence, none unserved
+```
+Honest only with real concurrency (P0-19): on SQLite the write and the fencing are serialised
+whole, so only their two orders are exercised.
 
 ## Rule questions
 
@@ -1335,9 +1359,10 @@ This round exposed no new question.
 
 As ruled: C-055 left phase 0 for phase 1A, because nothing evaluates a permission before package
 P1A-4, so in phase 0 the case could not fail; its entry is removed. C-115 joined phase 0 and was
-reworded when ruling N3 was withdrawn (D1); C-116 joined phase 0 with it. C-086 stays `1A, 3`;
-C-091 is `0, 1A`. C-087 and C-111 assert rows only; serving a chunk set under a matching hash is
-shown in phase 0 by C-072. The entries above cover the 111 cases whose cell lists `0`.
+reworded when ruling N3 was withdrawn (D1); C-116 joined phase 0 with it, and C-117 in the third
+pass. C-086 stays `1A, 3`; C-091 is `0, 1A`. C-087 and C-111 assert rows only; serving a chunk set
+under a matching hash is shown in phase 0 by C-072. The entries above cover the 112 cases whose
+cell lists `0`.
 
 ## Not expressible in phase 0
 
@@ -1346,9 +1371,9 @@ shown in phase 0 by C-072. The entries above cover the 111 cases whose cell list
   the recomputation; C-075 shows retention suspended while the versions differ and the refusal
   below the minimum. That one implementation of P-5 computes deleted at one site and
   delete-conflicted at the other cannot be built.
-- **Honest only with real concurrency.** C-001, C-082, C-095, C-098 and C-105 run on SQLite, whose
-  single writer serialises whole transactions; their phase 0 demonstration is the PostgreSQL run of
-  P0-19. C-110 is honest on both.
+- **Honest only with real concurrency.** C-001, C-082, C-095, C-098, C-105 and C-117 run on
+  SQLite, whose single writer serialises whole transactions; their phase 0 demonstration is the
+  PostgreSQL run of P0-19. C-110 is honest on both.
 - **Honest only as far as the model is read, not declared.** C-059, C-060, C-068 and C-090 assert
   over `Model()`, read from the EF Core model and the handlers' registrations; an undeclared column
   fails them. C-060 also reads the run-time record of removals.

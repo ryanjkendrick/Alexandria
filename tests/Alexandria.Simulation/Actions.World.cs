@@ -132,9 +132,11 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 
 /// <summary>
 /// One pull exchange between two instances, through the product's puller and responder procedures
-/// (see Semantics.cs): the handshake (protocol and rule versions, the responder's wall clock, every
-/// incarnation it knows with heads, adoption HLCs and fences, the puller's applied watermarks as its
-/// acknowledgement), then the selected changes applied in batches, then the generation chunk sets
+/// (see Semantics.cs). The request carries the puller's applied watermarks as its acknowledgement
+/// and its retired map with the fences, from which a stale responder learns that it is retired and
+/// fences itself before it answers (I-8). The answer: the handshake (protocol and rule versions,
+/// the responder's wall clock, every incarnation it knows with heads, adoption HLCs and fences),
+/// then the selected changes applied in batches, then the generation chunk sets
 /// the puller asks for under G-8. Changes of one origin incarnation are always applied in sequence
 /// order (T-1, D-7): naming a change delivers whatever of its stream precedes it first. The order
 /// across streams is the test's to choose. Each change is judged in the order of ruling N1.
@@ -315,7 +317,8 @@ public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 /// one starts with empty site-local tables, serves no embedding space, loads the rows and starting
 /// cursors, adopts a fresh incarnation (judged by T-5 as after a reboot), then catches up and opens,
 /// or stops before catching up with the high-water mark captured. If the exporter had deregistered
-/// the rebuilt site, it must be registered again before the first exchange (K-4).
+/// the rebuilt site, it is registered again there before this action, because loading the seed
+/// makes the read-only incarnation call, which would otherwise meet the refusal (K-4).
 /// </summary>
 public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {

@@ -216,7 +216,8 @@ public sealed record DeleteConversation(SiteRef Site, EntityRef Actor, EntityRef
 
 /// <summary>
 /// An administrator's dismissal of a conversation's flag for one request (X-8, ruling D5): it names
-/// the conversation and the request's audit event, and clears the flag for that request only.
+/// the conversation and the request's audit event, and clears the flag for that request only. A
+/// dismissal of a flag that is not raised for that request is refused as invalid.
 /// Logs: an administrative audit event (<see cref="AuditActions.ConversationFlagDismissed"/>).
 /// </summary>
 public sealed record DismissConversationFlag(SiteRef Site, EntityRef Actor, EntityRef Conversation, EntityRef Request)

@@ -206,8 +206,12 @@ public enum AlertKind
     WaitingForUnknownPurge,
 
     /// <summary>
-    /// D-10: changes received as stubs whose entity is still not in the purge set once the bound has
-    /// passed in running time; the alert names the entity and the stubs (ruling D1, C-116).
+    /// D-10: changes received as stubs, once the bound has passed in running time and no entity of
+    /// their purge scope is in the purge set. <see cref="Alert.Subjects"/> holds the entities of
+    /// their purge scopes and <see cref="Alert.Changes"/> the stubs (ruling D1, C-116). While a
+    /// purge naming an entity of a stub's scope waits in the buffer, as unknown or for skew, the
+    /// stub is reported with that purge instead: in its <see cref="BufferedUnknown"/> or
+    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub.
     /// </summary>
     StubWithoutPurge,
 

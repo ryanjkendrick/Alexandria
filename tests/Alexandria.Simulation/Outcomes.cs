@@ -55,7 +55,8 @@ public enum RefusalKind
     /// Ordinary validation: the target is absent or of the wrong kind, the request is malformed, or
     /// the write is to a project this site sees as deleted, or to anything in it: a creation, a move
     /// in, a revision, a version, an attachment, a change of metadata, a restore of a page or a
-    /// document (P-6, rulings N11 and D7).
+    /// document (P-6, rulings N11 and D7). Three writes to a deleted project are not refused: its
+    /// own restore, its confirming delete, and any purge (X-3, X-7).
     /// </summary>
     Invalid,
 }
@@ -98,13 +99,18 @@ public sealed record DeliveryReport(
     public ValueList<EntityRef> ChunkSetsObtained { get; init; } = ValueList<EntityRef>.Empty;
 
     /// <summary>
-    /// The responder learned in this exchange that its incarnation is retired: it raised its fence to
-    /// what it had written (I-3), went read-only (I-8) and reported that fence, and the puller then
-    /// took everything up to it. A fact reported, not a refusal (ruling D1).
+    /// The responder found its own current incarnation in the retired map the request carried, and
+    /// fenced itself before it answered: under the exclusion that allocates sequences it stopped
+    /// writing and set its fence to what it had written (I-3, I-8, T-1). It reported that fence in
+    /// the same answer, and the puller merged it before admitting the changes, so it took
+    /// everything the responder wrote. A fact reported, not a refusal (ruling D1).
     /// </summary>
     public bool ResponderFenced { get; init; }
 
-    /// <summary>The puller learned in this exchange that its incarnation is retired, and did the same.</summary>
+    /// <summary>
+    /// The puller found its own current incarnation retired in the answer and fenced itself the
+    /// same way (I-8).
+    /// </summary>
     public bool PullerFenced { get; init; }
 }
 

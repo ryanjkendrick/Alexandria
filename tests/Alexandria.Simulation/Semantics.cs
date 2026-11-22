@@ -46,10 +46,11 @@
 // changes nothing until a test pulls or runs a job (`RunJob`).
 //
 // - **`Pull`** is one exchange from a puller to a responder, through the product's procedures. The
-//   handshake comes first: protocol and rule versions, the responder's wall clock (T-5
-//   corroboration), every incarnation it knows with heads, adoption HLCs and fences, and the
-//   puller's applied watermarks (its acknowledgement). Then the selected changes are applied in
-//   batches, then any chunk sets the puller asks for under G-8.
+//   request carries the puller's applied watermarks (its acknowledgement) and its retired map with
+//   the fences. The answer comes first with the handshake: protocol and rule versions, the
+//   responder's wall clock (T-5 corroboration), and every incarnation it knows with heads,
+//   adoption HLCs and fences. Then the selected changes are applied in batches, then any chunk
+//   sets the puller asks for under G-8.
 // - **`PullSelection.Everything`** is what the product's puller selects: every stream the
 //   responder holds, whoever its origin, each to its head, or to its fence for a retired
 //   incarnation (I-7). The other selections narrow that. One stream is always applied in sequence
@@ -58,20 +59,28 @@
 //   therefore fixed; a case that needs every permutation uses a restored instance as its observer,
 //   replaying both streams in the order it chooses (`StopBeforeReplay`).
 // - **Refusals in the handshake.** The responder has deregistered the puller's site: the puller
-//   fences itself (K-4, `RefusedDeregistered`). A rule version is below the other side's minimum
-//   (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
-// - **A stale instance is pulled from** (I-8 as amended; ruling D1 withdrew N3). When an exchange
-//   tells an instance that its incarnation is retired, it raises its fence to what it had written
-//   (I-3), goes read-only and reports that fence, so the other side takes everything it wrote, a
-//   purge included. `DeliveryReport.ResponderFenced` or `PullerFenced` reports it as a fact.
+//   fences itself (K-4, `RefusedDeregistered`), and the deregistering site pulls nothing more from
+//   it. A rule version is below the other side's minimum (P-9, `RefusedRuleVersion`). Nothing else
+//   refuses an exchange.
+// - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
+//   withdrew N3). A responder that finds its own current incarnation in the retired map of the
+//   request fences itself before it answers: under the same exclusion that allocates sequences
+//   (T-1) it stops writing and sets its fence to what it has written (I-3), so no write of its own
+//   commits above that fence. It reports the fence in the same answer, and the puller merges it
+//   before it admits the changes, so the puller takes everything the instance wrote, a purge
+//   included (`DeliveryReport.ResponderFenced`). A puller that finds its own current incarnation
+//   retired in the answer fences itself the same way (`DeliveryReport.PullerFenced`). Both are
+//   facts reported, not refusals.
 // - **`Settle`** runs rounds. In each round, for every ordered pair (X, Y) of open instances of
 //   different sites (running, neither in maintenance nor opened isolated) whose link is up and
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
-// - **The buffer is judged again only within an exchange**, or by `AcceptSkew`: never when a build
-//   changes (`SetBuild`) or when time passes. A test pulls after `SetBuild` to see a buffered
-//   change apply.
+// - **The buffer is judged again only within an exchange**, or by `AcceptSkew`, with one more case
+//   of D-4's own: an embedding set buffered at step 9 is judged again whenever a generation of its
+//   source is published, embedded or collected at the site, including by a local write or a job.
+//   Never when a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to
+//   see a buffered change apply.
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
@@ -126,7 +135,8 @@
 //   not yet adopted; then purged, whenever an entity in the write's scope or among its purge
 //   references is in the purge set, whether or not its rows remain; then forbidden; then invalid.
 //   Every local write to a project the site sees as deleted, or to anything in it, is invalid
-//   (rulings N11, D7).
+//   (P-6, rulings N11, D7), except three: the project's own restore, its confirming delete, and
+//   any purge (X-3, X-7).
 //
 // ## Clocks
 //
@@ -159,7 +169,8 @@
 // last HLC than the skew bound is accepted at once (ruling N8); beyond it, the operating system's
 // flag is read at that moment, or the peer's clock corroborates on the next exchange, or a site
 // with no peer accepts it with an audit event. T-8 measures how far the wall clock and the
-// suspend-counting reading have parted since the last corroboration.
+// suspend-counting reading have parted since the last corroboration. Two sites whose wall clocks
+// move together corroborate each other and raise neither condition of T-8.
 //
 // ## Product procedures the harness calls (principle 4)
 //
@@ -200,8 +211,9 @@
 // 4. **Replay** to the high-water mark captured at the start of this step. With `StopBeforeReplay`
 //    the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
 //    maintenance, refuses writes as `ReadOnly` (`Maintenance`), and the test replays with explicit
-//    pulls. A seeded instance whose site the exporter had deregistered is registered again by the
-//    exporter before its first exchange (K-4, ruling D4).
+//    pulls. A site that the exporter had deregistered is registered again there before the seed is
+//    loaded, because loading makes the read-only incarnation call, which would otherwise meet the
+//    refusal (K-4).
 // 5. **Open.** `CompleteRestore`, or the action itself without `StopBeforeReplay`: open once the
 //    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`.
 //
@@ -219,6 +231,9 @@
 //   mirrors it for the exchange that brought it;
 // - an outcome decided at admission (a change already seen, one rejected for reused coordinates or
 //   above a fence), which leaves no log row of its own: `DeliveryReport`;
+// - a stub that no purge accounts for: `Report(x)`, `StubWithoutPurge`; while the purge waits in
+//   the buffer the stub is in that purge's alert (`BufferedUnknown` or `ClockSkewDeferred`)
+//   instead;
 // - the form a change row is stored in (whole, stub, redacted, quoted text blanked): `Log(x)`,
 //   `StoredChange.Form`; on a stub `Payload` is null, and a revision stub's payload of graph
 //   fields is `RevisionGraph`;
