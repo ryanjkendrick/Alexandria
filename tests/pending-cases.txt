@@ -102,3 +102,16 @@ C-031 0
 C-050 0
 C-051 0
 C-108 0
+
+# Group P0-13, second half (Spec/P0-13: what a purge removes, and the purge of a single revision,
+# version or attachment). C-048 and C-097 are listed above with group P0-9. C-064 and C-097 first
+# pass at P0-15 (derived data and citations), C-103 at P0-16 (retention).
+C-044 0
+C-045 0
+C-046 0
+C-047 0
+C-064 0
+C-069 0
+C-088 0
+C-099 0
+C-103 0
