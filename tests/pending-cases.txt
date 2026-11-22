@@ -13,3 +13,7 @@ C-038 0
 C-043 0
 C-077 0
 C-092 0
+
+# P0-10 (T-4, T-6, T-8); C-004 is listed above with the worked examples.
+C-002 0
+C-071 0
