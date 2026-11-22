@@ -1,9 +1,9 @@
 # P0-6, second wave of specification tests: review record
 
-**State: in progress.** The tests of the groups of P0-11 (incarnations), P0-12 (projections) and
-P0-13 (the purge), each written by its own author (Opus, high) from the documents and the frozen
-contract, with the brief as amended after the first wave. This file is the lead's working record
-until the wave merges.
+**State: complete.** Merged as pull requests 17 (P0-12), 18 (P0-11), 19 and 20 (P0-13). The tests of
+the groups of P0-11 (incarnations), P0-12 (projections) and P0-13 (the purge), each written by its
+own author (Opus, high) from the documents and the frozen contract, with the brief as amended after
+the first wave.
 
 ## Group P0-12: projections
 

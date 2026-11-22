@@ -928,11 +928,11 @@ wrote from then on would reach nobody: unlike a peer under I-8, the deregisterin
 more from it. A site with no peer has no acknowledgement to wait for, and only the age conditions
 apply.
 
-Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption; of
-the seeded site's site-local tables nothing else is filled. The seeded site's retention therefore
-waits for its exporter from the start, and the site is not a site with no peer, as it would
-otherwise be until an operator registered one. Registering a peer that is registered already changes
-nothing.
+Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
+the audit event that any registration writes; of the seeded site's site-local tables nothing else
+is filled. The seeded site's retention therefore waits for its exporter from the start, and the
+site is not a site with no peer, as it would otherwise be until an operator registered one. A
+request to register a peer that is registered already is refused as invalid.
 
 Every replication request from a site that was never registered is refused as not registered,
 the read-only incarnation call included; a deregistered site gets the refusal above, which is
