@@ -11,7 +11,9 @@ permissions:
 
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
-  cancel-in-progress: true
+  # A newer push to a pull request replaces the run in progress. Runs on develop and main are
+  # evidence for a merge and always finish.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   linux:
@@ -49,9 +51,9 @@ jobs:
       - name: Check formatting
         run: dotnet format --verify-no-changes --no-restore
       - name: Test
-        run: dotnet test --no-build
+        run: dotnet test --no-build --logger trx
       - name: Upload test results
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-linux
@@ -76,9 +78,9 @@ jobs:
       - name: Check formatting
         run: dotnet format --verify-no-changes --no-restore
       - name: Test
-        run: dotnet test --no-build
+        run: dotnet test --no-build --logger trx
       - name: Upload test results
-        if: failure()
+        if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: test-results-windows
