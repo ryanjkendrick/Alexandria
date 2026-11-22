@@ -6,9 +6,17 @@ using Alexandria.Testing;
 namespace Alexandria.Replication.Tests.Spec.P0_8;
 
 // Rules N-1 (identifiers need no coordination) and N-2 (rows that two sites can create
-// independently have derived identifiers), case C-052. The coordinates a twice-created derived row
-// records are asserted here under N-2, whose "every other field of the creation follows the
-// creation from the lowest site id" they are; N-3 states the same for them.
+// independently have derived identifiers).
+// - C-052 (N-1, N-2), at P0-8, where the only write is the creation of a project: identifiers made
+//   at two disconnected sites never collide, and each is a UUID v7.
+// - C-066 (R-3, N-2), at P0-9, with principals, labels and relation rows: derived identifiers are
+//   version 8 and differ whenever their inputs do; a label and a relation row created at both sites
+//   are one row; the lowest site id is the lowest as unsigned big-endian bytes; only a creation
+//   contests a row's coordinates.
+// - C-124 (N-2, D-7), at P0-15, with chunking configurations and embedding spaces.
+// The second clause of C-052, that a derived identifier differs whenever its inputs do, cannot be
+// shown at P0-8, which creates no derived row; its tests are on C-066 and C-124. Label
+// normalisation is not tested: the documents do not define it.
 public sealed class IdentifierTests
 {
     private static readonly ChunkingSettings Settings1 = new("words", 200, 400, 20);
@@ -16,84 +24,31 @@ public sealed class IdentifierTests
     private static readonly EmbeddingSpaceSpec Space1 = new(ModelBackend.Builtin, "model-file-hash", "mean-pooling", 4);
     private static readonly EmbeddingSpaceSpec Space2 = new(ModelBackend.Builtin, "model-file-hash", "cls-pooling", 4);
 
+    // ---- C-052 ------------------------------------------------------------------------------
+
     [CaseFact("C-052", "N-1")]
-    public async Task C052_identifiers_generated_at_two_disconnected_sites_never_collide()
+    public async Task C052_identifiers_generated_at_two_disconnected_sites_in_the_same_millisecond_never_collide_and_are_uuid_v7()
     {
         await using var w = await SpecWorld.TwoSites();
-        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
-        await w.Settle();
         await w.Cut(w.A, w.B);
 
-        var pages = new List<EntityId>();
-        var revisions = new List<EntityId>();
-        var conversations = new List<EntityId>();
-        foreach (var site in new[] { w.A, w.B })
+        // No time passes while the 400 projects are created, so identifiers that took their
+        // randomness from identically seeded sources would collide.
+        var ids = new List<EntityId>();
+        for (var i = 0; i < 200; i++)
         {
-            for (var i = 0; i < 50; i++)
-            {
-                var created = (await w.ActAssertCommitted(new CreatePage(site, w.Admin, project, $"Page {site} {i}", "Text"))).Value;
-                var added = (await w.ActAssertCommitted(new AddRevision(site, w.Admin, created.Page, created.Revision, "More"))).Value;
-                var conversation = (await w.ActAssertCommitted(new CreateConversation(site, w.Admin, ConversationKind.Documents))).Value;
-                pages.Add(created.Page.Id);
-                revisions.Add(created.Revision.Id);
-                revisions.Add(added.Id);
-                conversations.Add(conversation.Id);
-            }
+            ids.Add((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, $"a{i}", $"A {i}"))).Value.Id);
+            ids.Add((await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, $"b{i}", $"B {i}"))).Value.Id);
         }
 
-        await w.Heal(w.A, w.B);
-        await w.Settle();
-
-        var all = pages.Concat(revisions).Concat(conversations).ToList();
-        Assert.Equal(400, all.Count);
-        Assert.Equal(all.Count, all.Distinct().Count());
-        foreach (var site in new[] { w.A, w.B })
-        {
-            var registers = await w.Registers(site);
-            Assert.Equal(pages.ToHashSet(), registers.Pages.Keys.ToHashSet());
-            Assert.Equal(revisions.ToHashSet(), registers.Revisions.Keys.ToHashSet());
-            Assert.Equal(conversations.ToHashSet(), registers.Conversations.Keys.ToHashSet());
-        }
-
-        await w.AssertFreshOk(w.A, w.B);
+        Assert.Equal(400, ids.Distinct().Count());
+        Assert.All(ids, id => Assert.True(Uuid.Version(id) == 7 && Uuid.HasRfcVariant(id), $"N-1: {id} is not a UUID v7."));
     }
 
-    [CaseFact("C-052", "N-1")]
-    public async Task C052_a_row_created_by_a_user_action_has_a_version_7_identifier_made_at_its_origin_and_kept_by_the_peer()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        var (project, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
-        var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Document", "doc.txt", "Content"))).Value;
-        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "notes.txt", "Notes"))).Value;
-        var user = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("User")))).Value;
-        var group = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalGroup("Group")))).Value;
-        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.General))).Value;
-        var message = (await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.User, "Question"))).Value;
-        var audit = (await w.ActAssertCommitted(new WriteAuditEvent(w.A, w.Admin, AuditClass.Activity, "viewed") { Target = page })).Value;
-        await w.Settle();
+    // ---- N-2, on C-066 ----------------------------------------------------------------------
 
-        foreach (var id in new[] { project, page, revision, document.Document, document.Version, attachment, user, group, conversation, message, audit })
-        {
-            Assert.True(Uuid.Version(id.Id) == 7 && Uuid.HasRfcVariant(id.Id), $"N-1: {id} is not a UUID v7.");
-        }
-
-        var atB = await w.Registers(w.B);
-        Assert.True(atB.Projects.ContainsKey(project.Id));
-        Assert.True(atB.Pages.ContainsKey(page.Id));
-        Assert.True(atB.Revisions.ContainsKey(revision.Id));
-        Assert.True(atB.Documents.ContainsKey(document.Document.Id));
-        Assert.True(atB.Revisions.ContainsKey(document.Version.Id));
-        Assert.True(atB.Attachments.ContainsKey(attachment.Id));
-        Assert.True(atB.Principals.ContainsKey(user.Id));
-        Assert.True(atB.Principals.ContainsKey(group.Id));
-        Assert.True(atB.Conversations.ContainsKey(conversation.Id));
-        Assert.True(atB.Messages.ContainsKey(message.Id));
-        Assert.True(atB.AuditEvents.ContainsKey(audit.Id));
-        await w.AssertFreshOk(w.A, w.B);
-    }
-
-    [CaseFact("C-052", "N-2")]
-    public async Task C052_a_row_two_sites_can_create_has_a_version_8_identifier_derived_from_its_inputs()
+    [CaseFact("C-066", "N-2")]
+    public async Task N2_a_principal_label_or_relation_row_has_a_version_8_identifier_that_differs_whenever_its_inputs_do()
     {
         await using var w = await SpecWorld.TwoSites();
         var principals = new List<EntityRef>();
@@ -103,22 +58,15 @@ public sealed class IdentifierTests
             new PrincipalSpec.DirectoryUser("ad", "corp", "g2", "Two"),
             new PrincipalSpec.DirectoryUser("ad", "other", "g1", "Three"),
             new PrincipalSpec.DirectoryUser("ldap", "corp", "g1", "Four"),
+
+            // Joined without lengths, "ad" + "corp" and "adc" + "orp" give the same bytes.
+            new PrincipalSpec.DirectoryUser("adc", "orp", "g1", "Five"),
             new PrincipalSpec.DirectoryGroup("ad", "corp", "grp1", "Group"),
         })
         {
             principals.Add((await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, spec))).Value);
         }
 
-        var configurations = new[]
-        {
-            (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings1))).Value,
-            (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings2))).Value,
-        };
-        var spaces = new[]
-        {
-            (await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, Space1))).Value,
-            (await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, Space2))).Value,
-        };
         var labels = new[]
         {
             (await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "alpha"))).Value,
@@ -133,30 +81,19 @@ public sealed class IdentifierTests
         var editor1 = (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, new Relation.ProjectMembership(project, u1, ProjectRole.Editor)))).Value;
 
         Assert.Equal(viewer1, editor1);
-        foreach (var group in new IReadOnlyList<EntityRef>[] { principals, configurations, spaces, labels, [viewer1, viewer2] })
-        {
-            Assert.Equal(group.Count, group.Distinct().Count());
-            foreach (var id in group)
-            {
-                Assert.True(Uuid.Version(id.Id) == 8 && Uuid.HasRfcVariant(id.Id), $"N-2: {id} is not a version-8 UUID.");
-            }
-        }
-
-        await w.AssertFreshOk(w.A, w.B);
+        AssertDistinctVersion8(principals, labels, [viewer1, viewer2]);
     }
 
-    [CaseTheory("C-052", "N-2")]
+    [CaseTheory("C-066", "N-2")]
     [InlineData("A", true)]
     [InlineData("A", false)]
     [InlineData("B", true)]
     [InlineData("B", false)]
-    public async Task C052_the_same_derived_row_created_at_both_sites_is_one_row_whose_registers_merge_and_whose_other_fields_follow_the_lowest_site_id(
+    public async Task N2_a_label_and_a_relation_row_created_at_both_sites_are_one_row_whose_register_merges_and_whose_coordinates_are_the_lowest_sites(
         string lowerSite, bool firstAtLower)
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier(lowerSite);
-        var lower = lowerSite == "A" ? w.A : w.B;
-        var higher = lowerSite == "A" ? w.B : w.A;
-        var lowerId = (await w.Replication(lower)).Site;
+        var (lower, higher) = Order(w, lowerSite);
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
         var member = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("Member")))).Value;
         await w.Settle();
@@ -165,9 +102,135 @@ public sealed class IdentifierTests
 
         var first = firstAtLower ? lower : higher;
         var second = firstAtLower ? higher : lower;
-        var firstCreations = await CreateDerivedRows(w, first, project, member, ProjectRole.Viewer);
+        var firstLabel = await w.ActAssertCommitted(new CreateLabel(first, w.Admin, "release-notes"));
+        var firstMembership = await w.ActAssertCommitted(new SetMember(first, w.Admin, new Relation.ProjectMembership(project, member, ProjectRole.Viewer)));
         await w.Elapse(TimeSpan.FromSeconds(1));
-        var secondCreations = await CreateDerivedRows(w, second, project, member, ProjectRole.Editor);
+        var secondLabel = await w.ActAssertCommitted(new CreateLabel(second, w.Admin, "release-notes"));
+        var secondMembership = await w.ActAssertCommitted(new SetMember(second, w.Admin, new Relation.ProjectMembership(project, member, ProjectRole.Editor)));
+        var lowerLabel = firstAtLower ? firstLabel : secondLabel;
+        var lowerMembership = firstAtLower ? firstMembership : secondMembership;
+
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+
+        Assert.Equal(firstLabel.Value, secondLabel.Value);
+        Assert.Equal(firstMembership.Value, secondMembership.Value);
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var r = await w.Registers(site);
+            Assert.Equal(baseline[site].Labels.Count + 1, r.Labels.Count);
+            Assert.Equal(baseline[site].Relations.Count + 1, r.Relations.Count);
+            Assert.Equal(lowerLabel.Last().Coordinates, r.Labels[lowerLabel.Value.Id].Origin);
+            var membership = r.Relations[lowerMembership.Value.Id];
+            Assert.Equal(lowerMembership.Changes[0].Coordinates, membership.Origin);
+            Assert.Equal(new Register<ProjectRole>(ProjectRole.Editor, secondMembership.Hlc!.Value), membership.Role);
+        }
+
+        await w.AssertRegistersEqual(w.A, w.B);
+    }
+
+    [CaseTheory("C-066", "N-2")]
+    [InlineData("00000001-0000-0000-0000-000000000000", "01000000-0000-0000-0000-000000000000", "A")]
+    [InlineData("00000001-0000-0000-0000-000000000000", "01000000-0000-0000-0000-000000000000", "B")]
+    [InlineData("7fffffff-ffff-ffff-ffff-ffffffffffff", "80000000-0000-0000-0000-000000000000", "A")]
+    [InlineData("7fffffff-ffff-ffff-ffff-ffffffffffff", "80000000-0000-0000-0000-000000000000", "B")]
+    [InlineData("00000000-0000-0000-0000-ffffffffffff", "00000001-0000-0000-0000-000000000000", "A")]
+    [InlineData("00000000-0000-0000-0000-ffffffffffff", "00000001-0000-0000-0000-000000000000", "B")]
+    public async Task N2_the_lowest_site_id_is_the_lowest_as_unsigned_big_endian_bytes(string lowerGuid, string higherGuid, string lowerSite)
+    {
+        // Each pair orders one way as unsigned big-endian bytes (N-1) and the other way as
+        // little-endian bytes, as signed integers, or by the last six bytes first.
+        var lowerId = new SiteId(Guid.Parse(lowerGuid));
+        var higherId = new SiteId(Guid.Parse(higherGuid));
+        var a = new SiteSpec("A") { Id = lowerSite == "A" ? lowerId : higherId };
+        var b = new SiteSpec("B") { Id = lowerSite == "A" ? higherId : lowerId };
+        await using var w = await SpecWorld.Create(WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([a, b]) });
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        var member = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("Member")))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+
+        var atA = await w.ActAssertCommitted(new SetMember(w.A, w.Admin, new Relation.ProjectMembership(project, member, ProjectRole.Viewer)));
+        var atB = await w.ActAssertCommitted(new SetMember(w.B, w.Admin, new Relation.ProjectMembership(project, member, ProjectRole.Viewer)));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+
+        var fromLower = lowerSite == "A" ? atA : atB;
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var row = (await w.Registers(site)).Relations[fromLower.Value.Id];
+            Assert.Equal(fromLower.Changes[0].Coordinates, row.Origin);
+            Assert.Equal(lowerId, row.Origin.Origin);
+        }
+
+        await w.AssertRegistersEqual(w.A, w.B);
+    }
+
+    [CaseFact("C-066", "N-2")]
+    public async Task N2_only_a_creation_contests_a_rows_coordinates_and_a_later_write_at_the_lower_site_leaves_the_creators()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        var member = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("Member")))).Value;
+        await w.Settle();
+
+        // B, the higher site, creates the row; A, the lower, receives it and then writes to it.
+        var created = await w.ActAssertCommitted(new SetMember(w.B, w.Admin, new Relation.ProjectMembership(project, member, ProjectRole.Viewer)));
+        await w.Settle();
+        var updated = await w.ActAssertCommitted(new SetMember(w.A, w.Admin, new Relation.ProjectMembership(project, member, ProjectRole.Editor)));
+        await w.Settle();
+
+        Assert.Equal(created.Value, updated.Value);
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var row = (await w.Registers(site)).Relations[created.Value.Id];
+            Assert.Equal(created.Changes[0].Coordinates, row.Origin);
+            Assert.Equal(new Register<ProjectRole>(ProjectRole.Editor, updated.Hlc!.Value), row.Role);
+        }
+
+        await w.AssertRegistersEqual(w.A, w.B);
+    }
+
+    // ---- N-2, on C-124 ----------------------------------------------------------------------
+
+    [CaseFact("C-124", "N-2")]
+    public async Task N2_a_chunking_configuration_or_embedding_space_has_a_version_8_identifier_that_differs_whenever_its_inputs_do()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var configurations = new[]
+        {
+            (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings1))).Value,
+            (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings2))).Value,
+        };
+        var spaces = new[]
+        {
+            (await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, Space1))).Value,
+            (await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, Space2))).Value,
+        };
+
+        AssertDistinctVersion8(configurations, spaces);
+    }
+
+    [CaseTheory("C-124", "N-2")]
+    [InlineData("A", true)]
+    [InlineData("A", false)]
+    [InlineData("B", true)]
+    [InlineData("B", false)]
+    public async Task N2_the_same_principal_configuration_and_space_created_at_both_sites_are_one_row_whose_registers_merge_and_whose_other_fields_follow_the_lowest_site_id(
+        string lowerSite, bool firstAtLower)
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier(lowerSite);
+        var (lower, higher) = Order(w, lowerSite);
+        var lowerId = (await w.Replication(lower)).Site;
+        await w.Settle();
+        var baseline = new Dictionary<SiteRef, RegisterState> { [w.A] = await w.Registers(w.A), [w.B] = await w.Registers(w.B) };
+        await w.Cut(w.A, w.B);
+
+        var first = firstAtLower ? lower : higher;
+        var second = firstAtLower ? higher : lower;
+        var firstCreations = await CreateDerivedRows(w, first);
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var secondCreations = await CreateDerivedRows(w, second);
         var lowerCreations = firstAtLower ? firstCreations : secondCreations;
         var lowerProbes = (await w.Registers(lower)).EmbeddingSpaces[lowerCreations.Space.Value.Id].ProbeVectors;
 
@@ -177,9 +240,6 @@ public sealed class IdentifierTests
         Assert.Equal(firstCreations.Principal.Value, secondCreations.Principal.Value);
         Assert.Equal(firstCreations.Configuration.Value, secondCreations.Configuration.Value);
         Assert.Equal(firstCreations.Space.Value, secondCreations.Space.Value);
-        Assert.Equal(firstCreations.Label.Value, secondCreations.Label.Value);
-        Assert.Equal(firstCreations.Membership.Value, secondCreations.Membership.Value);
-
         foreach (var site in new[] { w.A, w.B })
         {
             var before = baseline[site];
@@ -187,8 +247,6 @@ public sealed class IdentifierTests
             Assert.Equal(before.Principals.Count + 1, r.Principals.Count);
             Assert.Equal(before.ChunkingConfigurations.Count + 1, r.ChunkingConfigurations.Count);
             Assert.Equal(before.EmbeddingSpaces.Count + 1, r.EmbeddingSpaces.Count);
-            Assert.Equal(before.Labels.Count + 1, r.Labels.Count);
-            Assert.Equal(before.Relations.Count + 1, r.Relations.Count);
 
             var principal = r.Principals[lowerCreations.Principal.Value.Id];
             Assert.Equal(lowerCreations.Principal.Last().Coordinates, principal.Origin);
@@ -202,67 +260,32 @@ public sealed class IdentifierTests
             Assert.Equal(lowerCreations.Space.Last().Coordinates, space.Origin);
             Assert.Equal(lowerId, space.ProbeSiteId);
             Assert.Equal(lowerProbes, space.ProbeVectors);
-
-            Assert.Equal(lowerCreations.Label.Last().Coordinates, r.Labels[lowerCreations.Label.Value.Id].Origin);
-
-            var membership = r.Relations[lowerCreations.Membership.Value.Id];
-            Assert.Equal(lowerCreations.Membership.Changes[0].Coordinates, membership.Origin);
-            Assert.Equal(new Register<ProjectRole>(ProjectRole.Editor, secondCreations.Membership.Hlc!.Value), membership.Role);
         }
 
         await w.AssertFreshOk(w.A, w.B);
     }
 
-    [CaseTheory("C-052", "N-1", "N-2")]
-    [InlineData("00000001-0000-0000-0000-000000000000", "01000000-0000-0000-0000-000000000000", "A")]
-    [InlineData("00000001-0000-0000-0000-000000000000", "01000000-0000-0000-0000-000000000000", "B")]
-    [InlineData("7fffffff-ffff-ffff-ffff-ffffffffffff", "80000000-0000-0000-0000-000000000000", "A")]
-    [InlineData("7fffffff-ffff-ffff-ffff-ffffffffffff", "80000000-0000-0000-0000-000000000000", "B")]
-    [InlineData("00000000-0000-0000-0000-ffffffffffff", "00000001-0000-0000-0000-000000000000", "A")]
-    [InlineData("00000000-0000-0000-0000-ffffffffffff", "00000001-0000-0000-0000-000000000000", "B")]
-    public async Task C052_the_lowest_site_id_is_the_lowest_as_unsigned_big_endian_bytes(string lowerGuid, string higherGuid, string lowerSite)
-    {
-        // Each pair orders one way as unsigned big-endian bytes and the other way as little-endian
-        // bytes, as signed integers, or by the last six bytes first.
-        var lowerId = new SiteId(Guid.Parse(lowerGuid));
-        var higherId = new SiteId(Guid.Parse(higherGuid));
-        var a = new SiteSpec("A") { Id = lowerSite == "A" ? lowerId : higherId };
-        var b = new SiteSpec("B") { Id = lowerSite == "A" ? higherId : lowerId };
-        await using var w = await SpecWorld.Create(WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([a, b]) });
-        await w.Cut(w.A, w.B);
-
-        var atA = await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, Space1));
-        var atB = await w.ActAssertCommitted(new CreateEmbeddingSpace(w.B, w.Admin, Space1));
-        await w.Heal(w.A, w.B);
-        await w.Settle();
-
-        var fromLower = lowerSite == "A" ? atA : atB;
-        foreach (var site in new[] { w.A, w.B })
-        {
-            var space = (await w.Registers(site)).EmbeddingSpaces[fromLower.Value.Id];
-            Assert.Equal(lowerId, space.ProbeSiteId);
-            Assert.Equal(fromLower.Last().Coordinates, space.Origin);
-        }
-
-        await w.AssertFreshOk(w.A, w.B);
-    }
-
-    [CaseTheory("C-052", "N-2")]
-    [InlineData("A")]
-    [InlineData("B")]
-    public async Task C052_a_global_setting_written_at_both_sites_is_one_row_whose_register_keeps_the_later_write_not_the_lowest_sites(string lowerSite)
+    // The setting's value names a chunking configuration, which exists only from P0-15.
+    [CaseTheory("C-124", "N-2")]
+    [InlineData("A", true)]
+    [InlineData("A", false)]
+    [InlineData("B", true)]
+    [InlineData("B", false)]
+    public async Task N2_a_global_setting_written_at_both_sites_is_one_row_whose_register_keeps_the_later_write_whichever_site_has_the_lower_id(
+        string lowerSite, bool laterAtLower)
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier(lowerSite);
-        var lower = lowerSite == "A" ? w.A : w.B;
-        var higher = lowerSite == "A" ? w.B : w.A;
+        var (lower, higher) = Order(w, lowerSite);
         var c1 = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings1))).Value;
         var c2 = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings2))).Value;
         await w.Settle();
         await w.Cut(w.A, w.B);
 
-        await w.ActAssertCommitted(new SetGlobalSetting(lower, w.Admin, SettingKeys.ActiveChunkingConfigurationId, c1.Id.ToString()));
+        var earlierSite = laterAtLower ? higher : lower;
+        var laterSite = laterAtLower ? lower : higher;
+        await w.ActAssertCommitted(new SetGlobalSetting(earlierSite, w.Admin, SettingKeys.ActiveChunkingConfigurationId, c1.Id.ToString()));
         await w.Elapse(TimeSpan.FromSeconds(1));
-        var later = await w.ActAssertCommitted(new SetGlobalSetting(higher, w.Admin, SettingKeys.ActiveChunkingConfigurationId, c2.Id.ToString()));
+        var later = await w.ActAssertCommitted(new SetGlobalSetting(laterSite, w.Admin, SettingKeys.ActiveChunkingConfigurationId, c2.Id.ToString()));
         await w.Heal(w.A, w.B);
         await w.Settle();
 
@@ -276,20 +299,33 @@ public sealed class IdentifierTests
         await w.AssertFreshOk(w.A, w.B);
     }
 
+    // ---- Helpers -----------------------------------------------------------------------------
+
     private sealed record DerivedCreations(
         WriteOutcome<EntityRef> Principal,
         WriteOutcome<EntityRef> Configuration,
-        WriteOutcome<EntityRef> Space,
-        WriteOutcome<EntityRef> Label,
-        WriteOutcome<EntityRef> Membership);
+        WriteOutcome<EntityRef> Space);
 
-    private static async Task<DerivedCreations> CreateDerivedRows(SpecWorld w, SiteRef site, EntityRef project, EntityRef member, ProjectRole role) =>
+    private static async Task<DerivedCreations> CreateDerivedRows(SpecWorld w, SiteRef site) =>
         new(
             await w.ActAssertCommitted(new CreatePrincipal(site, w.Admin, new PrincipalSpec.DirectoryUser("ad", "corp", "g1", $"User at {site}"))),
             await w.ActAssertCommitted(new CreateChunkingConfiguration(site, w.Admin, Settings1)),
-            await w.ActAssertCommitted(new CreateEmbeddingSpace(site, w.Admin, Space1)),
-            await w.ActAssertCommitted(new CreateLabel(site, w.Admin, "release-notes")),
-            await w.ActAssertCommitted(new SetMember(site, w.Admin, new Relation.ProjectMembership(project, member, role))));
+            await w.ActAssertCommitted(new CreateEmbeddingSpace(site, w.Admin, Space1)));
+
+    private static (SiteRef Lower, SiteRef Higher) Order(SpecWorld w, string lowerSite) =>
+        lowerSite == "A" ? (w.A, w.B) : (w.B, w.A);
+
+    private static void AssertDistinctVersion8(params IReadOnlyList<EntityRef>[] groups)
+    {
+        foreach (var group in groups)
+        {
+            Assert.Equal(group.Count, group.Distinct().Count());
+            foreach (var id in group)
+            {
+                Assert.True(Uuid.Version(id.Id) == 8 && Uuid.HasRfcVariant(id.Id), $"N-2: {id} is not a version-8 UUID.");
+            }
+        }
+    }
 
     // The version and variant fields of an identifier, read as RFC 9562 lays them out.
     private static class Uuid

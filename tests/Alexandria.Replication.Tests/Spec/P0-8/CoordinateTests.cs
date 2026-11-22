@@ -5,15 +5,23 @@ using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Spec.P0_8;
 
-// Rule N-3 (rows record origin coordinates), attached to case C-030, whose unseen-content flag
-// reads the coordinates a page's ProjectId register holds. The coordinates of a derived row created
-// at both sites are asserted with C-052 (IdentifierTests); those of a generation are G-3's (C-112).
+// Rule N-3 (rows record origin coordinates).
+// - C-121 (N-3), at P0-9: the rows of that package record the coordinates of the change that
+//   created them, the same at origin and peer, and a later write leaves them; ProjectIdOrigin is the
+//   coordinates of the write the register holds.
+// - C-112 (D-7, G-3, N-3), at P0-15: the same for the rows of conversations (P0-14) and of derived
+//   data (P0-15), and the vectors of a set share the set's coordinates.
+// - C-030 (P-6, N-3), at P0-12: a subtree move, which needs the page tree.
+// The coordinates of a derived row created at both sites are with C-066 and C-124 (IdentifierTests).
 public sealed class CoordinateTests
 {
-    [CaseFact("C-030", "N-3")]
-    public async Task N3_every_row_created_by_a_change_of_its_own_records_that_changes_coordinates_at_the_origin_and_the_peer()
+    // ---- C-121 ------------------------------------------------------------------------------
+
+    [CaseFact("C-121", "N-3")]
+    public async Task C121_every_row_created_by_a_change_of_its_own_records_its_coordinates_at_origin_and_peer_and_a_later_write_leaves_them()
     {
         await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
         var project = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"));
         var page = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project.Value, "Page", "Text"));
         var document = await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project.Value, "Document", "doc.txt", "Content"));
@@ -21,41 +29,43 @@ public sealed class CoordinateTests
         var label = await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "release-notes"));
         var user = await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("User")));
         var membership = await w.ActAssertCommitted(new SetMember(w.A, w.Admin, new Relation.ProjectMembership(project.Value, user.Value, ProjectRole.Viewer)));
-        var conversation = await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.General));
-        var message = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation.Value, MessageRole.User, "Question"));
         var audit = await w.ActAssertCommitted(new WriteAuditEvent(w.A, w.Admin, AuditClass.Activity, "viewed") { Target = page.Value.Page });
-        var configuration = await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)));
-        var space = await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, new EmbeddingSpaceSpec(ModelBackend.Builtin, "model-file-hash", "settings", 4)));
         await w.Settle();
 
-        foreach (var site in new[] { w.A, w.B })
+        var expected = new List<(string Row, Func<RegisterState, Coordinates> Read, Coordinates Origin)>
         {
-            var r = await w.Registers(site);
-            Assert.Equal(project.Changes[0].Coordinates, r.Projects[project.Value.Id].Origin);
-            Assert.Equal(page.Changes[0].Coordinates, r.Pages[page.Value.Page.Id].Origin);
-            Assert.Equal(page.Changes[0].Coordinates, r.Pages[page.Value.Page.Id].ProjectIdOrigin);
-            Assert.Equal(page.Changes[1].Coordinates, r.Revisions[page.Value.Revision.Id].Origin);
-            Assert.Equal(document.Changes[0].Coordinates, r.Documents[document.Value.Document.Id].Origin);
-            Assert.Equal(document.Changes[0].Coordinates, r.Documents[document.Value.Document.Id].ProjectIdOrigin);
-            Assert.Equal(document.Changes[1].Coordinates, r.Revisions[document.Value.Version.Id].Origin);
-            Assert.Equal(attachment.Changes[0].Coordinates, r.Attachments[attachment.Value.Id].Origin);
-            Assert.Equal(label.Changes[0].Coordinates, r.Labels[label.Value.Id].Origin);
-            Assert.Equal(user.Changes[0].Coordinates, r.Principals[user.Value.Id].Origin);
-            Assert.Equal(membership.Changes[0].Coordinates, r.Relations[membership.Value.Id].Origin);
-            Assert.Equal(conversation.Changes[0].Coordinates, r.Conversations[conversation.Value.Id].Origin);
-            Assert.Equal(message.Changes[0].Coordinates, r.Messages[message.Value.Id].Origin);
-            Assert.Equal(audit.Changes[0].Coordinates, r.AuditEvents[audit.Value.Id].Origin);
-            Assert.Equal(configuration.Changes[0].Coordinates, r.ChunkingConfigurations[configuration.Value.Id].Origin);
-            Assert.Equal(space.Changes[0].Coordinates, r.EmbeddingSpaces[space.Value.Id].Origin);
-        }
+            ("project", r => r.Projects[project.Value.Id].Origin, project.Changes[0].Coordinates),
+            ("page", r => r.Pages[page.Value.Page.Id].Origin, page.Changes[0].Coordinates),
+            ("page ProjectId", r => r.Pages[page.Value.Page.Id].ProjectIdOrigin, page.Changes[0].Coordinates),
+            ("revision", r => r.Revisions[page.Value.Revision.Id].Origin, page.Changes[1].Coordinates),
+            ("document", r => r.Documents[document.Value.Document.Id].Origin, document.Changes[0].Coordinates),
+            ("document ProjectId", r => r.Documents[document.Value.Document.Id].ProjectIdOrigin, document.Changes[0].Coordinates),
+            ("version", r => r.Revisions[document.Value.Version.Id].Origin, document.Changes[1].Coordinates),
+            ("attachment", r => r.Attachments[attachment.Value.Id].Origin, attachment.Changes[0].Coordinates),
+            ("label", r => r.Labels[label.Value.Id].Origin, label.Changes[0].Coordinates),
+            ("principal", r => r.Principals[user.Value.Id].Origin, user.Changes[0].Coordinates),
+            ("membership", r => r.Relations[membership.Value.Id].Origin, membership.Changes[0].Coordinates),
+            ("audit event", r => r.AuditEvents[audit.Value.Id].Origin, audit.Changes[0].Coordinates),
+        };
+        await AssertOrigins(w, expected);
 
-        await w.AssertFreshOk(w.A, w.B);
+        // Later writes, made at the peer, to rows that have mutable fields.
+        await w.ActAssertCommitted(new UpdateProject(w.B, w.Admin, project.Value) { Name = "Renamed" });
+        await w.ActAssertCommitted(new UpdatePage(w.B, w.Admin, page.Value.Page) { Title = "Renamed" });
+        await w.ActAssertCommitted(new UpdateDocument(w.B, w.Admin, document.Value.Document) { Title = "Renamed" });
+        await w.ActAssertCommitted(new UpdatePrincipal(w.B, w.Admin, user.Value) { DisplayName = "Renamed" });
+        await w.ActAssertCommitted(new SetMember(w.B, w.Admin, new Relation.ProjectMembership(project.Value, user.Value, ProjectRole.Editor)));
+        await w.Settle();
+
+        await AssertOrigins(w, expected);
+        await w.AssertRegistersEqual(w.A, w.B);
     }
 
-    [CaseTheory("C-030", "N-3")]
+    // The pages and the document stay at their project's root, so no page tree is needed.
+    [CaseTheory("C-121", "N-3")]
     [InlineData(true)]
     [InlineData(false)]
-    public async Task N3_project_id_origin_is_the_coordinates_of_the_write_the_register_holds_not_of_the_write_last_applied(bool laterMoveAtA)
+    public async Task C121_project_id_origin_is_the_coordinates_of_the_write_the_register_holds_not_of_the_write_last_applied(bool laterMoveAtA)
     {
         await using var w = await SpecWorld.TwoSites();
         var (project, page, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
@@ -67,10 +77,10 @@ public sealed class CoordinateTests
 
         var earlierSite = laterMoveAtA ? w.B : w.A;
         var laterSite = laterMoveAtA ? w.A : w.B;
-        await w.ActAssertCommitted(new Move(earlierSite, w.Admin, page, three));
+        await w.ActAssertCommitted(new Move(earlierSite, w.Admin, page, three) { WithDescendants = false });
         await w.ActAssertCommitted(new Move(earlierSite, w.Admin, document, three));
         await w.Elapse(TimeSpan.FromSeconds(1));
-        var pageMove = await w.ActAssertCommitted(new Move(laterSite, w.Admin, page, two));
+        var pageMove = await w.ActAssertCommitted(new Move(laterSite, w.Admin, page, two) { WithDescendants = false });
         var documentMove = await w.ActAssertCommitted(new Move(laterSite, w.Admin, document, two));
         await w.Heal(w.A, w.B);
         await w.Settle();
@@ -86,8 +96,53 @@ public sealed class CoordinateTests
             Assert.Equal(documentMove.Changes[0].Coordinates, r.Documents[document.Id].ProjectIdOrigin);
         }
 
+        await w.AssertRegistersEqual(w.A, w.B);
+    }
+
+    // ---- N-3, on C-112 ----------------------------------------------------------------------
+
+    [CaseFact("C-112", "N-3")]
+    public async Task N3_conversation_and_derived_rows_record_the_coordinates_of_their_change_and_vectors_share_their_sets()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var space = await w.ActAssertCommitted(new CreateEmbeddingSpace(
+            w.A, w.Admin, new EmbeddingSpaceSpec(ModelBackend.Builtin, "model-file-hash", "settings", 4)));
+        var profile = (await w.ActAssertCommitted(new CreateModelProfile(
+            w.A, w.Admin, new ModelProfileSpec("Embedding", ModelRole.Embedding, ModelBackend.Builtin, "model-file-hash") { EmbeddingSpace = space.Value }))).Value;
+        var configuration = await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)));
+        await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, SettingKeys.ActiveChunkingConfigurationId, configuration.Value.Id.ToString()));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "docs", "Documentation"))).Value;
+        var created = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "Text"))).Value;
+        var conversation = await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.General));
+        var message = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation.Value, MessageRole.User, "Question"));
+        await w.Settle();
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, space.Value, profile, EmbeddingSpaceRole.Active));
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.B, w.Admin, space.Value, profile, EmbeddingSpaceRole.Active));
+        var generation = await w.ActAssertCommitted(new PublishGeneration(
+            w.A, w.Jobs, created.Revision, created.Page, 1, 1, configuration.Value, new ValueList<string>(["first", "second"])));
+        await w.Settle();
+        var set = await w.ActAssertCommitted(new PublishEmbeddings(w.A, w.Jobs, created.Revision, created.Page, generation.Value.Generation, space.Value));
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var r = await w.Registers(site);
+            Assert.Equal(conversation.Changes[0].Coordinates, r.Conversations[conversation.Value.Id].Origin);
+            Assert.Equal(message.Changes[0].Coordinates, r.Messages[message.Value.Id].Origin);
+            Assert.Equal(configuration.Changes[0].Coordinates, r.ChunkingConfigurations[configuration.Value.Id].Origin);
+            Assert.Equal(space.Changes[0].Coordinates, r.EmbeddingSpaces[space.Value.Id].Origin);
+            Assert.Equal(generation.Last().Coordinates, r.Generations[generation.Value.Generation.Id].Origin);
+
+            var vectors = (await w.Derived(site)).Embeddings.Values.Where(e => e.Space == space.Value).ToList();
+            Assert.NotEmpty(vectors);
+            Assert.All(vectors, e => Assert.Equal(set.Last().Coordinates, e.Origin));
+        }
+
         await w.AssertFreshOk(w.A, w.B);
     }
+
+    // ---- N-3, on C-030 ----------------------------------------------------------------------
 
     [CaseFact("C-030", "N-3")]
     public async Task N3_a_subtree_move_gives_each_page_the_coordinates_of_its_own_move_and_a_later_write_of_another_field_keeps_them()
@@ -118,5 +173,17 @@ public sealed class CoordinateTests
         }
 
         await w.AssertFreshOk(w.A, w.B);
+    }
+
+    private static async Task AssertOrigins(SpecWorld w, IEnumerable<(string Row, Func<RegisterState, Coordinates> Read, Coordinates Origin)> expected)
+    {
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var registers = await w.Registers(site);
+            foreach (var (row, read, origin) in expected)
+            {
+                Assert.True(read(registers) == origin, $"N-3: at {site} the {row} records {read(registers)}, not the coordinates {origin} of the change that created it.");
+            }
+        }
     }
 }

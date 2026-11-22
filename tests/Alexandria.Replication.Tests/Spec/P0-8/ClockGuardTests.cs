@@ -6,8 +6,10 @@ using Alexandria.Testing;
 namespace Alexandria.Replication.Tests.Spec.P0_8;
 
 // Rule T-5 (an origin does not stamp a write from a jumped clock), cases C-003 (a jump while
-// running) and C-005 (reboots, with and without corroboration, and a service restart). The worked
-// example of C-003 is in Spec/Support/Examples; these tests stand beside it.
+// running) and C-005 (reboots, with and without corroboration, and a service restart). Both pass
+// at P0-8: these tests create only projects, read only the log, the replication state and the
+// alerts, and none makes an exchange. A corroboration by the peer's clock needs an exchange and is
+// case C-119 (CorroborationTests). The worked example of C-003 is in Spec/Support/Examples.
 public sealed class ClockGuardTests
 {
     private static readonly TimeSpan TwoHours = TimeSpan.FromHours(2);
@@ -20,11 +22,11 @@ public sealed class ClockGuardTests
     public async Task C003_a_wall_clock_exactly_the_skew_bound_ahead_is_accepted_and_one_millisecond_more_is_refused(int jumpMilliseconds, bool refused)
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
         var before = await Snapshot(w, w.A);
 
         await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromMilliseconds(jumpMilliseconds)));
-        var outcome = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the jump" });
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the jump"));
 
         if (refused)
         {
@@ -46,12 +48,12 @@ public sealed class ClockGuardTests
         string passage, int jumpSeconds, bool refused)
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
 
         await w.Clock(w.A, passage == "Suspend" ? new ClockStep.Suspend(TwoHours) : new ClockStep.Elapse(TwoHours));
         var before = await Snapshot(w, w.A);
         await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromSeconds(jumpSeconds)));
-        var outcome = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the passage" });
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the passage"));
 
         if (refused)
         {
@@ -64,14 +66,30 @@ public sealed class ClockGuardTests
     }
 
     [CaseFact("C-003", "T-5")]
+    public async Task C003_the_guard_is_not_latched_and_the_site_writes_again_once_its_clock_is_put_right()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await CreateProject(w, w.A, "setup");
+        var before = await Snapshot(w, w.A);
+
+        await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(2)));
+        var refused = await w.Act(new CreateProject(w.A, w.Admin, "jumped", "Jumped"));
+        await AssertRefusedKeepingNothing(w, w.A, refused, ReadOnlyReason.ClockJumped, AlertKind.ClockJumped, before);
+
+        await w.Clock(w.A, new ClockStep.JumpWallClock(-TimeSpan.FromMinutes(2)));
+        (await w.Act(new CreateProject(w.A, w.Admin, "put-right", "Put right"))).AssertCommitted("a write once the clock is put right");
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockJumped);
+    }
+
+    [CaseFact("C-003", "T-5")]
     public async Task C003_a_backward_jump_needs_no_guard_and_the_hlc_continues_from_its_last_value_on_the_logical_counter()
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
-        var first = await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "before" });
+        var first = await CreateProject(w, w.A, "before");
 
         await w.Clock(w.A, new ClockStep.JumpWallClock(-TimeSpan.FromHours(1)));
-        var second = await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after" });
+        var second = await CreateProject(w, w.A, "after");
 
         var a = first.Hlc!.Value;
         var b = second.Hlc!.Value;
@@ -88,56 +106,14 @@ public sealed class ClockGuardTests
     public async Task C005_a_reboot_beyond_the_bound_is_accepted_when_the_operating_system_reports_its_clock_synchronised()
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
         await w.Cut(w.A, w.B);
 
         await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: true);
 
         await AssertCorroboratedNow(w, w.A);
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the reboot" })).AssertCommitted();
+        (await w.Act(new CreateProject(w.A, w.Admin, "after", "After the reboot"))).AssertCommitted();
         (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockUncorroborated);
-    }
-
-    [CaseFact("C-005", "T-5")]
-    public async Task C005_a_reboot_beyond_the_bound_that_nothing_corroborates_refuses_writes_until_the_peers_clock_agrees()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
-        await w.Settle();
-        await w.Cut(w.A, w.B);
-
-        await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: false);
-        var before = await Snapshot(w, w.A);
-        var refused = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "uncorroborated" });
-        await AssertRefusedKeepingNothing(w, w.A, refused, ReadOnlyReason.ClockUncorroborated, AlertKind.ClockUncorroborated, before);
-
-        await w.Heal(w.A, w.B);
-        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
-
-        await AssertCorroboratedNow(w, w.A);
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "corroborated by the peer" })).AssertCommitted();
-        await w.AssertFreshOk(w.A, w.B);
-    }
-
-    [CaseFact("C-005", "T-5")]
-    public async Task C005_a_peer_whose_clock_disagrees_by_more_than_the_bound_does_not_corroborate_a_rebooted_time()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
-        await w.Settle();
-        await w.Cut(w.A, w.B);
-
-        // A is down for two hours while B's clock stands still, so B's clock is two hours behind A's.
-        await w.Clock(w.A, new ClockStep.Reboot(TwoHours, OperatingSystemSynchronised: false));
-        await w.Heal(w.A, w.B);
-        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "the peer disagrees" }))
-            .AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
-
-        await w.Elapse(w.B, TwoHours);
-        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
-        await AssertCorroboratedNow(w, w.A);
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "the peer agrees" })).AssertCommitted();
     }
 
     [CaseTheory("C-005", "T-5")]
@@ -148,12 +124,12 @@ public sealed class ClockGuardTests
         int downtimeMilliseconds, bool refused)
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
         await w.Cut(w.A, w.B);
 
         await w.RebootWhileOtherRuns(w.A, w.B, TimeSpan.FromMilliseconds(downtimeMilliseconds), operatingSystemSynchronised: false);
         var before = await Snapshot(w, w.A);
-        var outcome = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the reboot" });
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the reboot"));
 
         if (refused)
         {
@@ -170,7 +146,7 @@ public sealed class ClockGuardTests
     public async Task C005_after_a_reboot_the_time_is_judged_against_the_last_hlc_not_against_the_wall_clock_before_the_reboot()
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
         await w.Cut(w.A, w.B);
 
         // Idle for ten minutes, then a reboot of thirty seconds: the wall clock is 10.5 minutes ahead of
@@ -178,83 +154,141 @@ public sealed class ClockGuardTests
         await w.Elapse(TimeSpan.FromMinutes(10));
         await w.RebootWhileOtherRuns(w.A, w.B, TimeSpan.FromSeconds(30), operatingSystemSynchronised: false);
         var before = await Snapshot(w, w.A);
-        var outcome = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the reboot" });
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the reboot"));
 
         await AssertRefusedKeepingNothing(w, w.A, outcome, ReadOnlyReason.ClockUncorroborated, AlertKind.ClockUncorroborated, before);
     }
 
     [CaseFact("C-005", "T-5")]
-    public async Task C005_a_site_with_no_peer_accepts_a_rebooted_time_beyond_the_bound_with_an_audit_event()
+    public async Task C005_a_rebooted_time_that_awaits_corroboration_is_accepted_once_the_wall_clock_is_set_back_within_the_bound()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await CreateProject(w, w.A, "setup");
+        await w.Cut(w.A, w.B);
+
+        await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: false);
+        (await w.Act(new CreateProject(w.A, w.Admin, "uncorroborated", "Uncorroborated")))
+            .AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+
+        // Back to thirty seconds ahead of the last HLC.
+        await w.Clock(w.A, new ClockStep.JumpWallClock(-(TwoHours - TimeSpan.FromSeconds(30))));
+        (await w.Act(new CreateProject(w.A, w.Admin, "put-right", "Put right"))).AssertCommitted("a write once the clock is within the bound");
+    }
+
+    [CaseFact("C-005", "T-5")]
+    public async Task C005_a_site_with_no_peer_accepts_a_rebooted_time_beyond_the_bound_and_logs_an_audit_event()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
+        var before = (await w.Log(w.A)).Changes.Select(c => c.Ref.Id).ToHashSet();
 
         await w.Clock(w.A, new ClockStep.Reboot(TwoHours, OperatingSystemSynchronised: false));
+        var write = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the reboot"));
 
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the reboot" })).AssertCommitted();
-        var siteA = (await w.Replication(w.A)).Site;
-        Assert.Contains((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer && e.Site == siteA);
+        write.AssertCommitted("a write at a site with no peer, after a reboot beyond the bound");
+        var logged = (await w.Log(w.A)).Changes.Where(c => !before.Contains(c.Ref.Id)).ToList();
+        Assert.Contains(logged, c => c.Envelope.Type == new ChangeType(EntityKind.AuditEvent, OperationKind.Create));
         await AssertCorroboratedNow(w, w.A);
+    }
+
+    [CaseFact("C-005", "T-5")]
+    public async Task C005_while_a_time_awaits_corroboration_the_flag_is_read_at_each_write_and_once_a_time_is_accepted_a_change_of_it_does_nothing()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await CreateProject(w, w.A, "setup");
+        await w.Cut(w.A, w.B);
+        await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: false);
+        (await w.Act(new CreateProject(w.A, w.Admin, "uncorroborated", "Uncorroborated")))
+            .AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        (await w.Act(new CreateProject(w.A, w.Admin, "flag-on", "Flag on"))).AssertCommitted("a write once the flag reports the clock synchronised");
+        await AssertCorroboratedNow(w, w.A);
+        var accepted = (await w.Replication(w.A)).Clocks;
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        await w.Elapse(w.A, TimeSpan.FromMinutes(1));
+        (await w.Act(new CreateProject(w.A, w.Admin, "later", "Later"))).AssertCommitted();
+        var now = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(accepted.LastCorroboratedWallClock, now.LastCorroboratedWallClock);
+        Assert.Equal(accepted.LastCorroboratedSinceBoot, now.LastCorroboratedSinceBoot);
+    }
+
+    [CaseFact("C-005", "T-5")]
+    public async Task C005_after_a_reboot_whose_time_is_accepted_the_guard_measures_from_the_accepted_time()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await CreateProject(w, w.A, "setup");
+        await w.Cut(w.A, w.B);
+        await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: true);
+        (await w.Act(new CreateProject(w.A, w.Admin, "accepted", "Accepted"))).AssertCommitted();
+        var before = await Snapshot(w, w.A);
+
+        // The flag is still on, and is not read again: the jump is judged as a jump.
+        await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromMinutes(2)));
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "jumped", "Jumped"));
+
+        await AssertRefusedKeepingNothing(w, w.A, outcome, ReadOnlyReason.ClockJumped, AlertKind.ClockJumped, before);
     }
 
     [CaseFact("C-005", "T-5")]
     public async Task C005_a_service_restart_within_one_boot_keeps_the_elapsed_time_evidence_and_needs_no_corroboration()
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
         await w.Cut(w.A, w.B);
         await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
 
         await w.RestartServiceWhileOtherRuns(w.A, w.B, TwoHours);
 
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the restart" })).AssertCommitted();
+        (await w.Act(new CreateProject(w.A, w.Admin, "after", "After the restart"))).AssertCommitted();
         (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockUncorroborated);
+    }
+
+    [CaseFact("C-005", "T-5")]
+    public async Task C005_a_service_restart_is_no_corroboration_and_leaves_the_readings_taken_at_the_last_one()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await CreateProject(w, w.A, "setup");
+        await w.Cut(w.A, w.B);
+        var before = (await w.Replication(w.A)).Clocks;
+
+        await w.RestartServiceWhileOtherRuns(w.A, w.B, TwoHours);
+
+        var after = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(before.LastCorroboratedWallClock, after.LastCorroboratedWallClock);
+        Assert.Equal(before.LastCorroboratedSinceBoot, after.LastCorroboratedSinceBoot);
     }
 
     [CaseFact("C-005", "T-5")]
     public async Task C005_a_jump_after_a_service_restart_is_refused_as_a_jump()
     {
         await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await CreateProject(w, w.A, "setup");
 
         await w.RestartServiceWhileOtherRuns(w.A, w.B, TwoHours);
         var before = await Snapshot(w, w.A);
         await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromHours(1)));
-        var outcome = await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "after the jump" });
+        var outcome = await w.Act(new CreateProject(w.A, w.Admin, "after", "After the jump"));
 
         await AssertRefusedKeepingNothing(w, w.A, outcome, ReadOnlyReason.ClockJumped, AlertKind.ClockJumped, before);
     }
 
-    [CaseFact("C-005", "T-5")]
-    public async Task C005_the_operating_systems_flag_is_read_at_a_reboot_and_never_continuously()
-    {
-        await using var w = await SpecWorld.TwoSites();
-        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
-        await w.Cut(w.A, w.B);
-        await w.RebootWhileOtherRuns(w.A, w.B, TwoHours, operatingSystemSynchronised: false);
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "uncorroborated" }))
-            .AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
-
-        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "flag changed while running" }))
-            .AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
-
-        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true));
-        await AssertCorroboratedNow(w, w.A);
-        (await w.Act(new UpdatePage(w.A, w.Admin, page) { Title = "flag read at the next reboot" })).AssertCommitted();
-    }
-
     // ---- Helpers ---------------------------------------------------------------------------
 
-    private sealed record Before(ChangeLogState Log, Hlc? LastHlc);
+    internal sealed record Before(ChangeLogState Log, Hlc? LastHlc);
 
-    private static async Task<Before> Snapshot(SpecWorld w, SiteRef site) =>
+    private static Task<WriteOutcome<EntityRef>> CreateProject(SpecWorld w, SiteRef site, string key) =>
+        w.ActAssertCommitted(new CreateProject(site, w.Admin, key, key));
+
+    internal static async Task<Before> Snapshot(SpecWorld w, SiteRef site) =>
         new(await w.Log(site), (await w.Replication(site)).LastHlc);
 
-    // T-5: the site refuses to write, goes read-only and raises an alert; the refused write keeps
-    // nothing and stamps nothing.
-    private static async Task AssertRefusedKeepingNothing(
-        SpecWorld w, SiteRef site, WriteOutcome<Done> outcome, ReadOnlyReason reason, AlertKind alert, Before before)
+    // T-5: the site refuses the write and raises an alert; the refused write keeps nothing and
+    // stamps nothing.
+    internal static async Task AssertRefusedKeepingNothing<T>(
+        SpecWorld w, SiteRef site, WriteOutcome<T> outcome, ReadOnlyReason reason, AlertKind alert, Before before)
     {
         outcome.AssertRefused(RefusalKind.ReadOnly, reason);
         var replication = await w.Replication(site);
@@ -265,7 +299,7 @@ public sealed class ClockGuardTests
     }
 
     // T-5: corroboration is an event that keeps the wall-clock and suspend-counting readings taken then.
-    private static async Task AssertCorroboratedNow(SpecWorld w, SiteRef site)
+    internal static async Task AssertCorroboratedNow(SpecWorld w, SiteRef site)
     {
         var clocks = (await w.Replication(site)).Clocks;
         Assert.Equal(clocks.WallClock, clocks.LastCorroboratedWallClock);
