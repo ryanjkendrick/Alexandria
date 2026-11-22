@@ -16,7 +16,7 @@ States: not started, briefed, tests frozen, in implementation, in review, merged
 | P0-3 | merged | `feature/p0-3-catalogue` | [3](https://github.com/ryanjkendrick/Alexandria/pull/3) | Sonnet, medium; reviewed twice by Opus, high; guards by the lead | [P0-3](reviews/P0-3.md) | the checks of pull request 3 | - |
 | P0-4 | merged | `feature/p0-4-contract` | [5](https://github.com/ryanjkendrick/Alexandria/pull/5) | Opus, xhigh; reviewed three times by Opus, xhigh | [P0-4](reviews/P0-4.md) | the checks of pull request 5 | none. The contract is frozen. The rules it changed merged as pull requests [4](https://github.com/ryanjkendrick/Alexandria/pull/4) and [6](https://github.com/ryanjkendrick/Alexandria/pull/6) |
 | P0-5 | briefed | `feature/p0-5-engine` | - | - | - | - | - |
-| P0-6 | briefed | `feature/p0-6-spec-support`, then `feature/p0-6-spec-<group>` | - | - | - | - | The shared support first ([brief](briefs/P0-6-support.md)); then nine groups in three waves ([groups](spec-groups.md)) |
+| P0-6 | in implementation | `feature/p0-6-spec-<group>` | support: [8](https://github.com/ryanjkendrick/Alexandria/pull/8) | support: Opus, high; reviewed by Opus, xhigh | [support](reviews/P0-6-support.md) | support: the checks of pull request 8 | The shared support is merged and frozen. Nine groups in three waves remain ([groups](spec-groups.md)); none started |
 | P0-7 | not started | - | - | - | - | - | - |
 | P0-8 | not started | - | - | - | - | - | - |
 | P0-9 | not started | - | - | - | - | - | - |
