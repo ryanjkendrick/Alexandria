@@ -247,9 +247,17 @@ public sealed partial class SiteService
 
             foreach (var incarnation in retired.Keys)
             {
-                var held = seeded.GetValueOrDefault(new OriginStream(self, incarnation), Sequence.Zero);
+                // The seeded cursor as it is, with the creation time lag is read from (T-7); none held is zero.
+                var seededCursor = seed.StartingCursors.FirstOrDefault(c => c.Stream == new OriginStream(self, incarnation));
                 await writer.Put(
-                    new ReplicationCursorRow { OriginSite = self, OriginIncarnation = incarnation, ReceivedSequence = held, AppliedWatermark = held },
+                    new ReplicationCursorRow
+                    {
+                        OriginSite = self,
+                        OriginIncarnation = incarnation,
+                        ReceivedSequence = seededCursor?.Sequence ?? Sequence.Zero,
+                        AppliedWatermark = seededCursor?.Sequence ?? Sequence.Zero,
+                        AppliedCreatedAt = seededCursor?.AppliedCreatedAt,
+                    },
                     cancellationToken);
             }
 

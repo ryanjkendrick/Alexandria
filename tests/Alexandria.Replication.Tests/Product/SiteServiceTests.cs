@@ -101,7 +101,7 @@ public sealed class SiteServiceTests
         var earlierStream = new OriginStream(SiteB, earlier);
         var seed = document with
         {
-            StartingCursors = [.. document.StartingCursors, new StartingCursor(earlierStream, new Sequence(40), null)],
+            StartingCursors = [.. document.StartingCursors, new StartingCursor(earlierStream, new Sequence(40), Start.AddMinutes(-7))],
             Rows = document.Rows with
             {
                 Sites =
@@ -127,6 +127,7 @@ public sealed class SiteServiceTests
         Assert.Equal(RestorePhase.Adopted, loaded.Phase);
         var cursor = Assert.Single(await b.Read(r => r.Cursors(default)), c => c.Stream == earlierStream);
         Assert.Equal((new Sequence(40), new Sequence(40)), (cursor.ReceivedSequence, cursor.AppliedWatermark));
+        Assert.Equal(Start.AddMinutes(-7), cursor.AppliedCreatedAt);
         var own = Assert.Single(await b.Read(r => r.Sites(default)), s => s.Id == SiteB);
         Assert.Equal(new Sequence(50), own.RetiredIncarnations[earlier]);
         Assert.Equal(new Sequence(50), (await b.Site.ObserveReplication(Cancel)).HighWaterMark[earlierStream]);
