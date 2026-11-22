@@ -45,14 +45,6 @@ internal sealed partial class SiteLogic
 
     private static WriteOutcome<T> Refused<T>(RefusalKind kind) => new(default, new Refusal(kind), ValueList<ChangeRef>.Empty);
 
-    /// <summary>The refusal that comes first: the site is read-only or has not adopted its incarnation.</summary>
-    public Refusal? ReadOnlyRefusal() =>
-        Store.Incarnation is null
-            ? new Refusal(RefusalKind.NotAdopted)
-            : Store.Mode == SiteMode.Maintenance
-                ? new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Maintenance }
-                : null;
-
     public WriteOutcome<T> Write<T>(SiteWrite<T> write)
     {
         ArgumentNullException.ThrowIfNull(write);
@@ -83,6 +75,7 @@ internal sealed partial class SiteLogic
             CreateConversation w => CreateConversation(w),
             AddMessage w => AddMessage(w),
             ConfigurePeer w => ConfigurePeer(w),
+            AcceptSkew w => AcceptSkew(w),
             _ => throw new SiteHostNotImplementedException(write.GetType().Name, "a later stage of P0-7 (derived data, the purge, deregistration, the override)"),
         };
         return (WriteOutcome<T>)outcome;

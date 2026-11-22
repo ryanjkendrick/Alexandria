@@ -66,12 +66,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public Task Start()
     {
         StartService();
-        Observe(l =>
+        return Transact(l =>
         {
             l.OnStart();
             return 0;
         });
-        return Task.CompletedTask;
     }
 
     public Task Stop()
@@ -158,7 +157,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
         DeliveryReport Report(ExchangeResult result) =>
-            new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+            new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered))
+            {
+                FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
+                ResponderFenced = handshake.ResponderFenced,
+                PullerFenced = handshake.PullerFenced,
+            };
 
         if (handshake.Result != ExchangeResult.Completed)
         {
@@ -211,11 +215,32 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 
-    public Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer) =>
-        throw new SiteHostNotImplementedException("RestoreBackup", "stage 3 of P0-7 (restore and incarnations)");
+    /// <summary>I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach.</summary>
+    private async Task<PeerAnswer?> CallIncarnations(IPeerChannel peer)
+    {
+        var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        {
+            return null;
+        }
 
-    public Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer) =>
-        throw new SiteHostNotImplementedException("EnableReplication", "stage 3 of P0-7 (restore and incarnations)");
+        return new PeerAnswer(
+            [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
+            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero));
+    }
+
+    public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
+    {
+        StartService();
+        var answer = await CallIncarnations(peer);
+        return await Transact(l => l.Restore(restore, answer));
+    }
+
+    public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
+    {
+        var answer = await CallIncarnations(peer);
+        return await Transact(l => l.EnableReplication(answer));
+    }
 
     public Task<RestoreReport> CompleteRestore() => Transact(l => l.CompleteRestore());
 
@@ -225,16 +250,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         StartService();
         var payload = SeedPayload.FromFile(seed);
-
-        // I-6: the read-only incarnation call, which records nothing at the peer; a refusal means a peer it cannot reach.
-        List<IncarnationEntry>? reported = null;
-        var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
-        if (answer is not null && Wire.Read(answer) is { } json && (string)json["Result"]! == "Ok")
-        {
-            reported = [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))];
-        }
-
-        return await Transact(l => l.LoadSeed(payload, reported));
+        var answer = await CallIncarnations(peer);
+        return await Transact(l => l.LoadSeed(payload, answer));
     }
 
     // ---- Observations ----------------------------------------------------------------------------------------------

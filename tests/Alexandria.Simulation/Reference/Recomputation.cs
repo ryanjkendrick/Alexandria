@@ -30,7 +30,7 @@ internal static class Recomputation
     public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current)
     {
         var existing = ExistingInRows(baseRows);
-        var remaining = records.Where(r => !r.Excluded && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
+        var remaining = records.Where(r => !r.Excluded && !r.Deferred && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
         var counted = new List<ChangeRecord>();
         bool progress;
         do
@@ -94,14 +94,30 @@ internal static class Recomputation
     /// <summary>R-1: a register holds the value with the highest HLC, whatever the order of arrival.</summary>
     private static Register<T> Put<T>(Register<T> current, T value, Hlc hlc) => hlc > current.Hlc ? new Register<T>(value, hlc) : current;
 
+    private static Coordinates Contest(Dictionary<EntityRef, Hlc> originHlc, EntityRef entity, Coordinates held, Coordinates incoming, Hlc hlc)
+    {
+        var winner = LowerOrigin(held, originHlc.TryGetValue(entity, out var known) ? known : null, incoming, hlc);
+        if (winner == incoming)
+        {
+            originHlc[entity] = hlc;
+        }
+
+        return winner;
+    }
+
     /// <summary>R-1: a restore register keeps its maximum.</summary>
     private static Hlc? Latest(Hlc? current, Hlc hlc) => current is { } c && c >= hlc ? c : hlc;
 
-    /// <summary>N-2, N-3: of two creations of one row, the coordinates of the lowest site id are kept.</summary>
-    private static Coordinates LowerOrigin(Coordinates a, Coordinates b)
+    /// <summary>N-2, N-3: of two creations of one row, the coordinates of the lowest site id are kept, and of two from one site (two incarnations) the one with the lowest HLC. A row the seed delivered has no known creation HLC and counts as the lowest.</summary>
+    private static Coordinates LowerOrigin(Coordinates a, Hlc? ha, Coordinates b, Hlc hb)
     {
         var bySite = a.Origin.CompareTo(b.Origin);
-        return bySite != 0 ? (bySite < 0 ? a : b) : (a.CompareTo(b) <= 0 ? a : b);
+        if (bySite != 0)
+        {
+            return bySite < 0 ? a : b;
+        }
+
+        return ha is { } held && held > hb ? b : a;
     }
 
     /// <summary>
@@ -124,6 +140,7 @@ internal static class Recomputation
         var messages = Copy<MessageView>(baseRows?.Messages);
         var auditEvents = Copy<AuditEventView>(baseRows?.AuditEvents);
         var sites = new SiteRows(baseRows);
+        var originHlc = new Dictionary<EntityRef, Hlc>();
 
         foreach (var record in counted.OrderBy(r => r.Envelope.Hlc).ThenBy(r => r.Envelope.Coordinates))
         {
@@ -274,13 +291,22 @@ internal static class Recomputation
                     break;
                 case ("Label", "Create"):
                     var label = new LabelView(change.Entity, Payload.Str(body, "Name"), change.Coordinates);
-                    labels[id] = labels.TryGetValue(id, out var oldLabel) ? oldLabel with { Origin = LowerOrigin(oldLabel.Origin, change.Coordinates) } : label;
+                    if (labels.TryGetValue(id, out var oldLabel))
+                    {
+                        labels[id] = oldLabel with { Origin = Contest(originHlc, change.Entity, oldLabel.Origin, change.Coordinates, hlc) };
+                    }
+                    else
+                    {
+                        labels[id] = label;
+                        originHlc[change.Entity] = hlc;
+                    }
+
                     break;
                 case ("ProjectMembership", "SetMember"):
                 case ("LocalGroupMembership", "SetMember"):
                 case ("LabelAssignment", "SetMember"):
                 case ("RoleAssignment", "SetMember"):
-                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body);
+                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc);
                     break;
                 case ("Principal", "Create"):
                     var created = new PrincipalView(
@@ -289,13 +315,19 @@ internal static class Recomputation
                         change.Coordinates,
                         new(Payload.Str(body, "DisplayName"), hlc),
                         new(false, hlc));
-                    principals[id] = principals.TryGetValue(id, out var oldPrincipal)
-                        ? oldPrincipal with
+                    var hadPrincipal = principals.TryGetValue(id, out var oldPrincipal);
+                    principals[id] = hadPrincipal
+                        ? oldPrincipal! with
                         {
-                            Origin = LowerOrigin(oldPrincipal.Origin, change.Coordinates),
-                            DisplayName = Put(oldPrincipal.DisplayName, created.DisplayName.Value, hlc),
+                            Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
+                            DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
                         }
                         : created;
+                    if (!hadPrincipal)
+                    {
+                        originHlc[change.Entity] = hlc;
+                    }
+
                     break;
                 case ("Principal", "Update"):
                     var principal = principals[id];
@@ -409,7 +441,7 @@ internal static class Recomputation
             : [];
 
     /// <summary>R-3, N-2, R-8: one row per relation; its register holds the value with the highest HLC; its coordinates are the lowest site's creation.</summary>
-    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body)
+    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<EntityRef, Hlc> originHlc)
     {
         var hlc = change.Hlc;
         var creates = Payload.Flag(body, "Created");
@@ -422,7 +454,12 @@ internal static class Recomputation
         };
         if (held is not null && creates)
         {
-            view = view with { Origin = LowerOrigin(view.Origin, change.Coordinates) };
+            view = view with { Origin = Contest(originHlc, change.Entity, view.Origin, change.Coordinates, hlc) };
+        }
+
+        if (held is null)
+        {
+            originHlc[change.Entity] = hlc;
         }
 
         if (Payload.Has(body, "Role"))
