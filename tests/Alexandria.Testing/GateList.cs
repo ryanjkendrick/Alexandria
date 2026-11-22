@@ -24,7 +24,7 @@ public sealed class GateList
     /// <summary>Builds a gate list from phases directly.</summary>
     public static GateList Of(params string[] phases) => Parse(string.Join('\n', phases));
 
-    /// <summary>Reads a gate file. Fails on a phase that does not exist or is listed twice.</summary>
+    /// <summary>Reads a gate file. Fails on a phase that does not exist, is listed twice, or leaves out an earlier phase.</summary>
     public static GateList Parse(string text, string source = "gate file")
     {
         var phases = new List<string>();
@@ -50,7 +50,18 @@ public sealed class GateList
             }
         }
 
-        return new GateList([.. phases.OrderBy(Testing.Phases.Order)]);
+        var ordered = phases.OrderBy(Testing.Phases.Order).ToList();
+        for (var i = 0; i < ordered.Count; i++)
+        {
+            if (ordered[i] != Testing.Phases.All[i])
+            {
+                throw new CatalogueException(
+                    $"{source}: phase {ordered[i]} is enforced but {Testing.Phases.All[i]} is not; " +
+                    "the phases must be a prefix of roadmap order.");
+            }
+        }
+
+        return new GateList(ordered);
     }
 
     /// <summary>True when the phase's gate is enforced.</summary>

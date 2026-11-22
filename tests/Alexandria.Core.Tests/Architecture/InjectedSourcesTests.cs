@@ -1,119 +1,154 @@
+using Alexandria.Core.Tests.Architecture.Fixtures;
 using Alexandria.Testing;
 
 namespace Alexandria.Core.Tests.Architecture;
 
 public class InjectedSourcesTests
 {
-    private static List<SourceUse> ScanSource()
+    private const string Fixtures = "Alexandria.Core.Tests.Architecture.Fixtures.";
+
+    private static readonly Lazy<IlScan> FixtureScan = new(() => IlScanner.Scan(typeof(DirectCall).Assembly.Location));
+
+    // The assemblies of src, found beside their projects. Core.Tests references every src project (for
+    // build order only, without referencing its assembly), so each is built before this test runs.
+    private static IReadOnlyList<(string Name, string Path)> SourceAssemblies()
     {
-        var uses = new List<SourceUse>();
-        foreach (var path in Directory.EnumerateFiles(RepoLayout.Source, "*.cs", SearchOption.AllDirectories))
-        {
-            var relative = Path.GetRelativePath(RepoLayout.Source, path).Replace('\\', '/');
-            if (relative.Contains("/obj/", StringComparison.Ordinal) || relative.Contains("/bin/", StringComparison.Ordinal))
-            {
-                continue;
-            }
-
-            uses.AddRange(InjectedSourceScanner.Scan(relative, File.ReadAllText(path)));
-        }
-
-        return uses;
+        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var framework = output.Name;
+        var configuration = output.Parent!.Name;
+        return [.. Directory.EnumerateFiles(RepoLayout.Source, "*.csproj", SearchOption.AllDirectories)
+            .Select(p => Path.GetFileNameWithoutExtension(p))
+            .Order(StringComparer.Ordinal)
+            .Select(name => (name, Path.Combine(RepoLayout.Source, name, "bin", configuration, framework, name + ".dll")))];
     }
 
     [Fact]
-    public void Source_under_src_takes_its_clock_identifiers_and_randomness_from_injected_sources()
+    public void Every_assembly_under_src_is_scanned_and_takes_its_clock_identifiers_and_randomness_from_injected_sources()
     {
-        var uses = ScanSource();
+        var assemblies = SourceAssemblies();
+        var missing = assemblies.Where(a => !File.Exists(a.Path)).ToList();
+        Assert.True(
+            missing.Count == 0,
+            "These src assemblies were not found, so they were not scanned; give Alexandria.Core.Tests a ProjectReference with " +
+            "ReferenceOutputAssembly=\"false\" to each, and build the solution: " + string.Join(", ", missing.Select(m => $"{m.Name} ({m.Path})")));
+        Assert.NotEmpty(assemblies);
+
+        var scans = assemblies.Select(a => IlScanner.Scan(a.Path)).ToList();
         var exceptions = InjectedSourceExceptions.Load();
 
-        var unexcused = InjectedSourceExceptions.Unexcused(uses, exceptions);
+        var unexcused = scans.SelectMany(s => InjectedSourceExceptions.Unexcused(s, exceptions)).ToList();
         Assert.True(
             unexcused.Count == 0,
-            string.Join(Environment.NewLine, unexcused.Select(u => $"{u.File}({u.Line}): direct use of {u.Token}; inject it, or list the file in injected-source-exceptions.txt with a reason.")));
+            string.Join(
+                Environment.NewLine,
+                unexcused.Select(u => $"{u.Assembly}: {u.Type} ({u.Method}) uses {u.Member}; inject it, or list it in injected-source-exceptions.txt with a reason.")));
 
-        var stale = InjectedSourceExceptions.Stale(uses, exceptions);
+        var stale = InjectedSourceExceptions.Stale(scans, exceptions);
         Assert.True(
             stale.Count == 0,
-            string.Join(Environment.NewLine, stale.Select(e => $"injected-source-exceptions.txt lists {e.File} | {e.Token}, which no longer occurs.")));
+            string.Join(Environment.NewLine, stale.Select(e => $"injected-source-exceptions.txt lists {e.Assembly} | {e.Type} | {e.Member}, which no longer occurs.")));
     }
 
     [Theory]
-    [InlineData("var t = DateTime.Now;", "DateTime.Now")]
-    [InlineData("var t = System.DateTime.UtcNow;", "DateTime.UtcNow")]
-    [InlineData("var t = DateTimeOffset.Now;", "DateTimeOffset.Now")]
-    [InlineData("var t = DateTimeOffset.UtcNow;", "DateTimeOffset.UtcNow")]
-    [InlineData("var s = Stopwatch.StartNew();", "Stopwatch")]
-    [InlineData("var s = new System.Diagnostics.Stopwatch();", "Stopwatch")]
-    [InlineData("var n = Environment.TickCount;", "Environment.TickCount")]
-    [InlineData("var n = Environment.TickCount64;", "Environment.TickCount")]
-    [InlineData("var id = Guid.NewGuid();", "Guid.NewGuid")]
-    [InlineData("var id = Guid.CreateVersion7();", "Guid.CreateVersion7")]
-    [InlineData("var r = Random.Shared.Next();", "Random.Shared")]
-    [InlineData("var r = new Random(1);", "new Random")]
-    [InlineData("var b = RandomNumberGenerator.GetBytes(8);", "RandomNumberGenerator")]
-    [InlineData("var c = TimeProvider.System;", "TimeProvider.System")]
-    [InlineData("var t = $\"at {DateTime.UtcNow}\";", "DateTime.UtcNow")]
-    public void The_scanner_finds_each_banned_use(string code, string token)
+    [InlineData("DirectCall", "System.DateTime::get_UtcNow")]
+    [InlineData("QualifiedCall", "System.Guid::NewGuid")]
+    [InlineData("UsingStaticCall", "System.Guid::NewGuid")]
+    [InlineData("AliasCall", "System.DateTime::get_Now")]
+    [InlineData("LineBreakCall", "System.DateTimeOffset::get_UtcNow")]
+    [InlineData("TargetTypedNew", "System.Random::.ctor")]
+    [InlineData("MethodGroup", "System.Guid::CreateVersion7")]
+    [InlineData("LambdaCall", "System.DateTime::get_Today")]
+    [InlineData("AsyncCall", "System.Threading.Tasks.Task::Delay")]
+    [InlineData("LocalFunctionCall", "System.Diagnostics.Stopwatch::GetTimestamp")]
+    [InlineData("TickCall", "System.Environment::get_TickCount64")]
+    [InlineData("SystemProvider", "System.TimeProvider::get_System")]
+    public void The_scanner_finds_each_way_of_writing_a_banned_call(string fixture, string member)
     {
-        var use = Assert.Single(InjectedSourceScanner.Scan("X.cs", code));
+        var uses = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + fixture).ToList();
 
-        Assert.Equal(token, use.Token);
-        Assert.Equal(1, use.Line);
-    }
-
-    [Theory]
-    [InlineData("// DateTime.Now is not allowed")]
-    [InlineData("/* Guid.NewGuid() */ var x = 1;")]
-    [InlineData("var s = \"DateTime.UtcNow\";")]
-    [InlineData("var s = @\"Guid.NewGuid() \"\"quoted\"\" Stopwatch\";")]
-    [InlineData("var s = \"\"\"\nStopwatch\n\"\"\";")]
-    [InlineData("var c = '\"'; var d = 1; // new Random")]
-    [InlineData("var x = clock.GetUtcNow(); var y = new RandomSource(); var z = MyDateTime.Now;")]
-    [InlineData("var t = timeProvider.GetTimestamp();")]
-    public void The_scanner_ignores_comments_strings_and_lookalikes(string code)
-    {
-        Assert.Empty(InjectedSourceScanner.Scan("X.cs", code));
+        var use = Assert.Single(uses.DistinctBy(u => u.Member));
+        Assert.Equal(member, use.Member);
     }
 
     [Fact]
-    public void The_scanner_reports_line_numbers_after_multi_line_comments_and_strings()
+    public void The_scanner_attributes_a_closure_or_state_machine_to_its_outermost_type()
     {
-        const string code = "/* one\ntwo */\nvar s = @\"a\nb\";\nvar t = DateTime.Now;\n";
+        var lambda = Assert.Single(FixtureScan.Value.Uses, u => u.Type == Fixtures + "LambdaCall");
+        var async = Assert.Single(FixtureScan.Value.Uses, u => u.Type == Fixtures + "AsyncCall");
 
-        var use = Assert.Single(InjectedSourceScanner.Scan("X.cs", code));
-
-        Assert.Equal(5, use.Line);
+        Assert.Contains("+", lambda.Method, StringComparison.Ordinal);
+        Assert.Contains("MoveNext", async.Method, StringComparison.Ordinal);
     }
 
     [Fact]
-    public void An_unexcused_use_is_found_and_an_excepted_or_root_use_is_not()
+    public void The_scanner_finds_random_sources_and_every_timer_that_bypasses_a_time_provider()
     {
-        var uses = new[]
-        {
-            new SourceUse("Alexandria.Core/Clock.cs", 3, "DateTime.UtcNow"),
-            new SourceUse("Alexandria.Web/Program.cs", 9, "TimeProvider.System"),
-            new SourceUse("Alexandria.Web/Program.cs", 10, "Guid.NewGuid"),
-            new SourceUse("Alexandria.Core/Other.cs", 1, "TimeProvider.System"),
-            new SourceUse("Alexandria.Jobs/Id.cs", 2, "Guid.NewGuid"),
-        };
-        var exceptions = InjectedSourceExceptions.Parse("Alexandria.Jobs/Id.cs | Guid.NewGuid | identifier of a log line only\n");
-
-        var unexcused = InjectedSourceExceptions.Unexcused(uses, exceptions);
+        var random = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + "RandomSources").Select(u => u.Member).Order();
+        var timers = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + "TimerCalls").Select(u => u.Member).Order();
 
         Assert.Equal(
-            ["Alexandria.Core/Clock.cs", "Alexandria.Web/Program.cs", "Alexandria.Core/Other.cs"],
-            unexcused.Select(u => u.File));
-        Assert.Equal(10, unexcused[1].Line);
+            ["System.IO.Path::GetRandomFileName", "System.Random::get_Shared", "System.Security.Cryptography.RandomNumberGenerator::GetInt32"],
+            random);
+        Assert.Equal(
+            [
+                "System.Threading.CancellationTokenSource::.ctor",
+                "System.Threading.CancellationTokenSource::CancelAfter",
+                "System.Threading.PeriodicTimer::.ctor",
+                "System.Threading.Thread::Sleep",
+                "System.Threading.Timer::.ctor",
+                "System.Timers.Timer::.ctor",
+            ],
+            timers);
     }
 
     [Fact]
-    public void An_exception_with_no_matching_use_is_stale_and_one_without_a_reason_is_rejected()
+    public void The_scanner_allows_the_overloads_that_take_a_time_provider_and_everything_unrelated()
     {
-        var exceptions = InjectedSourceExceptions.Parse("A.cs | Stopwatch | timing a log line\n");
+        Assert.DoesNotContain(FixtureScan.Value.Uses, u => u.Type == Fixtures + "Clean");
+    }
 
-        Assert.Single(InjectedSourceExceptions.Stale([], exceptions));
-        Assert.Throws<InvalidOperationException>(() => InjectedSourceExceptions.Parse("A.cs | Stopwatch\n"));
-        Assert.Throws<InvalidOperationException>(() => InjectedSourceExceptions.Parse("A.cs | Stopwatch | \n"));
+    [Fact]
+    public void The_scanner_reads_the_entry_point_type_of_an_executable()
+    {
+        var host = IlScanner.Scan(typeof(DirectCall).Assembly.Location);
+
+        Assert.NotNull(host.EntryPointType);
+        Assert.Equal("Alexandria.Core.Tests", host.Assembly);
+    }
+
+    [Fact]
+    public void An_exception_excuses_one_types_use_of_one_member_and_a_host_entry_point_may_name_the_system_provider()
+    {
+        var scan = new IlScan(
+            "Alexandria.Web",
+            "Program",
+            [
+                new BannedUse("Alexandria.Web", "Program", InjectedSourceExceptions.SystemProvider, "Main"),
+                new BannedUse("Alexandria.Web", "Program", "System.Guid::NewGuid", "Main"),
+                new BannedUse("Alexandria.Web", "Other", InjectedSourceExceptions.SystemProvider, "Run"),
+                new BannedUse("Alexandria.Web", "Ids", "System.Guid::NewGuid", "Make"),
+                new BannedUse("Alexandria.Web", "Ids", "System.Guid::CreateVersion7", "Make"),
+            ]);
+        var exceptions = InjectedSourceExceptions.Parse("Alexandria.Web | Ids | System.Guid::NewGuid | identifier of a log line only\n");
+
+        var unexcused = InjectedSourceExceptions.Unexcused(scan, exceptions);
+
+        Assert.Equal(
+            ["Program|System.Guid::NewGuid", "Other|System.TimeProvider::get_System", "Ids|System.Guid::CreateVersion7"],
+            unexcused.Select(u => $"{u.Type}|{u.Member}"));
+    }
+
+    [Fact]
+    public void A_library_entry_point_gets_no_allowance_and_a_stale_exception_is_found()
+    {
+        var scan = new IlScan(
+            "Alexandria.Jobs",
+            "Program",
+            [new BannedUse("Alexandria.Jobs", "Program", InjectedSourceExceptions.SystemProvider, "Main")]);
+        var exceptions = InjectedSourceExceptions.Parse("A | T | System.Guid::NewGuid | reason\n");
+
+        Assert.Single(InjectedSourceExceptions.Unexcused(scan, []));
+        Assert.Single(InjectedSourceExceptions.Stale([scan], exceptions));
+        Assert.Throws<CatalogueException>(() => InjectedSourceExceptions.Parse("A | T | System.Guid::NewGuid\n"));
     }
 }

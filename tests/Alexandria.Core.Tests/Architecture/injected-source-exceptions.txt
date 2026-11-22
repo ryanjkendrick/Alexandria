@@ -1,4 +1,6 @@
-# Permitted direct uses of the wall clock, a stopwatch or tick count, a new identifier or a random
-# source in src. One per line: file (relative to src, forward slashes) | token | reason.
-# Composition roots (Program.cs of Alexandria.Web, Alexandria.Cli and Alexandria.Inference) may name
-# TimeProvider.System without a line here. Nothing else is excepted today.
+# Permitted direct uses of the wall clock, a stopwatch or tick count, a new identifier, a random
+# source or a timer that bypasses an injected TimeProvider, found in the compiled assemblies of src.
+# One per line: assembly | outermost type that makes the call | member | reason.
+# The member is written as in the test output, for example System.Guid::NewGuid.
+# The entry-point type of Alexandria.Web, Alexandria.Cli and Alexandria.Inference may use
+# System.TimeProvider::get_System without a line here. Nothing else is excepted today.

@@ -1,58 +1,14 @@
 using System.Text;
-using System.Text.RegularExpressions;
 
-namespace Alexandria.Core.Tests.Architecture;
+namespace Alexandria.Testing;
 
-/// <summary>One use of a source that must be injected.</summary>
-internal sealed record SourceUse(string File, int Line, string Token);
-
-/// <summary>
-/// Finds direct uses of the wall clock, a stopwatch or tick count, a new identifier or a random
-/// source in C# source text. Comments and string literals are ignored. Code reaches these through
-/// an injected abstraction so that the simulation can drive them.
-/// </summary>
-internal static class InjectedSourceScanner
+/// <summary>Helpers for tests that scan C# source text.</summary>
+public static class SourceText
 {
-    public const string TimeProviderSystem = "TimeProvider.System";
-
-    private static readonly (string Token, Regex Pattern)[] Patterns =
-    [
-        ("DateTime.Now", Word(@"DateTime\s*\.\s*Now")),
-        ("DateTime.UtcNow", Word(@"DateTime\s*\.\s*UtcNow")),
-        ("DateTimeOffset.Now", Word(@"DateTimeOffset\s*\.\s*Now")),
-        ("DateTimeOffset.UtcNow", Word(@"DateTimeOffset\s*\.\s*UtcNow")),
-        ("Stopwatch", Word(@"Stopwatch")),
-        ("Environment.TickCount", Word(@"Environment\s*\.\s*TickCount(64)?")),
-        ("Guid.NewGuid", Word(@"Guid\s*\.\s*NewGuid")),
-        ("Guid.CreateVersion7", Word(@"Guid\s*\.\s*CreateVersion7")),
-        ("Random.Shared", Word(@"Random\s*\.\s*Shared")),
-        ("new Random", Word(@"new\s+Random")),
-        ("RandomNumberGenerator", Word(@"RandomNumberGenerator")),
-        (TimeProviderSystem, Word(@"TimeProvider\s*\.\s*System")),
-    ];
-
-    /// <summary>Every banned use in <paramref name="source"/>.</summary>
-    public static IReadOnlyList<SourceUse> Scan(string file, string source)
-    {
-        var uses = new List<SourceUse>();
-        var lines = StripCommentsAndStrings(source).Split('\n');
-        for (var i = 0; i < lines.Length; i++)
-        {
-            foreach (var (token, pattern) in Patterns)
-            {
-                if (pattern.IsMatch(lines[i]))
-                {
-                    uses.Add(new SourceUse(file, i + 1, token));
-                }
-            }
-        }
-
-        return uses;
-    }
-
     /// <summary>
-    /// Replaces comments and the contents of string and character literals with spaces, keeping
-    /// line breaks so that line numbers still match.
+    /// Replaces comments and the contents of string and character literals with spaces, keeping line
+    /// breaks so that line numbers still match. The text of interpolated strings stays visible, since
+    /// its holes hold code.
     /// </summary>
     public static string StripCommentsAndStrings(string source)
     {
@@ -87,7 +43,6 @@ internal static class InjectedSourceScanner
             }
             else if (c == '$' && next == '"' && !source.AsSpan(i + 1).StartsWith("\"\"\""))
             {
-                // Interpolated string: its holes hold code, so its text stays visible to the scan.
                 output.Append("$\"");
                 i += 2;
                 while (i < source.Length && source[i] != '"' && source[i] != '\n')
@@ -103,9 +58,8 @@ internal static class InjectedSourceScanner
                     i++;
                 }
             }
-            else if (c == '@' && next == '"' || c == '$' && next == '@' || c == '@' && next == '$')
+            else if ((c == '@' && next == '"') || (c == '$' && next == '@') || (c == '@' && next == '$'))
             {
-                // Verbatim string, possibly interpolated: "" is an escaped quote.
                 var start = source.IndexOf('"', i);
                 output.Append(' ', start - i + 1);
                 i = start + 1;
@@ -167,6 +121,4 @@ internal static class InjectedSourceScanner
 
         return stop;
     }
-
-    private static Regex Word(string pattern) => new($@"(?<!\w){pattern}\b", RegexOptions.Compiled);
 }
