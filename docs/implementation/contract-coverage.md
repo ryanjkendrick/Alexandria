@@ -1,0 +1,1379 @@
+# Contract coverage
+
+Every case of the [case table](../architecture/convergence-rules.md#cases) whose phase cell lists
+`0` (112 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
+how it is set up, the action, and the observations that assert what its rules require. Where a
+case also lists a later phase, the last line says what is left to it. The semantics the calls rely
+on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
+`tests/Alexandria.Simulation/Semantics.cs`.
+
+This file follows the rules as amended after the three reviews of this package (the rulings of
+[the review record](reviews/P0-4.md), D1 to D7 and the third pass among them). It is the evidence
+that the contract can express every case, not a specification of the tests: the test authors of P0-6
+write the tests from the rules, and may express a case differently. After the cases come the rule
+questions of the reworks, the phase column, and, last, what phase 0 cannot express.
+
+## Notation
+
+```
+w = TwoSites              A and B, peers, connected; admin = w.Administrator
+X(A, ...)                 await w.Act(new X(A, admin, ...)); the actor is admin unless "as u"
+  .ok / .refused(K)       WriteOutcome committed, or Refusal.Kind == K
+  .ch[i], .hlc            the i-th change it logged (its Logs line, from 0; .ch[last] the last),
+                            and the HLC of its last transaction (each ChangeRef has its own)
+p, r0 = CreatePage(A, P)  p the page, r0 its first revision; .ch[0] the page, .ch[1] the revision
+c = CreateConversation(A as u, Documents)   an empty conversation (ruling D7)
+PublishGeneration(A, r, v1, v2, cfg, chunks)   new PublishGeneration(A, admin, r, root of r, v1,
+                            v2, cfg, chunks): the root is the source's page or document (N-H1)
+PublishEmbeddings(A, g, s) new PublishEmbeddings(A, admin, source of g, its root, g, s)
+pull B<-A [sel]           Pull(B, A, sel); sel is Everything unless given
+hs B<-A                   Pull(B, A, HandshakeOnly)
+settle; cut A|B; heal A|B Settle; SetLink.Partition; SetLink.Heal
+clock A <step>            ChangeClock(A, step); "clock *" moves every instance
+skew A +d                 clock A Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)
+                            { WallClockError = +d }: A's clock d ahead, accepted by T-5
+job A <kind>              RunJob(A, SiteJob.kind)
+S(A).R, S(A).P            State(A).Registers, State(A).Projections; P'(A) RecomputedProjections
+R(A) D(A) L(A) Rep(A)     Replication, Derived, Log, Report
+disp(A, ch)               the Disposition of ch's row in L(A); got(ch) the DeliveredChange of a pull
+txt(A, m)                 FindText(Site(A), m); "txt(*, m) empty" means at every running instance
+A#2 = Restore(bk){..}     RestoreBackup(bk){..}.Instance; "stop" is StopBeforeReplay = true
+complete X                pull X<-(the other site's open instance) Everything, so the replay
+                            reaches the high-water mark; then CompleteRestore(X).Step == Open
+seed B from A             SeedSite(ExportSeed(A), Rebuild: B) -> B#2; a seed is always taken at
+                            the other site
+Unknown(T), Removal(K:n)  SiteBuild.Current with UnknownChangeTypes {T} / RemovalVersions {K: n}
+fresh                     the case is repeated in a fresh world for each order listed
+fresh-ok                  settle; S(A) == S(B), and S(x).P == P'(x) at every running instance
+```
+
+Every case ends, unless it says otherwise, with `fresh-ok`, which is not repeated below. `p`, `q`
+are pages, `r0, r1` revisions, `P` a project, `c` a conversation, `g` a generation, `s` an embedding
+space with an embedding profile `prof` of it, `u` a principal. Markers such as `"M1"` are unique
+strings placed in content.
+
+Three facts shape many entries:
+
+- **A clock ahead of the peer's HLCs is made after creation.** The second site of a world is
+  seeded from the first and adopts after merging its HLCs (I-6), so a wall-clock offset given at
+  creation is absorbed. A case that needs a site's HLCs ahead of the other's uses `skew`, a
+  reboot with no downtime. A clock step moves one instance only: a site rebooting for d while
+  the other runs is `clock A Reboot(d, ..)` and `clock B Elapse(d)`.
+- **With two sites, each site's arrival order is fixed**: it receives only the other's stream, in
+  sequence order. A case that needs every order uses a restored observer: `B#2 = Restore(bk)
+  {Rejoin, stop}` from a backup taken before the changes, which then receives both streams (its
+  own old one is held by A, I-7) in the order the test names, and `complete B#2`.
+- **A restored or seeded instance serves no embedding space it did not serve in its backup**, and
+  a seeded one serves none at all, until `SetEmbeddingRole` says so.
+
+## Cases
+
+### C-001 Transactions that commit out of allocation order (T-1, T-2)
+```
+setup   w = TwoSites; P = CreateProject(A); p, _ = CreatePage(A, P); q, _ = CreatePage(A, P)
+act     Race(UpdatePage(A, p){Title}, UpdatePage(A, q){Title}) x100; after each: pull B<-A
+verify  L(A), own stream: sequences gap-free; sequence order == .hlc order; no two .hlc equal
+        R(B).Cursors[A's stream].Applied == A's head; every change of A is in L(B)
+```
+Honest only with real concurrency: phase 0 demonstrates it in the PostgreSQL run of P0-19.
+
+### C-002 A site clock 90 seconds fast (T-3, T-4)
+```
+setup   w = TwoSites; p, _ = CreatePage(A, P); settle
+act     skew A +90 s; a = UpdatePage(A, p){Title="a"}; pull B<-A
+assert  got(a): Buffered ClockSkew, MovedClock false; R(B).Buffer has a; Rep(B) ClockSkewDeferred
+        with Origin A; R(B).Cursors[A].Applied < a.ch[0].Sequence
+act     clock * Elapse(31 s); pull B<-A            // a is now 59 s ahead of B's wall clock
+assert  a in FromBuffer: Applied, MovedClock true; S(B).R.Pages[p].Title == ("a", a.hlc)
+act     b = UpdatePage(B, p){Title="b"}; UpdatePage(A, p){Position="x"}; settle
+assert  b.hlc > a.hlc; Title == ("b", b.hlc) at both; disp(A, b) Applied; S(A).R == S(B).R
+```
+
+### C-003 A clock that jumps thirty days forward while running (T-5)
+```
+setup   w = TwoSites; p, _ = CreatePage(A, P)
+act     clock A JumpWallClock(+30 d); UpdatePage(A, p){Title}
+assert  .refused(ReadOnly), ReadOnlyReason ClockJumped; Rep(A) ClockJumped active;
+        L(A) gains no change; R(A).LastHlc unchanged
+```
+
+### C-004 A deferred stream accepted with the override (T-4, T-6)
+```
+setup   w = TwoSites; p; settle; skew A +1 h; a = UpdatePage(A, p){Title}; pull B<-A
+        // got(a) Buffered ClockSkew
+act     AcceptSkew(B, origin A).ok; pull B<-A
+assert  a Applied with a.hlc unaltered; R(B).LastHlc >= a.hlc; Rep(B) SkewAccepted;
+        S(B).R.AuditEvents has one with Action SkewAccepted
+act     b = UpdatePage(B, p){Title}; pull A<-B
+assert  got(b) Applied, not Buffered; R(A).Buffer empty; no second AcceptSkew
+```
+
+### C-005 Reboots and a service restart (T-5)
+```
+setup   w = TwoSites; p
+beyond, corroborated    clock A Reboot(2 h, OperatingSystemSynchronised: true);
+                        clock B Elapse(2 h); UpdatePage(A, p).ok
+beyond, uncorroborated  cut A|B; clock A Reboot(2 h, false); clock B Elapse(2 h)
+                        UpdatePage(A, p).refused(ReadOnly, ClockUncorroborated); Rep(A)
+                        ClockUncorroborated
+                        heal A|B; hs A<-B                 // the peer's clock agrees
+                        UpdatePage(A, p).ok
+within the bound        clock A Reboot(30 s, false); clock B Elapse(30 s); UpdatePage(A, p).ok
+no peer                 w = TwoSites { RegisterPeers = false }; clock A Reboot(2 h, false);
+                        UpdatePage(A, p).ok; S(A).R.AuditEvents has ClockAcceptedWithoutPeer
+restart                 clock A RestartService(2 h); clock B Elapse(2 h); UpdatePage(A, p).ok
+restart then jump       clock A RestartService(2 h); clock B Elapse(2 h);
+                        clock A JumpWallClock(+1 h); UpdatePage(A, p).refused(ReadOnly,
+                        ClockJumped)
+```
+After each accepted time, and after the exchange in which B's clock agreed, R(A).Clocks
+.LastCorroboratedWallClock is that time (rulings Q5, D2). Later (1B): the platform's boot clock and
+synchronisation flag.
+
+### C-006 A backward clock jump at the origin followed by a delete (K-2, X-3)
+```
+setup   w = TwoSites; p; settle
+act     clock A JumpWallClock(-100 d); d = Delete(A, p); settle
+        daily: clock * Elapse(1 d); settle; job B Retention
+assert  B's PurgesIssued is empty on every day before 90 d have passed on B's wall clock since
+        the latest of (d's CreatedAt, B's stored time for d, d.hlc physical) and in B's running
+        time since stored, and == [p] on the first day both have
+        job A Retention issues nothing meanwhile: A's wall clock is behind its own HLC
+```
+A backward jump needs no guard (T-5), so A's writes are accepted throughout.
+
+### C-007 Restoring the same backup twice; two concurrent restores (I-1, I-4, I-5)
+```
+setup   w = TwoSites; bk = TakeBackup(A); writes at A; settle
+twice   A#2 = Restore(bk){Rejoin}; A#3 = Restore(bk){Rejoin}     // A#3 replaces A#2
+assert  A#2's incarnation != A#3's; at R(B) and R(A#3) exactly one KnownIncarnation of A is
+        current (A#3's); the original's and A#2's are retired with Fence == B's received
+        sequence for each
+concurrent  A#2 = Restore(bk){Rejoin, ReplaceInstance=false, stop}
+            A#3 = Restore(bk){Rejoin, ReplaceInstance=false, stop}
+            // neither adoption is known to B when the other reads B's incarnations; both take
+            // the links of A, the instance the backup was taken from
+            complete A#2; complete A#3; writes at both; settle
+assert  at B, A#2 and A#3 exactly one incarnation of A is current: the higher
+        (adoption HLC, incarnation id); the other instance learned in an exchange that it is
+        retired (ResponderFenced or PullerFenced), has ReadOnly IncarnationRetired and Rep
+        SelfFenced; its fence is what it wrote, and every change it wrote is at B and at the
+        current instance; the original instance A is fenced the same way; S(B) equals S of the
+        current instance
+```
+Later (1A): the real backup and restore commands.
+
+### C-008 A second restore on a slow clock (I-4, I-5, I-6)
+```
+setup   w = TwoSites; bk = TakeBackup(A); A#2 = Restore(bk){Rejoin}; settle
+reach   UpdatePage(A#2, p); A#3 = Restore(bk){Rejoin, ReplaceInstance=false,
+        WallClockOffset=-1 h}; settle
+assert  A#3's AdoptionHlc > A#2's (I-6 merged B's CurrentIncarnationHlc first) and A#3 holds
+        A#2's incarnation in its retired map; exactly one current incarnation (A#3's) at A#3
+        and B; A#2 ReadOnly IncarnationRetired; A#2's write is at B and A#3
+unreachable  cut A#2|B; cut A|B    // A#3 takes the links of A, the instance bk was taken from
+             A#3 = Restore(bk){Rejoin, ReplaceInstance=false, WallClockOffset=-1 h,
+             OpenDegradedIfUnreachable}
+             w3 = UpdatePage(A#3, q){Title="degraded"}        // written while degraded
+             heal A#2|B; heal A#3|B; settle
+assert  A#3 could not know A#2's later incarnation: its AdoptionHlc < A#2's; A#2 stays the one
+        current incarnation at B and A#2; A#3 learned it is retired, raised its fence to what
+        it wrote and went read-only (Rep SelfFenced); w3 is at B and at A#2 under that fence,
+        and S(A#2) == S(B), Title of q "degraded" at both
+```
+
+### C-009 A restore performed while the link is down, then reconnection (I-2, I-3)
+```
+setup   w = TwoSites; A writes to sequence 5; bk = TakeBackup(A); A writes 6..10; settle
+act     cut A|B; A#2 = Restore(bk){Rejoin, OpenDegradedIfUnreachable}    // takes A's cut link
+assert  Step OpenDegraded; R(A#2) fence of A's old incarnation == 5
+act     UpdatePage(A#2, p).ok; heal A#2|B; settle
+assert  fence == 10 at A#2 and at B (I-3: the maximum of reported and received); A#2 holds
+        6..10, pulled from B as its own retired stream; A#2's degraded write is at B
+```
+
+### C-010 A retired incarnation's unreplicated backup changes reach the peer (I-2)
+```
+setup   w = TwoSites; A writes 1..5; pull B<-A Batch(A's stream, 3); bk = TakeBackup(A)
+act     A#2 = Restore(bk){Rejoin, ReplaceInstance=false}      // A keeps running, stale
+        pull B<-A#2
+assert  B's fence of A's old incarnation == 5 (max of the backup's 5 and B's received 3);
+        B applied 4 and 5 from A#2's copy of the old stream (at or below the fence)
+act     x = UpdatePage(A, p)          // the stale instance writes 6 before it learns
+        pull B<-A
+assert  ResponderFenced: A raised its fence to 6 and went read-only; got(x) Applied: it is at
+        or below the raised fence (I-3, I-8)
+act     DeliverForged(B, c5, OtherCoordinates)   // c5: A's fifth change, a creation; the forged
+                                                 // coordinates are beyond any A reached
+assert  got Rejected(AboveFence) at admission (I-2), before D-7 is consulted
+```
+
+### C-011 A fence that rises after its cursor was complete (I-3, I-7)
+```
+setup   w = TwoSites; A writes 1..10, with bk = TakeBackup(A) taken at 5; settle   // B has 10
+act     cut A|B; A#2 = Restore(bk){Rejoin, OpenDegradedIfUnreachable}
+assert  R(A#2), old incarnation: Fence 5, Cursor Received == Applied == 5
+act     heal A#2|B; pull B<-A#2                  // B learns the retirement: fence max(5, 10)
+        pull A#2<-B
+assert  R(A#2) fence of the old incarnation == 10; this pull delivered 6..10 of it
+act     pull A#2<-B
+assert  Delivered has no change of the old incarnation; R(A#2).Cursors still holds its cursor
+```
+
+### C-012 A stale instance fencing itself (I-8)
+```
+setup   w = TwoSites; bk = TakeBackup(A)
+act     A#2 = Restore(bk){Rejoin, ReplaceInstance=false}; x = UpdatePage(A, p); settle
+assert  an exchange with A reported ResponderFenced or PullerFenced; R(A).ReadOnly
+        IncarnationRetired; Rep(A) SelfFenced; x, written before A learned, is at B;
+        UpdatePage(A, p).refused(ReadOnly, IncarnationRetired)
+```
+
+### C-013 The two sites' changes delivered in either order (R-1, R-2)
+```
+setup   w = TwoSites; p; settle; cut A|B
+act     a = UpdatePage(A, p){Title="a"}; clock * Elapse(1 s); b = UpdatePage(B, p){Title="b"};
+        x = UpdatePage(A, p){Position="x"}; heal A|B
+        fresh: pull A<-B then pull B<-A, and pull B<-A then pull A<-B
+assert  Title == ("b", b.hlc), Position == ("x", x.hlc) at both; disp(B, a) Superseded;
+        disp(B, x) Applied; disp(A, b) Applied
+```
+One stream always applies in sequence order, so each site receives the other's in order.
+
+### C-014 A member removed at one site and re-added at the other (R-1, R-3)
+```
+setup   w = TwoSites; P; u = CreatePrincipal(A, LocalUser); SetMember(A, ProjectMembership(P,
+        u, Editor)); settle; cut A|B
+act     y = SetMember(B, ProjectMembership(P, u, Viewer)); clock * Elapse(1 s);
+        x = SetMember(A, ProjectMembership(P, u, None)); heal; settle
+        and the reverse HLC order (A first, B later)
+assert  one Relations row for (P, u) at both, with the same identifier; Role == the value with
+        the higher HLC; the lower-HLC change Superseded where it arrived second
+late    cut; v = SetMember(B, (P, u, Contributor)); clock * Elapse(1 s);
+        z = SetMember(A, (P, u, None)); heal; settle
+assert  at B the removal z arrived after B's older update v: Role == (None, z.hlc) at both
+```
+
+### C-015 A local group member and a label removed and re-added concurrently (R-3)
+```
+setup   w = TwoSites; G = CreatePrincipal(A, LocalGroup); u; l = CreateLabel(A, "x"); p;
+        SetMember(A, LocalGroupMembership(G, u, true)); SetMember(A, LabelAssignment(l, p, true))
+        settle; cut A|B
+act     A writes both false; clock * Elapse(1 s); B writes both true; and the reverse order
+assert  one row per relation at both, same identifiers; IsMember / IsAssigned == the value with
+        the higher HLC
+```
+
+### C-016 A password changed at one site and the account disabled at the other (R-2, R-3)
+```
+setup   w = TwoSites; u = CreatePrincipal(A, LocalUser); SetCredential(A, u){Password="p1",
+        IsEnabled=true}; settle; cut A|B
+act     a = SetCredential(A, u){Password="p2"}; b = SetCredential(B, u){IsEnabled=false}
+assert  S().R.Credentials[u]: PasswordHash register has a.hlc (A's new hash), IsEnabled ==
+        (false, b.hlc), at both; MustChangePassword unchanged
+```
+
+### C-017 One permanently buffered change followed by more than a batch (D-5)
+```
+setup   w = TwoSites; SetBuild(B, Unknown(Attachment.Create))
+act     x = AddAttachment(A, p); 25 UpdatePage writes at A; pull B<-A {BatchSize=10}
+assert  got(x) Buffered UnknownOperation; R(B).Cursors[A]: Received == A's head,
+        Applied == x.ch[0].Sequence - 1; the 25 later writes are in S(B).R; Rep(B)
+        BufferedUnknown
+```
+`fresh-ok` does not apply: x stays buffered.
+
+### C-019 A transient page-tree cycle across a partition, every delivery order (P-2)
+```
+setup   w = TwoSites; p, q, r roots of P at A; settle; bk = TakeBackup(B); cut A|B
+        c1 = UpdatePage(A, p){RequestedParent=q}; c2 = UpdatePage(B, q){RequestedParent=r};
+        c3 = UpdatePage(A, r){RequestedParent=p}; heal; settle
+act     fresh for each order of {c1, c2, c3} with c1 before c3:
+        B#2 = Restore(bk){Rejoin, stop}; pull B#2<-A InOrder(that order); complete B#2
+assert  after each pull S(B#2).P == P'(B#2); finally S(B#2) == S(A): exactly one of p, q, r has
+        Tree Parent null and IsDisplaced, the one whose RequestedParent register has the highest
+        HLC; the others parented; every register unchanged
+```
+A tie between parent registers needs one transaction writing two of them; the product's only
+multi-page write, `Move { WithDescendants }`, writes `ProjectId` registers, so it cannot arise.
+
+### C-020 A requested parent deleted, purged or moved to another project (P-2, X-2)
+```
+setup   w = TwoSites; q root of P; p, _ = CreatePage(A, P){RequestedParent=q}; settle
+deleted   Delete(A, q)                      -> S().P.Tree[p]: Parent null, IsDisplaced
+          Restore(A, q)                     -> Parent q, not displaced
+purged    Expunge(A, Of(q))                 -> Parent null, IsDisplaced; S().R.Pages[p]
+                                               .RequestedParent still (q, its hlc)
+moved     Move(A, q, P2){WithDescendants=false} -> p a displaced root of P; q in P2
+subtree   Move(A, q, P2)                    -> p moved with q, in P2, parented, not displaced
+```
+
+### C-021 A key created, renamed and concurrently reused (P-3)
+```
+setup   w = TwoSites; P1 = CreateProject(A, "ops"); settle; cut A|B
+act     UpdateProject(A, P1){RequestedKey="infra"}; P2 = CreateProject(B, "ops")
+assert  at B before the heal: S(B).P.Projects[P2] == (Key "ops-2", KeyTaken true); the
+        projection names no holder
+act     heal; settle
+assert  Key(P1) == "infra", Key(P2) == "ops", KeyTaken false, at both
+```
+The owner is told by the projection's `KeyTaken`, not by an alert.
+
+### C-022 Keys `ops`, `ops` and `ops-2` across create, rename, delete, restore (P-3)
+```
+setup   w = TwoSites; bk = TakeBackup(B); cut A|B
+        P1 = CreateProject(A, "ops"); clock * Elapse(1 s); P2 = CreateProject(B, "ops");
+        clock * Elapse(1 s); P3 = CreateProject(A, "ops-2"); heal; settle
+assert  Key: P1 "ops", P2 "ops-2", P3 "ops-2-2" at both
+orders  fresh for each order of {P1, P2, P3} with P1 before P3: B#2 = Restore(bk){Rejoin,
+        stop}; pull B#2<-A InOrder(that order); complete B#2 -> the same keys, and
+        S(B#2).P == P'(B#2) after each pull
+act     Delete(A, P1); settle -> no key moves; Restore(B, P1); settle -> no key moves
+act     UpdateProject(A, P1){RequestedKey="x"}; settle
+assert  P1 "x", P2 "ops", P3 "ops-2" at both
+```
+
+### C-023 Key allocation across delete, restore and purge (P-3, X-1)
+```
+setup   w = TwoSites; P1 = CreateProject(A, "ops"); Delete(A, P1); settle
+act     P2 = CreateProject(B, "ops"); settle    -> Key(P2) == "ops-2": P1 keeps its key
+act     cut A|B; z = Restore(B, P1).ok; Expunge(A, Of(P1)); heal; settle
+assert  Key(P2) == "ops" at both; disp(A, z) NoOpPurged; P1 absent, in the purge set
+        Restore(A, P1).refused(Purged)          // purged, though its rows are gone (H3)
+```
+
+### C-024 A merge revision arriving before one of its parents (D-3, P-4)
+```
+setup   w = TwoSites; p, r0 = CreatePage(A, P); settle; bk = TakeBackup(B); cut A|B
+        r1 = AddRevision(A, p, r0); r2 = AddRevision(B, p, r0); heal; settle
+        rM = AddRevision(A, p, r1){MergedFrom=[r2]}; settle
+act     B#2 = Restore(bk){Rejoin, stop}    // r2 is now in B's old stream, held by A
+        pull B#2<-A InOrder([rM.ch[0], r2.ch[0]]); complete B#2
+assert  got(rM) Buffered MissingDependencies {r2}; r2 Applied, then rM in FromBuffer Applied;
+        S(B#2).P.Content[p]: EffectiveHeads {rM}, CurrentRevision rM, not in conflict;
+        S(B#2) == S(A)
+```
+
+### C-025 A merge arriving where the current head differs from its first parent (P-4)
+```
+setup   w = TwoSites; p, r0; settle; cut A|B; r1 = AddRevision(A, p, r0); clock * Elapse(1 s);
+        r2 = AddRevision(B, p, r0)           // at B the current revision is r2
+        heal; pull A<-B
+act     rM = AddRevision(A, p, r1){MergedFrom=[r2]}; pull B<-A
+assert  got(rM) Applied; S(B).P.Content[p]: EffectiveHeads {rM}, CurrentRevision rM,
+        IsInConflict false
+```
+
+### C-026 A delete concurrent with an unseen revision (P-5)
+```
+setup   w = TwoSites; p, r0; settle; bk = TakeBackup(B); cut A|B
+act     r1 = AddRevision(A, p, r0); d = Delete(B, p)      // B saw heads {r0}
+        variants: d's HLC below r1's and above it (Elapse between, in either order)
+        heal; settle; and fresh: B#2 = Restore(bk){Rejoin, stop};
+        pull B#2<-A InOrder([r1, d]) and InOrder([d, r1]); complete B#2
+assert  at every site: S().P.Content[p]: IsDeleted false, IsDeleteConflicted true,
+        CurrentRevision r1; S().R.Pages[p].Deletes == {(d.hlc, {r0}, d's coordinates and
+        CreatedAt)}; RestoreHlc null
+```
+
+### C-027 Two concurrent deletes observing different heads (P-5, R-4)
+```
+setup   w = TwoSites; p, r0; settle; cut A|B
+act     r1 = AddRevision(A, p, r0); r2 = AddRevision(B, p, r0); Delete(A, p); Delete(B, p)
+assert  Deletes holds both records, heads {r1} and {r2}, at both; IsDeleted true,
+        IsDeleteConflicted false
+```
+
+### C-028 A replicated revision after a delete raises the banner; keep clears it (P-5)
+```
+setup   w = TwoSites; p, r0; settle; cut A|B
+act     Delete(A, p); r1 = AddRevision(B, p, r0)        // through the editor; p live at B
+        heal; settle
+assert  at both: IsDeleteConflicted true; RestoreHlc null (r1's application wrote none)
+act     Restore(A, p); settle                            // the keep action
+assert  IsDeleted false, IsDeleteConflicted false at both
+api     on a deleted page: AddRevision(A, p, r0){ThroughEditor=false}.ok -> delete-conflicted,
+        RestoreHlc unchanged (Q3)
+```
+
+### C-029 A concurrent drag-reorder of a deleted page (P-5)
+```
+setup   w = TwoSites; p; settle; cut A|B
+act     Delete(A, p); clock * Elapse(1 s); UpdatePage(B, p){Position="z"}; heal; settle
+assert  IsDeleted true at both; Position register == "z" (metadata never affects liveness)
+```
+
+### C-030 A project deleted after content was created in, moved to or attached within it (P-6, N-3)
+```
+setup   w = TwoSites; P with p0; P2 with q; settle; bk = TakeBackup(B); cut A|B
+act     x = one of CreatePage(B, P) | Move(B, q, P) | AddAttachment(B, p0); d = Delete(A, P)
+        heal; settle; and fresh: B#2 = Restore(bk){Rejoin, stop};
+        pull B#2<-A InOrder([x.ch[last], d.ch[0]]) and InOrder([d.ch[0], x.ch[last]]);
+        complete B#2                     // x.ch[last]: the page's first revision, for a creation
+assert  at every site: S().P.Projects[P]: IsDeleted, HasUnseenContent; S().R.Projects[P] equal;
+        for the move, the uncovered coordinates are S().R.Pages[q].ProjectIdOrigin, those of x
+act     Delete(A, P) again                               // the confirming delete
+assert  HasUnseenContent false at every site
+```
+B writes into P before it has seen the delete; afterwards a local write into P is invalid (D7).
+The confirming delete is one of the three writes to a deleted project that P-6 does not refuse.
+
+### C-031 An attachment deleted at one site and restored at the other (P-7)
+```
+setup   w = TwoSites; a = AddAttachment(A, p); Delete(A, a); settle; cut A|B
+act     Restore(B, a); clock * Elapse(1 s); Delete(A, a); and the reverse order
+assert  S().R.Attachments[a]: Deleted and RestoreHlc each hold their maximum;
+        S().P.AttachmentIsDeleted[a] == (DeletedHlc > RestoreHlc), equal at both
+act     Delete(A, p); settle -> AttachmentIsDeleted[a] true (it takes its page's liveness)
+```
+
+### C-032 A restored site receiving its own page before the peer's project (D-1, D-2)
+```
+setup   w = TwoSites; bk = TakeBackup(A); P = CreateProject(B); settle;
+        p, r0 = CreatePage(A, P); settle
+act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([p.ch[1], P.ch[0]])
+assert  p's creation and r0 Buffered MissingDependencies (P, then p); once P is Applied both
+        are in FromBuffer, Applied; no exception from the harness
+act     complete A#2
+```
+
+### C-033 A seed export's cursor for the exporter's own stream (I-1, D-5)
+```
+setup   w = TwoSites; writes at A; settle; clock * Elapse(91 d); settle;
+        job A ChangeLogPruning                       // A's early changes are pruned
+act     sd = ExportSeed(A); Seed(sd).StartingCursors[A's stream] == A's head
+        more writes at A; B#2 = SeedSite(sd, Rebuild: B)
+assert  Step Open, no PrunedHistory; the catch-up delivered only A's changes after the export
+```
+Later (1B): the seed export file and the command.
+
+### C-034 Different output hashes, and embeddings of the losing text, in both orders (G-3, D-4)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r = CreatePage(A, P)
+        (origin A); settle
+peer first  gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); eB = PublishEmbeddings(B, g, s);
+            pull A<-B                        // A now holds g's row, published by B, and eB
+            gA = PublishGeneration(A, r, 1, 1, cfg, ["X"])   // the origin derives (R2)
+            pull B<-A
+assert  gA logged a publication though the row existed: the origin's replaces B's (G-3, R2);
+        D(A) chunks of g hash("X"), and A dropped eB's vectors; got(gA) at B Applied; D(B)
+        chunks hash("X"), no vector with OutputHash hash("Y") at either site
+partition  in a fresh world: cut A|B; gA = PublishGeneration(A, r, 1, 1, cfg, ["X"]);
+           gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); eB = PublishEmbeddings(B, g, s);
+           heal; settle
+assert  disp(A, gB) Superseded; disp(A, eB) Discarded(7); disp(B, gA) Applied; no vector of
+        hash("Y") anywhere
+both    S().R.Generations[g]: OutputHash hash("X"), PublishedBySiteId A, Origin gA's
+        coordinates, at both; Rep(B) GenerationOutputDiffers names r
+```
+Phase 0 asserts rows and selection; the chunk set itself moves in C-072.
+
+### C-035 Peer's embeddings of the winning text replayed before the generation (D-4)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A);
+        bk = TakeBackup(A)                           // A serves s in the backup
+        g = PublishGeneration(A, r, ...); settle; e = PublishEmbeddings(B, g, s); settle
+act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([e, g])   // g in A's old stream
+assert  got(e) Buffered AwaitingGeneration (D-4 step 9: no generation row yet); after g is
+        Applied, e is in FromBuffer, Applied (step 6); D(A#2).Embeddings for g's chunks have
+        OutputHash g's; R(A#2).Buffer empty
+act     complete A#2
+```
+D-4 step 4 reads currency, liveness and policy only, so a set with no generation row reaches
+step 9.
+
+### C-036 Generation published, its log entry pruned, a site seeded, catch-up (D-4, N-4)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A);
+        g = PublishGeneration(A, r, ...); settle; clock * Elapse(91 d); settle;
+        job A ChangeLogPruning                       // g's change is pruned at A
+act     B#2 = seed B from A {stop}; complete B#2     // the seed holds g's row and chunks, no log
+        e1 = PublishEmbeddings(A, g, s); pull B#2<-A
+assert  got(e1) Discarded(3): the seeded instance serves no space yet; nothing buffered
+act     SetEmbeddingRole(B#2, s, prof, Active); e2 = PublishEmbeddings(A, g, s); pull B#2<-A
+assert  got(e2) Applied (D-4 step 6): judged against the generation row from the seed; L(B#2)
+        holds no DerivationGeneration change for g; nothing waits for a change (N-4)
+```
+
+### C-037 An embedding set for a source superseded or made lexical-only meanwhile (D-4, G-5)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r1 (origin A);
+        g1 = PublishGeneration(A, r1, ...); settle; cut A|B; e = PublishEmbeddings(B, g1, s)
+superseded  AddRevision(A, p, r1); heal; pull A<-B         -> disp(A, e) Discarded(4)
+lexical     SetPolicy(A, ProjectModelPolicy(P2){IsRestricted=true}); Move(A, p, P2);
+            heal; pull A<-B -> disp(A, e) Discarded(4); S(A).P.Sources[r1].EmbeddableIn lacks s
+assert  D(A) holds no vector of g1; once p is back in P, job A EmbeddingReconciler queues
+        (r1, s) at once, r1 having originated at A (G-7)
+```
+
+### C-038 Two sites embedding the same chunk in the same space (G-4)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); g of r (origin A) held at
+        both; cut A|B
+act     a = PublishEmbeddings(A, g, s){VectorSeed=1}; b = PublishEmbeddings(B, g, s)
+        {VectorSeed=2}; heal; settle
+assert  D().Embeddings for each chunk of g: OriginSiteId A, the same Vector, Origin a's
+        coordinates, at both; disp(B, a) Applied; disp(A, b) Superseded
+```
+
+### C-039 The chunking configuration changed differently at both sites (G-2, P-8)
+```
+setup   w = TwoSites; p, r; cut A|B
+act     c1 = CreateChunkingConfiguration(A, s1); c2 = CreateChunkingConfiguration(B, s2);
+        SetGlobalSetting(A, ActiveChunkingConfigurationId, c1); clock * Elapse(1 s);
+        SetGlobalSetting(B, ActiveChunkingConfigurationId, c2);
+        g1 = PublishGeneration(A, r, 1, 1, c1, ...); g2 = PublishGeneration(B, r, 1, 1, c2, ...)
+        heal; settle
+assert  S().R.Settings[Active] == c2 at both (one row, its identifier derived from the name);
+        S().P.Sources[r].LexicallyActiveGeneration == g2 at both
+```
+
+### C-040 A superseded revision's chunks collected at one site only (G-6)
+```
+setup   w = TwoSites; p, r1; g1; r2 = AddRevision(A, p, r1); g2; settle; clock * Elapse(91 d)
+act     job A ChunkCollection
+assert  D(A).Generations[g1].ChunksPresent false, D(B) true; S(A).P.Sources == S(B).P.Sources,
+        with LexicallyActiveGeneration of r2 == g2 and its OutputHash equal at both
+```
+
+### C-041 A purge delivered before and after a late edit, restore or move (X-1, X-2)
+```
+setup   w = TwoSites; p, r0 (deleted, for the restore variant); settle; cut A|B
+act     Expunge(A, Of(p)); x = one of UpdatePage(B, p) | Restore(B, p) | Move(B, p, P2) |
+        AddRevision(B, p, r0, "M1"); heal; pull A<-B; settle
+assert  at A x arrived after the purge: got(x) NoOpPurged with MovedClock false, disp(A, x)
+        NoOpPurged; at B the purge arrived after x and removed what x wrote; x's row Form Stub at
+        both; p in the purge set and no row of p at both; txt(*, "M1") empty
+```
+
+### C-042 A page moved into a project that is purged meanwhile (X-2, X-4)
+```
+setup   w = TwoSites; P2 empty; p in P; settle; cut A|B
+act     Expunge(A, Of(P2)); Move(B, p, P2); heal; settle
+assert  p kept at both, S().R.Pages[p].ProjectId == P2, S().P.Content[p].IsOrphaned;
+        Rep().Orphaned has p, at both
+```
+
+### C-043 The same entity purged at both sites (X-1)
+```
+setup   w = TwoSites; p; settle; cut A|B
+act     a = Expunge(A, Of(p)); b = Expunge(B, Of(p)); heal; settle
+assert  S().R.PurgeSet[p] equal at both: PurgedHlc the lower of the two, with its reason, actor
+        and coordinates; at each site the other's purge arrived as Merged
+```
+
+### C-044 The head revision expunged (X-6, P-4)
+```
+setup   w = TwoSites; p: r0 -> r1; settle
+act     x = Expunge(A, Of(r1))
+assert  S().R.Revisions[r1].IsStub, Parent r0; EffectiveHeads {r0}, CurrentRevision r0 at both;
+        PurgeSet[r1].Stub carries r1's edges, HLC and coordinates, as x's PurgedRevision does
+```
+
+### C-045 A middle revision expunged (X-6, P-4)
+```
+setup   p: r0 -> r1 -> r2; act Expunge(A, Of(r1))
+assert  EffectiveHeads {r2}; Revisions[r2].Parent == r1 (the stub keeps the graph connected)
+```
+
+### C-046 A merge revision expunged (X-6, P-4)
+```
+setup   r1, r2 heads of p; rM = AddRevision(A, p, r1){MergedFrom=[r2]}; act Expunge(A, Of(rM))
+assert  EffectiveHeads {r1, r2}; IsInConflict true at both
+```
+
+### C-047 The observed head of a deleted page expunged (X-6, P-5)
+```
+setup   p: r0 -> r1; Delete(A, p) (heads {r1}); settle; act Expunge(A, Of(r1))
+assert  EffectiveHeads {r0}, covered as an ancestor of r1: IsDeleted true at both
+```
+
+### C-048 A late revision naming an expunged revision as its parent (X-6, D-2)
+```
+setup   p: r0 -> r1; settle; cut A|B
+act     Expunge(A, Of(r1)); r2 = AddRevision(B, p, r1); heal; settle
+assert  at A r2 arrived after the purge: Applied, r1 satisfied by the purge set (D-2) and not
+        in r2's scope; at B the purge arrived after r2; EffectiveHeads {r2} at both
+```
+
+### C-049 A peer deregistered with unacknowledged changes (K-4, K-1)
+```
+setup   w = TwoSites; settle; B writes 3 changes; hs A<-B       // A learns B's head
+        cut A|B; A writes 2 changes; clock * Elapse(91 d)
+act     job A ChangeLogPruning -> A's 2 unacknowledged changes are not pruned
+        ConfigurePeer(A, B, Deregister).ok, UnreceivedChanges == 3
+        job A ChangeLogPruning -> they are pruned now
+        heal; pull B<-A -> RefusedDeregistered; R(B).ReadOnly DeregisteredByPeer (C-077)
+act     ConfigurePeer(A, B, Register)   // at the surviving site, before the seed is loaded:
+                                        // loading makes the read-only incarnation call (K-4)
+        B#2 = seed B from A {stop}; complete B#2; settle
+assert  B#2 open and replicating; no exchange with B#2 refused; S(A) == S(B#2)
+```
+
+### C-050 Incremental projections against a full recomputation (P-1)
+```
+for each fuzzer seed: w = TwoSites { Seed }; random actions at random sites, random pulls,
+        partitions and restores (P0-17's generators); after every action and at the end:
+assert  S(x).P == P'(x) at every running instance; after settle, S(A) == S(B)
+```
+
+### C-051 A rule-version change: both sites re-project and agree (P-9)
+```
+setup   w = TwoSites; a random history; settle
+act     SetBuild(A, Rules(2, min 1)); hs A<-B; hs B<-A
+assert  Rep(A) and Rep(B) ProjectionsMayDiffer; S(A).R == S(B).R; S(A).P == P'(A)
+act     SetBuild(B, Rules(2, min 1)); settle
+assert  S(x).P == P'(x) at both (the re-projection equals the recomputation); S(A) == S(B);
+        ProjectionsMayDiffer false at both
+```
+Machinery only: no second rule version exists, so the re-projection runs the same rules.
+
+### C-052 Identifiers never collide; independent creations of derived rows are one row (N-1, N-2)
+```
+setup   w = TwoSites with SiteSpec.Id set so that B's is the lower; cut A|B
+act     at A and at B: 200 creations of pages, revisions and conversations; and at both the same
+        CreatePrincipal(DirectoryUser("ad", "corp", "g1", "U")), CreateChunkingConfiguration(s1),
+        CreateEmbeddingSpace(spec); heal; settle
+assert  every N-1 identifier distinct (row counts == creation counts); one row each for the
+        principal, the configuration and the space, with equal identifiers at both; their Origin
+        is the coordinates of B's creation (the lowest site id, N-3) at both;
+        EmbeddingSpaces[s].ProbeSiteId == B (N-2); the principal's DisplayName register holds
+        the later write (N-2: a register merges as a register)
+again   with the identifiers the other way round: the same with A in B's place
+```
+
+### C-053 A change stored before the row it references; a referenced row purged (N-5, D-1)
+```
+before  as C-032: the page is buffered, then applied; no exception from the harness
+purged  q, _ = CreatePage(A, P){RequestedParent=p}; g of r (a revision of p);
+        c = CreateConversation(A, Documents); m = AddMessage(A, c, Assistant, "a")
+        {Citations=[(r, p, g, 0, "Q1")]}; settle      // r becomes a prompt source of m too
+act     Expunge(A, Of(p)); settle
+assert  q kept with RequestedParent register == (p, its hlc), Tree Parent null, IsDisplaced;
+        m kept, IsRedacted, its citation's QuotedText ""; nothing else of q or m changed;
+        Removals(A) lists only rows with Cause Purge
+```
+
+### C-054 A batch delivered twice; a crash mid-batch and a replay (D-7)
+```
+setup   w = TwoSites; 30 writes at A including revisions, messages and audit events
+twice   pull B<-A {BatchSize=10, DeliverTwice=true}
+assert  the second deliveries are Replayed and MovedClock false; S(B) equals S(B) in a fresh
+        world pulled once
+crash   pull B<-A {BatchSize=10, StopAfterApplying=5} -> PullerStopped; StartInstance(B);
+        pull B<-A
+assert  L(B) holds each change once; S(B) as above; R(B).Cursors[A] at A's head
+```
+
+### C-056 An unknown operation, buffered and applied after the upgrade (D-9)
+```
+setup   w = TwoSites; SetBuild(B, Unknown(Attachment.Create))
+act     x = AddAttachment(A, p); 5 more writes at A; pull B<-A
+assert  got(x) Buffered UnknownOperation, MovedClock true (it passed the skew check);
+        Received cursor past x; the later writes applied; clock * Elapse(25 h):
+        Rep(B) BufferedUnknown, no LostHistory
+act     SetBuild(B, SiteBuild.Current); pull B<-A
+assert  x in FromBuffer, Applied; R(B).Buffer empty
+```
+
+### C-057 A dependency that never arrives, reported after the bound (D-10)
+```
+setup   w = TwoSites; x = UpdatePage(A, p); settle
+act     DeliverForged(B, x.ch[0], ExtraDependency(Page:never)) -> Buffered MissingDependencies
+        clock * Elapse(23 h)       -> Rep(B) no LostHistory
+        clock * Elapse(2 h)        -> Rep(B) LostHistory, Subjects {Page:never}
+jump    in a fresh world, after the forgery: clock B JumpWallClock(+2 d) -> no LostHistory; the
+        bound is measured in running time (N7)
+```
+A forgery stands in for real lost history, which needs a stream that is lost for good.
+
+### C-058 A second write to a revision, a message or an audit event is rejected (R-5)
+```
+setup   w = TwoSites; r1 = AddRevision(A, p, r0); m = AddMessage(A, c, User, "q");
+        e = WriteAuditEvent(A, Activity, "viewed"){Target=p}; settle
+act     for each x of r1, m, e: DeliverForged(B, x.ch[0], SecondWrite)
+assert  Rejected(SecondWrite); Rep(B) ChangeRejected naming the change; S(B).R row unchanged
+fault   DeliverForged(B, x.ch[0], OtherCoordinates) -> Rejected(Fault) (D-7 case 3)
+reused  DeliverForged(B, x.ch[0], ReusedCoordinates) -> Rejected(CoordinatesReused): B's log
+        holds the original (Q1)
+```
+
+### C-059 Schema check: no count and no fact about one site on a replicated row (R-6, R-7)
+```
+m = Model()
+assert  no column of a replicated table has Role Undeclared, Count or SiteFact; blob presence, a
+        site's default profiles and what it indexed are columns of site-local tables only
+```
+Later: run again at every phase as the model grows.
+
+### C-060 Schema check: every relation has a removed value; three removals only (R-3, K-3)
+```
+m = Model()
+assert  every replicated table with a Relation has a RemovalColumn and a RemovedValue; no column
+        is Undeclared; every RowRemovalDescription has Kind Purge, ActivityAuditRetention or
+        DerivedRows
+run     after a fuzzer run with purges, chunk collection and reconciler passes, at every site:
+        every entry of Removals(x) has Cause Purge, ActivityAuditRetention or DerivedRows
+```
+Later: run again at every phase.
+
+### C-061 A stream stamped far in the future, accepted by override (T-7, K-2)
+```
+setup   w = TwoSites; p; settle; skew A +30 d; writes at A; pull B<-A    // deferred
+act     AcceptSkew(B, origin A); pull B<-A
+assert  Rep(B).Lag[A's stream] == 0 (never negative: B's wall clock is behind the CreatedAt at
+        the watermark); Rep(B) HlcAheadOfWallClock names A's stream
+act     d = Delete(A, p); settle; daily: clock * Elapse(1 d); settle; job B Retention
+assert  no purge by B before 90 d have passed on B's wall clock since the latest of
+        (d's CreatedAt, B's stored time, d.hlc physical), about 30 d after it stored d: the
+        removal is delayed, never hastened
+```
+A purges at day 90 by its own consistent clock, which hastens nothing; the job is run at B only.
+
+### C-062 The same generation derived at both sites with identical output (G-1, D-7)
+```
+setup   w = TwoSites; p, r (origin A); cut A|B
+act     gB = PublishGeneration(B, r, 1, 1, cfg, ["X"]); gA = PublishGeneration(A, r, 1, 1, cfg,
+        ["X"]); heal; settle
+assert  one row at both: OutputHash hash("X"), PublishedBySiteId A, Origin gA's coordinates;
+        disp(B, gA) Applied (the winner: publisher and coordinates change, nothing else);
+        disp(A, gB) Superseded (the loser: nothing changes)
+```
+
+### C-063 Origin cuts over, retires a space or is restored; the peer embeds locally (G-7)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A), embedded at A;
+        bk taken before A served s; settle
+act     one of: SetEmbeddingRole(A, s, prof, Retired) | a cut-over at A to s2 |
+        A#2 = Restore(bk){Rejoin}; settle; clock * Elapse(1 h + 1 min);
+        hs B<-(A's open instance: A, or A#2 after the restore); job B EmbeddingReconciler
+assert  S().R.SiteRows[A].ServedEmbeddingSpaces excludes s at both; (r, s) in
+        D(B).DueForLocalEmbedding, unless B already holds vectors for r in s
+```
+Later (2): the reconciler's real job and the backlog figures.
+
+### C-064 A page purged: everything gone, payloads stubs, seed clean (X-5, T-1)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r0; r1 = AddRevision(A, p,
+        r0, "M1"); a = AddAttachment(A, p, "f", "M1"); g = PublishGeneration(A, r1, ...);
+        PublishEmbeddings(A, g, s); c = CreateConversation(A, Documents);
+        m = AddMessage(A, c, Assistant, "a"){Citations=[(r1, p, g, 0, "M1")]}
+        Delete(A, p); settle; clock * Elapse(91 d); settle
+act     job A Retention -> PurgesIssued [p]; settle
+assert  at both: no Page, Revision or Attachment of p, no Generation of its sources; D(): no
+        chunk or vector of them; m kept, not redacted (retention is not an expunge), its
+        citation's QuotedText ""; m's change Form QuotedTextBlanked; every change with p in its
+        scope Form Stub; sequences gap-free per stream; txt(*, "M1") empty
+act     sd = ExportSeed(B); FindText(SeedExport(sd), "M1") empty
+```
+Later (1B): the seed export file and blob transfer.
+
+### C-065 An expunge redacts the messages that drew on the source at both sites (X-7)
+```
+setup   w = TwoSites; p, r; c = CreateConversation(A, Documents);
+        m = AddMessage(A, c, Assistant, "M2"){PromptSources=[(r, p)]}; settle
+act     Expunge(A, Of(p)); settle
+assert  S().R.Messages[m].IsRedacted, Content null, at both; m's change Form Redacted at both;
+        txt(*, "M2") empty
+```
+Later (1B): the release of the seed-export pin, which phase 0 cannot observe.
+
+### C-066 The same system role granted at both sites, then revoked once (R-3, N-2)
+```
+setup   w = TwoSites; u; cut A|B
+act     SetMember(A, RoleAssignment(u, SystemAdministrator, false)); the same at B; heal; settle
+assert  one Relations row at both, same identifier, Origin the coordinates of the lowest site
+        id's creation (N-3)
+act     SetMember(A, RoleAssignment(u, SystemAdministrator, true)); settle -> IsRevoked at both
+```
+
+### C-067 An allow-list entry removed at one site while another is added (R-8, R-3)
+```
+setup   w = TwoSites; P; SetPolicy(A, ProjectModelPolicy(P){IsRestricted=true});
+        SetMember(A, ProjectModelPolicyEntry(P, prof1, true)); settle; cut A|B
+act     SetMember(A, ProjectModelPolicyEntry(P, prof1, false));
+        SetMember(B, ProjectModelPolicyEntry(P, prof2, true)); heal; settle
+assert  prof1 IsAllowed false, prof2 true, at both
+again   the same with ModelProfileAccessEntry(prof, u1, false) at A and (prof, u2, true) at B
+```
+
+### C-068 Schema check: no granting list register; relation rows have derived ids (R-8, N-2)
+```
+m = Model()
+assert  no column is Undeclared; no column with Role ListRegister and Grants; every table with
+        a Relation has Identity Derived; Conversation.ProjectScope is a ListRegister without Grants
+```
+Later: run again at every phase.
+
+### C-069 A restored site receives a revision's purge before it and its child (X-6, D-3, P-4)
+```
+setup   w = TwoSites; p, r0; bk = TakeBackup(A); r1 = AddRevision(A, p, r0);
+        r2 = AddRevision(A, p, r1); settle; x = Expunge(B, Of(r1)); settle
+        // B's own purge stubbed its copy of r1's change
+act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([x.ch[0], r2.ch[0]])
+assert  x Applied (it creates r1's stub); r1's change arrives as a stub: NoOpStub; r2 Applied
+        (r1 is satisfied by the purge set); S(A#2).P.Content[p] == S(B).P.Content[p]
+act     complete A#2                  // the expunge's audit event and the rest are pulled first
+```
+
+### C-070 Reboot a hundred days fast, time accepted (K-2, T-5)
+```
+setup   w = TwoSites; Delete(A, p); settle; clock * Elapse(1 d)
+act     skew A +100 d; UpdatePage(A, q).ok; job A Retention; job A ChangeLogPruning
+assert  nothing purged, nothing pruned
+act     daily: clock * Elapse(1 d); settle; job A Retention
+assert  p purged by A only once 90 d of A's running time have passed since it stored the delete
+```
+B defers A's later changes for skew meanwhile, which X-3 at A does not read. Later (1B): the
+platform clocks.
+
+### C-071 A clock gaining fifty seconds every few minutes, with frequent traffic (T-8)
+```
+setup   w = TwoSites
+act     20 times: { 60 times: clock * Elapse(3 s); UpdatePage(A, p).ok; settle }
+                  clock A JumpWallClock(+50 s); UpdatePage(A, p).ok; settle
+assert  no write refused, nothing buffered: each change is at most about 53 s ahead of B's
+        last HLC, which traffic every few seconds keeps close behind
+        after the first jump (drift 50 s) every exchange shows B's clock agreeing within the
+        bound, so A's corroboration readings are re-taken with the drift at 50 s (D2)
+        at the second jump (drift 100 s): Rep(B) HlcAheadOfWallClock active with its figure; B's
+        clock no longer agrees with A's, so A is corroborated no more; Rep(A) not yet parted
+        at the third jump: Rep(A) WallClockParted active, its parting since the readings at
+        50 s now 100 s, past the bound
+```
+
+### C-072 Collected generation, revision current again, re-derivation differs (G-8, G-3)
+```
+setup   w = TwoSites; p, r1 (origin A); g1 = PublishGeneration(A, r1, 1, 1, cfg, ["X"]);
+        r2 = AddRevision(A, p, r1); g2; settle; clock * Elapse(91 d);
+        job A ChunkCollection; job B ChunkCollection          // g1's chunks gone at both
+act     Expunge(A, Of(r2)); settle                             // r1 current again
+        PublishGeneration(A, r1, 1, 1, cfg, ["X"]) -> ChunksStored true, no change logged
+        PublishGeneration(B, r1, 1, 1, cfg, ["Y"]) -> ChunksStored false, no change logged
+        pull B<-A
+assert  ChunkSetsObtained has g1; D(B).Generations[g1].ChunksHash == hash("X")
+```
+Later (3): the chunk request over the real protocol.
+
+### C-073 Source deleted and restored while its origin's set is in flight (D-4, G-7)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A); g; settle;
+        e = PublishEmbeddings(A, g, s)
+act     Delete(B, p); pull B<-A Through(e.ch[0]) -> got(e) Discarded(4); Restore(B, p)
+        clock * Elapse(1 h + 1 min); hs B<-A; job B EmbeddingReconciler
+assert  (r, s) in D(B).DueForLocalEmbedding; PublishEmbeddings(B, g, s).ok fills it
+```
+Later (2): the real backlog figures and embedding job.
+
+### C-074 A tool-chain upgrade keeps the older generation answering (G-6, P-8)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r; g1 (extractor 1)
+        embedded at both; settle
+act     g2 = PublishGeneration(A, r, 2, 1, cfg, ...); settle
+assert  LexicallyActiveGeneration of r == g2 at both; D(x).SemanticallyActive[(r, s)] == g1
+act     PublishEmbeddings(A, g2, s); settle -> SemanticallyActive == g2 where it is embedded
+```
+Later (2): vector search itself.
+
+### C-075 Different rule versions; retention purges nothing; a peer below minimum (P-9, X-3)
+```
+setup   w = TwoSites; p deleted, aged past 90 d, acknowledged; settle
+act     SetBuild(B, Rules(2, min 1)); hs A<-B; hs B<-A      // N9: versions are known by exchange
+        job A Retention; job B Retention
+assert  no purge at either; Rep() ProjectionsMayDiffer at both
+act     SetBuild(B, Rules(2, min 2)); pull B<-A
+assert  RefusedRuleVersion; Rep(B) PeerBelowMinimumRuleVersion
+```
+Machinery only: one implementation of P-5 cannot compute deleted at one site and
+delete-conflicted at the other. Later (3): the real handshake.
+
+### C-076 A set before its space row; a set for a space not served (D-4)
+```
+before  w = TwoSites; p, r (origin A); g; settle; bk = TakeBackup(A);
+        s = CreateEmbeddingSpace(A); settle; SetEmbeddingRole(A and B, s, prof, Active);
+        e = PublishEmbeddings(B, g, s); settle
+        A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([e.ch[0], s.ch[0]])
+assert  got(e) Buffered MissingDependencies (step 2: no space row); when s's row arrives, e is
+        judged again: Discarded(3), A#2 having been restored from before it served s
+act     complete A#2                  // A's old SetEmbeddingRole changes are pulled first
+unserved  s2 served by B only; e2 = PublishEmbeddings(B, g, s2); pull A<-B -> Discarded(3)
+```
+
+### C-077 A deregistered peer that keeps running (K-4, I-8)
+```
+act     ConfigurePeer(A, B, Deregister); pull B<-A
+assert  RefusedDeregistered; R(B).ReadOnly DeregisteredByPeer; Rep(B) DeregisteredByPeer;
+        UpdatePage(B, p).refused(ReadOnly)
+```
+Later (3): the refusal over the real protocol.
+
+### C-078 A conversation deleted while a message is sent in it (X-8, X-2)
+```
+setup   w = TwoSites; u; c = CreateConversation(A as u, Documents); AddMessage(A as u, c, User,
+        "M2a"); settle; cut A|B
+act     DeleteConversation(A as u, c); m = AddMessage(B as u, c, User, "M2"); heal; settle
+assert  no Conversation or Message of c at both; PurgeSet[c] Reason OwnerDelete, ActorId null;
+        at A m arrived after the purge: NoOpPurged; at B the purge arrived after m; m's row
+        Form Stub at both; an activity audit event ConversationDeleted at both;
+        txt(*, "M2") and txt(*, "M2a") empty
+```
+The two sites give the two delivery orders.
+
+### C-079 A restored site receives a conversation's purge before its creation (X-8, X-1, D-2)
+```
+setup   w = TwoSites; u; bk = TakeBackup(A); c = CreateConversation(A as u, Documents);
+        m1 = AddMessage(A as u, c, User, "q"); settle; x = DeleteConversation(B as u, c); settle
+act     A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([x.ch[0], m1.ch[0]])
+assert  x Applied; c's creation and m1 delivered as stubs: NoOpStub; no row of c is ever stored
+        at A#2; their rows Form Stub
+act     complete A#2
+```
+
+### C-080 A conversation purged, with a buffered change for it (X-8, X-5)
+```
+setup   w = TwoSites; u; c = CreateConversation(A as u, Documents); AddMessage(A as u, c, User,
+        "M3"); settle; SetBuild(B, Unknown(Message.Create)); x = AddMessage(A as u, c, User,
+        "M3x"); pull B<-A                          // got(x) Buffered UnknownOperation
+act     DeleteConversation(A as u, c); pull B<-A
+assert  x left the buffer as a stub (NoOpPurged, Form Stub); no row of c, its messages or
+        citations at both; their changes Form Stub; sequences gap-free; txt(*, "M3") empty;
+        FindText(SeedExport(ExportSeed(B)), "M3") empty
+```
+Later (2): the conversation layer of the portal.
+
+### C-081 A request to purge every conversation of a principal (X-8, X-4, X-7)
+```
+setup   w = TwoSites; u; c1 = CreateConversation(A as u, Documents); c2 likewise; settle;
+        cut A|B; c3 = CreateConversation(B as u, Documents); clock * Elapse(1 s)
+act     o = Expunge(A, ConversationsOf(u)); o.Value.Purged == [c1, c2]; the request is the audit
+        event o logged last (ConversationsOfExpunged), after its purges; req = that event
+        clock * Elapse(1 s); c4 = CreateConversation(B as u, Documents); heal; settle
+assert  c1, c2 in the purge set, Expunged, at both; c3 and c4 kept at both; req at both, with HLC
+        o.ch[last].Hlc; Rep(A) and Rep(B).ConversationsFlaggedForFurtherRequest == {(c3, req)}:
+        c3's CreatedHlc is below req's HLC, c4's above
+act     o2 = Expunge(A, ConversationsOf(u2)) for another principal; req2 its request
+        DismissConversationFlag(A, c3, req2).refused(Invalid): c3 is not flagged for req2;
+        (c3, req) still flagged at both
+        DismissConversationFlag(A, c3, req).ok; settle -> no flag at either site (D5)
+```
+
+### C-082 A purge applied while an answer is generated; a question from an old view (X-8, X-2)
+```
+setup   w = TwoSites; u; c = CreateConversation(A as u, Documents); q = AddMessage(A as u, c,
+        User, "q"); settle
+act     x = DeleteConversation(B as u, c); pull A<-B
+        AddMessage(A as u, c, Assistant, "M4"){InReplyTo=q}.refused(Purged)   // a late answer
+        AddMessage(A as u, c, User, "M4q").refused(Purged)                    // an old view
+race    Race(prepare: a fresh c at both and x at B, AddMessage(A, c, Assistant, "M4"),
+        pull A<-B Through(x.ch[0])) x100
+verify  nothing of c at either site after settle; txt(*, "M4") empty
+```
+Honest only with real concurrency (P0-19). Later (2): cancelling the generation in flight.
+
+### C-083 An answer after its conversation's purge, its question's row absent (X-2, D-1, D-10)
+```
+setup   w = TwoSites; u; c = CreateConversation(A as u, Documents); settle; cut A|B
+        DeleteConversation(B as u, c)
+        q = AddMessage(A as u, c, User, "q"); a = AddMessage(A as u, c, Assistant, "a")
+        {InReplyTo=q}
+act     heal; pull B<-A
+assert  got(q) and got(a) NoOpPurged at once, MovedClock false; neither Buffered, though q's row
+        does not exist at B; clock * Elapse(25 h): Rep(B) no LostHistory
+```
+
+### C-084 A restored site meets a stub before the purge that caused it (X-2, X-1)
+```
+setup   w = TwoSites; p, r0 at A; bk = TakeBackup(A); r1 = AddRevision(A, p, r0); settle
+        x = Expunge(B, Of(p)); settle               // B's purge stubbed its copy of r1's change
+act     A#2 = Restore(bk){Rejoin, stop}             // A#2 holds p and r0 from the backup
+        pull A#2<-B InOrder([r1.ch[0], x.ch[0]]); complete A#2
+assert  got(r1) NoOpStub, MovedClock false; then x Applied and p gone at A#2; S(A#2) == S(B)
+```
+
+### C-085 A purge replayed from the peer's copy of the site's own retired stream (X-2, X-5, X-1)
+```
+setup   w = TwoSites; p, r0 at A; bk = TakeBackup(A); x = Expunge(A, Of(p)); settle
+        // B applied x and stubbed its copies of p's other changes
+act     A#2 = Restore(bk){Rejoin}; settle            // A#2 held p from the backup
+assert  L(B): x's row Form Whole, p's other changes Form Stub; disp(A#2, x) Applied; p gone and
+        in the purge set at A#2
+```
+
+### C-087 A generation and an embedding set for a page purged meanwhile (X-9, X-2, D-4)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A); settle;
+        cut A|B
+act     Expunge(B, Of(p)); g = PublishGeneration(A, r, ...); e = PublishEmbeddings(A, g, s);
+        heal; pull B<-A
+assert  got(g) and got(e) NoOpPurged at once, MovedClock false; neither Buffered; L(B) both
+        Form Stub with BlobHashes empty
+```
+Phase 0 asserts rows. Later (1A): that the collector does not keep the vector blob.
+
+### C-088 A revision buffered for a missing parent when its page is purged (X-5, D-5)
+```
+setup   w = TwoSites; p, r0 at A; settle; bk = TakeBackup(B); r1 = AddRevision(B, p, r0); settle
+        r2 = AddRevision(A, p, r1); settle
+act     B#2 = Restore(bk){Rejoin, stop}; pull B#2<-A Through(r2.ch[0])
+assert  got(r2) Buffered MissingDependencies {r1}: r1 is in B's old stream, not yet pulled
+act     x = Expunge(A, Of(p)); pull B#2<-A Through(x.ch[0])
+assert  x Applied; r2 left the buffer as a stub (NoOpPurged, Form Stub); R(B#2).Buffer empty;
+        R(B#2).Cursors[A].Applied == x.ch[0].Sequence
+act     complete B#2                  // pulls B's old stream, r1 now a no-op, and the rest
+```
+
+### C-089 An audit event and a label assignment after the purge (X-9)
+```
+setup   w = TwoSites; p; l = CreateLabel(A, "x"); settle; cut A|B
+act     Expunge(A, Of(p)); e = WriteAuditEvent(B, Activity, "viewed"){Target=p};
+        y = SetMember(B, LabelAssignment(l, p, true)); heal; settle
+assert  e in AuditEvents at both, Target p; disp(A, y) NoOpPurged; no Relations row for (l, p)
+        at either site
+```
+
+### C-090 Schema check: every change type has a purge scope; every stub is marked (X-9, X-2)
+```
+m = Model()
+assert  every change type the product writes has a ChangeTypeDescription with a ScopeRow; the
+        Change table has a StubFlag column; no column Undeclared; and in any run, every L(x) row
+        of Form Stub has Envelope.IsStub
+```
+Later: run again at every phase.
+
+### C-091 Retention at one site, an expunge at the other (X-1, X-7)
+```
+setup   w = TwoSites; p, r; c = CreateConversation(A, Documents); m = AddMessage(A, c, Assistant,
+        "a"){PromptSources=[(r, p)]}; Delete(A, p); settle; clock * Elapse(91 d); settle
+act     job A Retention -> PurgesIssued [p]; cut A|B; Expunge(B, Of(p)); heal; settle
+assert  S().R.PurgeSet[p] equal at both: PurgedHlc the lower of the two, with its reason and
+        actor, Expunge holding B's details; m redacted at both
+```
+Later (1A): the same blobs condemned.
+
+### C-092 An owner's delete at one site, an administrator's expunge at the other (X-1, X-8)
+```
+setup   w = TwoSites; u; c = CreateConversation(A as u, Documents); settle; cut A|B
+act     DeleteConversation(A as u, c); clock * Elapse(1 s); Expunge(B, Of(c)); heal; settle
+        and the reverse order
+assert  S().R.PurgeSet[c] equal at both: Expunged, PurgedHlc the lower, Reason that purge's
+        (OwnerDelete with no actor, or Expunge with the administrator)
+```
+
+### C-093 A message that drew on an expunged source arrives after the expunge (X-7, X-5)
+```
+setup   w = TwoSites; p, r; g; c = CreateConversation(A, Documents); bk = TakeBackup(A); settle;
+        cut A|B
+act     x = Expunge(A, Of(p)); m = AddMessage(B, c, Assistant, "a"){Citations=[(r, p, g, 0,
+        "Q2")]}; heal; settle                     // r is a prompt source of m (N-M5)
+assert  at both: Messages[m].IsRedacted, its citation's QuotedText ""; m's change Form Redacted;
+        txt(*, "Q2") empty
+restored  A#2 = Restore(bk){Rejoin, stop}; pull A#2<-B InOrder([x.ch[0], m.ch[0]]);
+          complete A#2 -> the same at A#2
+```
+
+### C-094 An editor saving into a purged page; an embedding job for a purged source (X-2)
+```
+setup   w = TwoSites; SetEmbeddingRole(A, s, prof, Active); p, r; g; Expunge(A, Of(p))
+act     AddRevision(A, p, r, "x").refused(Purged); PublishEmbeddings(A, g, s).refused(Purged)
+assert  Purged though p's rows are gone (H3); L(A) gains nothing; no exception
+```
+Later (2): that the job is recorded as finished and not retried.
+
+### C-095 A local writer raced against applying a purge (X-2)
+```
+Race(prepare: a fresh p, r at both; cut A|B; x = Expunge(B, Of(p)); heal,
+     First = AddRevision(A, p, r, "M5"), Second = pull A<-B Through(x.ch[0])) x100
+verify  S(A).R holds no row of p; txt(A, "M5") empty; the write was refused (Purged) or its
+        change is Form Stub
+```
+Honest only with real concurrency (P0-19).
+
+### C-096 A purge with a removal version the receiver does not implement (D-9, D-10, X-8)
+```
+setup   w = TwoSites; SetBuild(A, Removal(Conversation: 2)); u; c = CreateConversation(A as u,
+        Documents); settle
+act     x = DeleteConversation(A as u, c); pull B<-A -> got(x) Buffered UnknownOperation
+        m = AddMessage(B as u, c, User, "M6").ok; clock * Elapse(25 h)
+assert  Rep(B) BufferedUnknown, no LostHistory
+act     SetBuild(B, Removal(Conversation: 2)); pull B<-A   // the buffer is judged in an exchange
+assert  x applied whole at B (FromBuffer Applied); after settle: c and m gone at both;
+        disp(A, m) NoOpPurged; txt(*, "M6") empty
+```
+
+### C-097 Quoted text and redaction are the only changes to a referring row (N-5, X-5)
+```
+setup   q with RequestedParent p; c with m1 citing r of p, and m2 drawing on r (prompt source)
+act     before = S(A).R; purge p by Expunge, and in a fresh world by retention; after = S(A).R
+assert  every row of before outside p's purge equals its row in after, except the citations'
+        QuotedText ("") and, for the expunge only, IsRedacted and Content of m1 and m2;
+        Removals(A) lists only Cause Purge; the purge committed
+```
+
+### C-098 A replicated revision applied while an expunge of its page runs (X-2)
+```
+Race(prepare: a fresh p at both; cut A|B; x = AddRevision(B, p, r, "M7"); heal,
+     First = pull A<-B Through(x.ch[0]), Second = Expunge(A, Of(p))) x100
+verify  S(A).R holds no row of p; txt(A, "M7") empty, rows and payloads; x's row at A Form Stub
+```
+Honest only with real concurrency (P0-19).
+
+### C-099 A page purged at one site, one of its revisions at the other (X-6, X-5, X-1)
+```
+setup   w = TwoSites; p: r0 -> r1; settle; cut A|B
+act     Expunge(A, Of(p)); Expunge(B, Of(r1)); heal; settle
+assert  PurgeSet holds p and r1 at both; Revisions holds no stub of r1 at either site
+```
+The two sites give the two orders.
+
+### C-100 A project expunged (X-4, X-7)
+```
+setup   w = TwoSites; P with p1, p2; c = CreateConversation(A, Documents);
+        m = AddMessage(A, c, Assistant, "a"){PromptSources=[(r of p1, p1)]}; settle; cut A|B
+act     Move(B, p2, P2); o = Expunge(A, Of(P)); heal; settle
+assert  o.Value.Purged holds p1 and p2, in some order, and then P, last; p1, p2 and P in the
+        purge set and Expunged at both (p2 though B moved it out); m redacted at both
+```
+
+### C-101 A change waiting for an entity whose purge is buffered as unknown (D-9, D-10)
+```
+setup   w = TwoSites; SetBuild(A, Removal(PageRevision: 2)); p, r0; settle; cut A|B
+        r1 = AddRevision(A, p, r0); x = Expunge(A, Of(r1)); r2 = AddRevision(A, p, r1); heal
+act     pull B<-A
+assert  got(r1) NoOpStub (A's purge stubbed it); got(x) Buffered UnknownOperation; got(r2)
+        Buffered MissingDependencies {r1}; clock * Elapse(25 h): Rep(B) WaitingForUnknownPurge
+        naming r2 and x; r1's stub is reported with x, in x's BufferedUnknown alert, and not
+        as StubWithoutPurge; no LostHistory
+act     SetBuild(B, Removal(PageRevision: 2)); pull B<-A
+assert  x Applied (r1's stub created), then r2 Applied; R(B).Buffer empty
+```
+
+### C-102 A page orphaned by its project's purge (X-2, X-9, X-4)
+```
+setup   w = TwoSites; P2 empty; p, r0 in P; u; settle; cut A|B
+act     Expunge(A, Of(P2)); Move(B, p, P2); y = SetMember(B, ProjectMembership(P2, u, Editor));
+        heal; settle                               // p orphaned at both, as C-042
+        UpdatePage(B, p){Title}; r1 = AddRevision(B, p, r0); PublishGeneration(B, r1, ...);
+        settle
+assert  the edits and the generation applied at both; disp(A, y) NoOpPurged and y's row Form
+        Stub at both; S().P.Content[p].IsOrphaned at both
+```
+
+### C-103 A cited source purged by retention (X-5)
+```
+setup   w = TwoSites; p, r; g; c = CreateConversation(A, Documents);
+        m = AddMessage(A, c, Assistant, "a"){Citations=[(r, p, g, 0, "Q3")]}; Delete(A, p);
+        settle; clock * Elapse(91 d); settle
+act     job A Retention; settle
+assert  at both: m's citation QuotedText "", m not redacted (retention is not an expunge, though
+        r is a prompt source of m); m's change Form QuotedTextBlanked; txt(*, "Q3") empty
+```
+
+### C-104 A delete acknowledged, then a partition in which the peer restores (X-3, X-1)
+```
+setup   w = TwoSites; p; bk = TakeBackup(A) after Delete(A, p); settle; cut A|B
+act     Restore(B, p); UpdatePage(B, p); clock * Elapse(91 d); job A Retention -> nothing
+        (R(A).Peers[B].IsCurrent false); heal; settle; job A Retention -> nothing (p is live)
+isolated  in a fresh world: A#2 = Restore(bk) without Rejoin -> OpenIsolated; clock *
+          Elapse(91 d); job A#2 Retention -> nothing (its peer is not current)
+```
+
+### C-105 An answer and a replicated message raced against expunge and retention (X-2, X-5, X-7)
+```
+Race(First = AddMessage(A, c, Assistant, "a"){Citations=[(r, p, g, 0, "Q4")]},
+     Second = pull A<-B Through(B's expunge of p)) x100
+Race(First = pull A<-B Through(B's message citing p, "Q4"), Second = Expunge(A, Of(p))) x100
+and both again with retention: p deleted and aged, Second = job A Retention
+verify  txt(A, "Q4") empty; every message citing p is redacted (expunge) or has blank quoted
+        text (retention); no change payload holds "Q4"
+```
+Honest only with real concurrency (P0-19). Later (2): the assistant's own pipeline.
+
+### C-106 Sets left behind by an upgrade or a seed; chunks no site can supply (D-4, G-6, G-8)
+```
+upgrade   SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A); g1 (extractor 1);
+          settle; cut A|B; e1 = PublishEmbeddings(A, g1, s); g2 = PublishGeneration(B, r, 2, 1,
+          cfg, ...); PublishEmbeddings(B, g2, s); heal; pull B<-A -> got(e1) Discarded(5)
+seed      SetEmbeddingRole(A, s, prof, Active); p, r; g1 and g2 published at A, neither
+          embedded; settle; B#2 = seed B from A
+                                                     // the seed carries g2's chunks only
+          e3 = PublishEmbeddings(A, g1, s); pull B#2<-A -> Discarded(3): B#2 serves no space;
+          SetEmbeddingRole(B#2, s, prof, Active); e4 = PublishEmbeddings(A, g1, s);
+          pull B#2<-A -> got(e4) Discarded(8)
+no chunks SetEmbeddingRole(A and B, s, prof, Active); p, r1 (origin A); g =
+          PublishGeneration(A, r1, 1, 1, cfg, ["X"]); settle; e = PublishEmbeddings(B, g, s);
+          cut A|B at once                            // A has not received e
+          r2 = AddRevision(A, p, r1); r3 = AddRevision(B, p, r1); clock * Elapse(91 d);
+          job A ChunkCollection; job B ChunkCollection     // g's chunks gone at both
+          Expunge(A, Of(r2)); Expunge(B, Of(r3)); heal; pull A<-B Through(e.ch[0])
+assert  got(e) Buffered AwaitingGeneration: at A, r1 is current, g lexically active, its chunks
+        not held (step 9)
+act     settle; PublishGeneration(A, r1, 1, 1, cfg, ["Z"]) and PublishGeneration(B, r1, 1, 1,
+        cfg, ["W"]) -> ChunksStored false at both; settle -> Rep() NoChunksWithRecordedHash
+        names r1; g3 = PublishGeneration(A, r1, 2, 1, cfg, ...)      // tool chain raised
+assert  disp(A, e) Discarded(8): the local publication of g3 judged it again (not an exchange,
+        so not FromBuffer); R(A).Buffer empty; R(A).Cursors[B].Applied == B's head
+```
+
+### C-107 Two profiles of one space, one allowed, the allowed one retired (G-5)
+```
+setup   w = TwoSites; s; prof1, prof2 built-in embedding profiles of s; P restricted, allowing
+        prof1 only; p, r in P (origin A); g; SetEmbeddingRole(A, s, prof2, Active);
+        SetEmbeddingRole(B, s, prof1, Active); settle
+assert  S().P.Sources[r].EmbeddableIn has s; job A EmbeddingReconciler never queues (r, s);
+        clock * Elapse(1 h + 1 min); hs B<-A; job B EmbeddingReconciler queues (r, s)
+act     UpdateModelProfile(A, prof1){IsRetired=true}; settle
+assert  EmbeddableIn lacks s at both; reconcilers remove r's vectors in s and queue nothing
+external  CreateEmbeddingSpace(A, External, "https://x", settings of s) has an identifier unlike
+          every built-in space; CreateModelProfile(A, External ...) has IdentityVerified false
+```
+Later (2): that the router never sends the text.
+
+### C-108 A project deleted while a change is buffered, after retiring an incarnation (P-6, I-7)
+```
+buffered  w = TwoSites; P; p0 in another project P0; SetBuild(B, Unknown(Attachment.Create));
+          x = AddAttachment(A, p0); p, r0 = CreatePage(A, P)   // at A, where P is live
+          pull B<-A                     // x buffered; p and r0 held above the applied watermark
+          d = Delete(B, P); settle
+assert  d's record lists in ObservedAbove the coordinates of p's creation (its ProjectIdOrigin)
+        and of r0's; HasUnseenContent false at both
+retired   bk = TakeBackup(A); writes in P2 at A; A#2 = Restore(bk){Rejoin}; settle;
+          cut A#2|B; Delete(A#2, P2)
+assert  its record names A's retired incarnation at the sequence it had reached (I-7), so the
+        older content is covered
+later     CreatePage(B, P2)                           // at B, which has not seen the delete
+          heal; settle -> HasUnseenContent true at both
+          Delete(A#2, P2) again; settle -> HasUnseenContent false at both
+```
+
+### C-109 A seed taken while a change is buffered at the exporter (D-7, R-5)
+```
+setup   w = TwoSites; SetBuild(A, Unknown(Label.Create)); x = CreateLabel(B, "l"); then at B a
+        revision rv, a message m and an audit event e; pull A<-B   // x buffered at A
+act     B#2 = SeedSite(ExportSeed(A), Rebuild: B)
+        // its cursor for B's old stream starts at A's applied watermark, below x
+assert  x Applied at B#2; rv, m and e Replayed (their rows are in the seed, same coordinates);
+        R(B#2).Cursors[B's old stream].Applied == its head; Step Open
+act     DeliverForged(B#2, rv.ch[0], SecondWrite) -> Rejected(SecondWrite)
+        DeliverForged(B#2, rv.ch[0], ReusedCoordinates) -> Rejected(CoordinatesReused): the
+        catch-up stored rv's row
+        DeliverForged(B#2, rv0.ch[0], ReusedCoordinates), rv0 a revision B wrote before x, at or
+        below the seed's cursor -> Replayed: B#2 has no log row to compare it with (Q1)
+```
+Later (1B): the seed command.
+
+### C-110 A local creation or move raced against an expunge of the project (X-2, X-4)
+```
+Race(First = CreatePage(A, P), Second = Expunge(A, Of(P))) x100
+Race(First = Move(A, q, P), Second = Expunge(A, Of(P))) x100
+verify  the write was refused (Purged), or its page is among the expunge's Purged;
+        Rep(A).Orphaned empty
+```
+Honest on SQLite and PostgreSQL: its interleaving is at transaction boundaries.
+
+### C-111 A backup at sequence 100 restored while the peer holds later changes (I-9, I-1)
+```
+setup   w = TwoSites; A writes to sequence 100; bk = TakeBackup(A); A writes 101..120; settle
+act     A#2 = Restore(bk){Rejoin}; SetCredential(A#2, admin){Password="p2"}.ok; settle
+assert  A#2's adoption logged Site.Update and IncarnationAdopted in its new incarnation;
+        L(A#2) holds no change written by A#2 in the old incarnation above 100; the password
+        change is in the new incarnation; no coordinates name two change identifiers across
+        L(A#2) and L(B); S(A#2) == S(B)
+```
+Phase 0 asserts rows. Later (1A): the credential reset's audit event and the break-glass wait.
+
+### C-112 The same generation published at both sites, identical and differing (D-7, G-3, N-3)
+```
+setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A); settle
+peer first  gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); pull A<-B   // A holds B's row
+            gA = PublishGeneration(A, r, 1, 1, cfg, ["X"])               // the origin (R2)
+            pull B<-A
+assert  gA logged a publication, not a re-derivation; got(gA) at B Applied (D-7 case 2, the
+        winner), not Rejected; at both OutputHash hash("X"), PublishedBySiteId A, Origin gA's
+        coordinates
+identical   the same with ["X"] at both: the row's content does not change, its publisher and
+            coordinates become A's at both
+partition   as C-034's partition variant: disp(A, gB) Superseded, disp(B, gA) Applied
+seed        gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); settle; sd = ExportSeed(A)
+            // A holds B's row; the seed carries it with no log
+            gA = PublishGeneration(A, r, 1, 1, cfg, ["X"]); B#2 = SeedSite(sd, Rebuild: B)
+assert  disp(B#2, gA) Applied, not Rejected (the seed did not stop, so the outcome is read from
+        the log); at both OutputHash hash("X"), PublishedBySiteId A, Origin gA's coordinates
+```
+
+### C-115 A stale instance expunges before it learns it is retired (I-8, I-3, X-1)
+```
+setup   w = TwoSites; p, r0 at A, content "M8"; settle; bk = TakeBackup(A)
+act     A#2 = Restore(bk){Rejoin, ReplaceInstance=false}   // A keeps running, stale
+        cut A|B; pull B<-A#2                                // B learns A's retirement
+        x = Expunge(A, Of(p)).ok      // the stale instance, unaware, purges and stubs its copies
+        heal A|B; pull B<-A
+assert  ResponderFenced: A raised its fence to what it wrote (x's sequence) and went read-only;
+        R(A).ReadOnly IncarnationRetired, Rep(A) SelfFenced; got(x) Applied at B; the fence of
+        A's old incarnation at B == x.ch[last].Coordinates.Sequence
+act     pull A#2<-B                   // B serves A's old stream to A#2 (I-7)
+assert  p in the purge set and no row of p at B and at A#2; txt(B, "M8") and txt(A#2, "M8")
+        empty; S(A#2) == S(B)
+```
+
+### C-116 A purge lost after its stubs were served (X-2, D-10)
+```
+setup   w = TwoSites; settle; p, r0 = CreatePage(A, P, "M9")   // B has not pulled them
+act     x = Expunge(A, Of(p))         // A's purge stubs its copies of p.ch[0] and p.ch[1]
+        pull B<-A Batch(A's stream, 2)                // the two stubs, not the purge
+assert  got(p.ch[0]) and got(p.ch[1]) NoOpStub; p not in B's purge set
+act     StopInstance(A)               // for good: the purge is never served
+        clock B Elapse(23 h) -> Rep(B) no StubWithoutPurge
+        clock B Elapse(2 h)  -> Rep(B) StubWithoutPurge active, Changes {p.ch[0], p.ch[1]},
+                                Subjects {p, r0}: the entities of the stubs' purge scopes ({p}
+                                for the page's creation, {r0, p} for its first revision)
+jump    in a fresh world, after the stubs: clock B JumpWallClock(+2 d) -> no StubWithoutPurge;
+        the bound is measured in running time
+```
+`fresh-ok` does not apply: A is stopped for good. The remedy (an expunge at B, or a reseed) is the
+administrator's; the case asserts the report.
+
+### C-117 A write racing the moment a stale instance fences itself (I-8, T-1)
+```
+Race(prepare (each repetition): S = A's current instance; bk = TakeBackup(S);
+        N = Restore(bk){Rejoin, ReplaceInstance=false}; pull B<-N    // S is now stale, and B
+                                                                    // holds its incarnation retired
+     First = UpdatePage(S, p){Title}                // the stale instance writes
+     Second = pull B<-S) x100                       // the exchange in which S fences itself
+verify  the second reported ResponderFenced; the write committed or was refused (ReadOnly,
+        IncarnationRetired); no change of S's incarnation in L(S) has a sequence above the
+        fence R(B) holds for it, which is the fence S reported; after one more pull B<-S every
+        change of that incarnation in L(S) is in L(B): none above the fence, none unserved
+```
+Honest only with real concurrency (P0-19): on SQLite the write and the fencing are serialised
+whole, so only their two orders are exercised.
+
+## Rule questions
+
+The questions of the first pass, and R1 to R3 of the first rework, are ruled and the entries follow
+the rulings: D-4 step 4 now reads currency, liveness and policy only (R1); the origin site of a
+source publishes its own derivation over another site's row (R2, exercised by C-034 and C-112); a
+seeded peer that had been deregistered is registered again before its first exchange (R3, D4).
+This round exposed no new question.
+
+## The phase column
+
+As ruled: C-055 left phase 0 for phase 1A, because nothing evaluates a permission before package
+P1A-4, so in phase 0 the case could not fail; its entry is removed. C-115 joined phase 0 and was
+reworded when ruling N3 was withdrawn (D1); C-116 joined phase 0 with it, and C-117 in the third
+pass. C-086 stays `1A, 3`; C-091 is `0, 1A`. C-087 and C-111 assert rows only; serving a chunk set
+under a matching hash is shown in phase 0 by C-072. The entries above cover the 112 cases whose
+cell lists `0`.
+
+## Not expressible in phase 0
+
+- **C-051 and C-075 show machinery only.** No second rule version exists and none is invented for
+  the tests. C-051 shows the exchange of versions, the suspended claim and a re-projection equal to
+  the recomputation; C-075 shows retention suspended while the versions differ and the refusal
+  below the minimum. That one implementation of P-5 computes deleted at one site and
+  delete-conflicted at the other cannot be built.
+- **Honest only with real concurrency.** C-001, C-082, C-095, C-098, C-105 and C-117 run on
+  SQLite, whose single writer serialises whole transactions; their phase 0 demonstration is the
+  PostgreSQL run of P0-19. C-110 is honest on both.
+- **Honest only as far as the model is read, not declared.** C-059, C-060, C-068 and C-090 assert
+  over `Model()`, read from the EF Core model and the handlers' registrations; an undeclared column
+  fails them. C-060 also reads the run-time record of removals.
