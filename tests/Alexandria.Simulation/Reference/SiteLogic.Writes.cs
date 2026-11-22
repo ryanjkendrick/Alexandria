@@ -1,0 +1,778 @@
+using System.Text.RegularExpressions;
+using System.Text.Json.Nodes;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Reference;
+
+// Local writes: validate against the recomputed state, build the changes, append them under one HLC.
+
+internal sealed partial class SiteLogic
+{
+    private static readonly Regex s_projectKey = new("^[A-Za-z0-9-]+$", RegexOptions.CultureInvariant);
+
+    /// <summary>The state a write validates against: the rows and the projections, recomputed from nothing.</summary>
+    private sealed record Seen(RegisterState Rows, ProjectionState Projections);
+
+    private Seen See()
+    {
+        var rows = Rows();
+        return new Seen(rows, Reference.Projections.Of(rows));
+    }
+
+    /// <summary>One transaction: one HLC for every change it appends.</summary>
+    private sealed class Transaction(SiteLogic logic, Hlc hlc, EntityRef actor)
+    {
+        private readonly List<ChangeRef> _changes = [];
+
+        public Hlc Hlc { get; } = hlc;
+
+        public ChangeRef Add(
+            EntityKind kind,
+            EntityId id,
+            OperationKind operation,
+            JsonObject body,
+            IEnumerable<EntityRef>? dependencies = null,
+            IEnumerable<EntityRef>? scope = null,
+            RevisionGraphFields? graph = null)
+        {
+            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], actor.Id, graph);
+            _changes.Add(change);
+            return change;
+        }
+
+        public WriteOutcome<T> Done<T>(T result) => new(result, null, new ValueList<ChangeRef>(_changes)) { Hlc = Hlc };
+    }
+
+    private static WriteOutcome<T> Refused<T>(RefusalKind kind) => new(default, new Refusal(kind), ValueList<ChangeRef>.Empty);
+
+    /// <summary>The refusal that comes first: the site is read-only or has not adopted its incarnation.</summary>
+    public Refusal? ReadOnlyRefusal() =>
+        Store.Incarnation is null
+            ? new Refusal(RefusalKind.NotAdopted)
+            : Store.Mode == SiteMode.Maintenance
+                ? new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Maintenance }
+                : null;
+
+    public WriteOutcome<T> Write<T>(SiteWrite<T> write)
+    {
+        ArgumentNullException.ThrowIfNull(write);
+        if (ReadOnlyRefusal() is { } refusal)
+        {
+            return new WriteOutcome<T>(default, refusal, ValueList<ChangeRef>.Empty);
+        }
+
+        object outcome = write switch
+        {
+            CreateProject w => CreateProject(w),
+            UpdateProject w => UpdateProject(w),
+            CreatePage w => CreatePage(w),
+            UpdatePage w => UpdatePage(w),
+            CreateDocument w => CreateDocument(w),
+            UpdateDocument w => UpdateDocument(w),
+            Move w => MoveContent(w),
+            AddRevision w => AddRevisionTo(w),
+            AddAttachment w => AddAttachment(w),
+            Delete w => DeleteEntity(w),
+            Restore w => RestoreEntity(w),
+            CreateLabel w => CreateLabel(w),
+            CreatePrincipal w => CreatePrincipal(w),
+            UpdatePrincipal w => UpdatePrincipal(w),
+            SetCredential w => SetCredential(w),
+            SetMember w => SetMember(w),
+            WriteAuditEvent w => WriteAudit(w),
+            CreateConversation w => CreateConversation(w),
+            AddMessage w => AddMessage(w),
+            ConfigurePeer w => ConfigurePeer(w),
+            _ => throw new SiteHostNotImplementedException(write.GetType().Name, "a later stage of P0-7 (derived data, the purge, deregistration, the override)"),
+        };
+        return (WriteOutcome<T>)outcome;
+    }
+
+    private Transaction Begin(EntityRef actor) => new(this, Stamp(), actor);
+
+    private static bool ValidKey(string key) => key.Length != 0 && s_projectKey.IsMatch(key);
+
+    private static bool ProjectIsDeleted(Seen seen, EntityRef project) =>
+        seen.Projections.Projects.TryGetValue(project.Id, out var p) && p.IsDeleted;
+
+    /// <summary>The project a page or document is in, by its ProjectId register; null if it is not there.</summary>
+    private static EntityRef? ProjectOf(Seen seen, EntityRef content) =>
+        content.Kind == EntityKind.Page
+            ? seen.Rows.Pages.TryGetValue(content.Id, out var page) ? page.ProjectId.Value : null
+            : content.Kind == EntityKind.Document
+                ? seen.Rows.Documents.TryGetValue(content.Id, out var document) ? document.ProjectId.Value : null
+                : null;
+
+    // ---- Projects -----------------------------------------------------------------------------
+
+    private WriteOutcome<EntityRef> CreateProject(CreateProject write)
+    {
+        if (!ValidKey(write.RequestedKey))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        var project = new EntityRef(EntityKind.Project, id);
+        tx.Add(
+            EntityKind.Project,
+            id,
+            OperationKind.Create,
+            new JsonObject { ["Key"] = write.RequestedKey.ToLowerInvariant(), ["Name"] = write.Name, ["Visibility"] = nameof(ProjectVisibility.Private) },
+            scope: [project]);
+        return tx.Done(project);
+    }
+
+    private WriteOutcome<Done> UpdateProject(UpdateProject write)
+    {
+        var seen = See();
+        if (!seen.Rows.Projects.ContainsKey(write.Project.Id) || ProjectIsDeleted(seen, write.Project)
+            || (write.RequestedKey.IsSet && !ValidKey(write.RequestedKey.Value!)))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var body = new JsonObject();
+        if (write.RequestedKey.IsSet)
+        {
+            body["Key"] = write.RequestedKey.Value!.ToLowerInvariant();
+        }
+
+        if (write.Name.IsSet)
+        {
+            body["Name"] = write.Name.Value;
+        }
+
+        if (write.Visibility.IsSet)
+        {
+            body["Visibility"] = write.Visibility.Value.ToString();
+        }
+
+        if (write.IsArchived.IsSet)
+        {
+            body["IsArchived"] = write.IsArchived.Value;
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Project, write.Project.Id, OperationKind.Update, body, scope: [write.Project]);
+        return tx.Done(default(Done));
+    }
+
+    // ---- Pages and documents -------------------------------------------------------------------
+
+    private WriteOutcome<PageCreated> CreatePage(CreatePage write)
+    {
+        var seen = See();
+        if (!seen.Rows.Projects.ContainsKey(write.Project.Id) || ProjectIsDeleted(seen, write.Project)
+            || (write.RequestedParent is { } parent && !seen.Rows.Pages.ContainsKey(parent.Id)))
+        {
+            return Refused<PageCreated>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        var pageId = NewId();
+        var page = new EntityRef(EntityKind.Page, pageId);
+        tx.Add(
+            EntityKind.Page,
+            pageId,
+            OperationKind.Create,
+            new JsonObject
+            {
+                ["ProjectId"] = Payload.Ref(write.Project),
+                ["RequestedParent"] = Payload.RefOrNull(write.RequestedParent),
+                ["Title"] = write.Title,
+                ["Position"] = write.Position ?? string.Empty,
+            },
+            [write.Project, .. write.RequestedParent is { } p ? [p] : Array.Empty<EntityRef>()],
+            [page]);
+        var revision = AddFirstRevision(tx, EntityKind.PageRevision, page, write.Text, null);
+        return tx.Done(new PageCreated(page, revision));
+    }
+
+    private EntityRef AddFirstRevision(Transaction tx, EntityKind kind, EntityRef owner, string content, string? fileName)
+    {
+        var id = NewId();
+        var revision = new EntityRef(kind, id);
+        var body = new JsonObject { ["Content"] = content };
+        if (fileName is not null)
+        {
+            body["FileName"] = fileName;
+        }
+
+        tx.Add(kind, id, OperationKind.AddRevision, body, [owner], [revision, owner], new RevisionGraphFields(owner, null, ValueSet<EntityId>.Empty));
+        return revision;
+    }
+
+    private WriteOutcome<Done> UpdatePage(UpdatePage write)
+    {
+        var seen = See();
+        if (ProjectOf(seen, write.Page) is not { } project || ProjectIsDeleted(seen, project)
+            || (write.RequestedParent is { IsSet: true, Value: { } parent } && !seen.Rows.Pages.ContainsKey(parent.Id)))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var body = new JsonObject();
+        var dependencies = new List<EntityRef>();
+        if (write.Title.IsSet)
+        {
+            body["Title"] = write.Title.Value;
+        }
+
+        if (write.Position.IsSet)
+        {
+            body["Position"] = write.Position.Value;
+        }
+
+        if (write.RequestedParent.IsSet)
+        {
+            body["RequestedParent"] = Payload.RefOrNull(write.RequestedParent.Value);
+            dependencies.AddRange(write.RequestedParent.Value is { } requested ? [requested] : []);
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Page, write.Page.Id, OperationKind.Update, body, dependencies, [write.Page]);
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<DocumentCreated> CreateDocument(CreateDocument write)
+    {
+        var seen = See();
+        if (!seen.Rows.Projects.ContainsKey(write.Project.Id) || ProjectIsDeleted(seen, write.Project))
+        {
+            return Refused<DocumentCreated>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        var document = new EntityRef(EntityKind.Document, id);
+        tx.Add(
+            EntityKind.Document,
+            id,
+            OperationKind.Create,
+            new JsonObject { ["ProjectId"] = Payload.Ref(write.Project), ["Title"] = write.Title, ["FolderPath"] = write.FolderPath },
+            [write.Project],
+            [document]);
+        var version = AddFirstRevision(tx, EntityKind.DocumentVersion, document, write.Content, write.FileName);
+        return tx.Done(new DocumentCreated(document, version));
+    }
+
+    private WriteOutcome<Done> UpdateDocument(UpdateDocument write)
+    {
+        var seen = See();
+        if (ProjectOf(seen, write.Document) is not { } project || ProjectIsDeleted(seen, project))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var body = new JsonObject();
+        if (write.Title.IsSet)
+        {
+            body["Title"] = write.Title.Value;
+        }
+
+        if (write.FolderPath.IsSet)
+        {
+            body["FolderPath"] = write.FolderPath.Value;
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Document, write.Document.Id, OperationKind.Update, body, scope: [write.Document]);
+        return tx.Done(default(Done));
+    }
+
+    /// <summary>The pages below a page in the page tree (P-2), in tree order: each parent's children by position, then identifier.</summary>
+    private static List<EntityId> Descendants(Seen seen, EntityId page)
+    {
+        var result = new List<EntityId>();
+        void Walk(EntityId parent)
+        {
+            foreach (var child in seen.Rows.Pages.Values
+                .Where(p => seen.Projections.Tree[p.Page.Id].Parent is { } at && at.Id == parent)
+                .OrderBy(p => p.Position.Value, StringComparer.Ordinal)
+                .ThenBy(p => p.Page.Id))
+            {
+                result.Add(child.Page.Id);
+                Walk(child.Page.Id);
+            }
+        }
+
+        Walk(page);
+        return result;
+    }
+
+    private WriteOutcome<Done> MoveContent(Move write)
+    {
+        var seen = See();
+        if (ProjectOf(seen, write.Target) is not { } from || ProjectIsDeleted(seen, from)
+            || !seen.Rows.Projects.ContainsKey(write.Project.Id) || ProjectIsDeleted(seen, write.Project)
+            || (write.RequestedParent is { } parent && !seen.Rows.Pages.ContainsKey(parent.Id)))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        if (write.Target.Kind == EntityKind.Document)
+        {
+            tx.Add(
+                EntityKind.Document,
+                write.Target.Id,
+                OperationKind.Move,
+                new JsonObject { ["ProjectId"] = Payload.Ref(write.Project) },
+                [write.Project],
+                [write.Target]);
+            return tx.Done(default(Done));
+        }
+
+        tx.Add(
+            EntityKind.Page,
+            write.Target.Id,
+            OperationKind.Move,
+            new JsonObject { ["ProjectId"] = Payload.Ref(write.Project), ["RequestedParent"] = Payload.RefOrNull(write.RequestedParent) },
+            [write.Project, .. write.RequestedParent is { } p ? [p] : Array.Empty<EntityRef>()],
+            [write.Target]);
+        if (write.WithDescendants)
+        {
+            foreach (var descendant in Descendants(seen, write.Target.Id))
+            {
+                var page = new EntityRef(EntityKind.Page, descendant);
+                tx.Add(EntityKind.Page, descendant, OperationKind.Move, new JsonObject { ["ProjectId"] = Payload.Ref(write.Project) }, [write.Project], [page]);
+            }
+        }
+
+        return tx.Done(default(Done));
+    }
+
+    // ---- Revisions, attachments, delete and restore ----------------------------------------------
+
+    private WriteOutcome<EntityRef> AddRevisionTo(AddRevision write)
+    {
+        var seen = See();
+        var kind = write.Target.Kind == EntityKind.Page ? EntityKind.PageRevision : EntityKind.DocumentVersion;
+        bool BelongsToTarget(EntityRef revision) =>
+            seen.Rows.Revisions.TryGetValue(revision.Id, out var held) && held.Owner == write.Target;
+        if (ProjectOf(seen, write.Target) is not { } project || ProjectIsDeleted(seen, project)
+            || !BelongsToTarget(write.Parent) || !write.MergedFrom.All(BelongsToTarget))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var content = seen.Projections.Content[write.Target.Id];
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        var revision = new EntityRef(kind, id);
+        var body = new JsonObject { ["Content"] = write.Content };
+        if (kind == EntityKind.DocumentVersion)
+        {
+            body["FileName"] = write.FileName ?? string.Empty;
+        }
+
+        tx.Add(
+            kind,
+            id,
+            OperationKind.AddRevision,
+            body,
+            [write.Target, write.Parent, .. write.MergedFrom],
+            [revision, write.Target],
+            new RevisionGraphFields(write.Target, write.Parent.Id, new ValueSet<EntityId>(write.MergedFrom.Select(m => m.Id))));
+
+        // P-5: a save through the editor on an entity that is deleted or delete-conflicted restores it, in the same transaction.
+        if (write.ThroughEditor && (content.IsDeleted || content.IsDeleteConflicted))
+        {
+            tx.Add(write.Target.Kind, write.Target.Id, OperationKind.Restore, [], scope: [write.Target]);
+        }
+
+        return tx.Done(revision);
+    }
+
+    private WriteOutcome<EntityRef> AddAttachment(AddAttachment write)
+    {
+        var seen = See();
+        if (ProjectOf(seen, write.Page) is not { } project || ProjectIsDeleted(seen, project))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        var attachment = new EntityRef(EntityKind.Attachment, id);
+        tx.Add(
+            EntityKind.Attachment,
+            id,
+            OperationKind.Create,
+            new JsonObject { ["Page"] = Payload.Ref(write.Page), ["FileName"] = write.FileName },
+            [write.Page],
+            [attachment, write.Page]);
+        return tx.Done(attachment);
+    }
+
+    private WriteOutcome<Done> DeleteEntity(Delete write)
+    {
+        var seen = See();
+        var target = write.Target;
+        if (target.Kind == EntityKind.Project)
+        {
+            return DeleteProject(write, seen);
+        }
+
+        if (target.Kind == EntityKind.Attachment)
+        {
+            if (!seen.Rows.Attachments.TryGetValue(target.Id, out var attachment) || ProjectOf(seen, attachment.Page) is not { } home || ProjectIsDeleted(seen, home))
+            {
+                return Refused<Done>(RefusalKind.Invalid);
+            }
+
+            var tx = Begin(write.Actor);
+            tx.Add(EntityKind.Attachment, target.Id, OperationKind.Delete, [], scope: [target, attachment.Page]);
+            return tx.Done(default(Done));
+        }
+
+        if (ProjectOf(seen, target) is not { } project || ProjectIsDeleted(seen, project))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        // P-5: a delete records the heads the deleting site can see.
+        var heads = seen.Projections.Content[target.Id].EffectiveHeads;
+        var revisionKind = target.Kind == EntityKind.Page ? EntityKind.PageRevision : EntityKind.DocumentVersion;
+        var headRefs = heads.Select(h => new EntityRef(revisionKind, h)).ToList();
+        var transaction = Begin(write.Actor);
+        transaction.Add(target.Kind, target.Id, OperationKind.Delete, new JsonObject { ["Heads"] = Payload.RefArray(headRefs) }, headRefs, [target]);
+        return transaction.Done(default(Done));
+    }
+
+    /// <summary>
+    /// P-6: a project delete records the deleting site's applied watermark per origin incarnation, its own
+    /// stream's up to this very change, and the live content it holds above them.
+    /// </summary>
+    private WriteOutcome<Done> DeleteProject(Delete write, Seen seen)
+    {
+        if (!seen.Rows.Projects.ContainsKey(write.Target.Id))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var buffered = Buffered();
+        var observed = Streams().ToDictionary(s => s, s => Applied(s, buffered));
+        observed[CurrentStream] = new Sequence(Store.OwnSequence + 1);
+        var above = Reference.Projections.MembershipCoordinates(seen.Rows, seen.Projections.Content, seen.Projections.AttachmentIsDeleted, write.Target)
+            .Where(c => !(observed.TryGetValue(c.Stream, out var watermark) && c.Sequence <= watermark))
+            .Distinct()
+            .Select(c => Payload.StreamKey(c.Stream) + "#" + c.Sequence.Value.ToString(System.Globalization.CultureInfo.InvariantCulture));
+        var tx = Begin(write.Actor);
+        tx.Add(
+            EntityKind.Project,
+            write.Target.Id,
+            OperationKind.Delete,
+            new JsonObject { ["Observed"] = Payload.WriteMap(observed), ["Above"] = new JsonArray([.. above.Select(a => (JsonNode?)a)]) },
+            scope: [write.Target]);
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<Done> RestoreEntity(Restore write)
+    {
+        var seen = See();
+        var target = write.Target;
+        EntityRef? home = target.Kind == EntityKind.Project
+            ? null
+            : target.Kind == EntityKind.Attachment
+                ? seen.Rows.Attachments.TryGetValue(target.Id, out var attachment) ? ProjectOf(seen, attachment.Page) : null
+                : ProjectOf(seen, target);
+        var exists = target.Kind switch
+        {
+            _ when target.Kind == EntityKind.Project => seen.Rows.Projects.ContainsKey(target.Id),
+            _ when target.Kind == EntityKind.Attachment => seen.Rows.Attachments.ContainsKey(target.Id),
+            _ => home is not null,
+        };
+
+        // P-6: the project's own restore is not refused; the restore of anything in a deleted project is.
+        if (!exists || (home is { } project && ProjectIsDeleted(seen, project)))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        var scope = target.Kind == EntityKind.Attachment ? [target, seen.Rows.Attachments[target.Id].Page] : new[] { target };
+        tx.Add(target.Kind, target.Id, OperationKind.Restore, [], scope: scope);
+        return tx.Done(default(Done));
+    }
+
+    // ---- Labels, principals, credentials, relations, audit -----------------------------------------
+
+    private WriteOutcome<EntityRef> CreateLabel(CreateLabel write)
+    {
+        var name = RowIds.NormaliseName(write.Name);
+        var id = RowIds.Label(name);
+        var label = new EntityRef(EntityKind.Label, id);
+        if (name.Length == 0)
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        if (Rows().Labels.ContainsKey(id))
+        {
+            return new WriteOutcome<EntityRef>(label, null, ValueList<ChangeRef>.Empty); // N-2: creating a label that is there is idempotent.
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Label, id, OperationKind.Create, new JsonObject { ["Name"] = name });
+        return tx.Done(label);
+    }
+
+    private WriteOutcome<EntityRef> CreatePrincipal(CreatePrincipal write)
+    {
+        var (kind, displayName, id, directory) = write.Principal switch
+        {
+            PrincipalSpec.LocalUser u => (PrincipalKind.User, u.DisplayName, NewId(), (string[]?)null),
+            PrincipalSpec.LocalGroup g => (PrincipalKind.Group, g.DisplayName, NewId(), null),
+            PrincipalSpec.DirectoryUser d => (PrincipalKind.User, d.DisplayName, RowIds.Derived("Principal", d.IdentityProvider, d.Realm, d.ExternalId), [d.IdentityProvider, d.Realm, d.ExternalId]),
+            PrincipalSpec.DirectoryGroup d => (PrincipalKind.Group, d.DisplayName, RowIds.Derived("Principal", d.IdentityProvider, d.Realm, d.ExternalId), [d.IdentityProvider, d.Realm, d.ExternalId]),
+            _ => throw new ArgumentOutOfRangeException(nameof(write)),
+        };
+        var principal = new EntityRef(EntityKind.Principal, id);
+        if (directory is not null && Rows().Principals.ContainsKey(id))
+        {
+            return new WriteOutcome<EntityRef>(principal, null, ValueList<ChangeRef>.Empty); // N-2: idempotent.
+        }
+
+        var body = new JsonObject { ["Kind"] = kind.ToString(), ["DisplayName"] = displayName };
+        if (directory is not null)
+        {
+            body["Provider"] = directory[0];
+            body["Realm"] = directory[1];
+            body["ExternalId"] = directory[2];
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Principal, id, OperationKind.Create, body);
+        return tx.Done(principal);
+    }
+
+    private WriteOutcome<Done> UpdatePrincipal(UpdatePrincipal write)
+    {
+        if (!Rows().Principals.ContainsKey(write.Principal.Id))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var body = new JsonObject();
+        if (write.DisplayName.IsSet)
+        {
+            body["DisplayName"] = write.DisplayName.Value;
+        }
+
+        if (write.IsDisabled.IsSet)
+        {
+            body["IsDisabled"] = write.IsDisabled.Value;
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Principal, write.Principal.Id, OperationKind.Update, body);
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<Done> SetCredential(SetCredential write)
+    {
+        var rows = Rows();
+        if (!rows.Principals.ContainsKey(write.Principal.Id))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var exists = rows.Credentials.ContainsKey(write.Principal.Id);
+        var body = new JsonObject { ["Principal"] = Payload.Ref(write.Principal) };
+        if (!exists)
+        {
+            body["PasswordHash"] = string.Empty;
+            body["IsEnabled"] = true;
+            body["IsBreakGlass"] = false;
+            body["MustChangePassword"] = false;
+        }
+
+        if (write.Password.IsSet)
+        {
+            body["PasswordHash"] = RowIds.PasswordHash(write.Password.Value!);
+        }
+
+        if (write.IsEnabled.IsSet)
+        {
+            body["IsEnabled"] = write.IsEnabled.Value;
+        }
+
+        if (write.IsBreakGlass.IsSet)
+        {
+            body["IsBreakGlass"] = write.IsBreakGlass.Value;
+        }
+
+        if (write.MustChangePassword.IsSet)
+        {
+            body["MustChangePassword"] = write.MustChangePassword.Value;
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.LocalCredential, write.Principal.Id, exists ? OperationKind.Update : OperationKind.Create, body, [write.Principal]);
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<EntityRef> SetMember(SetMember write)
+    {
+        var seen = See();
+        var rows = seen.Rows;
+        bool Has(EntityRef entity) => Recomputation.ExistingInRows(rows).Contains(entity);
+
+        (EntityKind Kind, EntityId Id, EntityRef Subject, EntityRef? Object, string Field, JsonNode Value, EntityRef[] Scope)? relation = write.Relation switch
+        {
+            Relation.ProjectMembership r when Has(r.Project) && Has(r.Principal) =>
+                (EntityKind.ProjectMembership, RowIds.Relation("ProjectMembership", Payload.Ref(r.Project), Payload.Ref(r.Principal)), r.Project, r.Principal, "Role", r.Role.ToString(), [r.Project]),
+            Relation.LocalGroupMembership r when Has(r.Group) && Has(r.Member) =>
+                (EntityKind.LocalGroupMembership, RowIds.Relation("LocalGroupMembership", Payload.Ref(r.Group), Payload.Ref(r.Member)), r.Group, r.Member, "Flag", r.IsMember, []),
+            Relation.LabelAssignment r when Has(r.Label) && Has(r.Target) && ProjectOf(seen, r.Target) is not null =>
+                (EntityKind.LabelAssignment, RowIds.Relation("LabelAssignment", Payload.Ref(r.Label), Payload.Ref(r.Target)), r.Label, r.Target, "Flag", r.IsAssigned, [r.Target]),
+            Relation.RoleAssignment r when Has(r.Subject) =>
+                (EntityKind.RoleAssignment, RowIds.Relation("RoleAssignment", Payload.Ref(r.Subject), r.Role.ToString()), r.Subject, null, "Flag", r.IsRevoked, []),
+            Relation.ProjectModelPolicyEntry or Relation.ModelProfileAccessEntry =>
+                throw new SiteHostNotImplementedException("a model policy entry", "stage 3 of P0-7 (derived data)"),
+            _ => null,
+        };
+        if (relation is not { } row)
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var body = new JsonObject
+        {
+            ["Subject"] = Payload.Ref(row.Subject),
+            ["Object"] = Payload.RefOrNull(row.Object),
+            [row.Field] = row.Value,
+            ["Created"] = !rows.Relations.ContainsKey(row.Id),
+        };
+        if (write.Relation is Relation.RoleAssignment role)
+        {
+            body["SystemRole"] = role.Role.ToString();
+        }
+
+        var tx = Begin(write.Actor);
+        var rowRef = new EntityRef(row.Kind, row.Id);
+        tx.Add(row.Kind, row.Id, OperationKind.SetMember, body, [row.Subject, .. row.Object is { } o ? [o] : Array.Empty<EntityRef>()], row.Scope);
+        if (row.Kind != EntityKind.LabelAssignment)
+        {
+            AddAudit(tx, AuditClass.Administrative, AuditActions.PermissionChanged, rowRef);
+        }
+
+        return tx.Done(rowRef);
+    }
+
+    private void AddAudit(Transaction tx, AuditClass auditClass, string action, EntityRef? target)
+    {
+        var body = new JsonObject
+        {
+            ["Class"] = auditClass.ToString(),
+            ["Action"] = action,
+            ["Site"] = Site.Value.ToString("D", System.Globalization.CultureInfo.InvariantCulture),
+            ["Target"] = Payload.RefOrNull(target),
+        };
+        tx.Add(EntityKind.AuditEvent, NewId(), OperationKind.Create, body);
+    }
+
+    private WriteOutcome<EntityRef> WriteAudit(WriteAuditEvent write)
+    {
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        tx.Add(
+            EntityKind.AuditEvent,
+            id,
+            OperationKind.Create,
+            new JsonObject
+            {
+                ["Class"] = write.Class.ToString(),
+                ["Action"] = write.Action,
+                ["Site"] = Site.Value.ToString("D", System.Globalization.CultureInfo.InvariantCulture),
+                ["Target"] = Payload.RefOrNull(write.Target),
+            });
+        return tx.Done(new EntityRef(EntityKind.AuditEvent, id));
+    }
+
+    // ---- Conversations and messages ------------------------------------------------------------------
+
+    private WriteOutcome<EntityRef> CreateConversation(CreateConversation write)
+    {
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        var conversation = new EntityRef(EntityKind.Conversation, id);
+        tx.Add(
+            EntityKind.Conversation,
+            id,
+            OperationKind.Create,
+            new JsonObject { ["Owner"] = Payload.Ref(write.Actor), ["Kind"] = write.Kind.ToString(), ["Title"] = write.Title },
+            scope: [conversation]);
+        return tx.Done(conversation);
+    }
+
+    private WriteOutcome<EntityRef> AddMessage(AddMessage write)
+    {
+        if (!Rows().Conversations.ContainsKey(write.Conversation.Id))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        // The source of every citation is a prompt source too (data model).
+        var sources = write.PromptSources.Concat(write.Citations.Select(c => new PromptSource(c.Source, c.Root))).Distinct().ToList();
+        var body = new JsonObject
+        {
+            ["Conversation"] = Payload.Ref(write.Conversation),
+            ["Role"] = write.Role.ToString(),
+            ["Content"] = write.Content,
+            ["InReplyTo"] = Payload.RefOrNull(write.InReplyTo),
+            ["Outcome"] = write.Outcome.ToString(),
+            ["PromptSources"] = Payload.RefArray(sources.Select(s => s.Source)),
+            ["PromptRoots"] = Payload.RefArray(sources.Select(s => s.Root)),
+            ["Citations"] = new JsonArray([.. write.Citations.Select(c => (JsonNode?)new JsonObject
+            {
+                ["Source"] = Payload.Ref(c.Source),
+                ["Root"] = Payload.Ref(c.Root),
+                ["Generation"] = Payload.Ref(c.Generation),
+                ["Ordinal"] = c.Ordinal,
+                ["QuotedText"] = c.QuotedText,
+            })]),
+        };
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        tx.Add(EntityKind.Message, id, OperationKind.Create, body, [write.Conversation], [write.Conversation]);
+        return tx.Done(new EntityRef(EntityKind.Message, id));
+    }
+
+    // ---- Peers ---------------------------------------------------------------------------------------
+
+    private WriteOutcome<PeerResult> ConfigurePeer(ConfigurePeer write)
+    {
+        var peer = Context.Directory.IdOf(write.Peer);
+        var done = new PeerResult(0);
+        switch (write.Action)
+        {
+            case PeerAction.Register:
+                // Registering a peer that is registered already is refused as invalid.
+                if (Store.Peers.ContainsKey(peer))
+                {
+                    return Refused<PeerResult>(RefusalKind.Invalid);
+                }
+
+                Store.Peers[peer] = new PeerRecord();
+                break;
+            case PeerAction.Enable or PeerAction.Disable:
+                if (!Store.Peers.TryGetValue(peer, out var held) || held.Status == PeerStatus.Deregistered)
+                {
+                    return Refused<PeerResult>(RefusalKind.Invalid);
+                }
+
+                held.Status = write.Action == PeerAction.Enable ? PeerStatus.Enabled : PeerStatus.Disabled;
+                break;
+            default:
+                throw new SiteHostNotImplementedException("deregistering a peer (K-4)", "stage 3 of P0-7 (retention and deregistration)");
+        }
+
+        var tx = Begin(write.Actor);
+        AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(peer.Value)));
+        return tx.Done(done);
+    }
+}
