@@ -63,3 +63,13 @@ C-112 0
 C-122 0
 C-123 0
 C-124 0
+
+# P0-11 (I-1 to I-9; Spec/P0-11). C-010, C-012, C-033 and C-122 are listed above; C-077 (P0-16)
+# is listed above with the examples and carries this group's test of a restore refused as not
+# registered (K-4), which can first pass in that package.
+C-007 0
+C-008 0
+C-009 0
+C-011 0
+C-111 0
+C-117 0
