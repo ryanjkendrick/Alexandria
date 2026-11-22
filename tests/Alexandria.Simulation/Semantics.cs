@@ -31,7 +31,8 @@
 //   restored or seeded instance is judged by T-5 as after a reboot.
 // - **A stopped instance** takes part in no exchange (`ExchangeResult.Unreachable`), refuses every
 //   write (`ReadOnly`, `Stopped`), and can still be observed. `StartInstance` starts it within the
-//   same boot; `RestartService` and `Reboot` start it too.
+//   same boot; `RestartService` and `Reboot` start it too when the step names it, but not when the
+//   step is on every instance (see "Clocks").
 // - **An instance in maintenance** (a restore or seed stopped before its replay) is unreachable as
 //   a responder and is never a puller in `Settle`; explicit pulls drive its replay. **An instance
 //   opened isolated** takes part in no exchange until `EnableReplication`.
@@ -46,11 +47,12 @@
 // changes nothing until a test pulls or runs a job (`RunJob`).
 //
 // - **`Pull`** is one exchange from a puller to a responder, through the product's procedures. The
-//   request carries the puller's applied watermarks (its acknowledgement) and its retired map with
-//   the fences. The answer comes first with the handshake: protocol and rule versions, the
-//   responder's wall clock (T-5 corroboration), and every incarnation it knows with heads,
-//   adoption HLCs and fences. Then the selected changes are applied in batches, then any chunk
-//   sets the puller asks for under G-8.
+//   request carries the puller's applied watermarks (its acknowledgement), the puller's wall clock,
+//   and its retired map with the fences, which the responder merges as any incarnation update
+//   (I-5, I-8). The answer comes first with the handshake: protocol and rule versions, the
+//   responder's wall clock, and every incarnation it knows with heads, adoption HLCs and fences.
+//   Then the selected changes are applied in batches, then any chunk sets the puller asks for
+//   under G-8. Each side sees the other's wall clock, so either side may be corroborated (T-5).
 // - **`PullSelection.Everything`** is what the product's puller selects: every stream the
 //   responder holds, whoever its origin, each to its head, or to its fence for a retired
 //   incarnation (I-7). The other selections narrow that. One stream is always applied in sequence
@@ -60,8 +62,13 @@
 //   replaying both streams in the order it chooses (`StopBeforeReplay`).
 // - **Refusals in the handshake.** The responder has deregistered the puller's site: the puller
 //   fences itself (K-4, `RefusedDeregistered`), and the deregistering site pulls nothing more from
-//   it. A rule version is below the other side's minimum (P-9, `RefusedRuleVersion`). Nothing else
-//   refuses an exchange.
+//   it. The responder never registered the puller's site: it refuses the request as not
+//   registered (K-4, `NotRegistered`), and the read-only incarnation call too. That refusal is
+//   distinct: the puller does not fence itself, but treats the responder as unreachable for that
+//   exchange and raises `PeerNotRegistered`, which clears when an exchange with that peer
+//   succeeds; a site loading a seed or restoring treats it as a peer it cannot reach (I-6). A rule
+//   version is below the other side's minimum (P-9, `RefusedRuleVersion`). Nothing else refuses
+//   an exchange.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the
 //   request fences itself before it answers: under the same exclusion that allocates sequences
@@ -76,17 +83,19 @@
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
-// - **The buffer is judged again only within an exchange**, or by `AcceptSkew`, with one more case
-//   of D-4's own: an embedding set buffered at step 9 is judged again whenever a generation of its
-//   source is published, embedded or collected at the site, including by a local write or a job.
-//   Never when a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to
-//   see a buffered change apply.
+// - **The buffer is judged again in every exchange**, one that is only a handshake included (T-4),
+//   and otherwise only by `AcceptSkew`, which passes the changes deferred for skew through the
+//   skew check and does nothing else, so their judgement continues (T-6). D-4 adds one case of its
+//   own: an embedding set buffered at step 9 is judged again whenever a generation of its source is
+//   published, embedded or collected at the site, including by a local write or a job. Never when
+//   a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to see a
+//   buffered change apply.
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
 //   rejected at admission (I-2) before D-7 is consulted: a test of D-7 or R-5 forges on a current
 //   stream. `SecondWrite` forges an operation that is not a creation (R-5); `OtherCoordinates` a
-//   creation (D-7 case 3).
+//   creation (D-7 case 3); `ExtraDependency` the same change with the original's HLC.
 //
 // ## Admission and the order of judgement at apply (D-7, ruling N1)
 //
@@ -94,10 +103,13 @@
 //
 // 1. above the fence of a retired incarnation: `Rejected` (`AboveFence`, I-2);
 // 2. already seen by its identifier: `Replayed`, and not stored again;
-// 3. its coordinates held in the log under another identifier: `Rejected` (`CoordinatesReused`),
-//    and reported (ruling Q1);
+// 3. its coordinates held in the log under another identifier: `Rejected` (`CoordinatesReused`,
+//    ruling Q1);
 // 4. at or below the received cursor of its stream with no log row left to compare (seeded, or
 //    pruned): `Replayed`.
+//
+// Every rejection is reported (`AlertKind.ChangeRejected`), whichever rule turned the change away,
+// at admission or by its own rule (I-2, R-5, D-7): a rejected change is a fault or a forgery.
 //
 // An admitted change is judged in this fixed order, and the first that applies decides:
 //
@@ -109,12 +121,20 @@
 // 4. Dependencies (D-1): buffered with `MissingDependencies`. For an embedding set, D-4's steps 1
 //    and 2 are the purge check and this one; its steps 3 to 9 follow (step 9 buffers with
 //    `AwaitingGeneration`).
-// 5. Applied by its own rule: `Applied` (for a purge, its entity was not yet in the purge set),
-//    `Merged` (a purge of an entity already in it), `Replayed` (a creation whose row is present
-//    with the same coordinates, D-7 case 1), `Superseded` (every field it wrote lost; and the
-//    losing creation of a row two sites created, the winner being `Applied`, D-7 case 2),
-//    `Discarded` with the step of D-4, or `Rejected` with its reason (`Fault` for D-7 case 3,
-//    `SecondWrite` for R-5).
+// 5. Applied by its own rule: `Applied` when it altered anything at the receiver (for a purge, its
+//    entity was not yet in the purge set; the losing creation of a relation row whose write still
+//    wins the register is applied), `Merged` (a purge of an entity already in it), `Replayed` (a
+//    creation whose row is present with the same coordinates, D-7 case 1; an update whose HLC a
+//    field it writes already holds, the same write arriving again, R-1), `Superseded` only when it
+//    altered nothing (every field it wrote lost to a higher HLC, or it is the losing creation of a
+//    row two sites created and changed nothing there, D-7 case 2), `Discarded` with the step of
+//    D-4, or `Rejected` with its reason (`Fault` for D-7 case 3, `SecondWrite` for R-5). An update
+//    that arrives again after a higher write overwrote it cannot be told from a losing write and is
+//    `Superseded` (R-1).
+//
+// A change that writes a row with a derived identifier says whether it created the row at its
+// origin. Only a creation contests the row's coordinates: a later write to a row the receiver
+// already holds is an update, and leaves them (D-7, N-3).
 //
 // A receiver's HLC advances with every change that passed the skew check, whatever became of it
 // afterwards, buffered changes included (T-3; `DeliveredChange.MovedClock`). A change turned away
@@ -156,21 +176,32 @@
 // - `Reboot`: the wall clock by d plus its error; a new boot whose monotonic readings start at
 //   zero; running time stays.
 //
-// A step on one instance moves that instance only; `ChangeClock` with no site moves every
-// instance, running or stopped. So one site rebooting while the other runs is two steps:
+// A step on one instance moves that instance only, and `RestartService` or `Reboot` naming a
+// stopped instance starts it. `ChangeClock` with no site moves every instance's clocks, running or
+// stopped, but restarts only the instances that were running: a stopped or replaced instance stays
+// down. So one site rebooting while the other runs is two steps:
 // `ChangeClock(A, Reboot(d, ...))` and `ChangeClock(B, Elapse(d))`. Without the second, A's wall
 // clock ends d ahead of B's. A clock that is ahead of the peer without any downtime is
 // `Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true) { WallClockError = +x }`.
 //
-// Corroboration is an event, not a state (rulings Q5, D2). It happens when a site first starts,
-// which is at the creation of the world; when T-5 accepts a time after a reboot, a restored or
-// seeded instance being judged as after a reboot; and whenever an exchange shows the peer's clock
-// agreeing with this site's within the bound. After a reboot, a wall clock no further ahead of the
-// last HLC than the skew bound is accepted at once (ruling N8); beyond it, the operating system's
-// flag is read at that moment, or the peer's clock corroborates on the next exchange, or a site
-// with no peer accepts it with an audit event. T-8 measures how far the wall clock and the
-// suspend-counting reading have parted since the last corroboration. Two sites whose wall clocks
-// move together corroborate each other and raise neither condition of T-8.
+// The clock guard of T-5 is judged at each write and is not latched: a site refuses a write while
+// its wall clock is too far ahead, and writes again once the clock is put right or a time is
+// accepted after a reboot.
+//
+// Corroboration is an event, not a state (T-5; rulings Q5, D2). It happens when a site first
+// starts, which is at the creation of the world, and a first start never awaits corroboration;
+// when T-5 accepts a time after a reboot, a restored or seeded instance being judged as after a
+// reboot; and whenever an exchange shows the peer's clock agreeing with this site's within the
+// bound, the bound included. Either side of an exchange may be corroborated by it: the request
+// carries the puller's wall clock and the answer the responder's. After a reboot, a wall clock no
+// further ahead of the last HLC than the skew bound is accepted at once (ruling N8). One further
+// ahead awaits corroboration, and writes are refused meanwhile: the site looks at the operating
+// system's flag when it starts and at every write, and at its peer's clock at every exchange, and
+// a site with no peer accepts it with an audit event. Once a time is accepted, the flag is not
+// read again until the next reboot, and the guard measures from the accepted time. T-8 measures
+// how far the wall clock and the suspend-counting reading have parted since the last
+// corroboration, in either direction. Two sites whose wall clocks move together corroborate each
+// other and raise neither condition of T-8.
 //
 // ## Product procedures the harness calls (principle 4)
 //

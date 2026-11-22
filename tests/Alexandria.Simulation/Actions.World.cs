@@ -22,8 +22,12 @@ public enum PeerAction
 public sealed record PeerResult(long UnreceivedChanges);
 
 /// <summary>
-/// The <c>accept-skew</c> override for a deferred origin, run at the deferring site (T-6): the
-/// deferred changes are applied unaltered and the site's HLC advances to them.
+/// The <c>accept-skew</c> override for a deferred origin, run at the deferring site (T-6). It
+/// passes the origin's changes deferred for skew through the skew check unaltered, and does
+/// nothing else: their judgement continues in the order of D-7, so one of an unknown type then
+/// waits as unknown and one whose dependencies are absent waits for them. The site's HLC advances
+/// to every change it passes (T-3). It is not a standing exemption for the origin: a later change
+/// of that origin more than the bound past the site's reference time is deferred again (T-4, T-6).
 /// Logs: an administrative audit event (<see cref="AuditActions.SkewAccepted"/>).
 /// </summary>
 public sealed record AcceptSkew(SiteRef Site, EntityRef Actor, SiteRef Origin) : SiteWrite<Done>(Site, Actor);
@@ -63,7 +67,13 @@ public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<
 
 // ---- Clocks ----------------------------------------------------------------------------------
 
-/// <summary>Moves one instance's clocks, or every instance's, running or stopped, when <paramref name="Site"/> is null.</summary>
+/// <summary>
+/// Moves one instance's clocks, or every instance's, running or stopped, when
+/// <paramref name="Site"/> is null. A step that starts the service
+/// (<see cref="ClockStep.RestartService"/>, <see cref="ClockStep.Reboot"/>) starts a stopped
+/// instance only when it names it: on every instance it restarts only the instances that were
+/// running, and a stopped or replaced instance stays down.
+/// </summary>
 public sealed record ChangeClock(SiteRef? Site, ClockStep Step) : SimulationAction<Done>;
 
 /// <summary>
@@ -99,24 +109,37 @@ public abstract record ClockStep
     /// <summary>
     /// The service stops for the downtime and starts within the same boot: the wall clock and both
     /// monotonic readings advance by the downtime, running time does not, and the evidence stored
-    /// beside the last HLC survives (T-5). A stopped instance is started.
+    /// beside the last HLC survives (T-5). A step naming a stopped instance starts it; a step on
+    /// every instance restarts only those that were running, and a stopped one stays down.
     /// </summary>
     public sealed record RestartService(TimeSpan Downtime) : ClockStep;
 
     /// <summary>
     /// The machine reboots: a new boot whose monotonic readings start at zero, the running-time
     /// counter unchanged, and the wall clock back <paramref name="Downtime"/> later plus
-    /// <see cref="WallClockError"/>. The service starts (a stopped instance is started) and T-5
-    /// judges the time: no further ahead of the last HLC than the skew bound, it is accepted at once
-    /// (ruling N8); beyond it, it needs corroboration by the operating system's flag, read now, or by
-    /// the peer's clock on the next handshake, or the site has no peer.
+    /// <see cref="WallClockError"/>. The service starts again if it was running; a step naming a
+    /// stopped instance starts it, and a step on every instance leaves a stopped one down. The
+    /// elapsed-time evidence is gone, so T-5 judges the new time against the last HLC: no further
+    /// ahead than the skew bound, the bound included, it is accepted at once (ruling N8). Further
+    /// ahead, it awaits corroboration and writes are refused meanwhile. While it waits, the site
+    /// looks at the operating system's flag (<paramref name="OperatingSystemSynchronised"/>, then
+    /// as <see cref="SetOperatingSystemSynchronised"/> sets it) when it starts and at every write,
+    /// and at its peer's clock at every exchange, whether it pulls or answers; a site with no peer
+    /// accepts the time with an audit event. Once a time is accepted, the flag is not read again
+    /// until the next reboot, and the guard measures from the accepted time. The guard is judged
+    /// at each write and is not latched: a write that finds the clock put right is accepted.
     /// </summary>
     public sealed record Reboot(TimeSpan Downtime, bool OperatingSystemSynchronised) : ClockStep
     {
         public TimeSpan WallClockError { get; init; }
     }
 
-    /// <summary>The operating system's synchronised flag changes. It is read only when T-5 corroborates (ruling Q5).</summary>
+    /// <summary>
+    /// The operating system's synchronised flag changes. The site reads it only while a time awaits
+    /// corroboration after a reboot, at every write (T-5): set then, the next write is accepted and
+    /// corroborates. Once a time is accepted, a change of the flag does nothing until the next
+    /// reboot; it is no corroboration for T-8 (rulings Q5, D2).
+    /// </summary>
     public sealed record SetOperatingSystemSynchronised(bool IsSynchronised) : ClockStep;
 }
 
@@ -132,14 +155,17 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 
 /// <summary>
 /// One pull exchange between two instances, through the product's puller and responder procedures
-/// (see Semantics.cs). The request carries the puller's applied watermarks as its acknowledgement
-/// and its retired map with the fences, from which a stale responder learns that it is retired and
-/// fences itself before it answers (I-8). The answer: the handshake (protocol and rule versions,
-/// the responder's wall clock, every incarnation it knows with heads, adoption HLCs and fences),
-/// then the selected changes applied in batches, then the generation chunk sets
-/// the puller asks for under G-8. Changes of one origin incarnation are always applied in sequence
-/// order (T-1, D-7): naming a change delivers whatever of its stream precedes it first. The order
-/// across streams is the test's to choose. Each change is judged in the order of ruling N1.
+/// (see Semantics.cs). The request carries the puller's applied watermarks as its acknowledgement,
+/// the puller's wall clock, and its retired map with the fences, which the responder merges as any
+/// incarnation update (I-5); a stale responder that finds its own current incarnation there fences
+/// itself before it answers (I-8). The answer: the handshake (protocol and rule versions, the
+/// responder's wall clock, every incarnation it knows with heads, adoption HLCs and fences), then
+/// the selected changes applied in batches, then the generation chunk sets the puller asks for
+/// under G-8. Each side sees the other's wall clock, so either side's time that awaits
+/// corroboration may be corroborated by the exchange (T-5). The buffer is judged again in every
+/// exchange (T-4). Changes of one origin incarnation are always applied in sequence order (T-1,
+/// D-7): naming a change delivers whatever of its stream precedes it first. The order across
+/// streams is the test's to choose. Each change is judged in the order of ruling N1.
 /// </summary>
 public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selection) : SimulationAction<DeliveryReport>
 {
@@ -171,7 +197,11 @@ public abstract record PullSelection
 
     public sealed record Everything : PullSelection;
 
-    /// <summary>The handshake only: incarnations, fences, clocks, versions and acknowledgements, no changes.</summary>
+    /// <summary>
+    /// The handshake only: incarnations, fences, clocks, versions and acknowledgements, no changes.
+    /// It is an exchange all the same: the buffer is judged again (T-4), and either side's time may
+    /// be corroborated (T-5).
+    /// </summary>
     public sealed record HandshakeOnly : PullSelection;
 
     /// <summary>The change's stream up to and including it.</summary>
@@ -208,6 +238,7 @@ public sealed record Settle : SimulationAction<ValueList<DeliveryReport>>
 /// move a cursor. Its coordinates lie beyond any its origin will reach, so they never collide with a
 /// genuine change; on the stream of a retired incarnation they are above the fence and are rejected
 /// at admission (I-2) before D-7 is consulted, so a test of D-7 or R-5 forges on a current stream.
+/// Every rejection is reported (<see cref="AlertKind.ChangeRejected"/>), whichever rule made it.
 /// </summary>
 public sealed record DeliverForged(SiteRef Receiver, ChangeRef Original, Forgery Forgery) : SimulationAction<DeliveryReport>;
 
@@ -240,7 +271,8 @@ public abstract record Forgery
 
     /// <summary>
     /// The same change under a new identifier, at coordinates its origin will never reach, also
-    /// depending on an entity that will never arrive: the shape lost history takes (D-10).
+    /// depending on an entity that will never arrive: the shape lost history takes (D-10). It keeps
+    /// the original's HLC, so the skew check judges it as it would the original.
     /// </summary>
     public sealed record ExtraDependency(EntityRef Dependency) : Forgery;
 }
@@ -253,7 +285,8 @@ public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 /// <summary>
 /// Restores a backup into a new instance of the backed-up site (see Semantics.cs for the steps that
 /// exist in phase 0). It loads the backup, adopts a fresh incarnation through the product's
-/// adoption procedure (merging the peer's HLCs first if it is reachable, I-6), and then, unless
+/// adoption procedure (merging the peer's HLCs first if it is reachable, I-6; a peer that refuses
+/// the call as not registered is one it cannot reach, K-4), and then, unless
 /// <see cref="StopBeforeReplay"/>: isolated, opens isolated; with <see cref="Rejoin"/>, runs the
 /// pruned-history check, replays by pulling from the peer to the high-water mark captured then,
 /// and opens, or opens degraded if the peer is unreachable and <see cref="OpenDegradedIfUnreachable"/>.
@@ -318,7 +351,9 @@ public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 /// cursors, adopts a fresh incarnation (judged by T-5 as after a reboot), then catches up and opens,
 /// or stops before catching up with the high-water mark captured. If the exporter had deregistered
 /// the rebuilt site, it is registered again there before this action, because loading the seed
-/// makes the read-only incarnation call, which would otherwise meet the refusal (K-4).
+/// makes the read-only incarnation call, which would otherwise meet the refusal (K-4). An exporter
+/// that never registered the rebuilt site refuses the call as not registered, and the load treats
+/// it as a peer it cannot reach (K-4, I-6).
 /// </summary>
 public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {

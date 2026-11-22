@@ -63,10 +63,20 @@ public enum RefusalKind
 
 public enum ReadOnlyReason
 {
-    /// <summary>The wall clock is ahead of the last HLC plus elapsed monotonic time by more than the bound (T-5).</summary>
+    /// <summary>
+    /// The wall clock is ahead, by more than the bound, of the last HLC plus the time elapsed since
+    /// on the suspend-counting monotonic clock; after a reboot whose time was accepted, of the
+    /// accepted time plus the time elapsed since (T-5). Judged at each write and not latched: a
+    /// write that finds the clock put right is accepted.
+    /// </summary>
     ClockJumped,
 
-    /// <summary>After a reboot, the new time is more than the bound ahead and not yet corroborated (T-5, ruling N8).</summary>
+    /// <summary>
+    /// After a reboot, a restore or a seed, the new time is more than the bound ahead of the last
+    /// HLC and nothing has corroborated it yet (T-5, ruling N8): not the operating system's flag,
+    /// read at every write while the time waits, nor the peer's clock, seen at every exchange. A
+    /// write is accepted once a time is, or once the clock is put back within the bound.
+    /// </summary>
     ClockUncorroborated,
 
     /// <summary>The logical counter would overflow (T-5).</summary>
@@ -99,11 +109,12 @@ public sealed record DeliveryReport(
     public ValueList<EntityRef> ChunkSetsObtained { get; init; } = ValueList<EntityRef>.Empty;
 
     /// <summary>
-    /// The responder found its own current incarnation in the retired map the request carried, and
-    /// fenced itself before it answered: under the exclusion that allocates sequences it stopped
-    /// writing and set its fence to what it had written (I-3, I-8, T-1). It reported that fence in
-    /// the same answer, and the puller merged it before admitting the changes, so it took
-    /// everything the responder wrote. A fact reported, not a refusal (ruling D1).
+    /// The responder found its own current incarnation in the retired map the request carried,
+    /// which it merges as any incarnation update (I-5), and fenced itself before it answered:
+    /// under the exclusion that allocates sequences it stopped writing and set its fence to what
+    /// it had written (I-3, I-8, T-1). It reported that fence in the same answer, and the puller
+    /// merged it before admitting the changes, so it took everything the responder wrote. A fact
+    /// reported, not a refusal (ruling D1).
     /// </summary>
     public bool ResponderFenced { get; init; }
 
@@ -118,6 +129,12 @@ public sealed record DeliveryReport(
 /// What became of one change: a recorded <see cref="Disposition"/> (including
 /// <see cref="DispositionKind.Replayed"/> for a change skipped as already held, and the rejections
 /// made at admission), or, while it waits, its <see cref="Buffered"/> reason; exactly one of the two.
+/// A change applied by its own rule is <see cref="DispositionKind.Applied"/> when it altered
+/// anything at the receiver, so the losing creation of a relation row whose write still wins the
+/// register is applied; <see cref="DispositionKind.Superseded"/> only when it altered nothing; and
+/// <see cref="DispositionKind.Replayed"/> when it is an update whose HLC a field it writes already
+/// holds, the same write arriving again (R-1, D-7). An update that arrives again after a higher
+/// write overwrote it cannot be told from a losing write and is superseded.
 /// <see cref="MovedClock"/> says whether it advanced the receiver's HLC: every change that passed
 /// the skew check does, whatever became of it afterwards (applied, merged, superseded, discarded,
 /// rejected by its own rule, or buffered for an unknown type, a dependency or a generation); a
@@ -149,7 +166,14 @@ public enum ExchangeResult
     /// <summary>One side's rule version is below the other's minimum compatible version (P-9).</summary>
     RefusedRuleVersion,
 
-    /// <summary>The responder does not have the puller's site registered as a peer.</summary>
+    /// <summary>
+    /// The responder never registered the puller's site, and refused the request as not registered
+    /// (K-4); it refuses the read-only incarnation call the same way. Distinct from
+    /// <see cref="RefusedDeregistered"/>: the puller does not fence itself. A running puller treats
+    /// the responder as unreachable for this exchange and raises
+    /// <see cref="AlertKind.PeerNotRegistered"/>; a site loading a seed or restoring treats the
+    /// refusal as a peer it cannot reach (I-6).
+    /// </summary>
     NotRegistered,
 
     /// <summary>The puller stopped mid-batch (<see cref="Pull.StopAfterApplying"/>); the batch rolled back.</summary>

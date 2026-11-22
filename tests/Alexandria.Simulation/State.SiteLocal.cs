@@ -16,7 +16,10 @@ public sealed record ReplicationState(
     /// <summary>Why writes are refused, when they are.</summary>
     public ReadOnlyReason? ReadOnly { get; init; }
 
-    /// <summary>The site's HLC: the last it stamped or applied (T-3; ruling N1 says which changes move it).</summary>
+    /// <summary>
+    /// The site's HLC: the highest it stamped or took from a received change that passed the skew
+    /// check, applied or not (T-3; ruling N1 says which changes move it).
+    /// </summary>
     public Hlc? LastHlc { get; init; }
 
     /// <summary>
@@ -53,8 +56,10 @@ public enum SiteMode
 
 /// <summary>
 /// An instance's clocks as it reads them now: the wall clock, the two monotonic readings of the
-/// current boot (ruling Q6), the running-time counter, and the readings taken at the last
-/// corroboration (T-5, T-8; rulings Q5, M4).
+/// current boot (ruling Q6), the running-time counter, the operating system's flag as the machine
+/// reports it, which the site reads only while a time awaits corroboration (T-5), and the
+/// wall-clock and suspend-counting readings taken at the last corroboration: a first start, a time
+/// accepted after a reboot, or an exchange whose peer's clock agreed (T-5, T-8; rulings Q5, M4).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,
@@ -74,11 +79,15 @@ public sealed record KnownIncarnation(SiteId Site, IncarnationId Incarnation, bo
 {
     public Hlc? AdoptionHlc { get; init; }
 
-    /// <summary>Present when retired (I-2, I-3).</summary>
+    /// <summary>Present when retired (I-2, I-3); zero is nothing accepted (I-1).</summary>
     public Sequence? Fence { get; init; }
 }
 
-/// <summary>The two cursors of D-5 for one origin incarnation.</summary>
+/// <summary>
+/// The two cursors of D-5 for one origin incarnation. Both start at zero, which means none: an
+/// applied watermark of zero is nothing applied. The first change of an incarnation has sequence 1
+/// (I-1).
+/// </summary>
 public sealed record StreamCursor(Sequence Received, Sequence Applied);
 
 /// <summary>
