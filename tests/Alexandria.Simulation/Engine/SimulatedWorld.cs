@@ -1,0 +1,520 @@
+using System.Globalization;
+using System.Reflection;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Engine;
+
+/// <summary>
+/// A world of simulated sites driven through the site host. It builds instances, moves clocks,
+/// moves bytes and chooses orders, all from the world's seed; everything a rule decides is asked of
+/// the host. Specification tests use it only as <see cref="ISimulation"/>; <see cref="Trace"/> is
+/// for the engine's own tests.
+/// </summary>
+public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
+{
+    private static readonly MethodInfo s_performWrite =
+        typeof(SimulatedWorld).GetMethod(nameof(PerformWrite), BindingFlags.NonPublic | BindingFlags.Instance)!;
+
+    private readonly ISiteProduct _product;
+    private readonly ISiteDatabaseProvider _databases;
+    private readonly SeededRandom _engineRandom;
+    private readonly WorldInterleaving _interleaving = new();
+    private readonly Lock _gate = new();
+    private readonly List<Instance> _instances = [];
+    private readonly List<Link> _links = [];
+    private readonly List<Backup> _backups = [];
+    private readonly List<HeldSeed> _seeds = [];
+    private readonly List<string> _trace = [];
+    private SiteDirectory _directory = new([]);
+    private DateTimeOffset _worldTime;
+    private EntityRef? _administrator;
+    private EntityRef? _jobs;
+    private int _acting;
+    private bool _verifying;
+
+    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec)
+    {
+        _product = product;
+        _databases = databases;
+        Spec = spec;
+        _engineRandom = new SeededRandom(SeededRandom.Derive(spec.Seed, "engine"));
+        _worldTime = spec.Start;
+    }
+
+    public WorldSpec Spec { get; }
+
+    public ValueList<SiteRef> Sites
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return new ValueList<SiteRef>(Ordered(_instances).Select(i => i.Ref));
+            }
+        }
+    }
+
+    public EntityRef Administrator => _administrator ?? throw new InvalidOperationException("The world is not built.");
+
+    public EntityRef Jobs => _jobs ?? throw new InvalidOperationException("The world is not built.");
+
+    public ISimulationObserver Observe => this;
+
+    /// <summary>
+    /// Every action, outcome and decision of the engine so far, formatted without regard to culture.
+    /// Two worlds with the same seed and the same actions have equal traces.
+    /// </summary>
+    public IReadOnlyList<string> Trace
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return [.. _trace];
+            }
+        }
+    }
+
+    public async Task<TResult> Act<TResult>(SimulationAction<TResult> action)
+    {
+        ArgumentNullException.ThrowIfNull(action);
+        if (_verifying)
+        {
+            throw new InvalidOperationException("A race's Verify must only observe; it may not act.");
+        }
+
+        if (Interlocked.CompareExchange(ref _acting, 1, 0) != 0)
+        {
+            throw new InvalidOperationException(
+                "The world runs one action at a time, in the order the test awaits them; use Race to run two together.");
+        }
+
+        try
+        {
+            return await Traced(action);
+        }
+        finally
+        {
+            Volatile.Write(ref _acting, 0);
+        }
+    }
+
+    public async ValueTask DisposeAsync()
+    {
+        List<Instance> instances;
+        List<Backup> backups;
+        lock (_gate)
+        {
+            instances = [.. _instances];
+            backups = [.. _backups];
+            _instances.Clear();
+            _backups.Clear();
+        }
+
+        foreach (var instance in instances)
+        {
+            if (instance.Host is { } host)
+            {
+                await host.DisposeAsync();
+            }
+
+            await instance.Database.DisposeAsync();
+        }
+
+        foreach (var backup in backups)
+        {
+            await backup.Snapshot.DisposeAsync();
+        }
+    }
+
+    // ---- Building the world -----------------------------------------------------------------
+
+    /// <summary>
+    /// The first site is initialised with the bootstrap administrator and, with RegisterPeers,
+    /// registers the second; the second is seeded from it, completes, and registers the first. The
+    /// link is up while this happens and is then set as the spec says.
+    /// </summary>
+    internal async Task Build(CancellationToken cancellationToken)
+    {
+        var random = new SeededRandom(SeededRandom.Derive(Spec.Seed, "site identifiers"));
+        var ids = Spec.Sites.Select(s => s.Id ?? new SiteId(random.NextGuid())).ToArray();
+        if (ids[0] == ids[1])
+        {
+            throw new ArgumentException("The two sites of a world have different identifiers.");
+        }
+
+        _directory = new SiteDirectory(Spec.Sites.Select((s, i) => (s.Name, ids[i])));
+        var (firstSpec, secondSpec) = (Spec.Sites[0], Spec.Sites[1]);
+        var secondRef = new SiteRef(secondSpec.Name);
+
+        var first = await CreateInstance(
+            firstSpec.Name, Spec.Start + firstSpec.WallClockOffset, firstSpec.Build ?? SiteBuild.Current,
+            await _databases.Create(), linksFrom: null);
+        var bootstrap = await first.RequireHost.Initialise();
+        _administrator = bootstrap.Administrator;
+        _jobs = bootstrap.Jobs;
+        Record($"initialised {first}: {Describe(bootstrap)}");
+        if (Spec.RegisterPeers)
+        {
+            await Register(first, secondRef);
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+        SetLinkState(first.Ref, secondRef, isUp: true);
+        var seed = await first.RequireHost.ExportSeed();
+        var second = await CreateInstance(
+            secondSpec.Name, Spec.Start + secondSpec.WallClockOffset, secondSpec.Build ?? SiteBuild.Current,
+            await _databases.Create(), linksFrom: null);
+        var report = await second.RequireHost.LoadSeed(seed, ChannelToPeer(second));
+        Record($"seeded {second}: {Describe(report)}");
+        if (report.Step == RestoreStep.Adopted)
+        {
+            // Nothing was written at the first site since its export, so the high-water mark is the
+            // seed's own cursors and a replay would bring nothing: the restore is completed at once.
+            report = await second.RequireHost.CompleteRestore();
+            Record($"completed {second}: {Describe(report)}");
+        }
+
+        if (Spec.RegisterPeers)
+        {
+            await Register(second, first.Ref);
+        }
+
+        SetLinkState(first.Ref, second.Ref, Spec.Connected);
+        Record($"world built: sites {_directory}, connected {Spec.Connected}");
+    }
+
+    private async Task Register(Instance site, SiteRef peer)
+    {
+        var outcome = await site.RequireHost.Write(new ConfigurePeer(site.Ref, Administrator, peer, PeerAction.Register));
+        Record($"{site} registered {peer}: {Describe(outcome)}");
+        if (!outcome.IsCommitted)
+        {
+            throw new InvalidOperationException($"{site} refused to register {peer} while the world was built: {outcome.Refusal}.");
+        }
+    }
+
+    /// <summary>Registers a new instance of a site, creates its host and starts it.</summary>
+    private async Task<Instance> CreateInstance(
+        string name, DateTimeOffset wall, SiteBuild build, SiteDatabase database, Instance? linksFrom)
+    {
+        var siteSpec = Spec.Sites.First(s => s.Name == name);
+        Instance instance;
+        lock (_gate)
+        {
+            var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
+            var reference = new SiteRef(name, number);
+            var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
+            instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
+            _instances.Add(instance);
+        }
+
+        if (linksFrom is not null)
+        {
+            CopyLinks(linksFrom.Ref, instance.Ref);
+        }
+
+        var random = new SeededRandom(SeededRandom.Derive(Spec.Seed, "instance " + name, instance.Ref.Instance));
+        var sources = new SiteSources(
+            instance.Clock.WallClock,
+            instance.Clock,
+            instance.Clock,
+            new Version7IdentifierSource(instance.Clock.WallClock, random),
+            random);
+        var context = new SiteHostContext(
+            instance.Ref, instance.Site, _directory, database, sources, build, Spec.Settings, _interleaving);
+        instance.Host = _product.CreateHost(context);
+        Record($"created {instance}: {instance.Clock}, build {Describe(build.Rules)}");
+        await StartHost(instance);
+        return instance;
+    }
+
+    private BootId NewBoot() => new(_engineRandom.NextGuid());
+
+    // ---- Performing actions -----------------------------------------------------------------
+
+    private async Task<TResult> Traced<TResult>(SimulationAction<TResult> action)
+    {
+        Record($"act {Describe(action)}");
+        try
+        {
+            var result = await Perform(action);
+            Record($"=> {Describe(result)}");
+            return result;
+        }
+        catch (SiteHostNotImplementedException e)
+        {
+            Record($"not implemented: {e.Member}");
+            throw Missing(e);
+        }
+    }
+
+    private async Task<TResult> Perform<TResult>(SimulationAction<TResult> action)
+    {
+        if (WrittenType(action.GetType()) is { } written)
+        {
+            return await (Task<TResult>)s_performWrite.MakeGenericMethod(written).Invoke(this, [action])!;
+        }
+
+        object result = action switch
+        {
+            RunJob a => await RunJob(a),
+            SetBuild a => await SetBuild(a),
+            ChangeClock a => await ChangeClock(a),
+            SetLink a => SetLink(a),
+            Pull a => await Pull(a),
+            Settle a => await Settle(a),
+            DeliverForged a => await DeliverForged(a),
+            TakeBackup a => await TakeBackup(a),
+            RestoreBackup a => await RestoreBackup(a),
+            EnableReplication a => await EnableReplication(a),
+            CompleteRestore a => await CompleteRestore(a),
+            ExportSeed a => await ExportSeed(a),
+            SeedSite a => await SeedSite(a),
+            StopInstance a => await StopInstance(a),
+            StartInstance a => await StartInstance(a),
+            _ => throw new NotSupportedException($"The engine does not know the action {action.GetType().Name}."),
+        };
+        return (TResult)result;
+    }
+
+    private static Type? WrittenType(Type type)
+    {
+        for (var t = type; t is not null; t = t.BaseType)
+        {
+            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(SiteWrite<>))
+            {
+                return t.GetGenericArguments()[0];
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<WriteOutcome<T>> PerformWrite<T>(SiteWrite<T> write)
+    {
+        var instance = Get(write.Site);
+        if (!instance.IsRunning)
+        {
+            var stopped = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Stopped };
+            return new WriteOutcome<T>(default, stopped, ValueList<ChangeRef>.Empty);
+        }
+
+        return await instance.RequireHost.Write(write);
+    }
+
+    private async Task<JobReport> RunJob(RunJob run) => await RequireRunning(run.Site, nameof(RunJob)).RequireHost.RunJob(run.Job);
+
+    private async Task<Done> SetBuild(SetBuild set)
+    {
+        var instance = RequireRunning(set.Site, nameof(SetBuild));
+        await instance.RequireHost.SetBuild(set.Build);
+        instance.Build = set.Build;
+        return default;
+    }
+
+    private async Task<Done> StopInstance(StopInstance stop)
+    {
+        await StopHost(Get(stop.Site));
+        return default;
+    }
+
+    private async Task<Done> StartInstance(StartInstance start)
+    {
+        await StartHost(Get(start.Site));
+        return default;
+    }
+
+    private async Task StopHost(Instance instance)
+    {
+        if (instance.IsRunning)
+        {
+            await instance.RequireHost.Stop();
+            instance.IsRunning = false;
+            Record($"stopped {instance}");
+        }
+    }
+
+    private async Task StartHost(Instance instance)
+    {
+        if (!instance.IsRunning)
+        {
+            await instance.RequireHost.Start();
+            instance.IsRunning = true;
+            Record($"started {instance}: {instance.Clock}");
+        }
+    }
+
+    // ---- Observations -----------------------------------------------------------------------
+
+    public Task<ReplicatedState> State(SiteRef site) => Read(site, h => h.State());
+
+    public Task<ProjectionState> RecomputedProjections(SiteRef site) => Read(site, h => h.RecomputedProjections());
+
+    public Task<DerivedDataState> Derived(SiteRef site) => Read(site, h => h.Derived());
+
+    public Task<ReplicationState> Replication(SiteRef site) => Read(site, h => h.Replication());
+
+    public Task<ChangeLogState> Log(SiteRef site) => Read(site, h => h.Log());
+
+    public Task<SiteReport> Report(SiteRef site) => Read(site, h => h.Report());
+
+    public Task<ValueList<RowRemoval>> Removals(SiteRef site) => Read(site, h => h.Removals());
+
+    public async Task<TextOccurrences> FindText(TextScope scope, string marker)
+    {
+        ArgumentNullException.ThrowIfNull(scope);
+        ArgumentNullException.ThrowIfNull(marker);
+        try
+        {
+            switch (scope)
+            {
+                case TextScope.Site site:
+                    return await _product.FindText(Get(site.Instance).Database, marker);
+                case TextScope.SeedExport seed:
+                    return await _product.FindText(GetSeed(seed.Seed).File, marker);
+                case TextScope.Backup backup:
+                    // The backup is searched in a fresh copy, so that searching changes nothing.
+                    var copy = await _databases.Restore(GetBackup(backup.Taken).Snapshot);
+                    await using (copy)
+                    {
+                        return await _product.FindText(copy, marker);
+                    }
+
+                default:
+                    throw new NotSupportedException($"The engine does not know the scope {scope.GetType().Name}.");
+            }
+        }
+        catch (SiteHostNotImplementedException e)
+        {
+            throw Missing(e);
+        }
+    }
+
+    public async Task<SeedContents> Seed(SeedRef seed)
+    {
+        try
+        {
+            return await _product.DescribeSeed(GetSeed(seed).File);
+        }
+        catch (SiteHostNotImplementedException e)
+        {
+            throw Missing(e);
+        }
+    }
+
+    public async Task<ReplicatedModelDescription> Model()
+    {
+        try
+        {
+            return await _product.Model();
+        }
+        catch (SiteHostNotImplementedException e)
+        {
+            throw Missing(e);
+        }
+    }
+
+    private async Task<T> Read<T>(SiteRef site, Func<ISiteHost, Task<T>> read)
+    {
+        try
+        {
+            return await read(Get(site).RequireHost);
+        }
+        catch (SiteHostNotImplementedException e)
+        {
+            throw Missing(e);
+        }
+    }
+
+    // ---- Bookkeeping ------------------------------------------------------------------------
+
+    internal static NotImplementedException Missing(SiteHostNotImplementedException e) =>
+        new($"{e.Message} The simulation cannot run this until it does.", e);
+
+    private Instance Get(SiteRef site)
+    {
+        ArgumentNullException.ThrowIfNull(site);
+        lock (_gate)
+        {
+            return _instances.FirstOrDefault(i => i.Ref == site)
+                ?? throw new ArgumentException($"There is no instance {site} in this world.", nameof(site));
+        }
+    }
+
+    private Instance RequireRunning(SiteRef site, string action)
+    {
+        var instance = Get(site);
+        return instance.IsRunning
+            ? instance
+            : throw new InvalidOperationException($"{action} at {site}: the instance is stopped. Start it first.");
+    }
+
+    private List<Instance> OrderedInstances()
+    {
+        lock (_gate)
+        {
+            return Ordered(_instances);
+        }
+    }
+
+    private static List<Instance> Ordered(IEnumerable<Instance> instances) =>
+        [.. instances.OrderBy(i => i.Ref.Name, StringComparer.Ordinal).ThenBy(i => i.Ref.Instance)];
+
+    private Backup GetBackup(BackupRef backup)
+    {
+        ArgumentNullException.ThrowIfNull(backup);
+        lock (_gate)
+        {
+            return _backups.FirstOrDefault(b => b.Ref == backup)
+                ?? throw new ArgumentException($"There is no backup {backup} in this world.", nameof(backup));
+        }
+    }
+
+    private HeldSeed GetSeed(SeedRef seed)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        lock (_gate)
+        {
+            return _seeds.FirstOrDefault(s => s.Ref == seed)
+                ?? throw new ArgumentException($"There is no seed export {seed} in this world.", nameof(seed));
+        }
+    }
+
+    private void Record(FormattableString entry)
+    {
+        var text = entry.ToString(CultureInfo.InvariantCulture);
+        lock (_gate)
+        {
+            _trace.Add(text);
+        }
+    }
+
+    /// <summary>A value as text, the same whatever the culture of the machine.</summary>
+    private static string Describe(object? value)
+    {
+        var culture = CultureInfo.CurrentCulture;
+        CultureInfo.CurrentCulture = CultureInfo.InvariantCulture;
+        try
+        {
+            return value switch
+            {
+                null => "null",
+                _ when value.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>) =>
+                    DescribeOutcome(value, type),
+                _ => value.ToString() ?? "null",
+            };
+        }
+        finally
+        {
+            CultureInfo.CurrentCulture = culture;
+        }
+    }
+
+    // A refused WriteOutcome cannot print itself: its Value throws, by the contract's design.
+    private static string DescribeOutcome(object outcome, Type type)
+    {
+        object? Member(string name) => type.GetProperty(name)!.GetValue(outcome);
+        return $"WriteOutcome {{ Result = {Member("Result")}, Refusal = {Member("Refusal")}, Changes = {Member("Changes")}, Hlc = {Member("Hlc")} }}";
+    }
+}
