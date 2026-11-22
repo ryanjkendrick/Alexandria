@@ -300,9 +300,9 @@ do not re-implement a rule, and a later package that needs a rule to behave diff
 it with the lead.
 
 **Not every case belongs to phase 0 alone.** Package P0-0 gives every case a stable identifier
-and the phases that demonstrate it. Of the 116 cases, 111 are shown in phase 0 at the level of
+and the phases that demonstrate it. Of the 117 cases, 112 are shown in phase 0 at the level of
 the rules; five cannot be shown at all without the blob collector, a real backup or an access
-decision; and 25 of the 111 also name a mechanism that arrives later (a job, a file, a transfer,
+decision; and 25 of the 112 also name a mechanism that arrives later (a job, a file, a transfer,
 the platform's clock) and are extended in that phase under the same identifier. Each gate is held
 to the cases that list its phase. A rule is held to the earliest gate at which one of its cases is
 due.
