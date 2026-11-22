@@ -1,0 +1,113 @@
+namespace Alexandria.Core;
+
+/// <summary>
+/// What a site did with a change it received (<c>Change.Disposition</c>, site-local; ruling M8):
+/// where the rules say an outcome is "recorded". A change still in the buffer has no disposition
+/// yet, and a change skipped as already seen (D-7) is not stored again.
+/// </summary>
+public sealed record ChangeDisposition
+{
+    private static readonly int[] DiscardSteps = [3, 4, 5, 7, 8];
+
+    public ChangeDisposition(DispositionKind kind, int? discardStep = null, RejectionReason? rejection = null)
+    {
+        if ((kind == DispositionKind.Discarded) != (discardStep is not null))
+        {
+            throw new ArgumentException("A discarded set, and only a discarded set, names the step of D-4.");
+        }
+
+        if (discardStep is { } step && !DiscardSteps.Contains(step))
+        {
+            throw new ArgumentOutOfRangeException(nameof(discardStep), step, "D-4 discards at steps 3, 4, 5, 7 and 8.");
+        }
+
+        if ((kind == DispositionKind.Rejected) != (rejection is not null))
+        {
+            throw new ArgumentException("A rejection, and only a rejection, carries its reason.");
+        }
+
+        Kind = kind;
+        DiscardStep = discardStep;
+        Rejection = rejection;
+    }
+
+    public DispositionKind Kind { get; }
+
+    /// <summary>For <see cref="DispositionKind.Discarded"/>: the step of D-4 (3, 4, 5, 7 or 8).</summary>
+    public int? DiscardStep { get; }
+
+    /// <summary>For <see cref="DispositionKind.Rejected"/>: why.</summary>
+    public RejectionReason? Rejection { get; }
+
+    public static ChangeDisposition Applied { get; } = new(DispositionKind.Applied);
+
+    public static ChangeDisposition Merged { get; } = new(DispositionKind.Merged);
+
+    public static ChangeDisposition NoOpPurged { get; } = new(DispositionKind.NoOpPurged);
+
+    public static ChangeDisposition NoOpStub { get; } = new(DispositionKind.NoOpStub);
+
+    public static ChangeDisposition Superseded { get; } = new(DispositionKind.Superseded);
+
+    public static ChangeDisposition Discarded(int step) => new(DispositionKind.Discarded, discardStep: step);
+
+    public static ChangeDisposition Rejected(RejectionReason reason) => new(DispositionKind.Rejected, rejection: reason);
+
+    public override string ToString() => Kind switch
+    {
+        DispositionKind.Discarded => $"Discarded(step {DiscardStep})",
+        DispositionKind.Rejected => $"Rejected({Rejection})",
+        _ => Kind.ToString(),
+    };
+}
+
+/// <summary>The kinds of <see cref="ChangeDisposition"/>, which do not overlap (finding H5).</summary>
+public enum DispositionKind
+{
+    /// <summary>
+    /// Applied by its own rule: it created what it creates, or won at least one register, or, for an
+    /// independent creation of a derived-id row (D-7 case 2), it was the winner. A purge whose entity
+    /// was not yet in the purge set.
+    /// </summary>
+    Applied,
+
+    /// <summary>A purge of an entity already in the purge set, merged under X-1.</summary>
+    Merged,
+
+    /// <summary>A whole change with a purged entity in its purge scope: a recorded no-op (X-2).</summary>
+    NoOpPurged,
+
+    /// <summary>A change that arrived as a stub: a no-op wherever it is received (X-2).</summary>
+    NoOpStub,
+
+    /// <summary>An embedding set discarded by D-4, with the step.</summary>
+    Discarded,
+
+    /// <summary>
+    /// Every field it writes lost to a higher HLC (R-1), or, for an independent creation of a
+    /// derived-id row, the other creation won.
+    /// </summary>
+    Superseded,
+
+    /// <summary>Rejected and reported, with the reason.</summary>
+    Rejected,
+}
+
+/// <summary>Why a change was rejected.</summary>
+public enum RejectionReason
+{
+    /// <summary>The creation of a random-identifier row under other coordinates (D-7 case 3), or a malformed change.</summary>
+    Fault,
+
+    /// <summary>A second write to a row of user history (R-5).</summary>
+    SecondWrite,
+
+    /// <summary>A change of a retired incarnation above its fence (I-2).</summary>
+    AboveFence,
+
+    /// <summary>
+    /// Coordinates this site holds in its log under another change identifier (ruling Q1, I-9). A
+    /// site without that log row (seeded, or pruned) cannot detect it.
+    /// </summary>
+    CoordinatesReused,
+}

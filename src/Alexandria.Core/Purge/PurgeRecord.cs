@@ -34,9 +34,11 @@ public sealed record PurgeRecord
             throw new ArgumentException("An owner's delete is of a conversation and records no actor (X-8).");
         }
 
-        if (reason == PurgeReason.Retention && (entity.Kind == EntityKind.Conversation || entity.Kind.IsRevisionKind))
+        if (reason == PurgeReason.Retention
+            && entity.Kind != EntityKind.Project && entity.Kind != EntityKind.Page && entity.Kind != EntityKind.Document)
         {
-            throw new ArgumentException("Retention purges no conversation (X-8) and no single revision (X-6).");
+            throw new ArgumentException(
+                "Retention purges whole pages, documents and projects only (X-3, X-6, X-8, ruling Q10).");
         }
 
         if (entity.Kind.IsRevisionKind != (stub is not null))
@@ -49,9 +51,11 @@ public sealed record PurgeRecord
             throw new ArgumentException("The stub is the purged revision's own.", nameof(stub));
         }
 
-        if (reason == PurgeReason.Expunge && (expunge is null || expunge.Hlc != purgedHlc))
+        if (reason == PurgeReason.Expunge
+            && (expunge is null || expunge.Hlc != purgedHlc || actorId != expunge.ActorId))
         {
-            throw new ArgumentException("When the lowest-HLC purge is an expunge it is also the lowest expunge.");
+            throw new ArgumentException(
+                "When the lowest-HLC purge is an expunge it is also the lowest expunge, with the same actor.");
         }
 
         if (expunge is not null && expunge.Hlc < purgedHlc)

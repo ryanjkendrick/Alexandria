@@ -54,6 +54,15 @@ public class IdentityAndTimeTests
     }
 
     [Fact]
+    public void A_purge_is_not_a_kind_of_its_own()
+    {
+        Assert.DoesNotContain(EntityKind.Known, k => k.Name == "PurgedEntity");
+        Assert.Equal(EntityKind.Page, EntityKind.PageRevision.OwnerKind);
+        Assert.Equal(EntityKind.Document, EntityKind.DocumentVersion.OwnerKind);
+        Assert.Null(EntityKind.Attachment.OwnerKind);
+    }
+
+    [Fact]
     public void The_purgeable_kinds_are_those_of_X9()
     {
         Assert.Equal(
@@ -73,14 +82,21 @@ public class IdentityAndTimeTests
     }
 
     [Fact]
-    public void Coordinates_are_equal_by_value_and_name_their_stream()
+    public void Coordinates_name_their_stream_and_sort_by_stream_then_sequence()
     {
-        var a = Coordinates(7);
-        var b = Coordinates(7);
+        var sorted = new ValueSet<Coordinates>(
+        [
+            Coordinates(9, SiteHigh, IncarnationLow),
+            Coordinates(2, SiteLow, IncarnationHigh),
+            Coordinates(5, SiteLow, IncarnationLow),
+            Coordinates(1, SiteLow, IncarnationHigh),
+        ]);
 
-        Assert.Equal(a, b);
-        Assert.Equal(new OriginStream(SiteLow, IncarnationLow), a.Stream);
-        Assert.NotEqual(a, Coordinates(7, incarnation: IncarnationHigh));
+        Assert.Equal(new OriginStream(SiteLow, IncarnationLow), Coordinates(7).Stream);
+        Assert.Equal(
+            [Coordinates(5, SiteLow, IncarnationLow), Coordinates(1, SiteLow, IncarnationHigh),
+             Coordinates(2, SiteLow, IncarnationHigh), Coordinates(9, SiteHigh, IncarnationLow)],
+            sorted);
     }
 
     [Fact]

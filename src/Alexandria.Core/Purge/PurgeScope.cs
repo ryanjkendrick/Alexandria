@@ -49,7 +49,9 @@ public enum PurgeReason
 
 /// <summary>
 /// The graph fields a change about a revision or version keeps, including as a stub (X-2, X-6):
-/// the owning page or document and the parent and merged-from edges.
+/// the owning page or document and the parent and merged-from edges. No rule constrains the edges
+/// among themselves, so this type does not: a malformed graph is the applier's to reject and
+/// report (D-7), not a constructor's to throw on.
 /// </summary>
 public sealed record RevisionGraphFields
 {
@@ -59,11 +61,6 @@ public sealed record RevisionGraphFields
         if (owner.Kind != EntityKind.Page && owner.Kind != EntityKind.Document)
         {
             throw new ArgumentException("A revision belongs to a page and a version to a document.", nameof(owner));
-        }
-
-        if (parent is { } p && mergedFrom.Contains(p))
-        {
-            throw new ArgumentException("The parent is not also a merged-from revision.", nameof(mergedFrom));
         }
 
         Owner = owner;

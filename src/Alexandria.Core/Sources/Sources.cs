@@ -4,30 +4,36 @@ namespace Alexandria.Core;
 //
 // - Wall clock: System.TimeProvider (GetUtcNow), from the base class library. It is the clock
 //   that T-4, T-5 and T-8 compare with HLCs and that K-2 measures wall-clock ages on.
-// - Running time: ISuspendCountingClock below, not TimeProvider. TimeProvider.GetTimestamp is a
-//   Stopwatch reading, which on Linux stops during suspend and carries no boot identity. T-5
-//   needs a clock that counts suspend and that tells a service restart (same boot, evidence kept)
-//   from a reboot (evidence gone), and K-2 needs a counter the harness can hold still while the
-//   wall clock moves, and that does not advance while the site is switched off. The persisted
-//   running-time counter (RunningTime) is kept by production code from this clock.
-// - Operating-system synchronisation, the first corroboration of T-5: IClockSynchronisation.
-// - Identifiers (N-1, change ids): IIdentifierSource.
+// - Monotonic clocks: IMonotonicClock below, not TimeProvider, whose timestamp is a Stopwatch
+//   reading that on Linux stops during suspend and carries no boot identity. It gives two
+//   readings of the current boot:
+//   - including suspend, for T-5 and T-8: the wall clock rightly moves while a machine is
+//     suspended, so the evidence that a jump is genuine must move with it;
+//   - excluding suspend (awake time), from which the persisted running-time counter of K-2
+//     advances while the service runs. Running time counts neither time switched off nor time
+//     suspended (ruling Q6): a resumed virtual machine takes its suspended time from what is in
+//     the end a wall clock, which K-2's second clock must not read.
+//   The boot identifier tells a service restart (same boot, evidence kept) from a reboot.
+// - Operating-system synchronisation, read when T-5 corroborates a time: IClockSynchronisation.
+//   Corroboration is an event (after a reboot, and at first start), not a standing state.
+// - Identifiers (N-1, change ids): IIdentifierSource. Derived identifiers (N-2) are not drawn
+//   from a source; they are formed by DerivedIdentifier from the row's inputs.
 // - Random numbers (incarnations, I-1): IRandomSource.
 
-/// <summary>
-/// The suspend-counting monotonic clock of T-5 and K-2 (<c>CLOCK_BOOTTIME</c> on Linux, biased
-/// interrupt time on Windows), read together with the boot it belongs to.
-/// </summary>
-public interface ISuspendCountingClock
+/// <summary>The monotonic clocks of the current boot (T-5, T-8, K-2), read together with the boot.</summary>
+public interface IMonotonicClock
 {
     /// <summary>The current boot. A different value from the one stored beside the last HLC means a reboot.</summary>
     BootId CurrentBoot { get; }
 
-    /// <summary>Time since the current boot, including time spent suspended. Never decreases within a boot.</summary>
-    TimeSpan SinceBoot { get; }
+    /// <summary>Time since the current boot, including time suspended. Never decreases within a boot.</summary>
+    TimeSpan SinceBootIncludingSuspend { get; }
+
+    /// <summary>Time since the current boot while awake, excluding time suspended. Never decreases within a boot.</summary>
+    TimeSpan SinceBootAwake { get; }
 }
 
-/// <summary>Whether the operating system reports its wall clock synchronised (T-5 corroboration).</summary>
+/// <summary>Whether the operating system reports its wall clock synchronised, read when T-5 corroborates a time.</summary>
 public interface IClockSynchronisation
 {
     bool IsSynchronised { get; }

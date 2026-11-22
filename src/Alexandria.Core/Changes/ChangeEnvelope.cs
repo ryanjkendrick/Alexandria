@@ -1,12 +1,22 @@
 namespace Alexandria.Core;
 
 /// <summary>
-/// A change as it travels and is stored (<c>Change</c>), less the receiver's own
-/// <c>StoredAt</c> and <c>StoredRunTime</c>, which are site-local readings and not part of the
-/// change. The invariants are those of X-2 (a stub keeps the identifier, coordinates, HLC, entity
-/// type, entity, purge scope and operation, and for a revision the graph fields of X-6, and has no
-/// payload and names no blob), of X-9 (a purge has an empty scope) and of D-9 (a purge carries its
-/// removal version), and the root a purge names for its lock.
+/// A change as it travels and is stored (<c>Change</c>), less what is site-local: the receiver's
+/// <c>StoredAt</c>, <c>StoredRunTime</c> and <c>Disposition</c>. The invariants:
+/// <list type="bullet">
+/// <item>The HLC is stamped by the change's origin incarnation (T-2, T-3).</item>
+/// <item>A stub (X-2, ruling M7) keeps the identifier, coordinates, HLC, creation time, entity
+/// type, entity, purge scope and operation; for a revision or version its graph fields (X-6) and
+/// nothing else; no payload, no blob, no actor and no dependencies. A purge is never a stub.</item>
+/// <item>A purge (X-1, X-9, D-9) has an empty scope, its entity type is the kind of the purged
+/// entity, and it carries its removal version and the root whose lock it takes: the entity itself
+/// for a project, page, document or conversation, the page for an attachment, the owner for a
+/// revision or version. The purge of a revision or version carries the revision's stub, with the
+/// revision's own HLC and coordinates (X-6).</item>
+/// <item>Any other change about a revision or version carries its graph fields (D-3).</item>
+/// </list>
+/// Construction throws on a malformed change. Apply code must not let that escape: a received
+/// change that cannot be constructed is rejected and reported as a fault (D-7).
 /// </summary>
 public sealed record ChangeEnvelope
 {
@@ -26,7 +36,8 @@ public sealed record ChangeEnvelope
         bool isStub,
         RevisionGraphFields? revisionGraph = null,
         RemovalVersion? removalVersion = null,
-        EntityRef? purgeRoot = null)
+        EntityRef? purgeRoot = null,
+        RevisionStub? purgedRevision = null)
     {
         ArgumentNullException.ThrowIfNull(purgeScope);
         ArgumentNullException.ThrowIfNull(dependencies);
@@ -38,48 +49,35 @@ public sealed record ChangeEnvelope
         }
 
         var isPurge = operation == OperationKind.Purge;
-        if (isStub && (isPurge || payload is not null || blobHashes.Count != 0))
+        if (isStub && (isPurge || payload is not null || blobHashes.Count != 0 || actorId is not null
+            || dependencies.Count != 0))
         {
-            throw new ArgumentException("A stub has no payload and names no blob, and a purge is never a stub (X-2).");
+            throw new ArgumentException(
+                "A stub has no payload, blob, actor or dependency, and a purge is never a stub (X-2, M7).");
         }
 
+        var entity = new EntityRef(entityType, entityId);
         if (isPurge)
         {
-            if (!purgeScope.IsEmpty)
-            {
-                throw new ArgumentException("A purge has an empty purge scope (X-9).", nameof(purgeScope));
-            }
-
-            if (!entityType.IsPurgeable)
-            {
-                throw new ArgumentException($"{entityType} cannot be purged.", nameof(entityType));
-            }
-
-            if (removalVersion is null || purgeRoot is null)
-            {
-                throw new ArgumentException("A purge carries its removal version (D-9) and the root it locks.");
-            }
-
-            var root = purgeRoot.Value.Kind;
-            if (root != EntityKind.Project && root != EntityKind.Page && root != EntityKind.Document
-                && root != EntityKind.Conversation)
-            {
-                throw new ArgumentException("A root is a project, page, document or conversation.", nameof(purgeRoot));
-            }
+            CheckPurge(entity, purgeScope, removalVersion, purgeRoot, revisionGraph, purgedRevision);
         }
-        else if (removalVersion is not null || purgeRoot is not null)
+        else
         {
-            throw new ArgumentException("Only a purge carries a removal version and a root.");
-        }
+            if (removalVersion is not null || purgeRoot is not null || purgedRevision is not null)
+            {
+                throw new ArgumentException("Only a purge carries a removal version, a root and a purged revision's stub.");
+            }
 
-        if (revisionGraph is not null && !entityType.IsRevisionKind)
-        {
-            throw new ArgumentException("Only a revision or version has graph fields (X-6).", nameof(revisionGraph));
-        }
+            if (entityType.IsRevisionKind != (revisionGraph is not null))
+            {
+                throw new ArgumentException(
+                    "A change about a revision or version, and only one, carries its graph fields (D-3, X-6).");
+            }
 
-        if (entityType.IsRevisionKind && (operation == OperationKind.AddRevision || isPurge) && revisionGraph is null)
-        {
-            throw new ArgumentException("A revision's creation and its purge carry its graph fields (D-3, X-6).");
+            if (revisionGraph is not null && revisionGraph.Owner.Kind != entityType.OwnerKind)
+            {
+                throw new ArgumentException($"A {entityType} belongs to a {entityType.OwnerKind}.", nameof(revisionGraph));
+            }
         }
 
         Id = id;
@@ -98,6 +96,7 @@ public sealed record ChangeEnvelope
         RevisionGraph = revisionGraph;
         RemovalVersion = removalVersion;
         PurgeRoot = purgeRoot;
+        PurgedRevision = purgedRevision;
     }
 
     public ChangeId Id { get; }
@@ -106,7 +105,7 @@ public sealed record ChangeEnvelope
 
     public Hlc Hlc { get; }
 
-    /// <summary>The origin's wall-clock time when the change was made. Lag uses it; T-7 forbids reading the HLC instead.</summary>
+    /// <summary>The origin's wall-clock time when the change was made; kept on a stub. Lag uses it (T-7).</summary>
     public DateTimeOffset CreatedAt { get; }
 
     public EntityKind EntityType { get; }
@@ -127,14 +126,14 @@ public sealed record ChangeEnvelope
     /// <summary>Entities the change requires to exist, live, tombstoned or purged (D-1, D-2). Never changes (N-4).</summary>
     public ValueSet<EntityRef> Dependencies { get; }
 
-    /// <summary>Empty on the purge that is an owner's deletion of their own conversation.</summary>
+    /// <summary>Empty on a stub, and on the purge that is an owner's deletion of their own conversation.</summary>
     public EntityId? ActorId { get; }
 
     public ValueSet<ContentHash> BlobHashes { get; }
 
     public bool IsStub { get; }
 
-    /// <summary>For a revision or version: owner, parent and merged-from edges, kept on a stub too.</summary>
+    /// <summary>For a change about a revision or version other than its purge: owner and edges, kept on a stub too.</summary>
     public RevisionGraphFields? RevisionGraph { get; }
 
     /// <summary>On a purge only: the removal version its origin implements for the entity type (D-9).</summary>
@@ -142,4 +141,59 @@ public sealed record ChangeEnvelope
 
     /// <summary>On a purge only: the project, page, document or conversation whose lock it takes.</summary>
     public EntityRef? PurgeRoot { get; }
+
+    /// <summary>On the purge of a revision or version only: the stub it carries (X-6).</summary>
+    public RevisionStub? PurgedRevision { get; }
+
+    private static void CheckPurge(
+        EntityRef entity,
+        PurgeScope scope,
+        RemovalVersion? removalVersion,
+        EntityRef? purgeRoot,
+        RevisionGraphFields? revisionGraph,
+        RevisionStub? purgedRevision)
+    {
+        if (!scope.IsEmpty)
+        {
+            throw new ArgumentException("A purge has an empty purge scope (X-9).", nameof(scope));
+        }
+
+        if (!entity.Kind.IsPurgeable)
+        {
+            throw new ArgumentException($"{entity.Kind} cannot be purged; a purge's entity type is the purged kind.");
+        }
+
+        if (removalVersion is null || purgeRoot is not { } root)
+        {
+            throw new ArgumentException("A purge carries its removal version (D-9) and the root it locks.");
+        }
+
+        if (revisionGraph is not null)
+        {
+            throw new ArgumentException("A purge carries the revision's stub, not bare graph fields (X-6).");
+        }
+
+        if (entity.Kind.IsRevisionKind != (purgedRevision is not null))
+        {
+            throw new ArgumentException("The purge of a revision or version, and only one, carries its stub (X-6).");
+        }
+
+        if (purgedRevision is not null && purgedRevision.Revision != entity)
+        {
+            throw new ArgumentException("The stub a purge carries is the purged revision's own.", nameof(purgedRevision));
+        }
+
+        var expectedRoot = entity.Kind.IsRevisionKind
+            ? purgedRevision!.Graph.Owner.Kind
+            : entity.Kind == EntityKind.Attachment ? EntityKind.Page : entity.Kind;
+        var sameEntity = entity.Kind.IsRevisionKind
+            ? root == purgedRevision!.Graph.Owner
+            : entity.Kind == EntityKind.Attachment || root == entity;
+        if (root.Kind != expectedRoot || !sameEntity)
+        {
+            throw new ArgumentException(
+                $"The root of a purge of a {entity.Kind} is {(entity.Kind.IsRevisionKind ? "its owner" : expectedRoot)}.",
+                nameof(purgeRoot));
+        }
+    }
 }

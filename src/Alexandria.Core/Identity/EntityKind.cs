@@ -35,8 +35,8 @@ public readonly record struct EntityKind : IComparable<EntityKind>
     public static EntityKind LabelAssignment { get; } = new("LabelAssignment");
     public static EntityKind Message { get; } = new("Message");
 
-    /// <summary>The kind of a <c>Purge</c> change and of a <c>PurgedEntity</c> row.</summary>
-    public static EntityKind PurgedEntity { get; } = new("PurgedEntity");
+    // A purge is not a kind of its own: a Purge change's entity type is the kind of the entity it
+    // purges, and its scope is empty (X-9, finding H4).
 
     // Kinds whose changes have an empty scope (X-9, last row).
     public static EntityKind AuditEvent { get; } = new("AuditEvent");
@@ -58,7 +58,7 @@ public readonly record struct EntityKind : IComparable<EntityKind>
     [
         Project, ProjectMembership, ProjectModelPolicy, ProjectModelPolicyEntry, Page, Document,
         PageRevision, DocumentVersion, Attachment, DerivationGeneration, EmbeddingSet,
-        LabelAssignment, Conversation, Message, PurgedEntity, AuditEvent, Principal,
+        LabelAssignment, Conversation, Message, AuditEvent, Principal,
         LocalCredential, LocalGroupMembership, RoleAssignment, Label, ModelProfile,
         ModelProfileAccess, ModelProfileAccessEntry, ChunkingConfiguration, EmbeddingSpace, Site,
         Setting,
@@ -74,6 +74,10 @@ public readonly record struct EntityKind : IComparable<EntityKind>
 
     /// <summary>A revision or a version: the kinds whose purge carries a stub (X-6).</summary>
     public bool IsRevisionKind => this == PageRevision || this == DocumentVersion;
+
+    /// <summary>For a revision or version, the kind that owns it: a page or a document.</summary>
+    public EntityKind? OwnerKind =>
+        this == PageRevision ? Page : this == DocumentVersion ? Document : null;
 
     public bool Equals(EntityKind other) => string.Equals(Name, other.Name, StringComparison.Ordinal);
 

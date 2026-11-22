@@ -6,7 +6,8 @@ namespace Alexandria.Core;
 /// An immutable set with value equality, held in ascending order, so that two sets with the same
 /// members are equal and print the same whatever order they were built in. Used for purge
 /// scopes, dependencies, blob hashes and the grow-only sets of R-4, and by observations that two
-/// sites are expected to agree on.
+/// sites are expected to agree on. Its element type's comparison must agree with its equality:
+/// two elements that compare as equal but are not equal are refused, never silently collapsed.
 /// </summary>
 public sealed class ValueSet<T> : IReadOnlyCollection<T>, IEquatable<ValueSet<T>>
     where T : IComparable<T>
@@ -21,10 +22,18 @@ public sealed class ValueSet<T> : IReadOnlyCollection<T>, IEquatable<ValueSet<T>
         var distinct = new List<T>(sorted.Length);
         foreach (var item in sorted)
         {
-            if (distinct.Count == 0 || distinct[^1].CompareTo(item) != 0)
+            if (distinct.Count != 0 && distinct[^1].CompareTo(item) == 0)
             {
-                distinct.Add(item);
+                if (!EqualityComparer<T>.Default.Equals(distinct[^1], item))
+                {
+                    throw new ArgumentException(
+                        $"{distinct[^1]} and {item} compare as equal but are not equal.", nameof(items));
+                }
+
+                continue;
             }
+
+            distinct.Add(item);
         }
 
         _items = [.. distinct];

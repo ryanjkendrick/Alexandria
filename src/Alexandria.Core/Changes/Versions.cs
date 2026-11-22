@@ -70,10 +70,14 @@ public readonly record struct RemovalVersion(int Value) : IComparable<RemovalVer
     public override string ToString() => Value.ToString(System.Globalization.CultureInfo.InvariantCulture);
 }
 
-/// <summary>Why a received change is held in the buffer (<c>BufferedChange.Reason</c>; D-1, D-9, T-4).</summary>
+/// <summary>Why a received change is held in the buffer (<c>BufferedChange.Reason</c>; D-1, D-4, D-9, T-4).</summary>
 public enum BufferReason
 {
-    /// <summary>An entity the change requires does not exist here, live, tombstoned or purged (D-1, D-2).</summary>
+    /// <summary>
+    /// An entity the change requires does not exist here, live, tombstoned or purged (D-1, D-2), or
+    /// D-4 step 2. A change waiting for an entity named by a purge buffered as unknown keeps this
+    /// reason; that it waits on such a purge is worked out when it is reported (D-10).
+    /// </summary>
     MissingDependencies,
 
     /// <summary>An unknown entity type or operation, or a purge of a higher removal version (D-9).</summary>
@@ -81,4 +85,10 @@ public enum BufferReason
 
     /// <summary>The change's physical time is beyond the skew bound of the reference time (T-4).</summary>
     ClockSkew,
+
+    /// <summary>
+    /// An embedding set buffered under D-4 step 9 (ruling Q7). Never reported as lost history; it
+    /// ends under D-4's own re-judging.
+    /// </summary>
+    AwaitingGeneration,
 }
