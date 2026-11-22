@@ -64,6 +64,32 @@ C-122 0
 C-123 0
 C-124 0
 
+# P0-13, first half (Spec/P0-13: the purge set, later changes, scope and atomicity). C-041, C-043
+# and C-084 are listed above and carry this half's tests too. C-087 (P0-15) carries this half's
+# tests of a purged source's embedding job (C-094) and of an orphaned page's derived data (C-102),
+# which need a derivation generation.
+C-020 0
+C-023 0
+C-042 0
+C-085 0
+C-087 0
+C-089 0
+C-090 0
+C-094 0
+C-095 0
+C-098 0
+C-102 0
+C-110 0
+C-115 0
+
+# P0-11 (I-1 to I-9; Spec/P0-11). C-010, C-012, C-033 and C-122 are listed above.
+C-007 0
+C-008 0
+C-009 0
+C-011 0
+C-111 0
+C-117 0
+
 # Group P0-12 (Spec/P0-12): projections, deletes and restores of content. C-024, C-027, C-029 and
 # C-030 are listed above.
 C-019 0
