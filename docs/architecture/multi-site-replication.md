@@ -156,8 +156,8 @@ its own history, loses nothing by accepting. Without that term an override at on
 other site deferring the first one's writes, and the operator had to run it at both. The price is
 that both comparisons are now made step by step, so a clock that gains a little at a time is
 accepted at every step and the two sites can ratchet each other ahead of real time. Rule T-8
-therefore reports, without refusing anything, whenever an HLC is ahead of the wall clock by more
-than the bound, or the wall clock has parted from the monotonic clock since the last
+therefore reports, without refusing anything, whenever the site's own HLC is ahead of its wall
+clock by more than the bound, or the wall clock has parted from the monotonic clock since the last
 corroboration. Corroboration is an event, not a standing state (T-5), so the second alert fires
 while the site runs whatever the operating system's synchronised flag says.
 
@@ -175,13 +175,15 @@ which the wall clock is legitimately ahead of the last HLC by the length of the 
 clock within the skew bound of the last HLC is then accepted as it is. Beyond the bound,
 demanding an operator after every patch reboot would turn routine maintenance into a manual step,
 which is why corroboration is accepted: the kernel's synchronised flag on Linux or the Windows
-Time service status, read at that moment and never continuously, or the peer's clock as returned
-on the replication handshake. When nothing corroborates (an unsynchronised clock and an
-unreachable peer) the site stays read-only until corroboration arrives, which clears the alert by
-itself, or an operator acknowledges it. The wall-clock and monotonic readings taken when a time is
-accepted after a reboot, and when the site first starts, are kept on `SiteCounter`, and the drift
-alert of T-8 measures from them. The 32-bit logical counter allows four billion writes within one
-millisecond of physical time.
+Time service status, or the peer's clock as carried by an exchange in either direction. While a
+time awaits corroboration the site looks at the flag at every write and at the peer's clock at
+every exchange; once a time is accepted the flag is not read again until the next reboot (T-5).
+When nothing corroborates (an unsynchronised clock and an unreachable peer) the site refuses
+writes until corroboration arrives, which clears the alert by itself, or an operator acknowledges
+it. After a reboot whose time is accepted, the guard measures from the accepted time. The
+wall-clock and monotonic readings taken at each corroboration are kept on `SiteCounter`, and the
+drift alert of T-8 measures from them. The 32-bit logical counter allows four billion writes
+within one millisecond of physical time.
 
 **The running-time counter** of rule K-2 reads a second monotonic clock, one that does **not** count
 suspend (expected to be `CLOCK_MONOTONIC` on Linux and unbiased interrupt time on Windows, to be
@@ -193,7 +195,10 @@ production code is given offers both monotonic readings, so the harness controls
 **The override.** `alexandria replication accept-skew --origin <site>` is audited and its alert
 explains the consequence: both sites then carry the same future physical component, which is safe
 for convergence, and the receiver's own clock is effectively ahead by that amount until wall time
-catches up. It is run once, at the deferring site.
+catches up. It is run at the deferring site, and once is enough when the origin's clock has been
+corrected. It is not a standing exemption: while the origin's clock still runs ahead, a later
+change of that origin more than the bound past the receiver's reference time is deferred again,
+and the remedy is to correct the origin's clock (T-6).
 
 HLC is required from the first release, even on a single site, so that history written before a
 second site exists is orderable when replication is enabled.
@@ -357,20 +362,22 @@ only needs outbound access), resumable, and works across firewalls that allow on
    purposes. It is a `POST` because it records something, and because the map of watermarks for
    retired incarnations only grows and would outgrow a query string. The response lists every
    incarnation the origin knows for each site, with its head sequence, `CurrentIncarnationHlc` and
-   the fence map, so the puller learns about new, superseded and retired incarnations and merges
-   the fences by maximum. Each exchange also carries the protocol version, the rule version and the
-   minimum compatible rule version (P-9), the responder's wall clock (the corroboration of T-5) and
-   its embedding backlog per space (see the reconciler in the pipeline document). The puller keeps
-   the head sequences and the rule version of its last completed pull on `ReplicationPeer`, which
-   the currency and same-version conditions of retention read (X-3). A responder serves every
-   stream it holds, whoever its origin (I-7). Every pull request carries the puller's
-   retired map with its fences. A responder that finds its own current incarnation there fences
-   itself before it answers: it stops writing, raises its fence to what it has written, and
-   reports that fence in the same answer, which the puller merges before it admits the changes
-   (I-8). A separate, read-only
-   `GET /replication/incarnations` returns the same incarnation list **without** recording
-   anything about the caller; it is what an isolated restore uses, so that asking does not
-   announce a new incarnation or acknowledge anything.
+   the fence map, so the puller learns about new, superseded and retired incarnations and merges the
+   fences by maximum. Each exchange also carries the protocol version, the rule version and the
+   minimum compatible rule version (P-9), the wall clock of each side, the puller's in the request
+   and the responder's in the answer, either of which may corroborate the other side (T-5), and the
+   responder's embedding backlog per space (see the reconciler in the pipeline document). The puller
+   keeps the head sequences and the rule version of its last completed pull on `ReplicationPeer`,
+   which the currency and same-version conditions of retention read (X-3). A responder serves every
+   stream it holds, whoever its origin (I-7). Every pull request carries the puller's retired map
+   with its fences, which the responder merges as any incarnation update. A responder that finds its
+   own current incarnation there fences itself before it answers: it stops writing, raises its fence
+   to what it has written, and reports that fence in the same answer, which the puller merges before
+   it admits the changes (I-8). A separate, read-only `GET /replication/incarnations` returns the
+   same incarnation list **without** recording anything about the caller; it is what an isolated
+   restore uses, so that asking does not announce a new incarnation or acknowledge anything. A
+   request of either kind from a site that is not a registered peer is refused as not registered,
+   and a site loading a seed or restoring treats that refusal as a peer it cannot reach (K-4).
 3. For each batch, it fetches missing blobs with `GET /replication/blobs/{hash}` (resumable with
    `Range`), verifies the hash, and stores them under a **prefetch pin** so that garbage collection
    cannot remove a blob between the presence check and the apply (see the blob store rules in
@@ -380,10 +387,13 @@ only needs outbound access), resumable, and works across firewalls that allow on
    advances the received cursor. A `Purge` is applied in a transaction of its own: the applier
    commits the batch before it and starts another after it (X-4). Application is idempotent (a
    change already seen by `Id`, and the creation of an immutable row a seed already delivered,
-   are skipped; D-7), so a crash mid-batch is safe.
-5. It records lag per origin for the dashboard: its own wall clock less the `CreatedAt` of the
-   change at the applied watermark, or zero when that is negative. Lag is never negative; a
-   stream that is ahead is reported by the drift alert instead (T-7, T-8).
+   are skipped; D-7), so a crash mid-batch is safe. The buffer is judged again in every
+   exchange, one that is only a handshake included (T-4).
+5. It records lag per origin for the dashboard: zero when the applied watermark has reached the
+   head the peer reported, and otherwise its own wall clock less the `CreatedAt` of the change at
+   the applied watermark, which the cursor keeps because the log is pruned and a seed carries
+   none. Lag is never negative; a stream that is ahead is reported by the skew or drift alerts
+   instead (T-7).
 
 Hints are a best-effort `POST /replication/hint` from the writer to its peers, so the usual
 inter-site latency is a few seconds rather than the polling interval.
@@ -516,7 +526,7 @@ query at each site.
 |-----------|-----------|
 | Link down | Each site serves all reads and writes from its own data. The dashboard shows the peer as unreachable and lag growing. Users with a session are unaffected. New logins depend on directory availability at that site (see below). |
 | Directory unreachable from a site | Kerberos and LDAPS logins at that site fail with a clear message; existing sessions continue with their cached group membership; local break-glass accounts still work. A domain controller on each site's subnet is a deployment prerequisite precisely so that this does not coincide with a link failure. See [identity-and-permissions.md](identity-and-permissions.md#directory-availability). |
-| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. A site whose own clock jumps forward while running refuses writes; after a reboot it accepts a time within the skew bound of its last HLC as it is, accepts one further ahead by itself when the operating system's time synchronisation or the peer's clock corroborates it, and waits for an operator only when nothing does (T-5). An operator can accept a deferred stream unaltered with `replication accept-skew`, run once at the deferring site (T-4, T-6). |
+| Clock skew beyond the bound | Changes from the fast origin are buffered, not applied and not altered, until local time catches up; an alert names the origin. A site whose own clock jumps forward while running refuses writes; after a reboot it accepts a time within the skew bound of its last HLC as it is, accepts one further ahead by itself when the operating system's time synchronisation or the peer's clock corroborates it, and waits for an operator only when nothing does (T-5). An operator can accept a deferred stream unaltered with `replication accept-skew` at the deferring site; it is not a standing exemption, and the origin's clock is corrected (T-4, T-6). |
 | Link restored | Sites exchange the backlog and merge incarnation fences; flagged conflicts appear for the pages involved (typically few: both sites had to edit the same page during the outage). |
 | Site completely lost | Users switch to the other site's address (they must be told the address; sessions and unsaved edits at the lost site are gone). Restore the lost site from backup or seed it from the surviving peer. The surviving peer holds every change the lost site had replicated before failure; changes made at the lost site after its last successful sync and before its failure are lost unless they are in a backup (this is the replication-lag RPO). |
 | Site restored while the link is down | The restore can open the site in **degraded** mode with replay pending, on operator acknowledgement; with a fresh incarnation and LWW this behaves like an ordinary partition, and the fence for the retired incarnation rises to cover whatever the peer received when the link returns. |
