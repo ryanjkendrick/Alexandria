@@ -126,7 +126,9 @@ fixture `SpecWorld` and its members, the extensions of `Reading`, `OutcomeAssert
   `w.AssertRegistersEqual`, `w.AssertProjectionsMatchRecomputation`; `fresh-ok`:
   `w.AssertFreshOk(first, second, ..)`, which settles first. Both take the instances to compare,
   at least two; after a restore or seed the test names the instances it expects to agree.
-  "Every running instance": `w.RunningInstances()`.
+  `AssertConverged`, `AssertFreshOk` and `AssertProjectionsMatchRecomputation` need the projections
+  of P0-12; a test of an earlier package settles and asserts registers with
+  `AssertRegistersEqual`. "Every running instance": `w.RunningInstances()`.
 - `fresh` over orders: a theory, or a loop with a new world each time, over
   `Orders.Interleavings` (the orders a restored observer can receive streams in) or
   `Orders.Permutations`.

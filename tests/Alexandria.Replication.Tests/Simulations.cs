@@ -1,13 +1,29 @@
 using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 
 namespace Alexandria.Replication.Tests;
 
 /// <summary>
-/// The single entry point from which every specification test obtains its simulation factory.
-/// Until the harness engine (package P0-5) replaces this body, it returns the contract's
-/// not-implemented factory, so tests compile and every call into a world throws.
+/// The one place from which every specification test obtains its simulation factory: the harness
+/// engine over the product's site host. The database provider is chosen for the whole run by the
+/// environment variable <see cref="ProviderVariable"/>: absent or <c>sqlite</c> is in-memory SQLite;
+/// <c>postgres</c> will use the connection string in <c>ALEXANDRIA_TEST_POSTGRES</c> (decision 7)
+/// once package P0-19 provides that provider.
 /// </summary>
 public static class Simulations
 {
-    public static ISimulationFactory Factory { get; } = new NotImplementedSimulationFactory();
+    public const string ProviderVariable = "ALEXANDRIA_TEST_PROVIDER";
+
+    public static ISimulationFactory Factory => For(Environment.GetEnvironmentVariable(ProviderVariable));
+
+    internal static ISimulationFactory For(string? provider) => provider?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "sqlite" => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider()),
+        "postgres" => throw new NotSupportedException(
+            $"{ProviderVariable}=postgres: the PostgreSQL provider arrives with package P0-19."),
+        _ => throw new InvalidOperationException(
+            $"{ProviderVariable} is '{provider}'; it is 'sqlite' (the default) or 'postgres'."),
+    };
 }

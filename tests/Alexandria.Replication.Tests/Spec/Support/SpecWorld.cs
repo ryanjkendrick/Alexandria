@@ -53,8 +53,10 @@ public sealed class SpecWorld : IAsyncDisposable
         new(await Simulations.Factory.CreateAsync(spec));
 
     /// <summary>
-    /// <c>w = TwoSites</c>: sites A and B, peers of each other, connected. <paramref name="configure"/>
-    /// may change the spec, as <c>w = TwoSites { RegisterPeers = false }</c> does.
+    /// <c>w = TwoSites</c>: sites A and B, peers of each other, connected. B was seeded from A and
+    /// holds changes A has not pulled yet (its adoption and its registration of A): a test that needs
+    /// a converged start settles first. <paramref name="configure"/> may change the spec, as
+    /// <c>w = TwoSites { RegisterPeers = false }</c> does.
     /// </summary>
     public static Task<SpecWorld> TwoSites(Func<WorldSpec, WorldSpec>? configure = null)
     {

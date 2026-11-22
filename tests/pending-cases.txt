@@ -14,15 +14,44 @@ C-043 0
 C-077 0
 C-092 0
 
-# P0-8: identity, the sequence and HLC in commit order, the clock-jump guard, lag, counters.
-# C-001, C-005 and C-052 are the group's cases (C-003 is listed above with the examples); the
-# others carry P0-8 rule tests attached to cases of later groups.
+# Group P0-9 (Spec/P0-9). C-013 and C-043 are listed above with the examples. C-010, C-024, C-027,
+# C-033, C-041, C-048, C-063, C-084, C-093 and C-097 belong to later groups and carry rule tests
+# written by group P0-9, each on a case of the package at which it can first pass.
+C-010 0
+C-014 0
+C-015 0
+C-016 0
+C-017 0
+C-024 0
+C-027 0
+C-032 0
+C-033 0
+C-041 0
+C-048 0
+C-054 0
+C-056 0
+C-058 0
+C-059 0
+C-063 0
+C-066 0
+C-067 0
+C-068 0
+C-084 0
+C-093 0
+C-097 0
+C-109 0
+
+# P0-10 (T-4, T-6, T-8); C-004 is listed above with the worked examples. C-041, C-084 (P0-13)
+# and C-076 (P0-15) carry P0-10 tests that can first pass in those packages.
+C-002 0
+C-071 0
+C-076 0
+
+# P0-8 (placeholder during merge)
 C-001 0
 C-005 0
 C-052 0
-C-002 0
 C-030 0
 C-036 0
 C-053 0
-C-059 0
 C-061 0
