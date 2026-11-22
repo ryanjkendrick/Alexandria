@@ -56,7 +56,9 @@ public sealed class ProductSiteHost(SiteHostContext context) : ISiteHost
 
     public Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder) => throw Missing(nameof(PullChunkSets), "P0-9");
 
-    public Task<ExchangeMessage> Respond(ExchangeMessage request) => throw Missing(nameof(Respond), "P0-9");
+    public Task<DeliveryReport> PullEverything(IPeerChannel responder) => throw Missing(nameof(PullEverything), "P0-9");
+
+    public Task<ExchangeMessage> Respond(SiteId caller, ExchangeMessage request) => throw Missing(nameof(Respond), "P0-9");
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) => throw Missing(nameof(ReceiveForged), "P0-9");
 

@@ -17,6 +17,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     private readonly ISiteProduct _product;
     private readonly ISiteDatabaseProvider _databases;
+    private readonly TimeSpan _raceWatchdog;
     private readonly SeededRandom _engineRandom;
     private readonly WorldInterleaving _interleaving = new();
     private readonly Lock _gate = new();
@@ -32,10 +33,11 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private int _acting;
     private bool _verifying;
 
-    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec)
+    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec, TimeSpan raceWatchdog)
     {
         _product = product;
         _databases = databases;
+        _raceWatchdog = raceWatchdog;
         Spec = spec;
         _engineRandom = new SeededRandom(SeededRandom.Derive(spec.Seed, "engine"));
         _worldTime = spec.Start;
@@ -111,19 +113,32 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             _backups.Clear();
         }
 
-        foreach (var instance in instances)
+        // Everything is disposed even when something fails to dispose; the failures are thrown after.
+        var failures = new List<Exception>();
+        foreach (var disposable in instances.SelectMany(i => new IAsyncDisposable?[] { i.Host, i.Database })
+            .Concat(backups.Select(b => b.Snapshot)))
         {
-            if (instance.Host is { } host)
+            try
             {
-                await host.DisposeAsync();
+                if (disposable is not null)
+                {
+                    await disposable.DisposeAsync();
+                }
             }
-
-            await instance.Database.DisposeAsync();
+            catch (Exception e)
+            {
+                failures.Add(e);
+            }
         }
 
-        foreach (var backup in backups)
+        if (failures.Count == 1)
         {
-            await backup.Snapshot.DisposeAsync();
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Throw(failures[0]);
+        }
+
+        if (failures.Count > 1)
+        {
+            throw new AggregateException("Disposing the world failed more than once.", failures);
         }
     }
 
@@ -132,7 +147,9 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     /// <summary>
     /// The first site is initialised with the bootstrap administrator and, with RegisterPeers,
     /// registers the second; the second is seeded from it, completes, and registers the first. The
-    /// link is up while this happens and is then set as the spec says.
+    /// link is up while this happens and is then set as the spec says. The second site must end
+    /// open. It then holds changes the first has not pulled (its adoption, its registration): the
+    /// build does not settle, so that a world needs no exchange to exist.
     /// </summary>
     internal async Task Build(CancellationToken cancellationToken)
     {
@@ -150,7 +167,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         var first = await CreateInstance(
             firstSpec.Name, Spec.Start + firstSpec.WallClockOffset, firstSpec.Build ?? SiteBuild.Current,
             await _databases.Create(), linksFrom: null);
-        var bootstrap = await first.RequireHost.Initialise();
+        var bootstrap = await Bring(first, nameof(ISiteHost.Initialise), h => h.Initialise());
         _administrator = bootstrap.Administrator;
         _jobs = bootstrap.Jobs;
         Record($"initialised {first}: {Describe(bootstrap)}");
@@ -165,14 +182,22 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         var second = await CreateInstance(
             secondSpec.Name, Spec.Start + secondSpec.WallClockOffset, secondSpec.Build ?? SiteBuild.Current,
             await _databases.Create(), linksFrom: null);
-        var report = await second.RequireHost.LoadSeed(seed, ChannelToPeer(second));
+        var report = await Bring(second, nameof(ISiteHost.LoadSeed), h => h.LoadSeed(seed, ChannelToPeer(second)));
         Record($"seeded {second}: {Describe(report)}");
+        var step = nameof(ISiteHost.LoadSeed);
         if (report.Step == RestoreStep.Adopted)
         {
             // Nothing was written at the first site since its export, so the high-water mark is the
             // seed's own cursors and a replay would bring nothing: the restore is completed at once.
             report = await second.RequireHost.CompleteRestore();
+            step = nameof(ISiteHost.CompleteRestore);
             Record($"completed {second}: {Describe(report)}");
+        }
+
+        if (report.Step != RestoreStep.Open)
+        {
+            throw new InvalidOperationException(
+                $"{second} did not open while the world was built: {step} answered {report.Step}.");
         }
 
         if (Spec.RegisterPeers)
@@ -194,7 +219,10 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         }
     }
 
-    /// <summary>Registers a new instance of a site, creates its host and starts it.</summary>
+    /// <summary>
+    /// Registers a new instance of a site and creates its host, not started: the procedure that
+    /// brings it into being starts it (see <see cref="Bring{T}"/>).
+    /// </summary>
     private async Task<Instance> CreateInstance(
         string name, DateTimeOffset wall, SiteBuild build, SiteDatabase database, Instance? linksFrom)
     {
@@ -225,8 +253,28 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             instance.Ref, instance.Site, _directory, database, sources, build, Spec.Settings, _interleaving);
         instance.Host = _product.CreateHost(context);
         Record($"created {instance}: {instance.Clock}, build {Describe(build.Rules)}");
-        await StartHost(instance);
         return instance;
+    }
+
+    /// <summary>
+    /// Runs the procedure that brings a new instance into being and starts its service
+    /// (initialising, loading a seed, restoring a backup). The instance counts as running from the
+    /// moment it is called, so that it can reach its peer; if the procedure fails, it does not.
+    /// </summary>
+    private async Task<T> Bring<T>(Instance instance, string procedure, Func<ISiteHost, Task<T>> run)
+    {
+        instance.IsRunning = true;
+        try
+        {
+            var result = await run(instance.RequireHost);
+            Record($"started {instance} by {procedure}: {instance.Clock}");
+            return result;
+        }
+        catch
+        {
+            instance.IsRunning = false;
+            throw;
+        }
     }
 
     private BootId NewBoot() => new(_engineRandom.NextGuid());

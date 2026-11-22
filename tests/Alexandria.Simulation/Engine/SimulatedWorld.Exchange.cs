@@ -13,9 +13,11 @@ public sealed partial class SimulatedWorld
     }
 
     /// <summary>
-    /// One pull: the handshake; then, for the selection, batches of one stream at a time in the order
-    /// the selection gives; then the chunk sets. Every batch of a stream continues from what the
-    /// previous batch reached, so a stream is always taken in sequence order.
+    /// One pull. An unqualified pull of everything is the product's own loop
+    /// (<see cref="ISiteHost.PullEverything"/>). Any other is conducted here: the handshake; then,
+    /// for the selection, batches of one stream at a time in the order the selection gives; then the
+    /// chunk sets. Every batch of a stream continues from what the previous batch reached, so a
+    /// stream is always taken in sequence order.
     /// </summary>
     private async Task<DeliveryReport> Exchange(Instance puller, Instance responder, Pull pull)
     {
@@ -32,6 +34,19 @@ public sealed partial class SimulatedWorld
         }
 
         var channel = new Channel(this, puller, responder);
+        if (pull.Selection is PullSelection.Everything && pull.BatchSize is null && !pull.DeliverTwice && pull.StopAfterApplying is null)
+        {
+            var whole = await puller.RequireHost.PullEverything(channel);
+            Record($"pull {puller}<-{responder}: everything by the product's loop, {whole.Result}, {whole.Delivered.Count} delivered");
+            if (whole.Puller != puller.Ref || whole.Responder != responder.Ref)
+            {
+                throw new InvalidOperationException(
+                    $"{puller}'s pull of everything reported {whole.Puller}<-{whole.Responder}, not {puller}<-{responder}.");
+            }
+
+            return whole;
+        }
+
         var handshake = await puller.RequireHost.OpenPull(channel);
         exchange.Add(handshake);
         Record($"pull {puller}<-{responder}: handshake {Describe(handshake)}");
@@ -129,14 +144,15 @@ public sealed partial class SimulatedWorld
     /// <summary>
     /// A forged change is built by the receiver's host from the original, found in the log of the
     /// first instance, by site name and instance, that holds it whole (or in any form if none does).
-    /// The report names that instance as the responder.
+    /// The report names that instance as the responder. A stopped receiver, or one opened isolated
+    /// (it takes part in no exchange), is unreachable.
     /// </summary>
     private async Task<DeliveryReport> DeliverForged(DeliverForged forged)
     {
         ArgumentNullException.ThrowIfNull(forged.Forgery);
         var receiver = Get(forged.Receiver);
         var (source, original) = await FindChange(forged.Original);
-        if (!receiver.IsRunning)
+        if (!receiver.IsRunning || await ModeOf(receiver) == SiteMode.OpenIsolated)
         {
             return new DeliveryReport(receiver.Ref, source, ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
@@ -209,7 +225,7 @@ public sealed partial class SimulatedWorld
                 return null;
             }
 
-            var answer = await peer.RequireHost.Respond(new ExchangeMessage(request.Content.Span));
+            var answer = await peer.RequireHost.Respond(caller.Site, new ExchangeMessage(request.Content.Span));
             world.Record($"send {caller}->{peer}: {request} answered with {answer}");
             return new ExchangeMessage(answer.Content.Span);
         }
@@ -418,6 +434,18 @@ public sealed partial class SimulatedWorld
             }
 
             var ofStream = outcome.Delivered.Where(d => d.Change.Coordinates.Stream == stream).Select(d => d.Change.Coordinates.Sequence).ToList();
+            if (ofStream.Any(s => s > through))
+            {
+                throw new InvalidOperationException(
+                    $"{puller} was given {stream} up to {ofStream.Max()} for a fetch through {through}: a host keeps to the bounds of a fetch.");
+            }
+
+            if (limit is { } most && ofStream.Count > most)
+            {
+                throw new InvalidOperationException(
+                    $"{puller} was given {ofStream.Count} changes of {stream} for a fetch of at most {most}: a host keeps to the bounds of a fetch.");
+            }
+
             if (ofStream.Count == 0)
             {
                 return (ExchangeResult.Completed, false);

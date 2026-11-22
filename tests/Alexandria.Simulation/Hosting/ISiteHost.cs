@@ -10,8 +10,10 @@ namespace Alexandria.Simulation.Hosting;
 //   turns it into the NotImplementedException the contract's stand-in throws.
 // - Time, identifiers and chance come only from SiteHostContext.Sources.
 // - Before beginning any database transaction at its instance, the host awaits
-//   SiteHostContext.Interleaving.Yield(), holding no open transaction at any instance at that
-//   moment. This is how Race interleaves two actions at transaction boundaries.
+//   SiteHostContext.Interleaving.Yield(), holding at that moment no open transaction at any
+//   instance and no lock or other resource the other action of a race could wait for, and never
+//   yielding from two pieces of work of one action at once. This is how Race interleaves two
+//   actions at transaction boundaries.
 // - Talking to another instance happens only through an IPeerChannel the engine passes in.
 // - A host never shares a mutable object with another host: what crosses between instances is
 //   bytes (ExchangeMessage, SeedFile) or the contract's immutable values.
@@ -23,8 +25,9 @@ namespace Alexandria.Simulation.Hosting;
 public interface ISiteProduct
 {
     /// <summary>
-    /// A host for one instance, attached to its database and stopped. The engine starts it with
-    /// <see cref="ISiteHost.Start"/>.
+    /// A host for one instance, attached to its database and not started. The procedure that brings
+    /// the instance into being starts the service: <see cref="ISiteHost.Initialise"/>,
+    /// <see cref="ISiteHost.LoadSeed"/> or <see cref="ISiteHost.RestoreBackup"/>.
     /// </summary>
     ISiteHost CreateHost(SiteHostContext context);
 
@@ -46,8 +49,9 @@ public interface ISiteProduct
 
 /// <summary>
 /// One running instance of the product, on a database of its own. Observations may be called
-/// whether the instance is running or stopped. Every other member but Start is called only while
-/// it runs: the engine answers for a stopped instance itself (a write is refused as read-only, an
+/// whether the instance is running or stopped. <see cref="Start"/> is called only on a stopped
+/// instance, and every other member only on a running one or as the procedure that starts a new
+/// one: the engine answers for a stopped instance itself (a write is refused as read-only, an
 /// exchange is unreachable).
 /// </summary>
 public interface ISiteHost : IAsyncDisposable
@@ -55,8 +59,9 @@ public interface ISiteHost : IAsyncDisposable
     // ---- Lifecycle --------------------------------------------------------------------------
 
     /// <summary>
-    /// Starts the service on its database, reading the clocks as they are now (T-5 judges the time
-    /// here after a reboot, a restore or a seed). Called after creation and after every stop.
+    /// Starts the service again after a stop (a restart, a reboot, or a start after a crash), on the
+    /// database it ran on before. Never called on a new instance: initialising, loading a seed and
+    /// restoring a backup each start the service themselves, as the procedure decides.
     /// </summary>
     Task Start();
 
@@ -67,9 +72,10 @@ public interface ISiteHost : IAsyncDisposable
     Task Stop();
 
     /// <summary>
-    /// Initialises the first site of a world on its empty database: its first incarnation and the
-    /// bootstrap System Administrator, a local principal with a local credential that is not
-    /// break-glass. Returns that principal and the principal background jobs act as.
+    /// Starts the service and initialises the first site of a world on its empty database: its first
+    /// incarnation and the bootstrap System Administrator, a local principal with a local
+    /// credential that is not break-glass. Returns that principal and the principal background
+    /// jobs act as.
     /// </summary>
     Task<SiteBootstrap> Initialise();
 
@@ -110,13 +116,27 @@ public interface ISiteHost : IAsyncDisposable
     /// <summary>The last part of an exchange: the chunk sets the puller asks for under G-8.</summary>
     Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder);
 
+    /// <summary>
+    /// An unqualified pull of everything (<see cref="PullSelection.Everything"/> with no option):
+    /// the whole exchange run by the product's own puller loop, the one its background cycle uses,
+    /// through the channel; every <see cref="Simulation.Settle"/> and every restore's replay is one.
+    /// That loop is built from the same steps as <see cref="OpenPull"/>, <see cref="PullChanges"/>
+    /// and <see cref="PullChunkSets"/>, which the engine calls itself for the narrowed selections
+    /// and the options. The report names this instance as puller and the channel's peer as
+    /// responder.
+    /// </summary>
+    Task<DeliveryReport> PullEverything(IPeerChannel responder);
+
     // ---- Responder side and forged deliveries -----------------------------------------------
 
     /// <summary>
     /// Answers one request from another instance: a handshake, a batch, chunk sets, or a call made
-    /// by an adoption or a check. A stale instance fences itself here (I-8).
+    /// by an adoption or a check. A stale instance fences itself here (I-8). <paramref name="caller"/>
+    /// is the calling site, as a transport knows it from its certificate: the site, not which of
+    /// its instances calls, so that no answer can depend on the engine's instance numbers. The
+    /// refusals of K-4 and "not registered" depend on it.
     /// </summary>
-    Task<ExchangeMessage> Respond(ExchangeMessage request);
+    Task<ExchangeMessage> Respond(SiteId caller, ExchangeMessage request);
 
     /// <summary>
     /// <see cref="DeliverForged"/>: builds the forgery from the original change and admits and
@@ -127,7 +147,8 @@ public interface ISiteHost : IAsyncDisposable
     // ---- Restore and seed (the engine loads the database; these are the product's steps) ----
 
     /// <summary>
-    /// Steps 2 to 4 of a restore on a database the engine loaded from a backup: adoption (merging
+    /// Starts the service on a database the engine loaded from a backup and runs steps 2 to 4 of a
+    /// restore there, in the order the rules decide: adoption (merging
     /// the peer's HLCs first when it answers, I-6), with <see cref="Simulation.RestoreBackup.Rejoin"/>
     /// the pruned-history check, and capturing the high-water mark. Returns
     /// <see cref="RestoreStep.Adopted"/> when the replay is next; the engine then replays with a
@@ -152,8 +173,8 @@ public interface ISiteHost : IAsyncDisposable
     Task<SeedFile> ExportSeed();
 
     /// <summary>
-    /// Loads a seed into this instance's empty database and adopts, up to the replay, as
-    /// <see cref="RestoreBackup"/> returns.
+    /// Starts the service on an empty database, loads the seed and adopts, up to the replay, as
+    /// <see cref="RestoreBackup"/> returns; or returns <see cref="RestoreStep.Open"/> if it opened.
     /// </summary>
     Task<RestoreReport> LoadSeed(SeedFile seed, IPeerChannel peer);
 
@@ -247,7 +268,10 @@ public interface IInterleaving
 {
     /// <summary>
     /// Awaited immediately before the instance begins a database transaction, while the calling
-    /// action holds no open transaction at any instance. A synchronous caller may block on it.
+    /// action holds no open transaction at any instance and no lock or other resource the other
+    /// action could wait for. A synchronous caller may block on it. It fails when one action yields
+    /// from two pieces of work at once, and when it is called during a race from work that lost
+    /// the action's asynchronous flow (execution-context flow suppressed).
     /// </summary>
     ValueTask Yield();
 }

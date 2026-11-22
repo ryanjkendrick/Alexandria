@@ -10,7 +10,30 @@ namespace Alexandria.Simulation.Engine;
 /// </summary>
 internal sealed class WorldInterleaving : IInterleaving
 {
-    public ValueTask Yield() => RaceParticipant.Current is { } participant ? participant.Yield() : ValueTask.CompletedTask;
+    private volatile bool _cooperativeRaceRunning;
+
+    /// <summary>Set while the cooperative scheduler runs a repetition of this world's race.</summary>
+    public bool CooperativeRaceRunning
+    {
+        get => _cooperativeRaceRunning;
+        set => _cooperativeRaceRunning = value;
+    }
+
+    public ValueTask Yield()
+    {
+        if (RaceParticipant.Current is { } participant)
+        {
+            return participant.Yield();
+        }
+
+        // Work that lost the action's flow would run unparked, beside the other action, and make
+        // the database work of the race concurrent: refuse it rather than interleave wrongly.
+        return CooperativeRaceRunning
+            ? ValueTask.FromException(new InvalidOperationException(
+                "A yield came from work outside the race's two actions, so it cannot be scheduled: a host must not "
+                + "suppress the flow of the execution context inside a race action."))
+            : ValueTask.CompletedTask;
+    }
 }
 
 /// <summary>One of the two actions of a race under the cooperative scheduler.</summary>
@@ -20,6 +43,7 @@ internal sealed class RaceParticipant(string name)
 
     private volatile TaskCompletionSource _resume = NewSignal();
     private volatile TaskCompletionSource _parked = NewSignal();
+    private int _yielding;
 
     public static RaceParticipant? Current => s_current.Value;
 
@@ -48,10 +72,18 @@ internal sealed class RaceParticipant(string name)
 
     public async ValueTask Yield()
     {
+        if (Interlocked.Exchange(ref _yielding, 1) == 1)
+        {
+            throw new InvalidOperationException(
+                $"Parallel work inside a race action: action {Name} yielded again while already parked. One action "
+                + "yields from one piece of work at a time.");
+        }
+
         var resume = NewSignal();
         _resume = resume;
         _parked.TrySetResult();
         await resume.Task;
+        Volatile.Write(ref _yielding, 0);
     }
 
     private static TaskCompletionSource NewSignal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -67,8 +99,13 @@ internal static class RaceScheduler
     /// time, so what happens depends on the seed alone. The schedule names the action given each
     /// turn, F for the first and S for the second.
     /// </summary>
+    /// <param name="watchdog">
+    /// How long a granted action may run without parking or ending before the race fails as stalled.
+    /// This is the engine's only use of real time, and it decides only whether a race fails, never
+    /// what happens in it, so it does not touch determinism.
+    /// </param>
     public static async Task<(T1 First, T2 Second, string Schedule)> Cooperative<T1, T2>(
-        Func<Task<T1>> first, Func<Task<T2>> second, ulong seed)
+        Func<Task<T1>> first, Func<Task<T2>> second, ulong seed, TimeSpan watchdog)
     {
         var random = new SeededRandom(seed);
         var f = new RaceParticipant("F");
@@ -85,7 +122,19 @@ internal static class RaceScheduler
             var (participant, task) = waiting[index];
             turns.Add(participant.Name);
             var parked = participant.Grant();
-            if (await Task.WhenAny(parked, task) == task)
+            using var cancel = new CancellationTokenSource();
+            var timeout = Task.Delay(watchdog, cancel.Token);
+            var done = await Task.WhenAny(parked, task, timeout);
+            await cancel.CancelAsync();
+            if (done == timeout)
+            {
+                throw new RaceStalledException(
+                    $"Action {participant.Name} neither parked nor ended within {watchdog.TotalSeconds:0.###} s of its turn: it "
+                    + "waits for something the other, parked action holds (a lock, a transaction, a resource), or it never "
+                    + $"yields. Schedule so far: {string.Join(' ', turns)}.");
+            }
+
+            if (done == task)
             {
                 waiting.RemoveAt(index);
             }
@@ -107,3 +156,12 @@ internal static class RaceScheduler
         return (await firstTask, await secondTask, "concurrent");
     }
 }
+
+/// <summary>A race whose granted action neither parked nor ended within the watchdog's bound.</summary>
+public sealed class RaceStalledException(string message) : Exception(message);
+
+/// <summary>
+/// One repetition of a race failed: an action threw, the scheduler found it stalled, or Verify
+/// failed. The message names the repetition, its seed and how to reproduce it.
+/// </summary>
+public sealed class RaceFailedException(string message, Exception innerException) : Exception(message, innerException);
