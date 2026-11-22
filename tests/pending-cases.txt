@@ -40,3 +40,9 @@ C-084 0
 C-093 0
 C-097 0
 C-109 0
+
+# P0-10 (T-4, T-6, T-8); C-004 is listed above with the worked examples. C-041, C-084 (P0-13)
+# and C-076 (P0-15) carry P0-10 tests that can first pass in those packages.
+C-002 0
+C-071 0
+C-076 0
