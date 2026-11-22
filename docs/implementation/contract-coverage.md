@@ -1,14 +1,15 @@
 # Contract coverage
 
 Every case of the [case table](../architecture/convergence-rules.md#cases) whose phase cell lists
-`0` (112 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
+`0` (119 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
 how it is set up, the action, and the observations that assert what its rules require. Where a
 case also lists a later phase, the last line says what is left to it. The semantics the calls rely
 on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
 `tests/Alexandria.Simulation/Semantics.cs`.
 
 This file follows the rules as amended after the three reviews of this package (the rulings of
-[the review record](reviews/P0-4.md), D1 to D7 and the third pass among them). It is the evidence
+[the review record](reviews/P0-4.md), D1 to D7 and the third pass among them), and after the first
+wave of specification tests ([its record](reviews/P0-6-wave-1.md)). It is the evidence
 that the contract can express every case, not a specification of the tests: the test authors of P0-6
 write the tests from the rules, and may express a case differently. After the cases come the rule
 questions of the reworks, the phase column, and, last, what phase 0 cannot express.
@@ -27,7 +28,8 @@ PublishGeneration(A, r, v1, v2, cfg, chunks)   new PublishGeneration(A, admin, r
                             v2, cfg, chunks): the root is the source's page or document (N-H1)
 PublishEmbeddings(A, g, s) new PublishEmbeddings(A, admin, source of g, its root, g, s)
 pull B<-A [sel]           Pull(B, A, sel); sel is Everything unless given
-hs B<-A                   Pull(B, A, HandshakeOnly)
+hs B<-A                   Pull(B, A, HandshakeOnly): still an exchange, so it judges the buffer
+                            again (T-4) and may corroborate either side's time (T-5)
 settle; cut A|B; heal A|B Settle; SetLink.Partition; SetLink.Heal
 clock A <step>            ChangeClock(A, step); "clock *" moves every instance
 skew A +d                 clock A Reboot(TimeSpan.Zero, OperatingSystemSynchronised: true)
@@ -36,6 +38,9 @@ job A <kind>              RunJob(A, SiteJob.kind)
 S(A).R, S(A).P            State(A).Registers, State(A).Projections; P'(A) RecomputedProjections
 R(A) D(A) L(A) Rep(A)     Replication, Derived, Log, Report
 disp(A, ch)               the Disposition of ch's row in L(A); got(ch) the DeliveredChange of a pull
+Applied, Superseded       Applied when the change altered anything at the receiver, Superseded
+  Replayed                  only when it altered nothing; Replayed when already held, or for an
+                            update whose HLC a field it writes already holds (R-1, D-7)
 txt(A, m)                 FindText(Site(A), m); "txt(*, m) empty" means at every running instance
 A#2 = Restore(bk){..}     RestoreBackup(bk){..}.Instance; "stop" is StopBeforeReplay = true
 complete X                pull X<-(the other site's open instance) Everything, so the replay
@@ -44,7 +49,8 @@ seed B from A             SeedSite(ExportSeed(A), Rebuild: B) -> B#2; a seed is 
                             the other site
 Unknown(T), Removal(K:n)  SiteBuild.Current with UnknownChangeTypes {T} / RemovalVersions {K: n}
 fresh                     the case is repeated in a fresh world for each order listed
-fresh-ok                  settle; S(A) == S(B), and S(x).P == P'(x) at every running instance
+fresh-ok                  settle; S(A) == S(B), and S(x).P == P'(x) at every running instance;
+                            before P0-12, which brings projections, S(A).R == S(B).R only
 ```
 
 Every case ends, unless it says otherwise, with `fresh-ok`, which is not repeated below. `p`, `q`
@@ -136,13 +142,19 @@ fixture `SpecWorld` and its members, the extensions of `Reading`, `OutcomeAssert
 
 ## Cases
 
-### C-001 Transactions that commit out of allocation order (T-1, T-2)
+### C-001 Transactions that commit out of allocation order (T-1, T-2, T-3)
 ```
 setup   w = TwoSites; P = CreateProject(A); p, _ = CreatePage(A, P); q, _ = CreatePage(A, P)
 act     Race(UpdatePage(A, p){Title}, UpdatePage(A, q){Title}) x100; after each: pull B<-A
-verify  L(A), own stream: sequences gap-free; sequence order == .hlc order; no two .hlc equal
-        R(B).Cursors[A's stream].Applied == A's head; every change of A is in L(B)
+verify  L(A), own stream: sequences gap-free from 1 (I-1); sequence order == .hlc order; no two
+        .hlc equal; R(B).Cursors[A's stream].Applied == A's head; every change of A is in L(B)
+T-3     with no time passing: a1, a2 = CreateProject(A) twice; b1 = CreateProject(B)
+assert  a1.hlc and a2.hlc name R(A).Site and R(A).CurrentIncarnation, b1.hlc B's; a2.hlc >
+        a1.hlc; b1.hlc equals neither
 ```
+T-3's tie-break between rows of one transaction cannot be shown: no write of the contract stamps
+two rows that a rule compares. The pull half, what B's received cursor may pass, is tested on C-017
+(D-5), whose package first has the exchange; C-001's own tests write at one site and do not pull.
 Honest only with real concurrency: phase 0 demonstrates it in the PostgreSQL run of P0-19.
 
 ### C-002 A site clock 90 seconds fast (T-3, T-4)
@@ -169,9 +181,11 @@ assert  .refused(ReadOnly), ReadOnlyReason ClockJumped; Rep(A) ClockJumped activ
 ```
 setup   w = TwoSites; p; settle; skew A +1 h; a = UpdatePage(A, p){Title}; pull B<-A
         // got(a) Buffered ClockSkew
-act     AcceptSkew(B, origin A).ok; pull B<-A
-assert  a Applied with a.hlc unaltered; R(B).LastHlc >= a.hlc; Rep(B) SkewAccepted;
-        S(B).R.AuditEvents has one with Action SkewAccepted
+act     AcceptSkew(B, origin A).ok     // no pull: the override passes a through the skew
+                                       // check, and its judgement continues there and then
+assert  disp(B, a) Applied with a.hlc unaltered; R(B).Buffer empty; R(B).LastHlc >= a.hlc;
+        Rep(B) SkewAccepted, no ClockSkewDeferred; S(B).R.AuditEvents has one with Action
+        SkewAccepted
 act     b = UpdatePage(B, p){Title}; pull A<-B
 assert  got(b) Applied, not Buffered; R(A).Buffer empty; no second AcceptSkew
 ```
@@ -273,7 +287,8 @@ assert  ResponderFenced: A raised its fence to 6 and went read-only; got(x) Appl
         or below the raised fence (I-3, I-8)
 act     DeliverForged(B, c5, OtherCoordinates)   // c5: A's fifth change, a creation; the forged
                                                  // coordinates are beyond any A reached
-assert  got Rejected(AboveFence) at admission (I-2), before D-7 is consulted
+assert  got Rejected(AboveFence) at admission (I-2), before D-7 is consulted; Rep(B)
+        ChangeRejected naming it: every rejection is reported
 ```
 
 ### C-011 A fence that rises after its cursor was complete (I-3, I-7)
@@ -702,31 +717,34 @@ assert  S(x).P == P'(x) at both (the re-projection equals the recomputation); S(
 ```
 Machinery only: no second rule version exists, so the re-projection runs the same rules.
 
-### C-052 Identifiers never collide; independent creations of derived rows are one row (N-1, N-2)
+### C-052 Identifiers generated at two disconnected sites never collide (N-1)
 ```
-setup   w = TwoSites with SiteSpec.Id set so that B's is the lower; cut A|B
-act     at A and at B: 200 creations of pages, revisions and conversations; and at both the same
-        CreatePrincipal(DirectoryUser("ad", "corp", "g1", "U")), CreateChunkingConfiguration(s1),
-        CreateEmbeddingSpace(spec); heal; settle
-assert  every N-1 identifier distinct (row counts == creation counts); one row each for the
-        principal, the configuration and the space, with equal identifiers at both; their Origin
-        is the coordinates of B's creation (the lowest site id, N-3) at both;
-        EmbeddingSpaces[s].ProbeSiteId == B (N-2); the principal's DisplayName register holds
-        the later write (N-2: a register merges as a register)
-again   with the identifiers the other way round: the same with A in B's place
+setup   w = TwoSites; cut A|B
+act     200 CreateProject(A) and 200 CreateProject(B), alternating, with no time passing
+assert  the 400 identifiers are distinct, and each is a UUID v7 (version 7, the RFC variant)
 ```
+No settle: the case passes at P0-8, which has no exchange, and projects are its only writes. The
+other rows with random identifiers are shown UUID v7 on C-121 and C-112. The case's former second
+clause, independent creations of derived rows being one row, is now C-124; that a derived
+identifier differs whenever its inputs do is shown on C-066 and C-124.
 
-### C-053 A change stored before the row it references; a referenced row purged (N-5, D-1)
+### C-053 A change stored before the row it references; a referenced row purged (N-5, D-1, X-5, X-7)
 ```
-before  as C-032: the page is buffered, then applied; no exception from the harness
+before  P, q at A; settle; SetBuild(B, Unknown(Page.Create)); p2 = CreatePage(A, P);
+        u = UpdatePage(A, q){RequestedParent=p2}; pull B<-A -> got(u) Buffered
+        MissingDependencies {p2}, no row of p2 at B; SetBuild(B, Current); pull B<-A -> p2 and u
+        Applied, q's RequestedParent == (p2, u.hlc); no exception from the harness
 purged  q, _ = CreatePage(A, P){RequestedParent=p}; g of r (a revision of p);
         c = CreateConversation(A, Documents); m = AddMessage(A, c, Assistant, "a")
         {Citations=[(r, p, g, 0, "Q1")]}; settle      // r becomes a prompt source of m too
 act     Expunge(A, Of(p)); settle
 assert  q kept with RequestedParent register == (p, its hlc), Tree Parent null, IsDisplaced;
-        m kept, IsRedacted, its citation's QuotedText ""; nothing else of q or m changed;
-        Removals(A) lists only rows with Cause Purge
+        m kept, IsRedacted (X-7), its citation's QuotedText "" (X-5); nothing else of q or m
+        changed; Removals(A) lists only rows with Cause Purge
 ```
+Group P0-14: the purged half needs the redaction of X-7. Each clause is also tested where it can
+first pass: the buffering on C-032 (D-1), the purge on C-097 (N-5, X-5), and the redaction on
+C-093 (X-7, X-5).
 
 ### C-054 A batch delivered twice; a crash mid-batch and a replay (D-7)
 ```
@@ -1359,7 +1377,7 @@ assert  A#2's adoption logged Site.Update and IncarnationAdopted in its new inca
 ```
 Phase 0 asserts rows. Later (1A): the credential reset's audit event and the break-glass wait.
 
-### C-112 The same generation published at both sites, identical and differing (D-7, G-3, N-3)
+### C-112 The same generation published at both sites, identical and differing (D-7, G-3, N-3, N-1)
 ```
 setup   w = TwoSites; SetEmbeddingRole(A and B, s, prof, Active); p, r (origin A); settle
 peer first  gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); pull A<-B   // A holds B's row
@@ -1376,6 +1394,12 @@ seed        gB = PublishGeneration(B, r, 1, 1, cfg, ["Y"]); settle; sd = ExportS
             gA = PublishGeneration(A, r, 1, 1, cfg, ["X"]); B#2 = SeedSite(sd, Rebuild: B)
 assert  disp(B#2, gA) Applied, not Rejected (the seed did not stop, so the outcome is read from
         the log); at both OutputHash hash("X"), PublishedBySiteId A, Origin gA's coordinates
+rows    in a fresh world: c = CreateConversation(A, General); m = AddMessage(A, c, User, "Q");
+        p, r at A; cfg, s, prof at A; settle; SetEmbeddingRole(A and B, s, prof, Active);
+        g = PublishGeneration(A, r, 1, 1, cfg, ["first", "second"]); settle;
+        e = PublishEmbeddings(A, g, s); settle
+assert  at A and B: the Origin of c, m, cfg, s and g is the coordinates of the change that created
+        it, and every vector of e has e's (N-3); c's and m's identifiers are UUID v7 (N-1)
 ```
 
 ### C-115 A stale instance expunges before it learns it is retired (I-8, I-3, X-1)
@@ -1425,13 +1449,131 @@ verify  the second reported ResponderFenced; the write committed or was refused 
 Honest only with real concurrency (P0-19): on SQLite the write and the fencing are serialised
 whole, so only their two orders are exercised.
 
+### C-118 One transaction, one HLC, at origin and peer; a receiver stamps above it (T-2, T-3, D-7)
+```
+setup   w = TwoSites; settle; P2 = CreateProject(A); user = CreatePrincipal(A, LocalUser)
+one     P = CreateProject(A); p, r0 = CreatePage(A, P); p2, _ = CreatePage(A, P);
+        u = UpdatePage(A, p){Title, Position}; mv = Move(A, p2, P2){WithDescendants=false};
+        s = SetMember(A, (P2, user, Editor)); settle
+assert  every .ch[i].Hlc == its write's .hlc, and the change's Envelope.Hlc in L(A) and L(B) too;
+        at A and B every register and field each wrote holds its .hlc: P's RequestedKey, Name,
+        Visibility; r0's row, p's ProjectId and RequestedParent; p's Title and Position == u.hlc;
+        p2's ProjectId == (P2, mv.hlc); the relation's Role and s's audit event == s.hlc
+moved   SetBuild(B, Unknown(Attachment.Create)); skew A +30 s; a = UpdatePage(A, p){Title};
+        x = AddAttachment(A, p); pull B<-A
+assert  got(a) Applied and got(x) Buffered UnknownOperation, both MovedClock true;
+        R(B).LastHlc >= x.hlc; y = UpdatePage(B, p){Position}: y.hlc > x.hlc
+lost    cut A|B; a = UpdatePage(A, p){Title="older"}; clock * Elapse(1 s);
+        UpdatePage(B, p){Title="newer"}; heal A|B; pull B<-A -> got(a) Superseded, MovedClock true
+kept    skew A +30 s; a = UpdatePage(A, p){Title}; v = AddRevision(A, p, r0); pull B<-A
+assert  at B Title == (.., a.hlc), v's row's Hlc == v.hlc, the stored change's Envelope.Hlc ==
+        a.ch[0].Hlc; b = UpdatePage(B, p){Position}; settle -> at both Title still (.., a.hlc),
+        Position (.., b.hlc)
+```
+Each variant in a fresh world. Group P0-9, so convergence is asserted on registers. That a change
+deferred for skew does not move the clock is shown on C-002.
+
+### C-119 A rebooted time corroborated by an exchange, as puller or responder (T-5)
+```
+pulled  w = TwoSites; settle; cut A|B; clock A Reboot(2 h, false); clock B Elapse(2 h)
+        CreateProject(A).refused(ReadOnly, ClockUncorroborated); Rep(A) ClockUncorroborated;
+        L(A) and R(A).LastHlc unchanged
+        heal A|B; hs A<-B -> Completed
+assert  R(A).Clocks.LastCorroboratedWallClock == R(A).Clocks.WallClock and
+        LastCorroboratedSinceBoot == SinceBootIncludingSuspend; CreateProject(A).ok
+answered  the same with B rebooted: hs A<-B corroborates B, the responder; CreateProject(B).ok
+apart   cut A|B; clock A Reboot(2 h, false)       // B's clock stands still: 2 h behind A's
+        heal A|B; hs A<-B -> CreateProject(A).refused(ReadOnly, ClockUncorroborated)
+        clock B Elapse(2 h - 60 s); hs A<-B       // exactly the bound behind: agreement
+assert  A corroborated now; CreateProject(A).ok
+no peer w = TwoSites { RegisterPeers = false }; clock A Reboot(2 h, false); CreateProject(A).ok;
+        S(A).R.AuditEvents has one with Action ClockAcceptedWithoutPeer and Site A
+```
+Each variant in a fresh world. Group P0-9, the first with an exchange. Corroboration by the
+operating system's flag is on C-005.
+
+### C-120 Lag: zero when caught up, else from the creation time at the watermark (T-7, D-5)
+```
+setup   w = TwoSites; p at A; settle; except in caught, SetBuild(B, Unknown(Attachment.Create)),
+        so that h, buffered as unknown, holds the applied watermark back (D-5)
+caught  x = UpdatePage(A, p); clock * Elapse(10 min); pull B<-A -> got(x) Applied;
+        Rep(B).Lag[A's stream] == 0
+behind  l = UpdatePage(A, p); clock * Elapse(5 min); h = AddAttachment(A, p); UpdatePage(A, p);
+        clock * Elapse(10 min); pull B<-A -> got(h) Buffered UnknownOperation
+assert  R(B).Cursors[A's stream].Applied == l's sequence; Rep(B).Lag[A's stream] ==
+        R(B).Clocks.WallClock - CreatedAt of l == 15 min
+hlc     skew B +30 s; z = UpdatePage(B, p); pull A<-B; y = UpdatePage(A, p) // y.hlc > z.hlc
+        h = AddAttachment(A, p); clock * Elapse(10 min); pull B<-A
+assert  y's CreatedAt is A's wall clock at the write; Lag == 10 min 30 s, from that CreatedAt
+        (read from y.hlc's physical time it would be 10 min)
+ahead   skew A +30 s; x = UpdatePage(A, p); h = AddAttachment(A, p); pull B<-A
+assert  x at the applied watermark, its CreatedAt ahead of B's wall clock: Lag == 0, never negative
+```
+Each variant in a fresh world. Group P0-9. A stream of which nothing is applied has no entry in
+`Lag`.
+
+### C-121 Rows record the coordinates of the change that created them (N-1, N-3)
+```
+setup   w = TwoSites; settle
+act     at A: P = CreateProject; p, r0 = CreatePage(P); d, v0 = CreateDocument(P);
+        at = AddAttachment(p); l = CreateLabel; u = CreatePrincipal(LocalUser);
+        m = SetMember((P, u, Viewer)); e = WriteAuditEvent(Activity){Target=p}; settle
+assert  at A and B: each row's Origin is the coordinates of the change that created it (.ch[0];
+        .ch[1] for r0 and v0), and p's and d's ProjectIdOrigin is their .ch[0]; the identifiers of
+        P, p, r0, d, v0, at, u and e are UUID v7 (N-1)
+later   at B: UpdateProject(P), UpdatePage(p), UpdateDocument(d), UpdatePrincipal(u),
+        SetMember((P, u, Editor)); settle -> every Origin as before
+moves   in a fresh world, P, p, d, P2, P3 at A; settle; cut A|B;
+        Move(p, P3){WithDescendants=false} and Move(d, P3) at one site;
+        clock * Elapse(1 s); Move(p, P2) and Move(d, P2) at the other; heal A|B; settle
+assert  at both ProjectId == (P2, the later move's hlc), ProjectIdOrigin == the later move's
+        coordinates; again with the sites the other way round
+```
+Group P0-9; convergence is asserted on registers. A subtree move is on C-030.
+
+### C-122 A seeded site applies a change whose dependencies arrived as rows (N-4, D-2)
+```
+setup   w = TwoSites; P; p, r0 = CreatePage(A, P); settle
+act     B#2 = seed B from A          // Open; L(B#2) holds neither p.ch[0] nor p.ch[1]
+        v = AddRevision(A, p, r0); c = CreatePage(A, P){RequestedParent=p}; pull B#2<-A
+assert  got(v) Applied and got(c.ch[0]) Applied, their dependencies being rows of the seed;
+        R(B#2).Buffer empty; settle -> S(A).R == S(B#2).R
+```
+Group P0-11, the first with a seed.
+
+### C-123 The change log pruned at both sites changes nothing (N-4, K-1)
+```
+setup   w = TwoSites; P; p, r0 = CreatePage(A, P); settle; clock * Elapse(91 d); settle
+act     sA = S(A); sB = S(B); job A ChangeLogPruning; job B ChangeLogPruning
+assert  A's ChangesPruned has p.ch[0], and L(A) no longer holds it; S(A) == sA, S(B) == sB;
+        S(x).P == P'(x) at both
+act     v = AddRevision(A, p, r0); pull B<-A -> got(v) Applied
+```
+Group P0-16, the first that prunes.
+
+### C-124 Principal, configuration and space created at both sites are one row (N-2, D-7)
+```
+ids     CreateChunkingConfiguration(A, s1), (A, s2); CreateEmbeddingSpace(A, sp1), (A, sp2):
+        each identifier a version-8 UUID, distinct where the inputs differ
+setup   w = TwoSites with SiteSpec.Id set so that L is the lower, L in {A, B}; settle; cut A|B
+act     at one site, then 1 s later at the other, both orders: CreatePrincipal(DirectoryUser("ad",
+        "corp", "g1", "User at X")), CreateChunkingConfiguration(s1), CreateEmbeddingSpace(sp1);
+        heal A|B; settle
+assert  both sites' creations returned equal identifiers; one row each at both (counts + 1);
+        each row's Origin is the coordinates of L's creation; the principal's DisplayName is the
+        later write (a register merges as a register); the space's ProbeSiteId == L and its
+        ProbeVectors are those L computed
+```
+Group P0-15, the first with an embedding space. The case was the second clause of C-052.
+
 ## Rule questions
 
 The questions of the first pass, and R1 to R3 of the first rework, are ruled and the entries follow
 the rulings: D-4 step 4 now reads currency, liveness and policy only (R1); the origin site of a
 source publishes its own derivation over another site's row (R2, exercised by C-034 and C-112); a
 seeded peer that had been deregistered is registered again before its first exchange (R3, D4).
-This round exposed no new question.
+The first wave of specification tests raised the questions its record rules on, and the entries
+follow those rulings. Updating the entries for them raised no new question.
 
 ## The phase column
 
@@ -1439,8 +1581,10 @@ As ruled: C-055 left phase 0 for phase 1A, because nothing evaluates a permissio
 P1A-4, so in phase 0 the case could not fail; its entry is removed. C-115 joined phase 0 and was
 reworded when ruling N3 was withdrawn (D1); C-116 joined phase 0 with it, and C-117 in the third
 pass. C-086 stays `1A, 3`; C-091 is `0, 1A`. C-087 and C-111 assert rows only; serving a chunk set
-under a matching hash is shown in phase 0 by C-072. The entries above cover the 112 cases whose
-cell lists `0`.
+under a matching hash is shown in phase 0 by C-072. After the first wave of specification tests,
+C-118 to C-124 joined phase 0, so that each clause of a rule of P0-8 has a case at the package where
+it first becomes observable; C-052 kept its first clause, and its second became C-124. The entries
+above cover the 119 cases whose cell lists `0`.
 
 ## Not expressible in phase 0
 
@@ -1455,3 +1599,8 @@ cell lists `0`.
 - **Honest only as far as the model is read, not declared.** C-059, C-060, C-068 and C-090 assert
   over `Model()`, read from the EF Core model and the handlers' registrations; an undeclared column
   fails them. C-060 also reads the run-time record of removals.
+- **Clauses no contract step reaches.** T-1's clause that a reader never sees a sequence before
+  every lower one is visible needs two writers and a reader at once, where a race has two actions;
+  it is left to the proofs of P0-19. T-3's tie-break between rows of one transaction needs a write
+  that stamps two rows a rule compares, and none does. The overflow of the logical counter (T-5)
+  needs more stamps in one millisecond than a test can make.

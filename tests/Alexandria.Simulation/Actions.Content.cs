@@ -140,7 +140,9 @@ public sealed record AddAttachment(SiteRef Site, EntityRef Actor, EntityRef Page
 /// Deletes a project, page, document or attachment. For a page or document it records the heads
 /// this site sees (P-5); for a project, this site's applied watermarks and the live content it holds
 /// above them (P-6), so a second delete of a project is the confirming delete; for an attachment it
-/// writes <c>DeletedHlc</c> (P-7). Each record carries its coordinates and creation time.
+/// writes <c>DeletedHlc</c> (P-7). Each record carries its coordinates and creation time. What a
+/// delete records is what the deleting site can see, which is a projection (P-5, P-6), so the
+/// handlers that delete need the projections.
 /// Logs: <c>Project.Delete</c>, <c>Page.Delete</c>, <c>Document.Delete</c> or <c>Attachment.Delete</c>.
 /// </summary>
 public sealed record Delete(SiteRef Site, EntityRef Actor, EntityRef Target) : SiteWrite<Done>(Site, Actor);

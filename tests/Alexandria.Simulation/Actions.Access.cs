@@ -42,6 +42,9 @@ public sealed record SetCredential(SiteRef Site, EntityRef Actor, EntityRef Prin
 /// <summary>
 /// Writes one relation register (<c>SetMember</c>): a role, a flag, or the removed value, on the
 /// one row whose identifier is derived from what it relates (R-3, R-8, N-2). The result is that row.
+/// The write that first names a pair at this site creates the row, and its change says so: only a
+/// creation contests the row's coordinates at a site that already holds the row, and a later
+/// write leaves them (D-7, N-3).
 /// Logs: <c>ProjectMembership.SetMember</c>, <c>LocalGroupMembership.SetMember</c>,
 /// <c>LabelAssignment.SetMember</c>, <c>RoleAssignment.SetMember</c>,
 /// <c>ProjectModelPolicyEntry.SetMember</c> or <c>ModelProfileAccessEntry.SetMember</c>; then, except
