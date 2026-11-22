@@ -16,10 +16,11 @@ absent; the phases describe scope and dependencies.
 - **Convergence and recovery model first:** every rule in that document (identity, time and
   order, incarnations, registers and sets with removal as a value, projections, dependencies and
   apply, purge down to a single revision, derived data, retention) is implemented against
-  in-memory SQLite in `Alexandria.Replication.Tests`. Every case in the document's case table is
-  a test that names the rules it covers, a meta-test fails when a rule has no test, and a full
-  re-projection is the oracle for the incremental one. This is built before the portal schema is.
-  The rules shape the schema, not the reverse.
+  in-memory SQLite in `Alexandria.Replication.Tests`. Every case the document's case table
+  assigns to this phase is a test that names the rules it covers, a meta-test fails when a rule
+  has no test, and a full re-projection is the oracle for the incremental one. This is built
+  before the portal schema is. The rules shape the schema, not the reverse. The
+  [implementation plan](implementation-plan.md) says how the work is cut and who does it.
 - **Counter load test on PostgreSQL.** The in-memory harness cannot show flush cost or a lock
   convoy, so the sequence counter is driven on a real PostgreSQL instance at its target (200
   stamped commits per second, 99th-percentile wait under 50 milliseconds) and with a frozen lock

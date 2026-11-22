@@ -171,7 +171,7 @@ flowchart TB
 ## 5. Solution layout
 
 ```
-Alexandria.sln
+Alexandria.slnx
 src/
   Alexandria.Core/            Domain model, value objects, module interfaces, permission evaluation.
                               No infrastructure dependencies.
@@ -187,6 +187,7 @@ src/
   Alexandria.Web/             Blazor UI, HTTP API, SignalR hubs, host composition root.
   Alexandria.Inference/       Separate process: model registry, llama-server supervision,
                               OpenAI-compatible facade, admin API.
+  Alexandria.Inference.Contracts/  The few types the web role and the inference host share.
   Alexandria.Cli/             Administration CLI: backup, restore, export, import, site
                               bootstrap, model management, local user bootstrap.
 tests/
@@ -195,7 +196,11 @@ tests/
   Alexandria.Documents.Tests/
   Alexandria.Assistant.Tests/
   Alexandria.Jobs.Tests/
-  Alexandria.Replication.Tests/   Includes a multi-site simulation harness.
+  Alexandria.Replication.Tests/   The rule and case tests, run through the simulation harness.
+  Alexandria.Simulation/          The multi-site simulation harness: the contract tests act
+                                  through, and the scheduler. A library; it implements no rule.
+  Alexandria.Testing/             Shared test support: the catalogue of rules and cases read
+                                  from the rules document, and the attributes tests carry.
   Alexandria.Inference.Tests/
   Alexandria.Web.Tests/
 tools/

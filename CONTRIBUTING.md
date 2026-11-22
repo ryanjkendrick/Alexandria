@@ -16,7 +16,10 @@ the rules for dependencies.
 Rules:
 
 - Merge with `--no-ff` so that the history shows each feature as a unit.
-- Open a pull request for every merge into `develop` or `main`; at least one review.
+- Open a pull request for every merge into `develop` or `main`; at least one review. While the
+  project has a single maintainer, that review is the recorded adversarial review of the change,
+  kept under `docs/implementation/reviews/` and linked from the pull request (see the
+  [implementation plan](docs/implementation-plan.md)).
 - Delete feature branches after merging.
 - Tag releases on `main` with annotated tags.
 
@@ -45,7 +48,12 @@ git push -u origin feature/page-history-diff
 - Every write to replicated data goes through a domain handler that records a `Change`.
 - Access decisions go through `ProjectAccessPolicy`; never re-implement an access check.
 - Tests: xUnit. New behaviour comes with tests; replication changes must pass the multi-site
-  simulation harness.
+  simulation harness. A test of replicated behaviour names the rules and the case it covers.
+- Specification tests live in a `Spec` directory of their test project and are written before
+  the code, by someone other than its author. A pull request does not change a `Spec` directory
+  and `src/` together.
+- Production code takes the time, new identifiers and random numbers from an injected source,
+  never from the platform directly.
 
 ## Dependencies
 
