@@ -300,9 +300,9 @@ do not re-implement a rule, and a later package that needs a rule to behave diff
 it with the lead.
 
 **Not every case belongs to phase 0 alone.** Package P0-0 gives every case a stable identifier
-and the phases that demonstrate it. Of the 115 cases, 110 are shown in phase 0 at the level of
+and the phases that demonstrate it. Of the 116 cases, 111 are shown in phase 0 at the level of
 the rules; five cannot be shown at all without the blob collector, a real backup or an access
-decision; and 25 of the 110 also name a mechanism that arrives later (a job, a file, a transfer,
+decision; and 25 of the 111 also name a mechanism that arrives later (a job, a file, a transfer,
 the platform's clock) and are extended in that phase under the same identifier. Each gate is held
 to the cases that list its phase. A rule is held to the earliest gate at which one of its cases is
 due.
@@ -320,7 +320,7 @@ due.
 | **P0-8** | The log, the counter and the clock: change rows and coordinates, one locked counter, sequence and HLC in commit order, the clock-jump guard (N-1 to N-5; T-1, T-2, T-3, T-5, T-7; R-6). The peer's clock, one of the guard's two corroborating sources, is injected here and supplied by the exchange of P0-9. The counter sits behind an interface that admits either mechanism | Convergence (Opus, high) | P0-5, P0-6 |
 | **P0-9** | Apply, cursors, buffering, registers and sets (D-1, D-2, D-3, D-5, D-7, D-9; R-1 to R-5, R-7, R-8). Of the product procedures: the exchange, that is what a responder reports and serves, and what a puller selects and how it evaluates and applies the reply | Convergence (Opus, xhigh) | P0-8 |
 | **P0-10** | Skew deferral, the override and the drift alert, which need the buffer (T-4, T-6, T-8) | Convergence (Opus, high) | P0-9 |
-| **P0-11** | Incarnations: fences, the fixed evaluation order, merge before adopt, retired streams, self-fencing, no write before adoption (I-1 to I-9). Of the product procedures: the handshake merge of incarnations and the selection of streams up to their fences in the exchange, the refusal to pull from a stale instance, how a restored or seeded database adopts its incarnation, and how a seed is taken from rows and loaded with its starting cursors | Convergence (Opus, xhigh) | P0-10 |
+| **P0-11** | Incarnations: fences, the fixed evaluation order, merge before adopt, retired streams, self-fencing, no write before adoption (I-1 to I-9). Of the product procedures: the handshake merge of incarnations and the selection of streams up to their fences in the exchange, how a restored or seeded database adopts its incarnation, and how a seed is taken from rows and loaded with its starting cursors | Convergence (Opus, xhigh) | P0-10 |
 | **P0-12** | Projections: tree, keys, heads and conflict, liveness of pages, documents, projects and attachments, the rule version (P-1 to P-7, P-9). Of the product procedures: the full re-projection | Convergence (Opus, xhigh) | P0-11 |
 | **P0-13** | Purge, first part: the purge set and its merge, scope, stubs, later changes, the single-revision purge, atomicity of a write with a purge (X-1, X-2, X-4, X-5, X-6, X-9) | Convergence (Opus, xhigh) | P0-12 |
 | **P0-14** | Purge, second part: expunge and redaction, conversations (X-7, X-8) | Convergence (Opus, xhigh) | P0-13 |

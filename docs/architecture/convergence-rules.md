@@ -117,9 +117,10 @@ the skew bound is accepted without corroboration. One further ahead is accepted 
 independent source corroborates it: the operating system reports its clock synchronised, or the
 peer's clock agrees within the bound. A site with no peer accepts it with an audit event.
 Corroboration is an event, not a standing state: it happens when a time is accepted after a
-reboot, and when a site first starts. The operating system's flag is read then and never
-continuously, and the site keeps the wall-clock and monotonic readings taken at that moment
-(T-8). A backward jump needs no guard: the HLC continues from its last value on the logical
+reboot, when a site first starts, and whenever an exchange shows the peer's clock agreeing with
+this site's within the bound. A restored or seeded instance is judged as after a reboot. The
+operating system's flag is read at a reboot and at first start and never continuously. The site
+keeps the wall-clock and monotonic readings taken at the last corroboration (T-8). A backward jump needs no guard: the HLC continues from its last value on the logical
 counter. A logical counter that would overflow stops writes rather than wrapping.
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
@@ -132,8 +133,8 @@ the receiver's wall clock less the change's `CreatedAt`, whichever is greater. A
 ahead is reported by T-8.
 
 **T-8. Accepted skew is still reported.** T-4 and T-5 each compare a step with the step before it,
-so a clock that gains a little at a time passes both, and two sites can ratchet each other's HLCs
-hours ahead of real time. A site therefore raises a non-blocking alert, and shows the figure on its
+so a clock that gains a little at a time passes both while changes keep arriving, and two sites
+can ratchet each other's HLCs hours ahead of real time. A site therefore raises a non-blocking alert, and shows the figure on its
 dashboard, whenever the physical component of its own HLC or of a change it receives is ahead of
 its wall clock by more than the skew bound, naming the stream that is ahead; and whenever its wall
 clock has parted from its suspend-counting monotonic clock by more than the bound since the last
@@ -180,11 +181,12 @@ stream it holds, whoever its origin: that is what makes a site's own retired str
 is not forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is
-retired goes read-only, stops publishing changes and raises an alert. A site does not pull from an
-instance whose current incarnation it holds as retired: the handshake tells that instance so, and
-it fences itself. Otherwise a stale instance that purged an entity above its fence would serve
-stubs for the entity's changes below it, and the receiver would record them as no-ops for an entity
-nobody live had purged.
+retired goes read-only, stops publishing changes and raises an alert. Its peer still pulls from
+it. On learning of the retirement the instance raises its fence to what it had written (I-3) and
+reports that fence, so everything it wrote before it stopped is under the fence and reaches the
+peer, a purge included. It writes nothing afterwards, so nothing of its own is ever above its
+fence. This is what lets a site that was restored while its peer was unreachable, opened degraded
+and then lost the incarnation contest keep the writes it made meanwhile.
 
 **I-9. A restored site writes nothing before it adopts.** Between loading a backup or a seed and
 adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
@@ -313,8 +315,10 @@ incarnation a record does not name is zero. While `HasUnseenContent` stands the 
 purged (X-3); an Admin restores it or confirms the deletion with a new record, which covers
 everything the confirming site holds, whatever else is buffered there.
 
-A local write into a project the site sees as deleted is refused as invalid; the project is
-restored first. A replicated one is applied (D-8) and raises unseen content.
+A local write to a project the site sees as deleted, or to anything in it (a creation, a move
+in, a revision, a version, an attachment, a change of metadata, a restore of a page or
+document), is refused as invalid; the project is restored first. A replicated one is applied
+(D-8) and raises unseen content.
 
 **P-7. Liveness of an attachment.** An attachment has no revision graph, so `DeletedHlc` and
 `RestoreHlc` are two registers that each keep their maximum, and the attachment is deleted when
@@ -465,6 +469,12 @@ never reported as lost history either: it ends under D-4's own re-judging. A cha
 entity named by a purge that is buffered as unknown is reported with that purge, and not as lost
 history. Its buffer reason stays the missing dependency; that it waits on such a purge is worked
 out when it is reported, not stored.
+
+The same bound covers a stub. A change received as a stub (X-2) whose entity is still not in the
+purge set once the bound has passed is reported, with the entity: the site was sent a no-op in
+place of content, and no purge accounts for it. That happens when the site that purged the entity
+served the stubs and was lost before it served the purge. The remedy is an administrator's: expunge
+the entity here too, or reseed.
 
 ## Purge
 
@@ -624,9 +634,14 @@ conversation, so an answer that finishes afterwards stores nothing.
 
 A request for every conversation of a principal purges, one by one, those the site holds (X-4). One
 that arrives afterwards was not named, and stays. An administrator's request is an administrative
-audit event with an HLC. A conversation of that principal that is not purged, whose `CreatedHlc` is
-below the request's HLC and that falls within the request's limits, is flagged at every site until
-a further request purges it or a dismissal, itself an audit event, clears the flag.
+audit event with an HLC, written **after** its purges, so that a conversation created at the
+issuing site while they ran is flagged and not missed. A conversation of that principal that is
+not purged, whose `CreatedHlc` is below the request's HLC and that falls within the request's
+limits, is flagged at every site until a further request purges it or a dismissal clears the
+flag. A dismissal is an audit event naming the conversation and the request, and clears the flag
+for that request only. A conversation created shortly before the request at a site whose clock
+runs ahead, by less than the skew bound, can carry a `CreatedHlc` above the request's and so be
+neither purged nor flagged; where certainty matters the request is repeated.
 
 **X-9. Every change has a purge scope.** The scope is the set of purgeable entities a change
 belongs to, carried on the change itself so that it can be judged when their rows are gone.
@@ -646,8 +661,8 @@ belongs to, carried on the change itself so that it can be judged when their row
 
 A creation never carries content that has a purge scope of its own. Creating a page writes two
 changes in one transaction, the page and its first revision; likewise a document and its first
-version, and a conversation and its first message. Otherwise expunging that revision would leave
-its text in the creation's payload.
+version. Otherwise expunging that revision would leave its text in the creation's payload. A
+conversation is created empty, and each message is a change of its own.
 
 A page's or document's project is **not** in its scope. A page can move between projects, and
 content of a purged project is orphaned, not removed (X-2). An audit event has an empty scope
@@ -782,7 +797,8 @@ still holds. **Deregistering** a peer is an explicit, audited operation that rel
 reports how many of the peer's changes have not been received and asks for confirmation, because
 those changes are lost unless the peer is re-registered while the pruned-history check still
 passes; after that the peer returns only by being seeded, and seeding does not register it: it is
-registered again explicitly. From then on the deregistering site
+registered again explicitly, before the seeded instance's first exchange, which would otherwise
+meet the refusal below. From then on the deregistering site
 answers the peer's replication requests with a distinct refusal, and a site that receives that
 refusal fences itself read-only as under I-8 and raises an alert, since anything it wrote from then
 on would reach nobody. A site with no peer has no acknowledgement to wait for, and only the age
@@ -828,9 +844,10 @@ named after the rules it exercises.
   description from the real model and the handlers, never from a declaration made by hand, and an
   undeclared column fails. The case C-060 also needs a record, made at run time, of every removal
   of a replicated row and its cause.
-- **Phase 0 asserts rows and selection.** For the cases C-034, C-087 and C-111, chunk transfer,
-  the blobs fetched and the break-glass step belong to the later phases that their cells or the
-  plan name.
+- **Phase 0 asserts rows and selection.** For the cases C-087 and C-111, the blobs fetched and the
+  break-glass step belong to the later phases that their cells or the plan name. Serving a chunk
+  set only under a matching hash (G-8) is a procedure phase 0 builds: C-072 shows it there, called
+  directly, and again in phase 3 over the transport.
 
 | Id | Case | Rules | Phase |
 |----|------|-------|-------|
@@ -904,7 +921,7 @@ named after the rules it exercises.
 | C-068 | Schema check: no replicated collection that grants is a single list register, and every relation row has a derived identifier | R-8, N-2 | 0, then every phase |
 | C-069 | A restored site that receives the purge of a revision before the revision itself and before its child; effective heads and liveness equal the peer's | X-6, D-3, P-4 | 0 |
 | C-070 | A site that reboots with its wall clock a hundred days fast and accepts the time; nothing is purged and no log is pruned until the window has passed in running time | K-2, T-5 | 0, 1B |
-| C-071 | A clock gaining fifty seconds every few minutes; every step is accepted and the drift alert fires at both sites | T-8 | 0 |
+| C-071 | A clock gaining fifty seconds every few minutes at a site that writes and replicates every few seconds; every step is accepted and the drift alert fires at both sites | T-8 | 0 |
 | C-072 | A superseded generation collected at both sites, its revision made current again by an expunge, and a site whose re-derivation gives another hash; it stores nothing and obtains the recorded chunks from its peer | G-8, G-3 | 0, 3 |
 | C-073 | A source deleted and restored within a minute at one site while its origin's embedding set is in flight; the set is discarded and the reconciler replaces it | D-4, G-7 | 0, 2 |
 | C-074 | A tool-chain upgrade; the older generation keeps answering vector queries until the newer one is embedded | G-6, P-8 | 0, 2 |
@@ -948,4 +965,5 @@ named after the rules it exercises.
 | C-112 | The same generation published at both sites, with identical and with differing output, in both arrival orders and after a seed; neither publication is rejected as a second write, and both sites end with the same output and the same recorded publisher | D-7, G-3, N-3 | 0 |
 | C-113 | A backup paused just after its snapshot, an expunge of a document the snapshot references, a collection run, and the backup resumed; nothing is swept until the backup's pins exist, and the backup holds every byte it references | K-5, X-7 | 1A |
 | C-114 | A dedup upload and a replication prefetch each raced against the final sweep of the blob they name; the bytes are present whenever a row or a pin says so | K-5 | 1A, 3 |
-| C-115 | A stale instance that keeps running at its site's address after a restore, purges an entity above its fence and still serves its stream; the peer refuses to pull from it, the stale instance fences itself, and the peer ends with the entity's content as the restored instance holds it | I-8, I-2, X-2 | 0 |
+| C-115 | A stale instance that keeps running after a restore and expunges an entity before it learns it is retired; at the next exchange it fences itself and raises its fence to what it wrote, the peer pulls the purge with the rest, and the entity is purged at the peer and at the restored instance | I-8, I-3, X-1 | 0 |
+| C-116 | An instance that expunges an entity, serves its peer the stubs of the entity's earlier changes and stops for good before the purge is served; after the bound the peer reports the stubs that no purge accounts for | X-2, D-10 | 0 |

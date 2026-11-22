@@ -230,10 +230,9 @@ behind the less obvious ones:
 - **A responder serves every stream it holds (I-7).** Whatever the stream's origin: that is how a
   restored site reaches its own retired streams at its peer. With two sites it is not forwarding.
 - **Self-fencing (I-8).** A stale instance that comes back after a restore cannot keep accepting
-  writes that the peer discards. Its peer also refuses to pull from it once it holds the stale
-  instance's incarnation as retired, and the handshake tells the stale instance so; otherwise
-  stubs it served for an entity it had purged above its fence would become no-ops at the peer
-  for an entity nobody live had purged. Adopting a new incarnation is an audited event, and a
+  writes that the peer discards. The handshake tells it that its incarnation is retired; it
+  goes read-only and raises its fence to what it had written, and the peer pulls that, so its
+  writes up to that moment are kept. Adopting a new incarnation is an audited event, and a
   plain restore is **isolated by default**, so a drill into a scratch environment cannot fence
   production by accident.
 

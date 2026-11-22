@@ -255,8 +255,8 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    received. Fencing is a high-water mark: changes under a retired incarnation at or below its fence
    are still accepted, so the restored site's own unreplicated changes from the backup are not
    lost; a stale instance that is still running self-fences when it learns of the retirement,
-   and the peer, once it holds that instance's incarnation as retired, pulls nothing from it
-   (rule I-8). The site also records a cursor for each incarnation of its own that it has just
+   and what it wrote until then is under the fence it reports and reaches the peer (rule I-8).
+   The site also records a cursor for each incarnation of its own that it has just
    retired, at the sequence the backup had reached, so that its own earlier changes count as
    applied (rule I-7). Without it, a project deleted later would report all of its older content
    as unseen.
