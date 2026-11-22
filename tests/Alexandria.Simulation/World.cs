@@ -60,8 +60,11 @@ public interface ISimulation : IAsyncDisposable
 /// <summary>
 /// The world to create. Phase 0 worlds have exactly two sites (ruling Q2); restores and seeds make
 /// new instances of those two, never a third site. The first site is initialised empty with the
-/// bootstrap administrator; the second is then seeded from it, so both start with the same
-/// replicated rows. No break-glass account exists unless a test creates one. With
+/// bootstrap administrator; the second is then seeded from it, so it starts with the first site's
+/// replicated rows. It also holds changes the first has not pulled yet (those its adoption logged
+/// and its registration of the first), and the first knows its incarnation only once it pulls: a
+/// test that needs a converged start settles first. No break-glass account exists unless a test
+/// creates one. With
 /// <see cref="RegisterPeers"/> each site registers the other as an enabled peer; with
 /// <see cref="Connected"/> the link is up.
 /// </summary>
