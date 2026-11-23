@@ -93,6 +93,7 @@ internal sealed partial class SiteLogic
         var withoutPeer = !accepted && !seeded && !HasPeer();
         if (!accepted && !withoutPeer)
         {
+            Store.AdoptionRefused = true;
             Store.Mode = SiteMode.Maintenance;
             Store.RestoreStep = null;
             return new RestoreReport(Context.Instance, RestoreStep.Replaying)
@@ -100,6 +101,8 @@ internal sealed partial class SiteLogic
                 Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated },
             };
         }
+
+        Store.AdoptionRefused = false;
 
         // I-6: merge what the peer reports before adopting.
         foreach (var entry in peer?.Entries ?? [])
@@ -316,6 +319,12 @@ internal sealed partial class SiteLogic
         if (Store.Mode != SiteMode.Maintenance)
         {
             return Report(Store.RestoreStep ?? RestoreStep.Open);
+        }
+
+        if (Store.AdoptionRefused)
+        {
+            // A load that was refused as uncorroborated and not adopted: completing it answers as the refused load did.
+            return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
         }
 
         if (IsFenced)

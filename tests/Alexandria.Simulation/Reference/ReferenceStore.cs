@@ -193,6 +193,12 @@ internal sealed class ReferenceStore
 
     public Hlc? LastHlc { get; set; }
 
+    /// <summary>T-5: the last HLC this site itself stamped. A received change raises LastHlc and is no evidence for the guard, so the guard's first reference is this one.</summary>
+    public Hlc? LastStamped { get; set; }
+
+    /// <summary>I-9, T-5: a load whose adoption was refused as uncorroborated: completing it answers as the refused load did.</summary>
+    public bool AdoptionRefused { get; set; }
+
     public BootId? GuardBoot { get; set; }
 
     public TimeSpan GuardMono { get; set; }
@@ -279,6 +285,8 @@ internal sealed class ReferenceStore
         Incarnation = Incarnation,
         OwnSequence = OwnSequence,
         LastHlc = LastHlc,
+        LastStamped = LastStamped,
+        AdoptionRefused = AdoptionRefused,
         GuardBoot = GuardBoot,
         GuardMono = GuardMono,
         CorroboratedWall = CorroboratedWall,
@@ -325,6 +333,8 @@ internal sealed class ReferenceStore
         Incarnation = other.Incarnation;
         OwnSequence = other.OwnSequence;
         LastHlc = other.LastHlc;
+        LastStamped = other.LastStamped;
+        AdoptionRefused = other.AdoptionRefused;
         GuardBoot = other.GuardBoot;
         GuardMono = other.GuardMono;
         CorroboratedWall = other.CorroboratedWall;
