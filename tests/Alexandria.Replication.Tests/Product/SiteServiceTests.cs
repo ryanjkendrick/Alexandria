@@ -109,7 +109,7 @@ public sealed class SiteServiceTests
                     .. document.Rows.Sites,
                     new SiteRow
                     {
-                        Id = SiteB, Name = "B", CreatedAt = Start, CurrentIncarnation = earlier, CurrentIncarnationHlc = earlierHlc,
+                        Id = SiteB, Name = "B", CreatedAt = Start, CurrentIncarnation = earlier, CurrentIncarnationHlc = earlierHlc, OriginHlc = earlierHlc,
                         FieldHlcs = ValueMap<string, Hlc>.Empty, UpdatedHlc = earlierHlc,
                         Origin = new Coordinates(SiteB, earlier, new Sequence(1)),
                     },

@@ -174,7 +174,7 @@ public sealed partial class SiteService
             {
                 if (incarnation.AdoptionHlc is { } hlc)
                 {
-                    merged = merged.Observed(hlc, null);
+                    merged = merged.Observed(hlc);
                 }
             }
 
@@ -198,7 +198,7 @@ public sealed partial class SiteService
             }
 
             var runTime = site.CurrentRunTime();
-            var stamped = StampedWriter.Open(environment, writer, stamp, runTime);
+            var stamped = await StampedWriter.Open(environment, writer, stamp, runTime, cancellationToken);
             var seeded = seed.StartingCursors.ToDictionary(c => c.Stream, c => c.Sequence);
 
             // Every earlier incarnation of this site, known here or at the peer, is retired with the
@@ -231,13 +231,14 @@ public sealed partial class SiteService
             }
 
             var retiredMap = new ValueMap<IncarnationId, Sequence>(retired);
-            LogOwnSite(stamped, own, new SitePayload(
+            await LogOwnSite(stamped, own, new SitePayload(
                 environment.Name,
                 own?.CreatedAt ?? stamp.WallClock,
                 adopted,
+                stamped.Hlc,
                 retiredMap,
                 own?.ServedEmbeddingSpaces ?? ValueSet<EntityId>.Empty));
-            stamped.Audit(
+            await stamped.Audit(
                 AuditClass.Administrative,
                 AuditActions.IncarnationAdopted,
                 null,

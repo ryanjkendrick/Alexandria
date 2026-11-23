@@ -34,6 +34,40 @@ public sealed record PurgeScope
     public override string ToString() => Entities.ToString();
 }
 
+/// <summary>The rows of the table of X-9, from which each change type takes its purge scope.</summary>
+public enum ScopeRow
+{
+    /// <summary>A project: creation, rename, delete, restore. Scope: the project.</summary>
+    Project,
+
+    /// <summary>A membership, a model policy or a policy entry of a project. Scope: the project.</summary>
+    ProjectMembershipOrPolicy,
+
+    /// <summary>A page or document: creation, metadata, placement, move, delete, restore. Scope: itself.</summary>
+    PageOrDocument,
+
+    /// <summary>A revision or version. Scope: itself and its page or document.</summary>
+    RevisionOrVersion,
+
+    /// <summary>An attachment. Scope: itself and its page.</summary>
+    Attachment,
+
+    /// <summary>A generation or an embedding set. Scope: the source and its page or document.</summary>
+    DerivedData,
+
+    /// <summary>A label assignment. Scope: the page or document it labels.</summary>
+    LabelAssignment,
+
+    /// <summary>A conversation, or a message with its citations. Scope: the conversation.</summary>
+    ConversationOrMessage,
+
+    /// <summary>A purge. Scope: empty, since a purge is never a no-op.</summary>
+    Purge,
+
+    /// <summary>Everything else: audit events, principals, credentials and the rest. Scope: empty.</summary>
+    Empty,
+}
+
 /// <summary>Why an entity was purged (<c>PurgedEntity.Reason</c>).</summary>
 public enum PurgeReason
 {

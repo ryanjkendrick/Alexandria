@@ -1,0 +1,378 @@
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+
+namespace Alexandria.Replication.Apply;
+
+/// <summary>
+/// What became of one received change: the disposition recorded for it, or the reason it waits in
+/// the buffer, exactly one of the two; and whether it passed the skew check and so moved the clock
+/// (T-3).
+/// </summary>
+public sealed record ReceivedChange(ChangeId Id, Coordinates Coordinates, Hlc Hlc, ChangeType Type)
+{
+    public ChangeDisposition? Disposition { get; init; }
+
+    public BufferReason? Buffered { get; init; }
+
+    public bool MovedClock { get; init; }
+
+    /// <summary>For a change waiting for dependencies: the entities still absent (D-1).</summary>
+    public ValueSet<EntityRef> MissingDependencies { get; init; } = ValueSet<EntityRef>.Empty;
+}
+
+/// <summary>
+/// Admission and judgement of received changes in the fixed order of D-7, inside one transaction
+/// under the exclusion that allocates sequences, so that every read a decision makes is of a state
+/// no other write can change before this one commits (T-2). A change admitted is stored, with its
+/// disposition or, while it waits, in the buffer; what its own rule writes is written beside it.
+/// Each change is flushed into the transaction before the next is judged, so that a later change of
+/// the batch sees what an earlier one created.
+/// </summary>
+internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTimeOffset now, RunningTime runTime)
+{
+    private readonly HashSet<OriginStream> _touched = [];
+
+    /// <summary>The streams whose buffered changes moved, for their applied watermarks (D-5).</summary>
+    public IReadOnlySet<OriginStream> Touched => _touched;
+
+    private ISiteWriter Data => context.Data;
+
+    private CancellationToken Cancel => context.CancellationToken;
+
+    /// <summary>Admits a received change or turns it away, and judges it if admitted (D-7).</summary>
+    public async Task<ReceivedChange> Receive(ChangeEnvelope change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+
+        // Admission, in its order. 1: above the fence of a retired incarnation (I-2).
+        if (await IsAboveFence(change))
+        {
+            return await RejectAtAdmission(change, RejectionReason.AboveFence);
+        }
+
+        // 2: already seen by its identifier: replayed, and not stored again.
+        if (await Data.ChangeById(change.Id, Cancel) is not null)
+        {
+            return Outcome(change, ChangeDisposition.Replayed, moved: false);
+        }
+
+        // 3: its coordinates held in the log under another identifier: the fault I-9 prevents.
+        if (await Data.ChangeAt(change.Coordinates, Cancel) is not null)
+        {
+            return await RejectAtAdmission(change, RejectionReason.CoordinatesReused);
+        }
+
+        // 4: at or below the received cursor of its stream with no log row left to compare.
+        var cursor = await Data.Cursor(change.Coordinates.Stream, Cancel);
+        if (cursor is not null && change.Coordinates.Sequence <= cursor.ReceivedSequence)
+        {
+            return Outcome(change, ChangeDisposition.Replayed, moved: false);
+        }
+
+        var verdict = await Judge(change);
+        Data.AddChange(ChangeRow.From(change, now, runTime, verdict.Disposition));
+        await Record(change, verdict, firstBuffered: true);
+        await Data.Flush(Cancel);
+        return verdict;
+    }
+
+    /// <summary>
+    /// Judges the whole buffer again, in the order of streams and sequences, until a pass lets no
+    /// change leave: what every exchange does, one that is only a handshake included (T-4).
+    /// </summary>
+    public async Task<IReadOnlyList<ReceivedChange>> JudgeBufferAgain()
+    {
+        var left = new List<ReceivedChange>();
+        bool moved;
+        do
+        {
+            moved = false;
+            foreach (var entry in await Data.Buffer(Cancel))
+            {
+                if (await JudgeAgain(entry) is { } outcome)
+                {
+                    left.Add(outcome);
+                    moved = true;
+                }
+            }
+        }
+        while (moved);
+
+        context.Arrived.Clear();
+        return left;
+    }
+
+    /// <summary>
+    /// Judges again the buffered changes that wait for an entity that came to exist in this
+    /// transaction, found through the index of what they wait for, and those that wait for what
+    /// they create in turn, until none is left to judge (D-1).
+    /// </summary>
+    public async Task<IReadOnlyList<ReceivedChange>> JudgeWaitingAgain()
+    {
+        var left = new List<ReceivedChange>();
+        while (context.Arrived.Count != 0)
+        {
+            var arrived = context.Arrived.ToList();
+            context.Arrived.Clear();
+            var waiting = new HashSet<ChangeId>();
+            foreach (var entity in arrived)
+            {
+                waiting.UnionWith(await Data.WaitingFor(entity, Cancel));
+            }
+
+            if (waiting.Count == 0)
+            {
+                continue;
+            }
+
+            foreach (var entry in (await Data.Buffer(Cancel)).Where(e => waiting.Contains(e.ChangeId)))
+            {
+                if (await JudgeAgain(entry) is { } outcome)
+                {
+                    left.Add(outcome);
+                }
+            }
+        }
+
+        return left;
+    }
+
+    /// <summary>
+    /// Moves the received cursor of a stream over the changes of a batch that follow it without a
+    /// gap, whatever became of each (D-5): stored, applied, buffered, or turned away at admission.
+    /// </summary>
+    public async Task AdvanceReceived(OriginStream stream, IEnumerable<ChangeEnvelope> batch)
+    {
+        var cursor = await Data.Cursor(stream, Cancel);
+        var received = cursor?.ReceivedSequence ?? Sequence.Zero;
+        foreach (var sequence in batch.Where(c => c.Coordinates.Stream == stream).Select(c => c.Coordinates.Sequence).Order())
+        {
+            if (sequence.Value == received.Value + 1)
+            {
+                received = sequence;
+            }
+        }
+
+        if (cursor is null || received > cursor.ReceivedSequence)
+        {
+            await Data.Put(
+                new ReplicationCursorRow
+                {
+                    OriginSite = stream.Site,
+                    OriginIncarnation = stream.Incarnation,
+                    ReceivedSequence = received,
+                    AppliedWatermark = cursor?.AppliedWatermark ?? Sequence.Zero,
+                    AppliedCreatedAt = cursor?.AppliedCreatedAt,
+                },
+                Cancel);
+            await Data.Flush(Cancel);
+        }
+
+        _touched.Add(stream);
+    }
+
+    /// <summary>
+    /// Sets the applied watermark of every stream touched: the highest sequence below which nothing
+    /// is buffered, never past the received cursor (D-5), with the creation time of the change at
+    /// it, from which lag is read (T-7).
+    /// </summary>
+    public async Task UpdateWatermarks()
+    {
+        foreach (var stream in _touched)
+        {
+            var cursor = await Data.Cursor(stream, Cancel);
+            if (cursor is null)
+            {
+                continue;
+            }
+
+            var lowest = await Data.LowestBuffered(stream, Cancel);
+            var applied = lowest is { } buffered && buffered <= cursor.ReceivedSequence
+                ? new Sequence(buffered.Value - 1)
+                : cursor.ReceivedSequence;
+            if (applied == cursor.AppliedWatermark)
+            {
+                continue;
+            }
+
+            var createdAt = applied == Sequence.Zero
+                ? null
+                : (await Data.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, applied), Cancel))?.CreatedAt ?? cursor.AppliedCreatedAt;
+            await Data.Put(cursor with { AppliedWatermark = applied, AppliedCreatedAt = createdAt }, Cancel);
+        }
+
+        await Data.Flush(Cancel);
+    }
+
+    /// <summary>
+    /// The order of judgement of an admitted change (D-7): the purge check, the skew check, an
+    /// unknown type, dependencies, and then its own rule. The clock takes the HLC of every change
+    /// that passed the skew check, whatever becomes of it (T-3).
+    /// </summary>
+    private async Task<ReceivedChange> Judge(ChangeEnvelope change)
+    {
+        // 1. The purge check (X-2): a stub is a no-op wherever it is received. The purge set arrives
+        //    with package P0-13, which judges here a whole change with a purged entity in its scope.
+        if (change.IsStub)
+        {
+            return Outcome(change, ChangeDisposition.NoOpStub, moved: false);
+        }
+
+        // 2. The skew check (T-4) arrives with package P0-10; until then every change passes it.
+        context.Counter = context.Counter.Observed(change.Hlc);
+
+        // 3. An unknown type, operation or removal version (D-9).
+        if (build.RuleOf(change) is not { } rule)
+        {
+            return Waiting(change, BufferReason.UnknownOperation, ValueSet<EntityRef>.Empty);
+        }
+
+        // 4. Dependencies (D-1): what the change names, and for a change that is not a creation its
+        //    own row. Satisfied by a row live or tombstoned (D-2); the purge set too from P0-13.
+        var missing = await Missing(change, rule);
+        if (missing.Count != 0)
+        {
+            return Waiting(change, BufferReason.MissingDependencies, missing);
+        }
+
+        // 5. Its own rule.
+        return Outcome(change, await rule.Apply(context, change), moved: true);
+    }
+
+    private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry)
+    {
+        var row = await Data.ChangeById(entry.ChangeId, Cancel)
+            ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
+        var change = row.ToEnvelope();
+        var verdict = await Judge(change);
+        if (verdict.Buffered is { } reason)
+        {
+            var missing = verdict.MissingDependencies;
+            if (reason != entry.Reason || !missing.Equals(entry.MissingDependencies))
+            {
+                await Data.Put(entry with { Reason = reason, MissingDependencies = missing }, Cancel);
+                await Data.Flush(Cancel);
+            }
+
+            return null;
+        }
+
+        await Data.Unbuffer(entry.ChangeId, Cancel);
+        Data.ReplaceChange(row.WithDisposition(verdict.Disposition));
+        await Record(change, verdict, firstBuffered: false);
+        await Data.Flush(Cancel);
+        _touched.Add(change.Coordinates.Stream);
+        return verdict;
+    }
+
+    private async Task<ValueSet<EntityRef>> Missing(ChangeEnvelope change, ChangeRule rule)
+    {
+        var needed = rule.IsCreation(change) ? change.Dependencies : change.Dependencies.Add(change.Entity);
+        var missing = new List<EntityRef>();
+        foreach (var entity in needed)
+        {
+            if (!await Exists(entity))
+            {
+                missing.Add(entity);
+            }
+        }
+
+        return new ValueSet<EntityRef>(missing);
+    }
+
+    /// <summary>Whether an entity exists here as a row (D-2). An entity of a kind this build keeps no table for does not.</summary>
+    private async Task<bool> Exists(EntityRef entity)
+    {
+        var id = entity.Id;
+        var kind = entity.Kind;
+        return kind == EntityKind.Project ? await context.Find<ProjectRow>(id) is not null
+            : kind == EntityKind.Page ? await context.Find<PageRow>(id) is not null
+            : kind == EntityKind.PageRevision ? await context.Find<PageRevisionRow>(id) is not null
+            : kind == EntityKind.Document ? await context.Find<DocumentRow>(id) is not null
+            : kind == EntityKind.DocumentVersion ? await context.Find<DocumentVersionRow>(id) is not null
+            : kind == EntityKind.Attachment ? await context.Find<AttachmentRow>(id) is not null
+            : kind == EntityKind.Label ? await context.Find<LabelRow>(id) is not null
+            : kind == EntityKind.LabelAssignment ? await context.Find<LabelAssignmentRow>(id) is not null
+            : kind == EntityKind.ProjectMembership ? await context.Find<ProjectMembershipRow>(id) is not null
+            : kind == EntityKind.LocalGroupMembership ? await context.Find<LocalGroupMembershipRow>(id) is not null
+            : kind == EntityKind.RoleAssignment ? await context.Find<RoleAssignmentRow>(id) is not null
+            : kind == EntityKind.Principal ? await context.Find<PrincipalRow>(id) is not null
+            : kind == EntityKind.LocalCredential ? await context.Find<LocalCredentialRow>(id) is not null
+            : kind == EntityKind.ModelProfile ? await context.Find<ModelProfileRow>(id) is not null
+            : kind == EntityKind.ProjectModelPolicy ? await context.Find<ProjectModelPolicyRow>(id) is not null
+            : kind == EntityKind.ProjectModelPolicyEntry ? await context.Find<ProjectModelPolicyEntryRow>(id) is not null
+            : kind == EntityKind.ModelProfileAccess ? await context.Find<ModelProfileAccessRow>(id) is not null
+            : kind == EntityKind.ModelProfileAccessEntry ? await context.Find<ModelProfileAccessEntryRow>(id) is not null
+            : kind == EntityKind.Conversation ? await context.Find<ConversationRow>(id) is not null
+            : kind == EntityKind.Message ? await context.Find<MessageRow>(id) is not null
+            : kind == EntityKind.AuditEvent ? await context.Find<AuditEventRow>(id) is not null
+            : kind == EntityKind.Setting ? await context.Find<GlobalSettingRow>(id) is not null
+            : kind == EntityKind.Site && await context.Find<SiteRow>(id) is not null;
+    }
+
+    /// <summary>Whether a change is of a retired incarnation of its site, above that incarnation's fence (I-2).</summary>
+    private async Task<bool> IsAboveFence(ChangeEnvelope change)
+    {
+        var site = await context.Find<SiteRow>(new EntityId(change.Coordinates.Origin.Value));
+        return site is not null
+            && site.RetiredIncarnations.TryGetValue(change.Coordinates.Incarnation, out var fence)
+            && change.Coordinates.Sequence > fence;
+    }
+
+    private async Task<ReceivedChange> RejectAtAdmission(ChangeEnvelope change, RejectionReason reason)
+    {
+        var rejected = Outcome(change, ChangeDisposition.Rejected(reason), moved: false);
+        await Record(change, rejected, firstBuffered: false);
+        await Data.Flush(Cancel);
+        return rejected;
+    }
+
+    /// <summary>Holds a change in the buffer, or records its rejection, which every rejection is (D-7).</summary>
+    private async Task Record(ChangeEnvelope change, ReceivedChange verdict, bool firstBuffered)
+    {
+        if (verdict.Buffered is { } reason && firstBuffered)
+        {
+            await Data.Put(
+                new BufferedChangeRow
+                {
+                    ChangeId = change.Id,
+                    OriginSite = change.Coordinates.Origin,
+                    OriginIncarnation = change.Coordinates.Incarnation,
+                    Sequence = change.Coordinates.Sequence,
+                    Reason = reason,
+                    MissingDependencies = verdict.MissingDependencies,
+                    ReceivedAt = now,
+                    BufferedRunTime = runTime,
+                },
+                Cancel);
+        }
+
+        if (verdict.Disposition is { Kind: DispositionKind.Rejected, Rejection: { } rejection })
+        {
+            await Data.Put(
+                new RejectedChangeRow
+                {
+                    ChangeId = change.Id,
+                    OriginSite = change.Coordinates.Origin,
+                    OriginIncarnation = change.Coordinates.Incarnation,
+                    Sequence = change.Coordinates.Sequence,
+                    Hlc = change.Hlc,
+                    EntityType = change.EntityType,
+                    EntityId = change.EntityId,
+                    Operation = change.Operation,
+                    Reason = rejection,
+                    RejectedAt = now,
+                },
+                Cancel);
+        }
+    }
+
+    private ReceivedChange Waiting(ChangeEnvelope change, BufferReason reason, ValueSet<EntityRef> missing)
+    {
+
+        return new ReceivedChange(change.Id, change.Coordinates, change.Hlc, change.Type) { Buffered = reason, MovedClock = true, MissingDependencies = missing };
+    }
+
+    private static ReceivedChange Outcome(ChangeEnvelope change, ChangeDisposition disposition, bool moved) =>
+        new(change.Id, change.Coordinates, change.Hlc, change.Type) { Disposition = disposition, MovedClock = moved };
+}

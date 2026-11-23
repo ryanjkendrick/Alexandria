@@ -19,6 +19,9 @@ public sealed record SiteEnvironment(
     /// <summary>T-4, T-5, T-8 (60 seconds by default).</summary>
     public TimeSpan SkewBound { get; init; } = TimeSpan.FromSeconds(60);
 
+    /// <summary>The iterations of PBKDF2 with SHA-256 a local password is hashed with.</summary>
+    public int PasswordIterations { get; init; } = 600_000;
+
     /// <summary>The clocks as the guard reads them now.</summary>
     public ClockNow Now() => new(WallClock.GetUtcNow(), new MonotonicReading(Monotonic.CurrentBoot, Monotonic.SinceBootIncludingSuspend));
 

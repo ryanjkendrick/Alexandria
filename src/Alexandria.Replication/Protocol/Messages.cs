@@ -18,13 +18,19 @@ public interface IPeerLink
 /// <summary>
 /// The messages between sites, as JSON in the form of <see cref="CoreJson"/>, each naming its kind.
 /// Every message carries the wall clock of its sender, the puller's in a request and the responder's
-/// in an answer, either of which may corroborate the other side's (T-5). Package P0-9 adds the
-/// handshake, the batches and their answers as further kinds.
+/// in an answer, either of which may corroborate the other side's (T-5). A pull is a handshake
+/// (<see cref="PullRequest"/>, <see cref="PullAnswer"/>) followed by batches, one stream at a time
+/// (<see cref="ChangesRequest"/>, <see cref="ChangesAnswer"/>); the read-only incarnation call is
+/// apart from it. A reader ignores members it does not know.
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "Kind")]
 [JsonDerivedType(typeof(IncarnationsRequest), "IncarnationsRequest")]
 [JsonDerivedType(typeof(IncarnationsAnswer), "IncarnationsAnswer")]
 [JsonDerivedType(typeof(RefusedAnswer), "Refused")]
+[JsonDerivedType(typeof(PullRequest), "PullRequest")]
+[JsonDerivedType(typeof(PullAnswer), "PullAnswer")]
+[JsonDerivedType(typeof(ChangesRequest), "ChangesRequest")]
+[JsonDerivedType(typeof(ChangesAnswer), "ChangesAnswer")]
 public abstract record ReplicationMessage(DateTimeOffset WallClock)
 {
     public byte[] ToBytes() => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(this, CoreJson.Options));
@@ -75,7 +81,152 @@ public enum RefusalReason
 
     /// <summary>The request from a peer could not be read, or is not one this build answers.</summary>
     Malformed,
+
+    /// <summary>The responder serves no one now: it is in maintenance or was opened isolated.</summary>
+    NotServing,
+
+    /// <summary>One side's rule version is below the other's minimum compatible version (P-9).</summary>
+    RuleVersion,
 }
 
-/// <summary>A refusal of a request.</summary>
-public sealed record RefusedAnswer(DateTimeOffset WallClock, RefusalReason Reason) : ReplicationMessage(WallClock);
+/// <summary>A refusal of a request; one for the rule version carries the responder's versions (P-9).</summary>
+public sealed record RefusedAnswer(DateTimeOffset WallClock, RefusalReason Reason) : ReplicationMessage(WallClock)
+{
+    public RulesStated? Rules { get; init; }
+}
+
+/// <summary>The rule version a release implements and the lowest it replicates with (P-9).</summary>
+public sealed record RulesStated(int Current, int MinimumCompatible)
+{
+    public static RulesStated Of(RuleVersions rules) => new(rules.Current.Value, rules.MinimumCompatible.Value);
+
+    /// <summary>Whether a peer stating <paramref name="other"/> is below this release's minimum, or this release below its.</summary>
+    public bool Refuses(RulesStated other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        return other.Current < MinimumCompatible || Current < other.MinimumCompatible;
+    }
+}
+
+/// <summary>A sequence of one stream: an applied watermark acknowledged, or a head reported.</summary>
+public sealed record StreamPosition(OriginStream Stream, Sequence Sequence);
+
+/// <summary>
+/// The handshake of a pull (<c>POST /replication/pull</c>). It carries the puller's applied
+/// watermarks, which the responder keeps as its acknowledgement (K-1, X-3); the incarnations the
+/// puller knows, among them its own current one with its adoption HLC and every retired one with
+/// its fence (I-5, I-8); the protocol version and the rule versions (P-9); and the puller's wall
+/// clock (T-5).
+/// </summary>
+public sealed record PullRequest(
+    DateTimeOffset WallClock,
+    int Protocol,
+    RulesStated Rules,
+    IReadOnlyList<ReportedIncarnation> Incarnations,
+    IReadOnlyList<StreamPosition> Applied) : ReplicationMessage(WallClock);
+
+/// <summary>
+/// The responder's answer to the handshake: the protocol and rule versions, its wall clock, and
+/// every incarnation it knows, of every site, with how far it holds each stream, its adoption HLC
+/// or its fence (I-7).
+/// </summary>
+public sealed record PullAnswer(
+    DateTimeOffset WallClock,
+    int Protocol,
+    RulesStated Rules,
+    IReadOnlyList<ReportedIncarnation> Incarnations) : ReplicationMessage(WallClock);
+
+/// <summary>A batch: the next changes of one stream after <see cref="After"/>, none above <see cref="Through"/>, at most <see cref="Limit"/>.</summary>
+public sealed record ChangesRequest(DateTimeOffset WallClock, OriginStream Stream, Sequence After, Sequence Through, int Limit)
+    : ReplicationMessage(WallClock);
+
+/// <summary>The changes of a batch, in sequence order.</summary>
+public sealed record ChangesAnswer(DateTimeOffset WallClock, OriginStream Stream, IReadOnlyList<WireChange> Changes)
+    : ReplicationMessage(WallClock);
+
+/// <summary>The graph fields of a change about a revision or version (D-3, X-6).</summary>
+public sealed record WireGraph(EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom);
+
+/// <summary>
+/// A change as it travels: the envelope, less what is site-local (when the receiver stores it and
+/// what it does with it). The receiver constructs the envelope from it, which refuses one that
+/// breaks the envelope's invariants: such a change failed in transport and never reaches judgement.
+/// </summary>
+public sealed record WireChange(
+    ChangeId Id,
+    Coordinates Coordinates,
+    Hlc Hlc,
+    DateTimeOffset CreatedAt,
+    EntityKind EntityType,
+    EntityId EntityId,
+    ValueSet<EntityRef> PurgeScope,
+    OperationKind Operation,
+    string? Payload,
+    ValueSet<EntityRef> Dependencies,
+    EntityId? ActorId,
+    ValueSet<ContentHash> BlobHashes,
+    bool IsStub)
+{
+    public WireGraph? RevisionGraph { get; init; }
+
+    public int? RemovalVersion { get; init; }
+
+    public EntityRef? PurgeRoot { get; init; }
+
+    public static WireChange Of(ChangeEnvelope change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        if (change.PurgedRevision is not null)
+        {
+            // The purge of a revision arrives with package P0-13, which carries its stub.
+            throw new NotSupportedException("This build sends no purged revision's stub.");
+        }
+
+        return new WireChange(
+            change.Id,
+            change.Coordinates,
+            change.Hlc,
+            change.CreatedAt,
+            change.EntityType,
+            change.EntityId,
+            change.PurgeScope.Entities,
+            change.Operation,
+            change.Payload,
+            change.Dependencies,
+            change.ActorId,
+            change.BlobHashes,
+            change.IsStub)
+        {
+            RevisionGraph = change.RevisionGraph is { } graph ? new WireGraph(graph.Owner, graph.Parent, graph.MergedFrom) : null,
+            RemovalVersion = change.RemovalVersion?.Value,
+            PurgeRoot = change.PurgeRoot,
+        };
+    }
+
+    public ChangeEnvelope ToEnvelope() => new(
+        Id,
+        Coordinates,
+        Hlc,
+        CreatedAt,
+        EntityType,
+        EntityId,
+        new PurgeScope(PurgeScope),
+        Operation,
+        Payload,
+        Dependencies,
+        ActorId,
+        BlobHashes,
+        IsStub,
+        RevisionGraph is { } graph ? new RevisionGraphFields(graph.Owner, graph.Parent, graph.MergedFrom) : null,
+        RemovalVersion is { } version ? new RemovalVersion(version) : null,
+        PurgeRoot);
+}
+
+/// <summary>The version of the exchange's protocol, carried in every handshake.</summary>
+public static class ReplicationProtocol
+{
+    public const int Version = 1;
+
+    /// <summary>How many changes a batch carries when the puller names no limit.</summary>
+    public const int DefaultBatchLimit = 100;
+}

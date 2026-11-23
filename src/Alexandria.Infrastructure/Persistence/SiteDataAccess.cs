@@ -1,3 +1,4 @@
+using System.Linq.Expressions;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Microsoft.EntityFrameworkCore;
@@ -6,7 +7,8 @@ namespace Alexandria.Infrastructure.Persistence;
 
 /// <summary>
 /// The persistence ports over one <see cref="SiteDbContext"/>: reads without tracking, and writes
-/// that are kept until the context saves inside its transaction.
+/// that are kept until the context saves inside its transaction. <see cref="Flush"/> saves what has
+/// been written so far, inside the transaction, so that the reads that follow see it.
 /// </summary>
 internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 {
@@ -27,6 +29,21 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             c => c.OriginSite == coordinates.Origin && c.OriginIncarnation == coordinates.Incarnation && c.Sequence == coordinates.Sequence,
             cancellationToken);
 
+    public Task<ChangeRow?> ChangeById(ChangeId id, CancellationToken cancellationToken) =>
+        context.Set<ChangeRow>().AsNoTracking().SingleOrDefaultAsync(c => c.Id == id, cancellationToken);
+
+    public async Task<IReadOnlyList<ChangeRow>> ChangesOfStream(
+        OriginStream stream, Sequence after, Sequence through, int limit, CancellationToken cancellationToken)
+    {
+        ArgumentOutOfRangeException.ThrowIfNegativeOrZero(limit);
+        return await context.Set<ChangeRow>().AsNoTracking()
+            .Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation)
+            .Where(c => c.Sequence > after && c.Sequence <= through)
+            .OrderBy(c => c.Sequence)
+            .Take(limit)
+            .ToListAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken)
     {
         var rows = await context.Set<ReplicationPeerRow>().AsNoTracking().ToListAsync(cancellationToken);
@@ -39,6 +56,10 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Stream)];
     }
 
+    public Task<ReplicationCursorRow?> Cursor(OriginStream stream, CancellationToken cancellationToken) =>
+        context.Set<ReplicationCursorRow>().AsNoTracking().SingleOrDefaultAsync(
+            c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation, cancellationToken);
+
     public async Task<IReadOnlyList<SiteRow>> Sites(CancellationToken cancellationToken)
     {
         var rows = await context.Set<SiteRow>().AsNoTracking().ToListAsync(cancellationToken);
@@ -48,16 +69,64 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     public async Task<IReadOnlyList<ReplicatedRow>> ReplicatedRows(CancellationToken cancellationToken)
     {
         var rows = new List<ReplicatedRow>();
-        rows.AddRange(await Sites(cancellationToken));
-        rows.AddRange(await Ordered<PrincipalRow>(cancellationToken));
-        rows.AddRange(await Ordered<LocalCredentialRow>(cancellationToken));
-        rows.AddRange(await Ordered<RoleAssignmentRow>(cancellationToken));
-        rows.AddRange(await Ordered<ProjectRow>(cancellationToken));
-        rows.AddRange(await Ordered<AuditEventRow>(cancellationToken));
+        foreach (var type in SiteDbContext.ReplicatedRowTypes)
+        {
+            rows.AddRange(await AllOf(type, cancellationToken));
+        }
+
         return rows;
     }
 
+    public Task<T?> Find<T>(EntityId key, CancellationToken cancellationToken)
+        where T : ReplicatedRow =>
+        context.Set<T>().AsNoTracking().SingleOrDefaultAsync(KeyIs<T>(key), cancellationToken);
+
+    public async Task<IReadOnlyList<T>> All<T>(CancellationToken cancellationToken)
+        where T : ReplicatedRow
+    {
+        var rows = await context.Set<T>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Entity)];
+    }
+
+    public async Task<IReadOnlyList<BufferedChangeRow>> Buffer(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<BufferedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken) =>
+        await context.Set<BufferedDependencyRow>().AsNoTracking()
+            .Where(d => d.Dependency == dependency)
+            .Select(d => d.ChangeId)
+            .ToListAsync(cancellationToken);
+
+    public async Task<Sequence?> LowestBuffered(OriginStream stream, CancellationToken cancellationToken)
+    {
+        var lowest = await context.Set<BufferedChangeRow>().AsNoTracking()
+            .Where(b => b.OriginSite == stream.Site && b.OriginIncarnation == stream.Incarnation)
+            .OrderBy(b => b.Sequence)
+            .Select(b => (Sequence?)b.Sequence)
+            .FirstOrDefaultAsync(cancellationToken);
+        return lowest;
+    }
+
+    public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<RejectedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates).ThenBy(r => r.ChangeId)];
+    }
+
+    public async Task<IReadOnlyList<RowRemovalRow>> Removals(CancellationToken cancellationToken) =>
+        await context.Set<RowRemovalRow>().AsNoTracking().OrderBy(r => r.Number).ToListAsync(cancellationToken);
+
     public void AddChange(ChangeRow change) => context.Add(change);
+
+    public void ReplaceChange(ChangeRow change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        Detach(change);
+        context.Update(change);
+    }
 
     public void Add(ReplicatedRow row) => context.Add((object)row);
 
@@ -68,6 +137,14 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         context.Update((object)row);
     }
 
+    public void Remove(ReplicatedRow row, RemovalCause cause, EntityRef? purgedEntity)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        Detach(row);
+        context.Remove((object)row);
+        context.DeclareRemoval(row, cause, purgedEntity);
+    }
+
     public Task Put(ReplicationPeerRow peer, CancellationToken cancellationToken) =>
         Upsert(peer, p => p.Site == peer.Site, cancellationToken);
 
@@ -76,6 +153,42 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
     public Task Put(SiteStateRow state, CancellationToken cancellationToken) =>
         Upsert(state, s => s.Site == state.Site, cancellationToken);
+
+    public async Task Put(BufferedChangeRow buffered, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(buffered);
+        await Unbuffer(buffered.ChangeId, cancellationToken);
+        context.Add(buffered);
+        foreach (var dependency in buffered.MissingDependencies)
+        {
+            context.Add(new BufferedDependencyRow { ChangeId = buffered.ChangeId, Dependency = dependency });
+        }
+    }
+
+    public async Task Unbuffer(ChangeId change, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<BufferedChangeRow>().Where(e => e.Entity.ChangeId == change).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        foreach (var entry in context.ChangeTracker.Entries<BufferedDependencyRow>().Where(e => e.Entity.ChangeId == change).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<BufferedDependencyRow>().Where(d => d.ChangeId == change).ExecuteDeleteAsync(cancellationToken);
+        await context.Set<BufferedChangeRow>().Where(b => b.ChangeId == change).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken) =>
+        Upsert(rejection, r => r.ChangeId == rejection.ChangeId, cancellationToken);
+
+    public async Task Flush(CancellationToken cancellationToken)
+    {
+        await context.SaveChangesAsync(cancellationToken);
+        context.ChangeTracker.Clear();
+    }
 
     /// <summary>Saves the counter as the transaction ends: an insert for the first, an update after.</summary>
     public void PutCounter(SiteCounter counter, bool exists)
@@ -91,14 +204,29 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         }
     }
 
-    private async Task<IReadOnlyList<T>> Ordered<T>(CancellationToken cancellationToken)
-        where T : ReplicatedRow
+    private async Task<IEnumerable<ReplicatedRow>> AllOf(Type type, CancellationToken cancellationToken)
     {
-        var rows = await context.Set<T>().AsNoTracking().ToListAsync(cancellationToken);
-        return [.. rows.OrderBy(r => r.Entity)];
+        var method = typeof(SiteDataAccess).GetMethod(nameof(All))!.MakeGenericMethod(type);
+        var task = (Task)method.Invoke(this, [cancellationToken])!;
+        await task;
+        return (IEnumerable<ReplicatedRow>)task.GetType().GetProperty(nameof(Task<int>.Result))!.GetValue(task)!;
     }
 
-    private async Task Upsert<T>(T row, System.Linq.Expressions.Expression<Func<T, bool>> sameKey, CancellationToken cancellationToken)
+    /// <summary>The predicate that a row's key, an entity identifier or a site's, is the given one.</summary>
+    private Expression<Func<T, bool>> KeyIs<T>(EntityId key)
+    {
+        var entityType = context.Model.FindEntityType(typeof(T))
+            ?? throw new InvalidOperationException($"{typeof(T).Name} is not in the model.");
+        var keyProperty = entityType.FindPrimaryKey()!.Properties.Single();
+        var row = Expression.Parameter(typeof(T), "row");
+        object value = keyProperty.ClrType == typeof(SiteId) ? new SiteId(key.Value) : key;
+        var body = Expression.Equal(
+            Expression.Property(row, keyProperty.PropertyInfo!),
+            Expression.Constant(value, keyProperty.ClrType));
+        return Expression.Lambda<Func<T, bool>>(body, row);
+    }
+
+    private async Task Upsert<T>(T row, Expression<Func<T, bool>> sameKey, CancellationToken cancellationToken)
         where T : class
     {
         ArgumentNullException.ThrowIfNull(row);

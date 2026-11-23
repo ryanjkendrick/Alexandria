@@ -1,0 +1,294 @@
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Changes;
+using static Alexandria.Replication.Apply.Rule;
+
+namespace Alexandria.Replication.Apply;
+
+/// <summary>
+/// The rules of sites, principals, credentials, system roles, local groups, audit events and global
+/// settings. Their purge scope is empty (X-9).
+/// </summary>
+internal static class IdentityRules
+{
+    public static IEnumerable<ChangeRule> All() =>
+    [
+        new Rule(EntityKind.Site, OperationKind.Create, ScopeRow.Empty, ApplySite),
+        new Rule(EntityKind.Site, OperationKind.Update, ScopeRow.Empty, ApplySite),
+        new Rule(EntityKind.Principal, OperationKind.Create, ScopeRow.Empty, CreatePrincipal),
+        new Rule(EntityKind.Principal, OperationKind.Update, ScopeRow.Empty, UpdatePrincipal),
+        new Rule(EntityKind.LocalCredential, OperationKind.Create, ScopeRow.Empty, CreateCredential),
+        new Rule(EntityKind.LocalCredential, OperationKind.Update, ScopeRow.Empty, UpdateCredential),
+        Relation<RoleAssignmentRow, RoleAssignmentPayload>(
+            EntityKind.RoleAssignment,
+            ScopeRow.Empty,
+            p => p.Created,
+            (c, p) => new RoleAssignmentRow
+            {
+                Id = c.EntityId,
+                SubjectKind = p.SubjectKind,
+                SubjectId = p.SubjectId,
+                SystemRole = p.SystemRole,
+                IsRevoked = p.IsRevoked,
+                UpdatedHlc = c.Hlc,
+                OriginHlc = c.Hlc,
+                Origin = c.Coordinates,
+            },
+            r => r.UpdatedHlc,
+            (held, written) => held with { IsRevoked = written.IsRevoked, UpdatedHlc = written.UpdatedHlc },
+            (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
+        Relation<LocalGroupMembershipRow, LocalGroupMembershipPayload>(
+            EntityKind.LocalGroupMembership,
+            ScopeRow.Empty,
+            p => p.Created,
+            (c, p) => new LocalGroupMembershipRow
+            {
+                Id = c.EntityId,
+                GroupId = p.GroupId,
+                MemberId = p.MemberId,
+                IsMember = p.IsMember,
+                UpdatedHlc = c.Hlc,
+                OriginHlc = c.Hlc,
+                Origin = c.Coordinates,
+            },
+            r => r.UpdatedHlc,
+            (held, written) => held with { IsMember = written.IsMember, UpdatedHlc = written.UpdatedHlc },
+            (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
+        new Rule(EntityKind.AuditEvent, OperationKind.Create, ScopeRow.Empty, CreateAuditEvent),
+        new Rule(EntityKind.Setting, OperationKind.Create, ScopeRow.Empty, WriteSetting),
+        new Rule(EntityKind.Setting, OperationKind.Update, ScopeRow.Empty, WriteSetting),
+    ];
+
+    /// <summary>
+    /// A site's own row, which only that site writes (R-7). Its incarnation registers are updated
+    /// in the fixed order of I-5; its name and served spaces are registers (R-1); between two
+    /// creations of it, by two incarnations of the site, the one with the lowest HLC keeps its
+    /// creation time and coordinates (N-2, N-3).
+    /// </summary>
+    private static async Task<ChangeDisposition> ApplySite(ApplyContext context, ChangeEnvelope change)
+    {
+        var payload = CoreJsonPayload<SitePayload>(change);
+        var site = new SiteId(change.EntityId.Value);
+        var incoming = new IncarnationCandidate(payload.CurrentIncarnation, payload.CurrentIncarnationHlc);
+        var existing = await context.Find<SiteRow>(change.EntityId);
+        var stored = existing is null ? (IncarnationCandidate?)null : new IncarnationCandidate(existing.CurrentIncarnation, existing.CurrentIncarnationHlc);
+        var received = new Dictionary<IncarnationId, Sequence>();
+        foreach (var candidate in new[] { stored, incoming }.OfType<IncarnationCandidate>())
+        {
+            received[candidate.Incarnation] = await context.Received(new OriginStream(site, candidate.Incarnation));
+        }
+
+        var outcome = IncarnationUpdate.Evaluate(
+            stored,
+            existing?.RetiredIncarnations ?? ValueMap<IncarnationId, Sequence>.Empty,
+            incoming,
+            payload.RetiredIncarnations,
+            i => received.GetValueOrDefault(i, Sequence.Zero));
+
+        if (existing is null)
+        {
+            context.Add(new SiteRow
+            {
+                Id = site,
+                Name = payload.Name,
+                CreatedAt = payload.CreatedAt,
+                CurrentIncarnation = outcome.Shown.Incarnation,
+                CurrentIncarnationHlc = outcome.Shown.AdoptionHlc,
+                RetiredIncarnations = outcome.Retired,
+                ServedEmbeddingSpaces = payload.ServedEmbeddingSpaces,
+                FieldHlcs = new ValueMap<string, Hlc>([
+                    KeyValuePair.Create(nameof(SiteRow.Name), change.Hlc),
+                    KeyValuePair.Create(nameof(SiteRow.ServedEmbeddingSpaces), change.Hlc)]),
+                UpdatedHlc = change.Hlc,
+                OriginHlc = change.Hlc,
+                Origin = change.Coordinates,
+            });
+            context.Arrived.Add(change.Entity);
+            return ChangeDisposition.Applied;
+        }
+
+        var creation = change.Operation == OperationKind.Create;
+        if (creation && existing.Origin == change.Coordinates)
+        {
+            return ChangeDisposition.Replayed;
+        }
+
+        var merge = new FieldMerge(existing.FieldHlcs, change.Hlc);
+        var merged = existing with
+        {
+            CurrentIncarnation = outcome.Shown.Incarnation,
+            CurrentIncarnationHlc = outcome.Shown.AdoptionHlc,
+            RetiredIncarnations = outcome.Retired,
+            Name = RowRules.Take(merge, nameof(SiteRow.Name), new FieldValue<string>(payload.Name), existing.Name),
+            ServedEmbeddingSpaces = RowRules.Take(
+                merge, nameof(SiteRow.ServedEmbeddingSpaces), new FieldValue<ValueSet<EntityId>>(payload.ServedEmbeddingSpaces), existing.ServedEmbeddingSpaces),
+        };
+        merged = merged with { FieldHlcs = merge.FieldHlcs, UpdatedHlc = merge.Highest };
+        if (creation && CreationOrder.Precedes(change.Coordinates, change.Hlc, existing.Origin, existing.OriginHlc))
+        {
+            merged = merged with { CreatedAt = payload.CreatedAt, Origin = change.Coordinates, OriginHlc = change.Hlc };
+        }
+
+        return RowRules.Store(context, existing, merged, merge.HeldThisWrite);
+    }
+
+    /// <summary>
+    /// A principal: a local one, made at one site (N-1), or a directory one, whose identifier is
+    /// derived and which two sites can create (N-2); its name and its disabled flag are registers.
+    /// </summary>
+    private static Task<ChangeDisposition> CreatePrincipal(ApplyContext context, ChangeEnvelope change)
+    {
+        var p = CoreJsonPayload<PrincipalPayload>(change);
+        var row = new PrincipalRow
+        {
+            Id = change.EntityId,
+            Kind = p.Kind,
+            DisplayName = p.DisplayName,
+            IdentityProvider = p.IdentityProvider,
+            Realm = p.Realm,
+            ExternalId = p.ExternalId,
+            IsDisabled = p.IsDisabled,
+            FieldHlcs = Clocks(change.Hlc, nameof(PrincipalRow.DisplayName), nameof(PrincipalRow.IsDisabled)),
+            UpdatedHlc = change.Hlc,
+            OriginHlc = change.Hlc,
+            Origin = change.Coordinates,
+        };
+        if (p.IdentityProvider is null)
+        {
+            return RowRules.CreateOnce(context, change.EntityId, change, () => row);
+        }
+
+        return RowRules.CreateContested(
+            context,
+            change.EntityId,
+            change,
+            row,
+            (held, written) => MergePrincipal(held, written.OriginHlc, new PrincipalUpdatePayload(new(written.DisplayName), new(written.IsDisabled))),
+            (held, written) => held with
+            {
+                Kind = written.Kind,
+                IdentityProvider = written.IdentityProvider,
+                Realm = written.Realm,
+                ExternalId = written.ExternalId,
+                Origin = written.Origin,
+                OriginHlc = written.OriginHlc,
+            });
+    }
+
+    private static Task<ChangeDisposition> UpdatePrincipal(ApplyContext context, ChangeEnvelope change)
+    {
+        var p = CoreJsonPayload<PrincipalUpdatePayload>(change);
+        return RowRules.Update<PrincipalRow>(context, change.EntityId, change, held => MergePrincipal(held, change.Hlc, p));
+    }
+
+    private static (PrincipalRow, bool) MergePrincipal(PrincipalRow held, Hlc hlc, PrincipalUpdatePayload p)
+    {
+        var m = new FieldMerge(held.FieldHlcs, hlc);
+        var row = held with
+        {
+            DisplayName = RowRules.Take(m, nameof(PrincipalRow.DisplayName), p.DisplayName, held.DisplayName),
+            IsDisabled = RowRules.Take(m, nameof(PrincipalRow.IsDisabled), p.IsDisabled, held.IsDisabled),
+        };
+        return (row with { FieldHlcs = m.FieldHlcs, UpdatedHlc = m.Highest }, m.HeldThisWrite);
+    }
+
+    /// <summary>A local credential, keyed by its principal so that two creations are one row (N-2); each field a register (R-2).</summary>
+    private static Task<ChangeDisposition> CreateCredential(ApplyContext context, ChangeEnvelope change)
+    {
+        var p = CoreJsonPayload<LocalCredentialPayload>(change);
+        var row = new LocalCredentialRow
+        {
+            PrincipalId = change.EntityId,
+            PasswordHash = p.PasswordHash,
+            IsEnabled = p.IsEnabled,
+            IsBreakGlass = p.IsBreakGlass,
+            MustChangePassword = p.MustChangePassword,
+            FieldHlcs = Clocks(
+                change.Hlc,
+                nameof(LocalCredentialRow.PasswordHash),
+                nameof(LocalCredentialRow.IsEnabled),
+                nameof(LocalCredentialRow.IsBreakGlass),
+                nameof(LocalCredentialRow.MustChangePassword)),
+            UpdatedHlc = change.Hlc,
+            OriginHlc = change.Hlc,
+            Origin = change.Coordinates,
+        };
+        return RowRules.CreateContested(
+            context,
+            change.EntityId,
+            change,
+            row,
+            (held, written) => MergeCredential(
+                held,
+                written.OriginHlc,
+                new LocalCredentialUpdatePayload(new(written.PasswordHash), new(written.IsEnabled), new(written.IsBreakGlass), new(written.MustChangePassword))),
+            (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc });
+    }
+
+    private static Task<ChangeDisposition> UpdateCredential(ApplyContext context, ChangeEnvelope change)
+    {
+        var p = CoreJsonPayload<LocalCredentialUpdatePayload>(change);
+        return RowRules.Update<LocalCredentialRow>(context, change.EntityId, change, held => MergeCredential(held, change.Hlc, p));
+    }
+
+    private static (LocalCredentialRow, bool) MergeCredential(LocalCredentialRow held, Hlc hlc, LocalCredentialUpdatePayload p)
+    {
+        var m = new FieldMerge(held.FieldHlcs, hlc);
+        var row = held with
+        {
+            PasswordHash = RowRules.Take(m, nameof(LocalCredentialRow.PasswordHash), p.PasswordHash, held.PasswordHash),
+            IsEnabled = RowRules.Take(m, nameof(LocalCredentialRow.IsEnabled), p.IsEnabled, held.IsEnabled),
+            IsBreakGlass = RowRules.Take(m, nameof(LocalCredentialRow.IsBreakGlass), p.IsBreakGlass, held.IsBreakGlass),
+            MustChangePassword = RowRules.Take(m, nameof(LocalCredentialRow.MustChangePassword), p.MustChangePassword, held.MustChangePassword),
+        };
+        return (row with { FieldHlcs = m.FieldHlcs, UpdatedHlc = m.Highest }, m.HeldThisWrite);
+    }
+
+    /// <summary>An audit event: immutable history (R-5), made at one site.</summary>
+    private static Task<ChangeDisposition> CreateAuditEvent(ApplyContext context, ChangeEnvelope change)
+    {
+        var p = CoreJsonPayload<AuditEventPayload>(change);
+        return RowRules.CreateOnce(context, change.EntityId, change, () => new AuditEventRow
+        {
+            Id = change.EntityId,
+            Hlc = change.Hlc,
+            CreatedAt = change.CreatedAt,
+            Class = p.Class,
+            SiteId = p.SiteId,
+            ActorId = change.ActorId,
+            Action = p.Action,
+            TargetType = p.TargetType,
+            TargetId = p.TargetId,
+            Details = p.Details,
+            Origin = change.Coordinates,
+        });
+    }
+
+    /// <summary>A global setting: one register, its row derived from its key (N-2).</summary>
+    private static async Task<ChangeDisposition> WriteSetting(ApplyContext context, ChangeEnvelope change)
+    {
+        var p = CoreJsonPayload<SettingPayload>(change);
+        var written = new GlobalSettingRow
+        {
+            Id = change.EntityId,
+            Key = p.Key,
+            Value = p.Value,
+            UpdatedHlc = change.Hlc,
+            OriginHlc = change.Hlc,
+            Origin = change.Coordinates,
+        };
+        static (GlobalSettingRow, bool) Merge(GlobalSettingRow held, GlobalSettingRow written)
+        {
+            var (takes, same) = FieldMerge.Single(held.UpdatedHlc, written.UpdatedHlc);
+            return (takes ? held with { Value = written.Value, UpdatedHlc = written.UpdatedHlc } : held, same);
+        }
+
+        return change.Operation == OperationKind.Create
+            ? await RowRules.CreateContested(context, change.EntityId, change, written, Merge, (held, w) => held with { Key = w.Key, Origin = w.Origin, OriginHlc = w.OriginHlc })
+            : await RowRules.Update<GlobalSettingRow>(context, change.EntityId, change, held => Merge(held, written));
+    }
+
+    /// <summary>The field clocks of a row created with every named field at one HLC (T-2).</summary>
+    public static ValueMap<string, Hlc> Clocks(Hlc hlc, params string[] fields) => new(fields.Select(f => KeyValuePair.Create(f, hlc)));
+
+}

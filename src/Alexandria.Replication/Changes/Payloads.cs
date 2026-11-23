@@ -4,18 +4,25 @@ using Alexandria.Core.Storage;
 namespace Alexandria.Replication.Changes;
 
 // The payloads of the changes this build writes: JSON of the new state, in the form of CoreJson.
-// A change carries its coordinates, HLC, creation time and actor on the envelope; a payload holds
-// only the row's own fields. The applier (P0-9) builds the row from the envelope and its payload.
+// A change carries its coordinates, HLC, creation time, actor, dependencies and, for a revision or
+// version, its graph fields on the envelope; a payload holds only the row's own fields. A creation
+// carries every field of the row it creates. An update carries the fields it writes, each as a
+// FieldValue, and null for a field it leaves; every field it writes takes the change's HLC (T-2).
+// A write to a row with a derived identifier, or one keyed by what it belongs to, says whether it
+// created the row at its origin (D-7): by its operation (Create against Update), or for a relation
+// row, whose every write is a SetMember, by its Created flag. A reader ignores members it does not
+// know, so a later build may add some.
 
-/// <summary><c>Site.Create</c> and <c>Site.Update</c>: the site row as its site writes it.</summary>
+/// <summary><c>Site.Create</c> and <c>Site.Update</c>: the site row as its site writes it (R-7).</summary>
 public sealed record SitePayload(
     string Name,
     DateTimeOffset CreatedAt,
     IncarnationId CurrentIncarnation,
+    Hlc CurrentIncarnationHlc,
     ValueMap<IncarnationId, Sequence> RetiredIncarnations,
     ValueSet<EntityId> ServedEmbeddingSpaces);
 
-/// <summary><c>Principal.Create</c>.</summary>
+/// <summary><c>Principal.Create</c>. A directory principal names its provider, realm and external identifier (N-2).</summary>
 public sealed record PrincipalPayload(
     PrincipalKind Kind,
     string DisplayName,
@@ -24,14 +31,116 @@ public sealed record PrincipalPayload(
     string? ExternalId,
     bool IsDisabled);
 
+/// <summary><c>Principal.Update</c>.</summary>
+public sealed record PrincipalUpdatePayload(FieldValue<string>? DisplayName, FieldValue<bool>? IsDisabled);
+
 /// <summary><c>LocalCredential.Create</c>.</summary>
 public sealed record LocalCredentialPayload(string PasswordHash, bool IsEnabled, bool IsBreakGlass, bool MustChangePassword);
 
-/// <summary><c>RoleAssignment.Create</c>.</summary>
-public sealed record RoleAssignmentPayload(PrincipalKind SubjectKind, EntityId SubjectId, SystemRole SystemRole, bool IsRevoked);
+/// <summary><c>LocalCredential.Update</c>, each field a register (R-2).</summary>
+public sealed record LocalCredentialUpdatePayload(
+    FieldValue<string>? PasswordHash,
+    FieldValue<bool>? IsEnabled,
+    FieldValue<bool>? IsBreakGlass,
+    FieldValue<bool>? MustChangePassword);
+
+/// <summary><c>RoleAssignment.SetMember</c>: the register <c>IsRevoked</c>, whose removed value is true (R-3).</summary>
+public sealed record RoleAssignmentPayload(PrincipalKind SubjectKind, EntityId SubjectId, SystemRole SystemRole, bool IsRevoked, bool Created);
 
 /// <summary><c>Project.Create</c>.</summary>
 public sealed record ProjectPayload(string RequestedKey, string Name, string Description, ProjectVisibility Visibility, bool IsArchived);
 
+/// <summary><c>Project.Update</c>.</summary>
+public sealed record ProjectUpdatePayload(
+    FieldValue<string>? RequestedKey,
+    FieldValue<string>? Name,
+    FieldValue<string>? Description,
+    FieldValue<ProjectVisibility>? Visibility,
+    FieldValue<bool>? IsArchived);
+
+/// <summary><c>ProjectMembership.SetMember</c>: the register <c>Role</c>, whose removed value is <see cref="ProjectRole.None"/>.</summary>
+public sealed record ProjectMembershipPayload(EntityId ProjectId, EntityId PrincipalId, ProjectRole Role, bool Created);
+
+/// <summary><c>LocalGroupMembership.SetMember</c>: the register <c>IsMember</c>.</summary>
+public sealed record LocalGroupMembershipPayload(EntityId GroupId, EntityId MemberId, bool IsMember, bool Created);
+
 /// <summary><c>AuditEvent.Create</c>. Details hold identifiers and enumerated values only (X-9).</summary>
 public sealed record AuditEventPayload(AuditClass Class, SiteId SiteId, string Action, EntityKind? TargetType, EntityId? TargetId, string Details);
+
+/// <summary><c>Page.Create</c>; its first revision is a change of its own (X-9).</summary>
+public sealed record PagePayload(EntityId ProjectId, EntityId? RequestedParentId, string Title, string Position);
+
+/// <summary><c>Page.Update</c>: title, position and requested parent within the project (R-2).</summary>
+public sealed record PageUpdatePayload(FieldValue<string>? Title, FieldValue<string>? Position, FieldValue<EntityId?>? RequestedParentId);
+
+/// <summary>
+/// <c>Page.Move</c> and <c>Document.Move</c>: the <c>ProjectId</c> register, whose coordinates are
+/// the move's while it holds the move (N-3), and for a page its requested parent.
+/// </summary>
+public sealed record MovePayload(EntityId ProjectId, FieldValue<EntityId?>? RequestedParentId);
+
+/// <summary><c>PageRevision.AddRevision</c>: the text; the page and the edges are on the envelope (D-3).</summary>
+public sealed record RevisionPayload(string Markdown);
+
+/// <summary><c>Document.Create</c>; its first version is a change of its own (X-9).</summary>
+public sealed record DocumentPayload(EntityId ProjectId, string FolderPath, string Title);
+
+/// <summary><c>Document.Update</c>.</summary>
+public sealed record DocumentUpdatePayload(FieldValue<string>? FolderPath, FieldValue<string>? Title);
+
+/// <summary><c>DocumentVersion.AddRevision</c>: the version's blob and file; the document and the edges are on the envelope.</summary>
+public sealed record VersionPayload(ContentHash BlobHash, string FileName, string MediaType, long SizeBytes);
+
+/// <summary><c>Attachment.Create</c>.</summary>
+public sealed record AttachmentPayload(EntityId PageId, ContentHash BlobHash, string FileName, string MediaType);
+
+/// <summary><c>Label.Create</c>.</summary>
+public sealed record LabelPayload(string Name);
+
+/// <summary><c>LabelAssignment.SetMember</c>: the register <c>IsAssigned</c>.</summary>
+public sealed record LabelAssignmentPayload(EntityId LabelId, EntityRef Target, bool IsAssigned, bool Created);
+
+/// <summary><c>ModelProfile.Create</c>.</summary>
+public sealed record ModelProfilePayload(
+    string Name,
+    ModelRole Role,
+    ModelBackend Backend,
+    string ModelIdentity,
+    EntityId? EmbeddingSpaceId,
+    bool IsRetired,
+    bool IdentityVerified);
+
+/// <summary><c>ModelProfile.Update</c>.</summary>
+public sealed record ModelProfileUpdatePayload(FieldValue<bool>? IsRetired, FieldValue<bool>? IdentityVerified);
+
+/// <summary><c>ProjectModelPolicy.Create</c>.</summary>
+public sealed record ProjectModelPolicyPayload(bool IsRestricted, EntityId? DefaultProfileId);
+
+/// <summary><c>ProjectModelPolicy.Update</c>.</summary>
+public sealed record ProjectModelPolicyUpdatePayload(FieldValue<bool>? IsRestricted, FieldValue<EntityId?>? DefaultProfileId);
+
+/// <summary><c>ProjectModelPolicyEntry.SetMember</c>: the register <c>IsAllowed</c>.</summary>
+public sealed record ProjectModelPolicyEntryPayload(EntityId ProjectId, EntityId ProfileId, bool IsAllowed, bool Created);
+
+/// <summary><c>ModelProfileAccess.Create</c> and <c>ModelProfileAccess.Update</c>: its one register.</summary>
+public sealed record ModelProfileAccessPayload(bool IsRestricted);
+
+/// <summary><c>ModelProfileAccessEntry.SetMember</c>: the register <c>IsAllowed</c>.</summary>
+public sealed record ModelProfileAccessEntryPayload(EntityId ProfileId, EntityId PrincipalId, bool IsAllowed, bool Created);
+
+/// <summary><c>Conversation.Create</c>: created empty; each message is a change of its own (X-9).</summary>
+public sealed record ConversationPayload(EntityId OwnerId, ConversationKind Kind, string Title, ValueList<EntityId>? ProjectScope);
+
+/// <summary><c>Message.Create</c>, its citations in its payload (X-8).</summary>
+public sealed record MessagePayload(
+    EntityId ConversationId,
+    MessageRole Role,
+    string Content,
+    EntityId? ModelProfileId,
+    EntityId? InReplyToId,
+    MessageOutcome Outcome,
+    ValueList<PromptSourceRecord> PromptSources,
+    ValueList<CitationRecord> Citations);
+
+/// <summary><c>Setting.Create</c> and <c>Setting.Update</c>: a global setting's register (R-1).</summary>
+public sealed record SettingPayload(string Key, string Value);

@@ -61,15 +61,22 @@ public sealed record ChangeRow
 
     public Coordinates Coordinates => new(OriginSite, OriginIncarnation, Sequence);
 
+    /// <summary>What this site did with the change, read from its stored form; null for its own changes and while buffered.</summary>
+    public ChangeDisposition? StoredDisposition =>
+        Disposition is { } text ? CoreJson.Deserialize<DispositionForm>(text).ToDisposition() : null;
+
+    /// <summary>The row with its disposition recorded, or cleared.</summary>
+    public ChangeRow WithDisposition(ChangeDisposition? disposition) =>
+        this with { Disposition = disposition is null ? null : CoreJson.Serialize(DispositionForm.Of(disposition)) };
+
     /// <summary>A row for a change, stored now at this site.</summary>
     public static ChangeRow From(ChangeEnvelope change, DateTimeOffset storedAt, RunningTime storedRunTime, ChangeDisposition? disposition = null)
     {
         ArgumentNullException.ThrowIfNull(change);
-        if (change.PurgedRevision is not null || disposition is not null)
+        if (change.PurgedRevision is not null)
         {
-            // Purges of revisions arrive with P0-13 and dispositions with P0-9; their stored forms
-            // are defined there.
-            throw new NotSupportedException("This build stores neither a purged revision's stub nor a disposition.");
+            // Purges of revisions arrive with P0-13, which defines the stored form of their stub.
+            throw new NotSupportedException("This build stores no purged revision's stub.");
         }
 
         return new ChangeRow
@@ -94,15 +101,15 @@ public sealed record ChangeRow
             RevisionGraph = change.RevisionGraph is { } graph ? CoreJson.Serialize(new GraphForm(graph.Owner, graph.Parent, graph.MergedFrom)) : null,
             RemovalVersion = change.RemovalVersion?.Value,
             PurgeRoot = change.PurgeRoot,
-        };
+        }.WithDisposition(disposition);
     }
 
-    /// <summary>The envelope as stored.</summary>
+    /// <summary>The envelope as stored; the disposition is site-local and not part of it.</summary>
     public ChangeEnvelope ToEnvelope()
     {
-        if (PurgedRevision is not null || Disposition is not null)
+        if (PurgedRevision is not null)
         {
-            throw new NotSupportedException("This build reads neither a purged revision's stub nor a disposition.");
+            throw new NotSupportedException("This build reads no purged revision's stub.");
         }
 
         var graph = RevisionGraph is { } text ? CoreJson.Deserialize<GraphForm>(text) : null;
@@ -126,4 +133,13 @@ public sealed record ChangeRow
     }
 
     private sealed record GraphForm(EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom);
+
+    /// <summary>The stored form of a disposition: its kind, and the step of D-4 or the reason of a rejection.</summary>
+    private sealed record DispositionForm(DispositionKind Kind, int? DiscardStep, RejectionReason? Rejection)
+    {
+        public static DispositionForm Of(ChangeDisposition disposition) =>
+            new(disposition.Kind, disposition.DiscardStep, disposition.Rejection);
+
+        public ChangeDisposition ToDisposition() => new(Kind, DiscardStep, Rejection);
+    }
 }

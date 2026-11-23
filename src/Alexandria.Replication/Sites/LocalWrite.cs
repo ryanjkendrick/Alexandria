@@ -54,7 +54,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         }
 
         var runTime = RunTime();
-        var stamped = StampedWriter.Open(Environment, writer, stamp, runTime);
+        var stamped = await StampedWriter.Open(Environment, writer, stamp, runTime, cancellationToken);
         var result = await Write(stamped, cancellationToken);
         if (!ShouldCommit(stamped))
         {

@@ -1,0 +1,193 @@
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Changes;
+
+namespace Alexandria.Replication.Sites;
+
+// The local writes of the assistant's replicated rows: model profiles, the policies that restrict
+// them, conversations and messages as plain rows.
+
+/// <summary>A model profile to create: one exact model identity (R-7: which profile a site offers is not here).</summary>
+public sealed record ProfileRequest(string Name, ModelRole Role, ModelBackend Backend, string ModelIdentity, EntityId? EmbeddingSpace, bool IdentityVerified);
+
+/// <summary>A message to add, with its prompt sources and citations, each naming the page or document its source belongs to (X-7).</summary>
+public sealed record MessageRequest(EntityId Conversation, MessageRole Role, string Content)
+{
+    public EntityId? InReplyTo { get; init; }
+
+    public IReadOnlyList<PromptSourceRecord> PromptSources { get; init; } = [];
+
+    public IReadOnlyList<CitationRecord> Citations { get; init; } = [];
+
+    public MessageOutcome Outcome { get; init; } = MessageOutcome.Complete;
+
+    public EntityId? ModelProfile { get; init; }
+}
+
+/// <summary>Creates a model profile (replicated; retired, never deleted, R-3).</summary>
+public sealed class CreateModelProfileWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, ProfileRequest request)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    protected override Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult(request.Name is null || request.ModelIdentity is null ? WriteRefusal.Invalid : null);
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var profile = new EntityRef(EntityKind.ModelProfile, Environment.NewId());
+        await writer.Record(
+            profile,
+            OperationKind.Create,
+            PurgeScope.Empty,
+            new ModelProfilePayload(request.Name, request.Role, request.Backend, request.ModelIdentity, request.EmbeddingSpace, IsRetired: false, request.IdentityVerified),
+            actor);
+        return profile;
+    }
+}
+
+/// <summary>Writes model profile registers: retiring writes <c>IsRetired</c> and keeps the row (R-3).</summary>
+public sealed class UpdateModelProfileWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId profile, FieldValue<bool>? isRetired, FieldValue<bool>? identityVerified)
+    : LocalWrite<bool>(environment, runTime)
+{
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        await reader.Find<ModelProfileRow>(profile, cancellationToken) is null ? WriteRefusal.Invalid : null;
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        await writer.Record(
+            new EntityRef(EntityKind.ModelProfile, profile), OperationKind.Update, PurgeScope.Empty, new ModelProfileUpdatePayload(isRetired, identityVerified), actor);
+        return true;
+    }
+}
+
+/// <summary>
+/// Writes a project's model policy: its creation the first time, keyed by the project (N-2), an
+/// update after; then an administrative audit event. Its allow-list is relation rows (R-8).
+/// </summary>
+public sealed class SetProjectPolicyWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, FieldValue<bool>? isRestricted, FieldValue<EntityId?>? defaultProfile)
+    : LocalWrite<bool>(environment, runTime)
+{
+    private bool _exists;
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null
+            || (defaultProfile is { Value: { } profile } && await reader.Find<ModelProfileRow>(profile, cancellationToken) is null))
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        _exists = await reader.Find<ProjectModelPolicyRow>(project, cancellationToken) is not null;
+        return null;
+    }
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var entity = new EntityRef(EntityKind.ProjectModelPolicy, project);
+        var projectRef = new EntityRef(EntityKind.Project, project);
+        var dependencies = defaultProfile is { Value: { } profile }
+            ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.ModelProfile, profile)])
+            : new ValueSet<EntityRef>([projectRef]);
+        object payload = _exists
+            ? new ProjectModelPolicyUpdatePayload(isRestricted, defaultProfile)
+            : new ProjectModelPolicyPayload(isRestricted?.Value ?? false, defaultProfile?.Value);
+        await writer.Record(entity, _exists ? OperationKind.Update : OperationKind.Create, new PurgeScope([projectRef]), payload, actor, dependencies);
+        await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Policy = project });
+        return true;
+    }
+}
+
+/// <summary>Writes a profile's access restriction, keyed by the profile (N-2), then an administrative audit event.</summary>
+public sealed class SetProfileAccessWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId profile, bool isRestricted)
+    : LocalWrite<bool>(environment, runTime)
+{
+    private bool _exists;
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (await reader.Find<ModelProfileRow>(profile, cancellationToken) is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        _exists = await reader.Find<ModelProfileAccessRow>(profile, cancellationToken) is not null;
+        return null;
+    }
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var entity = new EntityRef(EntityKind.ModelProfileAccess, profile);
+        await writer.Record(
+            entity,
+            _exists ? OperationKind.Update : OperationKind.Create,
+            PurgeScope.Empty,
+            new ModelProfileAccessPayload(isRestricted),
+            actor,
+            new ValueSet<EntityRef>([new EntityRef(EntityKind.ModelProfile, profile)]));
+        await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Access = profile });
+        return true;
+    }
+}
+
+/// <summary>Creates an empty conversation owned by the actor; each message is a change of its own (X-9).</summary>
+public sealed class CreateConversationWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, ConversationKind kind, string title, ValueList<EntityId>? projectScope)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    protected override Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult(title is null ? WriteRefusal.Invalid : null);
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var conversation = new EntityRef(EntityKind.Conversation, Environment.NewId());
+        await writer.Record(conversation, OperationKind.Create, new PurgeScope([conversation]), new ConversationPayload(actor, kind, title, projectScope), actor);
+        return conversation;
+    }
+}
+
+/// <summary>
+/// Adds a message with its citations, written in the same change (X-8). The source of every
+/// citation is among the prompt sources (data model). A message waits for its conversation (D-1).
+/// </summary>
+public sealed class AddMessageWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, MessageRequest request)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (request.Content is null || await reader.Find<ConversationRow>(request.Conversation, cancellationToken) is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        return request.InReplyTo is { } question && (await reader.Find<MessageRow>(question, cancellationToken))?.ConversationId != request.Conversation
+            ? WriteRefusal.Invalid
+            : null;
+    }
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var message = new EntityRef(EntityKind.Message, Environment.NewId());
+        var conversation = new EntityRef(EntityKind.Conversation, request.Conversation);
+        var sources = request.PromptSources
+            .Concat(request.Citations.Select(c => new PromptSourceRecord(c.Source, c.Root)))
+            .Distinct()
+            .ToList();
+        await writer.Record(
+            message,
+            OperationKind.Create,
+            new PurgeScope([conversation]),
+            new MessagePayload(
+                request.Conversation,
+                request.Role,
+                request.Content,
+                request.ModelProfile,
+                request.InReplyTo,
+                request.Outcome,
+                new ValueList<PromptSourceRecord>(sources),
+                new ValueList<CitationRecord>(request.Citations)),
+            actor,
+            new ValueSet<EntityRef>([conversation]));
+        return message;
+    }
+}
