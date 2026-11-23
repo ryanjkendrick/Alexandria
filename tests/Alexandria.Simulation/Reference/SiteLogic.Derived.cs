@@ -235,6 +235,15 @@ internal sealed partial class SiteLogic
         }
 
         Store.Spaces[write.Space.Id] = new SpaceAtSite(write.Space, write.Profile, write.Role);
+        if (write.Role == EmbeddingSpaceRole.Active)
+        {
+            // A cut-over makes the warming space active and the old one retired: exactly one space is active.
+            foreach (var other in Store.Spaces.Where(e => e.Key != write.Space.Id && e.Value.Role == EmbeddingSpaceRole.Active).Select(e => e.Key).ToList())
+            {
+                Store.Spaces[other] = Store.Spaces[other] with { Role = EmbeddingSpaceRole.Retired };
+            }
+        }
+
         var served = Store.Spaces.Values.Where(s => s.Role != EmbeddingSpaceRole.Retired).Select(s => s.Space).OrderBy(s => s);
         var tx = Begin(write.Actor);
         tx.Add(
@@ -274,7 +283,7 @@ internal sealed partial class SiteLogic
         var hash = OutputHashOf(write.Chunks);
         var isOrigin = OriginSiteOf(rows, write.Source) == Site;
         rows.Generations.TryGetValue(id, out var held);
-        var publish = held is null || (isOrigin && (held.PublishedBySiteId != Site || held.OutputHash != hash));
+        var publish = held is null || (isOrigin && held.PublishedBySiteId != Site); // G-1: a published generation is immutable; G-3: the origin replaces a row another site published.
         if (!publish)
         {
             if (held!.OutputHash == hash)
@@ -744,7 +753,8 @@ internal sealed partial class SiteLogic
             var graced = Now - since.Wall >= Context.Settings.EmbeddingGracePeriod && RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod;
             var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
             var unreachable = peer is not null && Now - (peer.LastSuccessAt ?? since.Wall) >= Context.Settings.OriginUnreachableTimeout;
-            if ((origin == Site || caughtUp) && graced || unreachable)
+            // G-7: a site waits for another site's vectors; a source it is the origin of has none to wait for.
+            if (origin == Site || (caughtUp && graced) || unreachable)
             {
                 Store.Due.Add(key);
             }

@@ -306,7 +306,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
-        if (isCreation || operation == "SetMember")
+        if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
             var held = RowOrigin(before, change.Entity);
             var derived = IsDerived(change, record.Body);
@@ -317,7 +317,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                     : (ChangeDisposition.Rejected(RejectionReason.Fault), before);
             }
 
-            if (held is { } known && derived && known == change.Coordinates && (isCreation || (Payload.Has(record.Body, "Created") && Payload.Flag(record.Body, "Created"))))
+            if (held is { } known && derived && known == change.Coordinates && (isCreation || operation == "PublishGeneration" || (Payload.Has(record.Body, "Created") && Payload.Flag(record.Body, "Created"))))
             {
                 return (ChangeDisposition.Replayed, before);
             }
@@ -336,7 +336,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch
     {
         "Label" or "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment"
-            or "LocalCredential" or "Site" => true,
+            or "LocalCredential" or "Site" or "DerivationGeneration" or "ChunkingConfiguration" or "EmbeddingSpace" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" or "Setting" => true,
         "Principal" => Payload.Has(body, "Provider"),
         _ => false,
     };
@@ -355,6 +355,9 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "Label" => rows.Labels.TryGetValue(id, out var l) ? l.Origin : null,
             "Principal" => rows.Principals.TryGetValue(id, out var u) ? u.Origin : null,
             "Conversation" => rows.Conversations.TryGetValue(id, out var c) ? c.Origin : null,
+            "DerivationGeneration" => rows.Generations.TryGetValue(id, out var gen) ? gen.Origin : null,
+            "ChunkingConfiguration" => rows.ChunkingConfigurations.TryGetValue(id, out var cfg) ? cfg.Origin : null,
+            "EmbeddingSpace" => rows.EmbeddingSpaces.TryGetValue(id, out var sp) ? sp.Origin : null,
             "Message" => rows.Messages.TryGetValue(id, out var m) ? m.Origin : null,
             "AuditEvent" => rows.AuditEvents.TryGetValue(id, out var e) ? e.Origin : null,
             "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>

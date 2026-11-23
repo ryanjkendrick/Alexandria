@@ -215,10 +215,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var handshake = await OpenPull(responder);
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
+        var obtained = ValueList<EntityRef>.Empty;
         DeliveryReport Report(ExchangeResult result) =>
             new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered))
             {
                 FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
+                ChunkSetsObtained = obtained,
                 ResponderFenced = handshake.ResponderFenced,
                 PullerFenced = handshake.PullerFenced,
             };
@@ -254,6 +256,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         var chunks = await PullChunkSets(responder);
         fromBuffer.AddRange(chunks.FromBuffer);
+        obtained = chunks.Obtained;
         return Report(ExchangeResult.Completed);
     }
 

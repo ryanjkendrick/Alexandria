@@ -405,6 +405,7 @@ internal static class Recomputation
                         {
                             Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
                             DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
+                            IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
                         }
                         : created;
                     if (!hadPrincipal)
