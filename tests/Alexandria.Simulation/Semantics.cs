@@ -84,9 +84,12 @@
 //   where X's site has Y's site registered as an enabled peer, X pulls `Everything` from Y. Pairs
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
-// - **The buffer is judged again in every exchange**, one that is only a handshake included (T-4),
-//   and otherwise only by `AcceptSkew`, which passes the changes deferred for skew through the
-//   skew check and does nothing else, so their judgement continues (T-6). D-4 adds one case of its
+// - **The buffer is judged again in every exchange**, one that is only a handshake included (T-4).
+//   Within an exchange a change waiting for a dependency is judged again in the batch that brings
+//   what it waits for (D-5), and the changes of a stream deferred for skew before each batch of
+//   that stream (T-4). Otherwise only `AcceptSkew` judges anything again: it passes the changes
+//   deferred for skew through the skew check and does nothing else, so their judgement continues
+//   (T-6). D-4 adds one case of its
 //   own: an embedding set buffered at step 9 is judged again whenever a generation of its source is
 //   published, embedded or collected at the site, including by a local write or a job. Never when
 //   a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to see a

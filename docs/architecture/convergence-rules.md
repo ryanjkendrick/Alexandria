@@ -525,6 +525,10 @@ change must then be pulled again. The batch that meets one stops there. A change
 its coordinates are held under another identifier is recorded as rejected, and the cursor may
 pass it.
 
+A change buffered for a missing dependency is judged again when what it waits for arrives, in the
+batch that brings it and not only at the next exchange, so that the applied watermark is held back
+no longer than the wait itself.
+
 **D-6. A buffered change keeps its blobs.** Blobs named by a buffered change are live to the
 collector while it is buffered, and every apply, including a retry from the buffer, re-checks that
 they are present and re-fetches any that are missing under a pin.
