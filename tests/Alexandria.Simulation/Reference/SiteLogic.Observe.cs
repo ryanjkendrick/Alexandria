@@ -84,6 +84,57 @@ internal sealed partial class SiteLogic
 
     // ---- Observations -----------------------------------------------------------------------------------------
 
+    private static EntityRef OwnerRef(RegisterState rows, EntityId id) =>
+        rows.Pages.ContainsKey(id) ? rows.Pages[id].Page : rows.Documents[id].Document;
+
+    /// <summary>X-8, X-5: every removal of a replicated row at this site, with its cause: a purge.</summary>
+    public ValueList<RowRemoval> Removals()
+    {
+        var removals = new List<RowRemoval>();
+        Recomputation.Registers(Counted(), Store.BaseRows, removals);
+        return new ValueList<RowRemoval>(removals);
+    }
+
+    /// <summary>
+    /// D-10: stubs received while no entity of their scope is in the purge set, once the bound has passed in
+    /// running time; the stubs and changes that wait on a purge that is buffered, as unknown or for skew, are
+    /// reported with that purge instead.
+    /// </summary>
+    private IEnumerable<Alert> PurgeAlerts(List<ChangeRecord> buffered)
+    {
+        ChangeRef Ref(ChangeRecord r) => new(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc);
+        var purged = PurgedNow();
+        var waiting = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+        var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub }).ToList();
+        var accounted = stubs.Where(s => s.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToHashSet();
+        var unknownPurges = waiting.Where(r => !r.Deferred).ToList();
+        bool Names(ChangeRecord purge, ChangeRecord other) => other.Envelope.PurgeScope.Entities.Contains(purge.Envelope.Entity);
+
+        var held = stubs.Where(s => !accounted.Contains(s) && !waiting.Any(w => Names(w, s)) && RunTime - s.StoredRunTime > Context.Settings.LostHistoryBound).ToList();
+        if (held.Count != 0)
+        {
+            yield return new Alert(AlertKind.StubWithoutPurge, true)
+            {
+                Subjects = new ValueSet<EntityRef>(held.SelectMany(s => s.Envelope.PurgeScope.Entities)),
+                Changes = new ValueSet<ChangeRef>(held.Select(Ref)),
+            };
+        }
+
+        // A change waiting for an entity named by a purge buffered as unknown is reported with that purge, not as lost history.
+        var existing = Recomputation.ExistingInRows(Rows());
+        var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
+            && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
+        if (waiters.Count != 0)
+        {
+            var named = unknownPurges.Where(p => waiters.Any(w => Recomputation.MissingDependencies(w.Envelope, existing).Contains(p.Envelope.Entity))).ToList();
+            yield return new Alert(AlertKind.WaitingForUnknownPurge, true)
+            {
+                Subjects = new ValueSet<EntityRef>(named.Select(p => p.Envelope.Entity)),
+                Changes = new ValueSet<ChangeRef>(waiters.Select(Ref).Concat(named.Select(Ref))),
+            };
+        }
+    }
+
     public ChangeLogState Log() => new(new ValueList<StoredChange>(
         Store.Records
             .OrderBy(r => r.Stream)
@@ -153,12 +204,16 @@ internal sealed partial class SiteLogic
         var unknown = buffered.Where(r => !r.Deferred && Recomputation.IsUnknown(r, Build)).ToList();
         if (unknown.Count != 0)
         {
-            alerts.Add(new Alert(AlertKind.BufferedUnknown, true) { Changes = new ValueSet<ChangeRef>(unknown.Select(Ref)) });
+            // X-2, D-10: a stub whose scope a purge buffered as unknown names is reported with that purge.
+            var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).Select(r => r.Envelope.Entity).ToHashSet();
+            var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(purgesWaiting.Contains));
+            alerts.Add(new Alert(AlertKind.BufferedUnknown, true) { Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Select(Ref)) });
         }
 
         var existing = Recomputation.ExistingInRows(Rows());
         var lost = buffered
             .Where(r => !r.Deferred && !Recomputation.IsUnknown(r, Build) && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound)
+            .Where(r => !Recomputation.MissingDependencies(r.Envelope, existing).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m))) // D-10: reported with the purge it waits for.
             .ToList();
         if (lost.Count != 0)
         {
@@ -212,8 +267,12 @@ internal sealed partial class SiteLogic
             }
         }
 
+        alerts.AddRange(PurgeAlerts(buffered));
+        var projections = Projections.Of(Rows());
         return new SiteReport(new ValueList<Alert>(alerts))
         {
+            Orphaned = new ValueSet<EntityRef>(projections.Content.Where(c => c.Value.IsOrphaned).Select(c => OwnerRef(Rows(), c.Key))),
+            ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(FlaggedNow()),
             Lag = new ValueMap<OriginStream, TimeSpan>(lag),
             HlcAheadOfWallClock = Store.LastHlc is { } last ? TimeSpan.FromMilliseconds(last.PhysicalMilliseconds - WallMilliseconds) : null,
             ProjectionsMayDiffer = Store.Peers.Values.Any(p => p.ReportedRules is { } rules && rules.Current != Build.Rules.Current),

@@ -17,7 +17,7 @@ public sealed class ReferenceProduct : ISiteProduct
     }
 
     public Task<ReplicatedModelDescription> Model() =>
-        throw new SiteHostNotImplementedException("Model", "stage 3 of P0-7 (the replicated model description)");
+        throw new SiteHostNotImplementedException("Model", "stage 5 of P0-7 (the replicated model description)");
 
     public Task<SeedContents> DescribeSeed(SeedFile seed)
     {
@@ -27,10 +27,10 @@ public sealed class ReferenceProduct : ISiteProduct
     }
 
     public Task<TextOccurrences> FindText(SiteDatabase database, string marker) =>
-        throw new SiteHostNotImplementedException("FindText in a database", "stage 3 of P0-7 (the purge)");
+        Task.FromResult(SiteLogic.FindText(ReferenceDatabaseProvider.StoreOf(database), marker));
 
     public Task<TextOccurrences> FindText(SeedFile seed, string marker) =>
-        throw new SiteHostNotImplementedException("FindText in a seed", "stage 3 of P0-7 (the purge)");
+        Task.FromResult(SiteLogic.FindText(SeedPayload.FromFile(seed).Rows, marker));
 }
 
 /// <summary>One instance of a site on a store of the reference provider.</summary>
@@ -44,7 +44,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
-        var result = work(new SiteLogic(context, copy));
+        var logic = new SiteLogic(context, copy);
+        var result = work(logic);
+        logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
         _store.CopyFrom(copy);
         return result;
     }
@@ -92,10 +94,26 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Local actions ---------------------------------------------------------------------------------------
 
-    public Task<WriteOutcome<T>> Write<T>(SiteWrite<T> write) => Transact(l => l.Write(write));
+    public async Task<WriteOutcome<T>> Write<T>(SiteWrite<T> write)
+    {
+        if (write is Expunge expunge)
+        {
+            // X-4: each purge of an expunge is a transaction of its own, so a race can interleave between them.
+            var state = new ExpungeState();
+            WriteOutcome<ExpungeResult>? outcome;
+            do
+            {
+                outcome = await Transact(l => l.ExpungeStep(expunge, state));
+            }
+            while (outcome is null);
+            return (WriteOutcome<T>)(object)outcome;
+        }
+
+        return await Transact(l => l.Write(write));
+    }
 
     public Task<JobReport> RunJob(SiteJob job) =>
-        throw new SiteHostNotImplementedException($"RunJob {job}", "stage 3 of P0-7 (retention, pruning, derived data)");
+        throw new SiteHostNotImplementedException($"RunJob {job}", "stage 5 of P0-7 (retention, pruning, derived data)");
 
     public Task SetBuild(SiteBuild build) => Transact(l =>
     {
@@ -272,7 +290,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public Task<SiteReport> Report() => Task.FromResult(Observe(l => l.Report()));
 
-    public Task<ValueList<RowRemoval>> Removals() => Task.FromResult(ValueList<RowRemoval>.Empty);
+    public Task<ValueList<RowRemoval>> Removals() => Task.FromResult(Observe(l => l.Removals()));
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
 }

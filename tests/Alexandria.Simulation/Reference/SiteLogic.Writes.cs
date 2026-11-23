@@ -26,6 +26,8 @@ internal sealed partial class SiteLogic
 
         public Hlc Hlc { get; } = hlc;
 
+        public IReadOnlyList<ChangeRef> Changes => _changes;
+
         public ChangeRef Add(
             EntityKind kind,
             EntityId id,
@@ -33,9 +35,11 @@ internal sealed partial class SiteLogic
             JsonObject body,
             IEnumerable<EntityRef>? dependencies = null,
             IEnumerable<EntityRef>? scope = null,
-            RevisionGraphFields? graph = null)
+            RevisionGraphFields? graph = null,
+            PurgeFields? purge = null,
+            bool noActor = false)
         {
-            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], actor.Id, graph);
+            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], noActor ? null : actor.Id, graph, purge);
             _changes.Add(change);
             return change;
         }
@@ -51,6 +55,11 @@ internal sealed partial class SiteLogic
         if (ReadOnlyRefusal() is { } refusal)
         {
             return new WriteOutcome<T>(default, refusal, ValueList<ChangeRef>.Empty);
+        }
+
+        if (PurgedRefusal(write) is { } purged)
+        {
+            return new WriteOutcome<T>(default, purged, ValueList<ChangeRef>.Empty);
         }
 
         object outcome = write switch
@@ -76,7 +85,9 @@ internal sealed partial class SiteLogic
             AddMessage w => AddMessage(w),
             ConfigurePeer w => ConfigurePeer(w),
             AcceptSkew w => AcceptSkew(w),
-            _ => throw new SiteHostNotImplementedException(write.GetType().Name, "a later stage of P0-7 (derived data, the purge, deregistration, the override)"),
+            DeleteConversation w => DeleteConversation(w),
+            DismissConversationFlag w => DismissFlag(w),
+            _ => throw new SiteHostNotImplementedException(write.GetType().Name, "stage 5 of P0-7 (derived data, deregistration)"),
         };
         return (WriteOutcome<T>)outcome;
     }
@@ -625,7 +636,7 @@ internal sealed partial class SiteLogic
             Relation.RoleAssignment r when Has(r.Subject) =>
                 (EntityKind.RoleAssignment, RowIds.Relation("RoleAssignment", Payload.Ref(r.Subject), r.Role.ToString()), r.Subject, null, "Flag", r.IsRevoked, []),
             Relation.ProjectModelPolicyEntry or Relation.ModelProfileAccessEntry =>
-                throw new SiteHostNotImplementedException("a model policy entry", "stage 3 of P0-7 (derived data)"),
+                throw new SiteHostNotImplementedException("a model policy entry", "stage 5 of P0-7 (derived data)"),
             _ => null,
         };
         if (relation is not { } row)
@@ -656,7 +667,7 @@ internal sealed partial class SiteLogic
         return tx.Done(rowRef);
     }
 
-    private void AddAudit(Transaction tx, AuditClass auditClass, string action, EntityRef? target)
+    private void AddAudit(Transaction tx, AuditClass auditClass, string action, EntityRef? target, JsonObject? extra = null)
     {
         var body = new JsonObject
         {
@@ -665,6 +676,11 @@ internal sealed partial class SiteLogic
             ["Site"] = Site.Value.ToString("D", System.Globalization.CultureInfo.InvariantCulture),
             ["Target"] = Payload.RefOrNull(target),
         };
+        foreach (var (name, value) in extra ?? [])
+        {
+            body[name] = value?.DeepClone();
+        }
+
         tx.Add(EntityKind.AuditEvent, NewId(), OperationKind.Create, body);
     }
 
@@ -761,7 +777,7 @@ internal sealed partial class SiteLogic
                 held.Status = write.Action == PeerAction.Enable ? PeerStatus.Enabled : PeerStatus.Disabled;
                 break;
             default:
-                throw new SiteHostNotImplementedException("deregistering a peer (K-4)", "stage 3 of P0-7 (retention and deregistration)");
+                throw new SiteHostNotImplementedException("deregistering a peer (K-4)", "stage 5 of P0-7 (retention and deregistration)");
         }
 
         var tx = Begin(write.Actor);
