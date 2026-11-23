@@ -149,7 +149,10 @@ public sealed record DerivedDataState
     /// <summary>What the reconciler has queued for local embedding (G-7).</summary>
     public ValueSet<SourceInSpace> DueForLocalEmbedding { get; init; } = ValueSet<SourceInSpace>.Empty;
 
-    /// <summary>The role each space has here, and the profile run for it. A restored or seeded site serves none until told.</summary>
+    /// <summary>
+    /// The role each space has here, and the profile run for it. A seeded site serves none until
+    /// told; a restored site serves what its backup says it served.
+    /// </summary>
     public ValueMap<EntityId, SpaceAtSite> Spaces { get; init; } = ValueMap<EntityId, SpaceAtSite>.Empty;
 }
 
