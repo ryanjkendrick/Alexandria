@@ -79,6 +79,18 @@ internal sealed partial class SiteLogic
             case SetMember { Relation: Relation.ProjectMembership r }:
                 concerned.Add(r.Project);
                 break;
+            case SetMember { Relation: Relation.ProjectModelPolicyEntry r }:
+                concerned.Add(r.Project);
+                break;
+            case SetPolicy { Policy: Policy.ProjectModelPolicy r }:
+                concerned.Add(r.Project);
+                break;
+            case PublishGeneration w:
+                concerned.AddRange([w.Source, w.Root]);
+                break;
+            case PublishEmbeddings w:
+                concerned.AddRange([w.Source, w.Root]);
+                break;
             case SetMember { Relation: Relation.LabelAssignment r }:
                 concerned.Add(r.Target);
                 break;

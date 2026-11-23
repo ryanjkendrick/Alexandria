@@ -277,6 +277,54 @@ internal static class Projections
 
     // ---- P-4 to P-8, G-5: sources ---------------------------------------------------------------
 
+    /// <summary>G-2: the active chunking configuration is the register GlobalSetting(ActiveChunkingConfigurationId).</summary>
+    internal static EntityId? ActiveConfiguration(RegisterState rows) =>
+        rows.Settings.TryGetValue(SettingKeys.ActiveChunkingConfigurationId, out var setting) && Guid.TryParse(setting.Value, out var id) && id != Guid.Empty
+            ? new EntityId(id)
+            : null;
+
+    /// <summary>P-8: the published generation of a source ranking highest by (ConfigId is the active configuration, ExtractorVersion, ChunkerVersion, ConfigId).</summary>
+    internal static GenerationView? LexicallyActive(RegisterState rows, EntityRef source)
+    {
+        var active = ActiveConfiguration(rows);
+        return rows.Generations.Values
+            .Where(g => g.Source == source)
+            .OrderBy(g => g.Configuration.Id == active ? 1 : 0)
+            .ThenBy(g => g.ExtractorVersion)
+            .ThenBy(g => g.ChunkerVersion)
+            .ThenBy(g => g.Configuration.Id)
+            .LastOrDefault();
+    }
+
+    /// <summary>
+    /// G-5: whether the project's model policy allows an eligible profile of the space: one that is not retired
+    /// and, for a restricted project, is on the allow-list with a verified identity. A project with no policy
+    /// row is not restricted.
+    /// </summary>
+    internal static bool PolicyAllows(RegisterState rows, EntityRef project, EntityId space)
+    {
+        var restricted = rows.ProjectModelPolicies.TryGetValue(project.Id, out var policy) && policy.IsRestricted.Value;
+        return rows.ModelProfiles.Values.Any(profile =>
+            profile.Role == ModelRole.Embedding
+            && profile.EmbeddingSpace is { } profileSpace && profileSpace.Id == space
+            && !profile.IsRetired.Value
+            && (!restricted
+                || (profile.IdentityVerified.Value
+                    && rows.Relations.TryGetValue(RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(project), Payload.Ref(profile.Profile)), out var entry)
+                    && entry.Flag is { Value: true })));
+    }
+
+    /// <summary>G-5: a source is embeddable in a space when it is current and live, its lexically active generation has a chunk, and the policy allows an eligible profile of the space.</summary>
+    private static ValueSet<EntityRef> EmbeddableIn(RegisterState rows, EntityRef source, bool currentAndLive, EntityRef project)
+    {
+        if (!currentAndLive || LexicallyActive(rows, source) is not { } generation || !GenerationOutput.HasChunks(generation.OutputHash))
+        {
+            return ValueSet<EntityRef>.Empty;
+        }
+
+        return new ValueSet<EntityRef>(rows.EmbeddingSpaces.Values.Where(space => PolicyAllows(rows, project, space.Space.Id)).Select(space => space.Space));
+    }
+
     private static Dictionary<EntityId, SourceProjection> Sources(
         RegisterState rows,
         Dictionary<EntityId, ContentProjection> content,
@@ -290,25 +338,29 @@ internal static class Projections
         {
             var owner = revision.Owner;
             var project = owner.Kind == EntityKind.Page ? rows.Pages[owner.Id].ProjectId.Value : rows.Documents[owner.Id].ProjectId.Value;
+            var isCurrent = content[owner.Id].CurrentRevision == revision.Revision;
+            var isLive = !content[owner.Id].IsDeleted && ProjectIsLive(project);
             sources[revision.Revision.Id] = new SourceProjection(
                 revision.Revision,
                 owner,
-                content[owner.Id].CurrentRevision == revision.Revision,
-                !content[owner.Id].IsDeleted && ProjectIsLive(project),
-                null,
-                ValueSet<EntityRef>.Empty);
+                isCurrent,
+                isLive,
+                LexicallyActive(rows, revision.Revision)?.Generation,
+                EmbeddableIn(rows, revision.Revision, isCurrent && isLive, project));
         }
 
         foreach (var attachment in rows.Attachments.Values)
         {
             var deleted = attachments[attachment.Attachment.Id];
+            var attachmentProject = rows.Pages[attachment.Page.Id].ProjectId.Value;
+            var attachmentLive = !deleted && ProjectIsLive(attachmentProject);
             sources[attachment.Attachment.Id] = new SourceProjection(
                 attachment.Attachment,
                 attachment.Page,
                 !deleted,
-                !deleted && ProjectIsLive(rows.Pages[attachment.Page.Id].ProjectId.Value),
-                null,
-                ValueSet<EntityRef>.Empty);
+                attachmentLive,
+                LexicallyActive(rows, attachment.Attachment)?.Generation,
+                EmbeddableIn(rows, attachment.Attachment, !deleted && attachmentLive, attachmentProject));
         }
 
         return sources;

@@ -261,9 +261,10 @@
 // 4. **Replay** to the high-water mark captured at the start of this step. With `StopBeforeReplay`
 //    the mark is captured and the action returns (`RestoreStep.Adopted`): the instance is in
 //    maintenance, refuses writes as `ReadOnly` (`Maintenance`), and the test replays with explicit
-//    pulls. A site that the exporter had deregistered is registered again there before the seed is
-//    loaded, because loading makes the read-only incarnation call, which would otherwise meet the
-//    refusal (K-4).
+//    pulls. A site that the exporter had deregistered should be registered again there before the
+//    seed is loaded; if it is not, the read-only incarnation call meets the deregistered refusal,
+//    the load treats the exporter as a peer it cannot reach, and the instance opens fenced as
+//    deregistered until it is registered again and an exchange completes (K-4).
 // 5. **Open.** `CompleteRestore`, or the action itself without `StopBeforeReplay`: open once the
 //    high-water mark is reached and nothing below it is buffered; otherwise `Replaying`.
 //

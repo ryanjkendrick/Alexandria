@@ -364,9 +364,12 @@ public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 /// bound is accepted on the operating system's flag or on the exporter's clock in the incarnation
 /// answer, and otherwise the adoption is refused as uncorroborated. The cursor of the rebuilt
 /// site's own retired incarnation starts at what the seed holds, and its fence and the high-water
-/// mark at the highest sequence known (I-7). If the exporter had deregistered the rebuilt site, it
-/// is registered again there before this action, because loading the seed makes the read-only
-/// incarnation call, which would otherwise meet the refusal (K-4). An exporter that is out of
+/// mark at the highest sequence known (I-7). If the exporter had deregistered the rebuilt site, an
+/// operator registers it again there first (a test does so with <c>ConfigurePeer</c>; this action
+/// registers nothing at the exporter). If it is not registered again, the read-only incarnation
+/// call meets the deregistered refusal: the load treats the exporter as a peer it cannot reach,
+/// adopts and opens, and the instance is fenced as deregistered from the moment it opens until
+/// the exporter registers it again and an exchange completes (K-4). An exporter that is out of
 /// reach, or never registered the rebuilt site and refuses the call as not registered, is a peer
 /// the load cannot reach, and the seed opens, not degraded (K-4, I-6).
 /// </summary>
