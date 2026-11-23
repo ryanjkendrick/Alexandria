@@ -97,7 +97,9 @@ public sealed partial class SiteService
                 null,
                 new EntityRef(EntityKind.Site, new EntityId(environment.Site.Value)),
                 new { Incarnation = first.Incarnation, Administrator = administrator.Id, Jobs = jobs.Id });
-            await writer.Put(new SiteStateRow { Site = environment.Site, Mode = ServiceMode.Open }, cancellationToken);
+            await writer.Put(
+                new SiteStateRow { Site = environment.Site, Mode = ServiceMode.Open, ProjectionRuleVersion = site._build.Rules.Current.Value },
+                cancellationToken);
             return TransactionEnd<SiteBootstrapResult>.Committed(new SiteBootstrapResult(administrator, jobs), stamp.Complete(runTime));
         }
     }

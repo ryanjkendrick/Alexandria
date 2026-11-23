@@ -27,18 +27,26 @@ public sealed partial class SiteService
         _store.Read(reader => Reprojection.Compute(reader, cancellationToken), cancellationToken);
 
     /// <summary>
-    /// Runs from now on as the given build, as <see cref="SetBuild"/> does; a build that raises the
-    /// rule version carries the re-projection step, which recomputes every projection from the
-    /// registers, sets and graphs under the new rules and stores it, in one transaction (P-9).
+    /// Runs from now on as the given build, as <see cref="SetBuild"/> does, and installs it: a build
+    /// whose rule version is not the one the stored projections were computed under carries the
+    /// re-projection step, which recomputes every projection from the registers, sets and graphs
+    /// under its rules and stores it, in one transaction (P-9). A release that raises the version
+    /// does so; so does one rolled back to an older version.
     /// </summary>
     public async Task Upgrade(BuildProfile build, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(build);
-        var raised = build.Rules.Current > _build.Rules.Current;
         SetBuild(build);
-        if (raised)
+        await ReprojectIfNeeded(cancellationToken);
+    }
+
+    /// <summary>The re-projection step, when the stored projections were computed under another rule version than this build's (P-9).</summary>
+    private async Task ReprojectIfNeeded(CancellationToken cancellationToken)
+    {
+        var state = await _store.Read(r => r.State(cancellationToken), cancellationToken);
+        if (state is not null && state.ProjectionRuleVersion != _build.Rules.Current.Value)
         {
-            await _store.Transactions.Run(new ReprojectTransaction(), cancellationToken);
+            await _store.Transactions.Run(new ReprojectTransaction(_build.Rules.Current), cancellationToken);
         }
     }
 
@@ -91,14 +99,24 @@ public sealed partial class SiteService
             new ValueMap<EntityId, bool>(attachmentIsDeleted));
     }
 
-    /// <summary>The re-projection step, under the exclusion: every projection recomputed and stored.</summary>
-    private sealed class ReprojectTransaction : ISiteTransaction<bool>
+    /// <summary>
+    /// The re-projection step, under the exclusion: every projection recomputed and stored, and the
+    /// rule version they were computed under recorded. It writes no change: projections do not
+    /// replicate.
+    /// </summary>
+    private sealed class ReprojectTransaction(RuleVersion version) : ISiteTransaction<bool>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
+            if (await writer.State(cancellationToken) is not { } state || state.ProjectionRuleVersion == version.Value)
+            {
+                return TransactionEnd<bool>.RolledBack(false);
+            }
+
             await Reprojection.Store(writer, cancellationToken);
+            await writer.Put(state with { ProjectionRuleVersion = version.Value }, cancellationToken);
             return TransactionEnd<bool>.Committed(true, null);
         }
     }

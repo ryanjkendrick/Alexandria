@@ -117,6 +117,7 @@ public sealed partial class SiteService
                     Loaded = LoadKind.Seed,
                     Exporter = seed.Exporter,
                     Rejoin = true,
+                    ProjectionRuleVersion = site._build.Rules.Current.Value,
                 },
                 cancellationToken);
 
