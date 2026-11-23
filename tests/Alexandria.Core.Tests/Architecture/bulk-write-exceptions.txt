@@ -1,0 +1,10 @@
+# Permitted bulk writes (ExecuteDelete, ExecuteUpdate) and raw SQL or hand-built commands in src that
+# are not provably a bulk write against a site-local entity type of the model. Rule K-3: removals of
+# replicated rows are recorded with their cause, and changes to them logged, as the context saves
+# tracked entities; a bulk write or raw SQL would change rows behind that record.
+# One per line: assembly | nearest user-declared type that makes the call | member | reason.
+# The member is as the test prints it, for example
+#   Microsoft.EntityFrameworkCore.RelationalQueryableExtensions::ExecuteDeleteAsync<?>
+#   Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions::ExecuteSqlRaw
+# Nothing is excepted today: the site counter and the two buffer tables are site-local, which the
+# model itself says.
