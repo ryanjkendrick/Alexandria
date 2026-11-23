@@ -14,31 +14,34 @@ and the one place the model does not write its rows out as bytes.
 
 ## The seam, member by member
 
-`ISiteProduct` (no instance): `CreateHost` P0-8; `Model` P0-9, extended by each package that adds
-a table; `DescribeSeed` and `FindText` in a seed P0-11; `FindText` in a database P0-13.
+`ISiteProduct` (no instance): `CreateHost` P0-8; `Model` P0-9 (the tables, read from the EF Core
+model with the role each column is mapped with, and the change types the handlers register with
+their rows of the X-9 table), extended by each package that adds a table or a handler;
+`DescribeSeed` and `FindText` in a seed P0-11; `FindText` in a database P0-13.
 
 | `ISiteHost` member | Product procedure | Package |
 |---|---|---|
 | `Initialise` | starts the first site: first incarnation, bootstrap administrator | P0-8 |
 | `Start`, `Stop` | restart after a stop; stop or crash. `Start` is never called on a new instance | P0-8 |
 | `Write` | `ConfigurePeer` (register), `CreateProject` | P0-8 |
-| | `CreatePage`, `UpdatePage`, `ConfigurePeer` (enable, disable) and the other domain handlers | P0-9 |
-| | `AcceptSkew` P0-10; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
+| | built in P0-9: `UpdateProject`, `CreatePage`, `UpdatePage`, `Move`, `AddRevision`, `CreateDocument`, `UpdateDocument`, `AddAttachment`, `CreateLabel`, `CreatePrincipal`, `UpdatePrincipal`, `SetCredential`, `SetMember` (every relation), `CreateModelProfile`, `UpdateModelProfile`, `SetPolicy` (both), `WriteAuditEvent`, `CreateConversation`, `AddMessage`, `SetGlobalSetting`, `ConfigurePeer` (enable, disable) | P0-9 |
+| | `AcceptSkew` P0-10; `Delete`, `Restore` P0-12; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
 | `SetBuild` | unknown types and removal versions P0-9; re-projection P0-12 | P0-9 |
-| `PullEverything` | the product's own pull loop, for an unqualified pull of everything | P0-9 |
-| `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull, for narrowed selections and options | P0-9 |
+| `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
+| `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); chunk sets answer nothing until P0-15 | P0-9 |
 | `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
-| | the responder of the exchange; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
-| `ReceiveForged` | admission and judgement of a forged change; above a fence P0-11 | P0-9 |
+| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
+| `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; above a fence P0-11 | P0-9 |
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark | P0-8 |
 | `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors | P0-8 |
 | `RestoreBackup`, `EnableReplication` | restore, adoption after isolation; and completing the seed's adoption | P0-11 |
-| `State` | registers P0-9; projections P0-12 | P0-9 |
-| `RecomputedProjections`, `Derived`, `Removals` | P0-12, P0-15, P0-13 | |
+| `State` | registers P0-9 (purge set P0-13, derived rows P0-15); projections P0-12, empty until then | P0-9 |
+| `Removals` | the record of every removal of a replicated row, kept where rows are stored | P0-9 |
+| `RecomputedProjections`, `Derived` | P0-12, P0-15 | |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
-| | cursors as the exchange moves them, the buffer, peers' reports P0-9; fences P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions P0-9, forms P0-13 | P0-8 |
+| | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences P0-11 | |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; forms P0-13 | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -60,6 +63,17 @@ the rules are in `Alexandria.Core` (the guard, the HLC, the stamp) and `Alexandr
 The race scheduler's yield is `Product/InterleavingInterceptor.cs`, an EF Core
 `DbTransactionInterceptor` the host passes in `SiteDatabaseSettings.Interceptors`; every write is
 one transaction begun asynchronously, so each local write yields exactly once.
+
+**As built in P0-9.** The host is split by the parts of the seam (`Product/ProductSite*.cs`).
+Every write maps the contract's action to one handler of `SiteService`. A pull's steps are the
+service's: the handshake is a transaction at each end; each batch is a request, answered from a
+read transaction at the responder, then one transaction at the puller; nothing holds a
+transaction while a message is in flight, so a pull yields once per transaction at either
+instance. `StopAfterApplying` is a batch observer the host gives `PullChanges`, which throws
+inside the batch's transaction after that many changes, so that it rolls back; the host then
+answers `PullerStopped`. A forged change takes the sequence 2^62 plus a count of the host's
+forgeries in its original's stream, a new identifier from the instance's source and the
+original's HLC; a second write is an `Update` of the original's row with other content.
 
 ## What must exist before a test can run
 
