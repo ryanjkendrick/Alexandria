@@ -142,10 +142,19 @@ public sealed class ClockAtExchangeTests
     //   puller      60.001 s    60.001 s apart                   goes on refusing
     //   responder   60 s        exactly the bound apart          accepts its time and writes
     //   responder   60.001 s    60.001 s apart                   goes on refusing
+    //
+    // Agreement is two-sided: a peer whose clock is ahead of the awaiting site's by more than the
+    // bound corroborates nothing either. A negative d makes the other's clock run on past the
+    // awaiting site's by that much:
+    //
+    //   puller      -60.001 s   the peer 60.001 s ahead          goes on refusing
+    //   responder   -60 s       the peer exactly the bound ahead accepts its time and writes
     [CaseTheory("C-119", "T-5")]
     [InlineData(true, 60_001, false)]
     [InlineData(false, 60_000, true)]
     [InlineData(false, 60_001, false)]
+    [InlineData(true, -60_001, false)]
+    [InlineData(false, -60_000, true)]
     public async Task C119_a_time_awaiting_corroboration_is_accepted_when_either_side_of_an_exchange_shows_the_peers_clock_within_the_bound_and_not_a_millisecond_beyond(
         bool awaitingSiteIsPuller, int behindMilliseconds, bool accepted)
     {
