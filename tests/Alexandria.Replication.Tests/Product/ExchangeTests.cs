@@ -296,6 +296,11 @@ public sealed partial class ExchangeTests
         Assert.Equal(2, (await pair.A.Read(r => r.All<ProjectRow>(default))).Count(p => p.Name is "Old 2" or "Old 3"));
         var refused = await pair.B.Site.CreateProject(pair.Administrator, "old4", "Old 4", Cancel);
         Assert.Equal(ReadOnlyCause.IncarnationRetired, refused.Refusal?.ReadOnly);
+
+        // Admitted under the raised fence, the change's rejection above the fence was no fault (D-5):
+        // its record went in the transaction that admitted it, and the alert with it.
+        Assert.Empty(await pair.A.Read(r => r.Rejections(default)));
+        Assert.DoesNotContain((await pair.A.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.ChangeRejected);
     }
 
     [Fact]

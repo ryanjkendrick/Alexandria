@@ -28,6 +28,9 @@ public interface ISiteReader
     Task<IReadOnlyList<ChangeRow>> ChangesOfStream(
         OriginStream stream, Sequence after, Sequence through, int limit, CancellationToken cancellationToken);
 
+    /// <summary>For every stream of which this site holds change rows, the lowest sequence it holds, in one query.</summary>
+    Task<IReadOnlyDictionary<OriginStream, Sequence>> LowestChanges(CancellationToken cancellationToken);
+
     Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<ReplicationCursorRow>> Cursors(CancellationToken cancellationToken);
@@ -111,6 +114,9 @@ public interface ISiteWriter : ISiteReader
 
     /// <summary>Records a rejection, or replaces the record of the same change.</summary>
     Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken);
+
+    /// <summary>Removes the record of the rejection of a change, if there is one.</summary>
+    Task RemoveRejection(ChangeId change, CancellationToken cancellationToken);
 
     /// <summary>Writes what the transaction has written so far, inside it, so that later reads see it.</summary>
     Task Flush(CancellationToken cancellationToken);

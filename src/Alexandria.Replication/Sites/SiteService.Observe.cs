@@ -41,6 +41,7 @@ public sealed partial class SiteService
                     Peers = peers,
                     Buffer = await BufferOf(reader, cancellationToken),
                     RestorePhase = state?.RestorePhase,
+                    PrunedHistory = state?.PrunedHistory ?? false,
                     HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
                     Alerts = SiteRules.AlertOf(readOnly) is { } alert ? [alert] : [],
                 };
@@ -81,6 +82,7 @@ public sealed partial class SiteService
                 }));
                 alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
+                alerts.AddRange(await PrunedHistoryAlerts(reader, counter, state, peers, cancellationToken));
                 var buffer = await BufferOf(reader, cancellationToken);
                 var unknown = buffer.Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
                 if (unknown.Count != 0)
@@ -132,6 +134,35 @@ public sealed partial class SiteService
                 return new SiteReportObservation(alerts) { Lag = new ValueMap<OriginStream, TimeSpan>(lag), HlcAheadOfWallClock = ahead };
             },
             cancellationToken);
+
+    /// <summary>
+    /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>): one alert while a restore stands
+    /// stopped at the pruned-history check, and one for each peer whose last report shows a stream
+    /// it cannot serve from where this site holds it, naming the peer. Such a stream is never
+    /// selected from that peer, so it cannot advance from it; the rest of the exchange goes on.
+    /// </summary>
+    private static async Task<IEnumerable<SiteAlert>> PrunedHistoryAlerts(
+        ISiteReader reader, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, CancellationToken cancellationToken)
+    {
+        var alerts = new List<SiteAlert>();
+        if (state?.PrunedHistory == true)
+        {
+            alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
+        }
+
+        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        foreach (var peer in peers.Where(p => p.IsPeer))
+        {
+            var unservable = peer.LastReportedIncarnations.Any(i =>
+                i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
+            if (unservable)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });
+            }
+        }
+
+        return alerts;
+    }
 
     /// <summary>
     /// One alert for each override run here whose consequence stands (T-6): the clock it carried this
@@ -204,7 +235,9 @@ public sealed partial class SiteService
     /// <summary>
     /// Every incarnation this site knows, from the site rows it holds: each site's current one with
     /// its adoption HLC, and the retired ones with their fences, each with how far this site holds
-    /// its stream: its own counter for its own current incarnation, its received cursor otherwise.
+    /// its stream (its own counter for its own current incarnation, its received cursor otherwise)
+    /// and the lowest sequence of it this site can serve (restore step 3): its first change row of
+    /// the stream, or the sequence after what it holds where it holds no row of it.
     /// </summary>
     private static async Task<IReadOnlyList<IncarnationReport>> KnownIncarnations(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -213,18 +246,27 @@ public sealed partial class SiteService
         Sequence HeadOf(OriginStream stream) =>
             counter?.Stream == stream ? counter.Head : received.GetValueOrDefault(stream, Sequence.Zero);
 
+        var firstRows = await reader.LowestChanges(cancellationToken);
+        Sequence LowestOf(OriginStream stream) =>
+            firstRows.TryGetValue(stream, out var first) ? first : new Sequence(HeadOf(stream).Value + 1);
+
         var known = new List<IncarnationReport>();
         foreach (var row in await reader.Sites(cancellationToken))
         {
             var current = new OriginStream(row.Id, row.CurrentIncarnation);
             if (!row.RetiredIncarnations.ContainsKey(row.CurrentIncarnation))
             {
-                known.Add(new IncarnationReport(row.Id, row.CurrentIncarnation, true, HeadOf(current)) { AdoptionHlc = row.CurrentIncarnationHlc });
+                known.Add(new IncarnationReport(row.Id, row.CurrentIncarnation, true, HeadOf(current))
+                {
+                    AdoptionHlc = row.CurrentIncarnationHlc,
+                    Lowest = LowestOf(current),
+                });
             }
 
             foreach (var (incarnation, fence) in row.RetiredIncarnations)
             {
-                known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(new OriginStream(row.Id, incarnation))) { Fence = fence });
+                var stream = new OriginStream(row.Id, incarnation);
+                known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(stream)) { Fence = fence, Lowest = LowestOf(stream) });
             }
         }
 

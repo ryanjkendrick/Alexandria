@@ -275,7 +275,7 @@ public sealed partial class SiteService
         return verdict.Corroborated is not null ? counter.Accepted(now) : counter.Corroborated(now);
     }
 
-    private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence);
+    private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
 
     /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
     private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<HandshakeResult>
@@ -346,7 +346,8 @@ public sealed partial class SiteService
         /// the responder's head, and an incarnation retired here or at the responder no further than
         /// its fence, the fence this site holds once it has merged the answer. A fence of zero is a
         /// fence: nothing of that incarnation is taken (I-1). This site's own current stream is its
-        /// own to hold, never pulled.
+        /// own to hold, never pulled, and a stream the responder can serve only from above what this
+        /// site holds is not taken from it (restore step 3).
         /// </summary>
         private static async Task<List<StreamSpan>> Select(
             ISiteReader reader, SiteCounter counter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
@@ -371,8 +372,11 @@ public sealed partial class SiteService
                     through = fence;
                 }
 
+                // A stream the responder cannot serve from where this site holds it cannot advance
+                // from it: taken from higher up, it would be applied across a gap. It is left, and the
+                // report of pruned history stands while the responder's last report says so (step 3).
                 var received = (await reader.Cursor(incarnation.Stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
-                if (through > received)
+                if (through > received && !PrunedHistoryCheck.CannotServe(through, incarnation.Lowest, received))
                 {
                     streams.Add(new StreamSpan(incarnation.Stream, received, through));
                 }

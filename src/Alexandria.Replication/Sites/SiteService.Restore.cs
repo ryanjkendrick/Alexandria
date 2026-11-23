@@ -21,12 +21,19 @@ public sealed record RestoreOptions(bool Rejoin, bool OpenDegradedIfUnreachable,
 //    evidence (T-5 judges a restored instance as after a reboot), the site keeps a cursor for the
 //    incarnation the database last wrote under at what it holds of it (I-7), and SiteState records
 //    the load, the options, and the phase Loaded.
-// 2. Adopt. The read-only incarnation call; the peer's adoption HLCs merged into the clock (I-6);
-//    the time judged against the last HLC the loaded rows hold (T-5); then, in one transaction,
-//    the new incarnation's first write: every earlier incarnation of this site retired with the
-//    highest fence known, the site row logged, the adoption audited, at a seed the exporter
-//    registered (K-4), and the high-water mark captured. A refusal keeps only its reason.
-// 3. The pruned-history check, which needs the pruning of P0-16 to have anything to find.
+// 2. Adopt. The read-only incarnation call; for a restore that rejoins, step 3 first, on what the
+//    call reports, so that a restore that cannot be made coherent writes nothing; the adoption
+//    HLCs the peer reports for this site's own incarnations merged into the clock (I-6); the time
+//    judged against the last HLC the loaded rows hold (T-5); then, in one transaction, the new
+//    incarnation's first write: every earlier incarnation of this site retired with the highest
+//    fence known, the site row logged, the adoption audited, at a seed the exporter registered
+//    (K-4), and the high-water mark captured: the highest sequence of each stream that the loaded
+//    rows hold or the peer has received. A refusal keeps only its reason.
+// 3. The pruned-history check: each side reports, for each stream it holds, the lowest sequence
+//    from which it can serve it (its first change row, or the sequence after what it holds where
+//    it has no row, as after a seed). A stream this site holds below that, and the peer above it,
+//    cannot be replayed: the restore reports pruned history and stays in maintenance, to be seeded
+//    instead. P0-16 extends the same report to pruning.
 // 4. Replay: the ordinary pull, driven by the caller.
 // 5. Open: the open check, which also attempts a refused adoption again.
 public sealed partial class SiteService
@@ -146,13 +153,34 @@ public sealed partial class SiteService
         var reported = call?.Incarnations ?? [];
         var isSeed = state.Loaded == LoadKind.Seed;
 
-        // I-6: the peer's adoption HLCs are merged into the clock before adopting, so that a slow
-        // clock adopts above every incarnation the peer knows. T-5 judges a loaded instance as
-        // after a reboot against the last HLC its loaded rows hold, before that merge; the fresh
-        // adoption of an instance that has been running is judged as any of its writes is.
+        // Step 3 for a restore that rejoins, before it writes anything: a peer that cannot serve a
+        // stream from where the loaded rows hold it cannot make the site coherent, so nothing is
+        // adopted or replayed and the site is to be seeded instead. Once found, it stands until
+        // the peer answers otherwise; a peer out of reach does not lift it.
+        if (!fresh && !isSeed && state.Rejoin)
+        {
+            if (call is not null && (await Unservable(writer, reported, null, cancellationToken)).Count != 0)
+            {
+                await writer.Put(state with { PrunedHistory = true, AdoptionRefusal = null }, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true }, null);
+            }
+
+            if (call is null && state.PrunedHistory)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true });
+            }
+        }
+
+        // I-6: the adoption HLCs the peer reports for incarnations of this site are merged into the
+        // clock before adopting, so that a slow clock adopts above every other incarnation of the
+        // site, which is all the contest of I-5 needs. Another site's adoption HLC is learned with
+        // its incarnation and reaches the clock only through changes that pass the skew check (T-3,
+        // T-4; lead's ruling). T-5 judges a loaded instance as after a reboot against the last HLC
+        // its loaded rows hold, before that merge; the fresh adoption of an instance that has been
+        // running is judged as any of its writes is.
         var loaded = fresh ? counter : counter.AsAfterReboot();
         var merged = loaded;
-        foreach (var incarnation in reported)
+        foreach (var incarnation in reported.Where(i => i.Site == self))
         {
             if (incarnation.AdoptionHlc is { } hlc)
             {
@@ -181,12 +209,7 @@ public sealed partial class SiteService
             var refusal = SiteRules.RefusalOf(decision.Refusal!.Value);
             if (fresh)
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Open)
-                {
-                    Mode = ServiceMode.OpenIsolated,
-                    Incarnation = counter.Incarnation,
-                    Refusal = refusal,
-                });
+                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = refusal });
             }
 
             // Nothing replicated is written; the refusal is kept, so the open check can answer it.
@@ -282,7 +305,7 @@ public sealed partial class SiteService
         var rejoins = fresh || isSeed || state.Rejoin;
         var pending = rejoins && !isSeed && call is null;
         var mark = rejoins && !pending
-            ? await CaptureMark(writer, self, reported, newStream, cancellationToken)
+            ? await CaptureMark(writer, reported, newStream, cancellationToken)
             : ValueMap<OriginStream, Sequence>.Empty;
         await writer.Put(
             state with
@@ -291,6 +314,7 @@ public sealed partial class SiteService
                 RestorePhase = RestorePhase.Adopted,
                 Rejoin = fresh || state.Rejoin,
                 MarkPending = pending,
+                PrunedHistory = false,
                 HighWaterMark = mark,
                 AdoptionRefusal = null,
             },
@@ -301,13 +325,15 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// The high-water mark of a replay (step 4, I-7): every stream to the highest sequence known when
-    /// it is captured, never the site's own current stream: what the loaded rows hold of each, how
-    /// far the peer holds each and the fence it reports, and the fence this site holds for each
-    /// incarnation of its own that it has retired, kept apart from the stream's cursor.
+    /// The high-water mark of a replay (step 4, I-7): every stream to the highest sequence some
+    /// holder in reach has received when it is captured, never the site's own current stream: what
+    /// the loaded rows hold of each, and how far the peer holds each. A fence bounds admission and
+    /// never the mark (lead's ruling): what lies between the peer's head and a fence was never
+    /// reported before the instance that wrote it was lost, and is lost with it (I-8). The fence of
+    /// this site's own retired incarnations is still raised to the highest known, apart from both.
     /// </summary>
     private static async Task<ValueMap<OriginStream, Sequence>> CaptureMark(
-        ISiteReader reader, SiteId self, IReadOnlyList<ReportedIncarnation> reported, OriginStream ownStream, CancellationToken cancellationToken)
+        ISiteReader reader, IReadOnlyList<ReportedIncarnation> reported, OriginStream ownStream, CancellationToken cancellationToken)
     {
         var mark = new Dictionary<OriginStream, Sequence>();
         void Raise(OriginStream stream, Sequence sequence)
@@ -325,18 +351,30 @@ public sealed partial class SiteService
 
         foreach (var incarnation in reported)
         {
-            Raise(incarnation.Stream, Max(incarnation.Head, incarnation.Fence ?? Sequence.Zero));
-        }
-
-        if (await reader.Find<SiteRow>(new EntityId(self.Value), cancellationToken) is { } own)
-        {
-            foreach (var (incarnation, fence) in own.RetiredIncarnations)
-            {
-                Raise(new OriginStream(self, incarnation), fence);
-            }
+            Raise(incarnation.Stream, incarnation.Head);
         }
 
         return new ValueMap<OriginStream, Sequence>(mark);
+    }
+
+    /// <summary>
+    /// Step 3 against what the peer reported: the streams it cannot serve from where this site
+    /// holds them, by the received cursors this site keeps, its own current stream apart.
+    /// </summary>
+    private static async Task<IReadOnlyList<OriginStream>> Unservable(
+        ISiteReader reader, IReadOnlyList<ReportedIncarnation> reported, OriginStream? ownStream, CancellationToken cancellationToken)
+    {
+        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        return PrunedHistoryCheck.Unservable(reported, held, ownStream);
+    }
+
+    /// <summary>Whether the peer reports an incarnation of this site current and adopted above the one this site writes under (I-6).</summary>
+    private static async Task<bool> Superseded(ISiteReader reader, SiteId self, OriginStream ownStream, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+    {
+        var own = await reader.Find<SiteRow>(new EntityId(self.Value), cancellationToken);
+        var ownHlc = own?.CurrentIncarnationHlc;
+        return reported.Any(i =>
+            i.Site == self && i.IsCurrent && i.Incarnation != ownStream.Incarnation && i.AdoptionHlc is { } hlc && (ownHlc is null || hlc > ownHlc));
     }
 
     private static Sequence Max(Sequence a, Sequence b) => a >= b ? a : b;
@@ -438,27 +476,47 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
             }
 
+            // Step 3: refused while the peer cannot serve a stream from where this site holds it.
+            // The site stays opened isolated, and the report of pruned history stands.
+            if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
+            {
+                var stopped = state with { PrunedHistory = true };
+                await writer.Put(stopped, cancellationToken);
+                return TransactionEnd<RestoreProgress>.Committed(Progress(stopped, counter) with { PrunedHistory = true }, null);
+            }
+
             // Enabling as things stand would retire the isolated incarnation with a fence of zero
             // where the peer holds one of this site adopted above it; a fresh adoption retires it at
             // its own counter instead (I-6).
-            var own = await writer.Find<SiteRow>(new EntityId(self.Value), cancellationToken);
-            var ownHlc = own?.CurrentIncarnationHlc;
-            var superseded = call.Incarnations.Any(i =>
-                i.Site == self && i.IsCurrent && i.Incarnation != stream.Incarnation && i.AdoptionHlc is { } hlc && (ownHlc is null || hlc > ownHlc));
-            if (superseded)
+            if (await Superseded(writer, self, stream, call.Incarnations, cancellationToken))
             {
                 return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
             }
 
-            var mark = await CaptureMark(writer, self, call.Incarnations, stream, cancellationToken);
+            var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
             await writer.Put(
-                state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Adopted, Rejoin = true, MarkPending = false, HighWaterMark = mark },
+                state with
+                {
+                    Mode = ServiceMode.Maintenance,
+                    RestorePhase = RestorePhase.Adopted,
+                    Rejoin = true,
+                    MarkPending = false,
+                    PrunedHistory = false,
+                    HighWaterMark = mark,
+                },
                 cancellationToken);
             return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Adopted) { Incarnation = stream.Incarnation }, null);
         }
     }
 
-    /// <summary>The high-water mark of a restore whose peer was out of reach at its adoption, captured once the peer answers.</summary>
+    /// <summary>
+    /// The high-water mark of a restore whose peer was out of reach at its adoption, captured once
+    /// the peer answers, after the checks enabling makes: step 3, which stops the restore if the
+    /// peer cannot serve it; and, where the peer now holds an incarnation of this site adopted above
+    /// the one this restore adopted out of reach, a fresh adoption with the peer's HLCs merged, so
+    /// that a restore that adopted on a slow clock does not lose the contest and fence itself
+    /// before it opens (I-5, I-6; lead's ruling).
+    /// </summary>
     private sealed class CaptureMarkTransaction(SiteService site, IncarnationCall call) : ISiteTransaction<bool>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -471,8 +529,20 @@ public sealed partial class SiteService
                 return TransactionEnd<bool>.RolledBack(false);
             }
 
-            var mark = await CaptureMark(writer, site._environment.Site, call.Incarnations, stream, cancellationToken);
-            await writer.Put(state with { MarkPending = false, HighWaterMark = mark }, cancellationToken);
+            if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
+            {
+                await writer.Put(state with { PrunedHistory = true }, cancellationToken);
+                return TransactionEnd<bool>.Committed(false, null);
+            }
+
+            if (await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken))
+            {
+                var adopted = await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
+                return new TransactionEnd<bool>(adopted.Result.Refusal is null, adopted.Commit, adopted.Counter);
+            }
+
+            var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+            await writer.Put(state with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
             return TransactionEnd<bool>.Committed(true, null);
         }
     }
@@ -492,6 +562,11 @@ public sealed partial class SiteService
                 ?? throw new InvalidOperationException("The site has no state to complete.");
             if (state.RestorePhase == RestorePhase.Loaded)
             {
+                if (state.PrunedHistory)
+                {
+                    return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true });
+                }
+
                 var refusal = state.AdoptionRefusal is { } refused ? SiteRules.RefusalOf(refused) : WriteRefusal.NotAdopted;
                 return TransactionEnd<RestoreProgress>.RolledBack(new RestoreProgress(RestorePhase.Loaded) { Refusal = refusal });
             }
@@ -499,6 +574,13 @@ public sealed partial class SiteService
             if (state.RestorePhase is not (RestorePhase.Adopted or RestorePhase.Replaying))
             {
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
+            }
+
+            // Step 3 failed once the peer could be asked: nothing more is replayed, and the site is
+            // to be seeded instead.
+            if (state.PrunedHistory)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { PrunedHistory = true });
             }
 
             // I-8: a restore that learned during its replay that its incarnation is retired is fenced

@@ -69,11 +69,17 @@ public sealed record IncarnationsAnswer(DateTimeOffset WallClock, IReadOnlyList<
 /// </summary>
 public sealed record ReportedIncarnation(SiteId Site, IncarnationId Incarnation, bool IsCurrent, Sequence Head, Hlc? AdoptionHlc, Sequence? Fence)
 {
+    /// <summary>
+    /// The lowest sequence of the stream the reporting side can serve: its first change row of the
+    /// stream, or the sequence after what it holds where it holds no row of it (restore step 3).
+    /// </summary>
+    public Sequence? Lowest { get; init; }
+
     [JsonIgnore]
     public OriginStream Stream => new(Site, Incarnation);
 
     /// <summary>The report as a site keeps it on the peer's row.</summary>
-    public PeerIncarnation ToKept() => new(Site, Incarnation, IsCurrent, Head) { AdoptionHlc = AdoptionHlc, Fence = Fence };
+    public PeerIncarnation ToKept() => new(Site, Incarnation, IsCurrent, Head) { AdoptionHlc = AdoptionHlc, Fence = Fence, Lowest = Lowest };
 }
 
 /// <summary>Why a responder refuses a request (K-4).</summary>

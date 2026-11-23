@@ -62,7 +62,9 @@ public sealed partial class ProductSiteHost
                         ? new RuleVersions(new RuleVersion(current), new RuleVersion(minimum))
                         : null,
                 })),
-            RestoreStep = seen.RestorePhase is { } phase ? Map(phase, seen.Mode) : null,
+            RestoreStep = seen.RestorePhase is not { } phase ? null
+                : seen.PrunedHistory && phase != RestorePhase.Open ? Simulation.RestoreStep.PrunedHistory
+                : Map(phase, seen.Mode),
             HighWaterMark = seen.HighWaterMark,
         };
     }
@@ -300,6 +302,7 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.HlcAheadOfWallClock => AlertKind.HlcAheadOfWallClock,
         SiteAlertKind.WallClockParted => AlertKind.WallClockParted,
         SiteAlertKind.SelfFenced => AlertKind.SelfFenced,
+        SiteAlertKind.PrunedHistory => AlertKind.PrunedHistory,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 

@@ -44,6 +44,15 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             .ToListAsync(cancellationToken);
     }
 
+    public async Task<IReadOnlyDictionary<OriginStream, Sequence>> LowestChanges(CancellationToken cancellationToken)
+    {
+        var lowest = await context.Set<ChangeRow>().AsNoTracking()
+            .GroupBy(c => new { c.OriginSite, c.OriginIncarnation })
+            .Select(g => new { g.Key.OriginSite, g.Key.OriginIncarnation, Lowest = g.Min(c => c.Sequence) })
+            .ToListAsync(cancellationToken);
+        return lowest.ToDictionary(l => new OriginStream(l.OriginSite, l.OriginIncarnation), l => l.Lowest);
+    }
+
     public async Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken)
     {
         var rows = await context.Set<ReplicationPeerRow>().AsNoTracking().ToListAsync(cancellationToken);
@@ -194,6 +203,16 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
     public Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken) =>
         Upsert(rejection, r => r.ChangeId == rejection.ChangeId, cancellationToken);
+
+    public async Task RemoveRejection(ChangeId change, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<RejectedChangeRow>().Where(e => e.Entity.ChangeId == change).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<RejectedChangeRow>().Where(r => r.ChangeId == change).ExecuteDeleteAsync(cancellationToken);
+    }
 
     public async Task Flush(CancellationToken cancellationToken)
     {

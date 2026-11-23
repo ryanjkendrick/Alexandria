@@ -198,6 +198,233 @@ public sealed class RestoreStateMachineTests
         Assert.Equal(new StreamCursor(b2.Coordinates.Sequence, b2.Coordinates.Sequence), (await w.Replication(a2)).CursorOf(b2.Coordinates.Stream));
     }
 
+    // The reviewer's probe of the high-water mark (lead's ruling). A stale instance writes three
+    // changes, fences itself in B's handshake at its head, and B's batch then rolls back, so B holds
+    // the fence and not the changes; the stale instance is lost. A later rejoin's mark is what some
+    // holder in reach has received, B's head, and not the fence nobody holds the changes for: it
+    // opens at B's head, and the fence is still raised to the highest known.
+    [Fact]
+    public async Task A_rejoin_drains_to_what_a_holder_in_reach_has_received_and_not_to_a_fence_whose_changes_were_lost_with_their_instance()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var original = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.A);
+        var head = (await w.Replication(w.B)).CursorOf(original)!.Received;
+        Assert.Equal(RestoreStep.Open, (await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false })).Step);
+        ChangeRef lost = default;
+        for (var i = 1; i <= 3; i++)
+        {
+            lost = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = $"lost {i}" })).Last();
+        }
+
+        var crashed = await w.Pull(w.B, w.A, new PullSelection.Everything(), p => p with { StopAfterApplying = 1 });
+        Assert.Equal(ExchangeResult.PullerStopped, crashed.Result);
+        await w.StartInstance(w.B);
+        await w.StopInstance(w.A);
+        var atB = await w.Replication(w.B);
+        Assert.Equal(lost.Coordinates.Sequence, atB.IncarnationOf(original.Incarnation)?.Fence);
+        Assert.Equal(head, atB.CursorOf(original)?.Received);
+        await w.Settle();
+
+        var again = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+
+        var adopted = await w.Replication(again.Instance);
+        Assert.Equal(head, adopted.HighWaterMark[original]);
+        Assert.Equal(lost.Coordinates.Sequence, adopted.IncarnationOf(original.Incarnation)?.Fence);
+        await w.CompleteAssertOpen(again.Instance, w.B);
+        await w.Settle();
+        await w.AssertRegistersEqual(again.Instance, w.B);
+    }
+
+    // The two terms of the mark that remain (lead's ruling): what the loaded rows hold, where the
+    // backup holds more of a stream than the peer received (A's own stream: five changes, of which
+    // B took three); and the head the peer reports, where it holds more (B's own stream, written
+    // after the backup).
+    [Fact]
+    public async Task The_high_water_mark_takes_of_each_stream_what_the_loaded_rows_hold_or_the_peer_has_received_whichever_is_higher()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var original = await w.CurrentStream(w.A);
+        var written = new List<ChangeRef>();
+        for (var i = 1; i <= 5; i++)
+        {
+            written.Add((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, $"k{i}", $"Project {i}"))).Last());
+        }
+
+        await w.PullBatch(w.B, w.A, original, 3);
+        var backup = await w.TakeBackup(w.A);
+        var atB = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "b", "Written at B after the backup"))).Last();
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+
+        var mark = (await w.Replication(restored.Instance)).HighWaterMark;
+        Assert.Equal(written[4].Coordinates.Sequence, mark[original]);
+        Assert.Equal(atB.Coordinates.Sequence, mark[atB.Coordinates.Stream]);
+        await w.CompleteAssertOpen(restored.Instance, w.B);
+    }
+
+    // Step 3 (lead's ruling). B is re-seeded from A after A's backup and after A wrote twice more,
+    // which B took: B holds A's stream from its seed's starting cursor and no log below it. A
+    // restore of that backup that rejoins reports pruned history and writes nothing; the same backup
+    // with a peer that still holds the log replays and opens.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_rejoin_from_a_backup_older_than_the_peers_seed_point_reports_pruned_history_and_writes_nothing_and_otherwise_replays_and_opens(bool peerReseeded)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var original = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup 1" });
+        var last = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup 2" })).Last();
+        await w.Settle();
+        var peer = w.B;
+        if (peerReseeded)
+        {
+            peer = (await w.SeedFrom(w.A, w.B)).Instance;
+            Assert.Null(await w.StoredChange(peer, last));
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+
+        if (!peerReseeded)
+        {
+            Assert.Equal(RestoreStep.Open, restored.Step);
+            Assert.Equal(ChangeDisposition.Applied, await w.Disposition(restored.Instance, last));
+            return;
+        }
+
+        Assert.Equal(RestoreStep.PrunedHistory, restored.Step);
+        Assert.Null(restored.Incarnation);
+        var r = await w.Replication(restored.Instance);
+        Assert.Equal((SiteMode.Maintenance, RestoreStep.PrunedHistory, default(IncarnationId)), (r.Mode, r.RestoreStep, r.CurrentIncarnation));
+        Assert.All(
+            (await w.Log(restored.Instance)).Changes.Where(c => c.Envelope.Coordinates.Origin == original.Site),
+            c => Assert.Equal(original.Incarnation, c.Envelope.Coordinates.Incarnation));
+        (await w.Report(restored.Instance)).AssertAlertActive(AlertKind.PrunedHistory);
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Act(new CompleteRestore(restored.Instance))).Step);
+        (await w.Act(new CreateProject(restored.Instance, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.NotAdopted);
+    }
+
+    // The same position met by a site already open (lead's question): A is restored from the old
+    // backup while B is out of reach and opens degraded; B was re-seeded meanwhile. When the link
+    // returns, A's own earlier stream cannot advance from B, which holds it only from its seed point:
+    // A does not take it, the pruned-history alert names B and stands, and everything else of the
+    // exchange goes on in both directions.
+    [Fact]
+    public async Task A_site_open_degraded_whose_peer_can_serve_a_stream_only_from_above_what_it_holds_does_not_take_it_and_reports_pruned_history()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var original = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.A);
+        var after = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup" })).Last();
+        await w.Settle();
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        await w.Cut(w.A, b2);
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
+        var a2 = restored.Instance;
+        var held = (await w.Replication(a2)).CursorOf(original)!.Received;
+        var degraded = (await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "degraded", "Written while degraded"))).Last();
+        await w.Heal(a2, b2);
+        await w.Settle();
+
+        var r = await w.Replication(a2);
+        var siteB = (await w.Replication(b2)).Site;
+        Assert.Equal(held, r.CursorOf(original)?.Received);
+        Assert.Null(await w.StoredChange(a2, after));
+        Assert.Contains((await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory), a => a.Origin == siteB);
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(b2, degraded));
+        Assert.Equal(SiteMode.OpenDegraded, r.Mode);
+        Assert.Null(r.ReadOnly);
+    }
+
+    // Ruling 3: a restore that adopted on a slow clock while its peer was out of reach, and has no
+    // acknowledgement to open degraded, waits. When completing it reaches the peer, which now holds
+    // a later restore's incarnation adopted above it, it adopts afresh as enabling does, above that
+    // incarnation, instead of losing the contest and fencing itself before it opens.
+    [Fact]
+    public async Task A_restore_waiting_for_its_peer_that_finds_a_higher_incarnation_of_its_site_there_adopts_afresh_above_it_and_opens()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var siteA = (await w.Replication(w.A)).Site;
+        var backup = await w.TakeBackup(w.A);
+        await w.Elapse(TimeSpan.FromMinutes(10));
+        var first = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+        Assert.Equal(RestoreStep.Open, first.Step);
+        await w.Settle();
+        var firstHlc = Assert.NotNull((await w.Replication(first.Instance)).IncarnationOf(first.Incarnation!.Value)?.AdoptionHlc);
+        await w.Cut(first.Instance, w.B);
+        await w.Cut(w.A, w.B);
+
+        var waiting = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, WallClockOffset = TimeSpan.FromHours(-1) });
+
+        Assert.Equal(RestoreStep.Replaying, waiting.Step);
+        var slow = (await w.Replication(waiting.Instance)).CurrentIncarnation;
+        Assert.True((await w.Replication(waiting.Instance)).IncarnationOf(slow)?.AdoptionHlc < firstHlc);
+        await w.Heal(waiting.Instance, w.B);
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Act(new CompleteRestore(waiting.Instance))).Step);
+        var fresh = await w.Replication(waiting.Instance);
+        Assert.NotEqual(slow, fresh.CurrentIncarnation);
+        Assert.True(fresh.IncarnationOf(fresh.CurrentIncarnation)?.AdoptionHlc > firstHlc);
+        Assert.Equal(fresh.IncarnationOf(slow)?.Fence, fresh.CursorOf(new OriginStream(siteA, slow))?.Received);
+        await w.CompleteAssertOpen(waiting.Instance, w.B);
+        Assert.Null((await w.Replication(waiting.Instance)).ReadOnly);
+
+        await w.Heal(first.Instance, w.B);
+        await w.Settle();
+        foreach (var observer in new[] { w.B, waiting.Instance })
+        {
+            var r = await w.Replication(observer);
+            Assert.Equal(fresh.CurrentIncarnation, Assert.Single(r.Incarnations, i => i.Site == siteA && i.IsCurrent).Incarnation);
+        }
+
+        Assert.Equal(ReadOnlyReason.IncarnationRetired, (await w.Replication(first.Instance)).ReadOnly);
+        await w.AssertRegistersEqual(waiting.Instance, w.B);
+    }
+
+    // Fix 3 (lead's ruling on I-6). B is re-seeded on a machine an hour ahead, so its new
+    // incarnation is adopted an hour ahead. A restore of A that rejoins merges only the adoption
+    // HLCs of A's own incarnations: its clock is not carried an hour ahead, and B's stream, stamped
+    // an hour ahead, is deferred for skew as T-4 says.
+    [Fact]
+    public async Task A_restore_merges_the_adoption_hlcs_of_its_own_sites_incarnations_only_and_another_sites_stream_stamped_ahead_is_deferred_for_skew()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var seeded = await w.Act(new SeedSite(await w.ExportSeed(w.A), w.B) { WallClockOffset = TimeSpan.FromHours(1) });
+        Assert.Equal(RestoreStep.Open, seeded.Step);
+        var b2 = seeded.Instance;
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+
+        Assert.Equal(RestoreStep.Adopted, restored.Step);
+        var r = await w.Replication(restored.Instance);
+        var ahead = r.LastHlc!.Value.PhysicalMilliseconds - r.Clocks.WallClock.ToUnixTimeMilliseconds();
+        Assert.True(ahead < 60_000, $"The restored instance's clock is carried {ahead} ms ahead of its wall clock.");
+        var streamOfB2 = await w.CurrentStream(b2);
+        var pulled = await w.Pull(restored.Instance, b2);
+        var ofB2 = pulled.Delivered.Where(d => d.Change.Coordinates.Stream == streamOfB2).ToList();
+        Assert.NotEmpty(ofB2);
+        Assert.All(ofB2, d => Assert.Equal(BufferReason.ClockSkew, d.Buffered));
+    }
+
     // A creates a page after the backup and B renames it. The restored instance replays B's stream
     // first: the rename is an update, which needs its own row (D-1), and waits for the page; when
     // A#1's stream brings the page's creation, the rename leaves the buffer in that exchange.

@@ -209,10 +209,12 @@ public sealed partial class ProductSiteHost : ISiteHost
     /// A restore's progress as the contract reports it. By the lead's ruling an adoption refused
     /// after a load reports the step <see cref="RestoreStep.Replaying"/> with its refusal, as does a
     /// restore that learned during its replay that its incarnation is retired (I-8). A refused
-    /// <c>replication enable</c> reports where the site stands, with the refusal.
+    /// <c>replication enable</c> reports where the site stands, with the refusal. A state machine
+    /// stopped at step 3 reports <see cref="RestoreStep.PrunedHistory"/>, with no refusal: the
+    /// contract has no refusal of that kind, and the step says it.
     /// </summary>
     private RestoreReport Map(RestoreProgress progress) =>
-        new(Context.Instance, Map(progress.Phase, progress.Mode))
+        new(Context.Instance, progress.PrunedHistory ? RestoreStep.PrunedHistory : Map(progress.Phase, progress.Mode))
         {
             Incarnation = progress.Phase == RestorePhase.Loaded ? null : progress.Incarnation,
             Refusal = progress.Refusal is { } refusal ? Map(refusal) : null,

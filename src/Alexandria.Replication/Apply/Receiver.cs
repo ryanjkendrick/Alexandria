@@ -69,6 +69,14 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             return Outcome(change, ChangeDisposition.Replayed, moved: false);
         }
 
+        // Admitted. A rejection of this change as above a fence was not a fault: the fence has risen
+        // since (I-3), as D-5 allows for, so its record and the alert on it go (lead's ruling). A
+        // rejection for any other reason stands for good.
+        if (await Data.Rejection(change.Id, Cancel) is { Reason: RejectionReason.AboveFence })
+        {
+            await Data.RemoveRejection(change.Id, Cancel);
+        }
+
         var verdict = await Judge(change);
         Data.AddChange(ChangeRow.From(change, now, runTime, verdict.Disposition));
         await Record(change, verdict, firstBuffered: true);

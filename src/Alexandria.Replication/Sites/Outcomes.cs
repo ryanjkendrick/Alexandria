@@ -73,6 +73,12 @@ public sealed record RestoreProgress(RestorePhase Phase)
     public WriteRefusal? Refusal { get; init; }
 
     public ServiceMode Mode { get; init; } = ServiceMode.Maintenance;
+
+    /// <summary>
+    /// The pruned-history check (step 3) stopped the state machine: the peer can no longer serve a
+    /// stream from where this site holds it; nothing was replayed, and the site is to be seeded.
+    /// </summary>
+    public bool PrunedHistory { get; init; }
 }
 
 /// <summary>An incarnation this site knows: the current one of a site with its adoption HLC, or a retired one with its fence.</summary>
@@ -81,6 +87,9 @@ public sealed record IncarnationReport(SiteId Site, IncarnationId Incarnation, b
     public Hlc? AdoptionHlc { get; init; }
 
     public Sequence? Fence { get; init; }
+
+    /// <summary>The lowest sequence of the stream this site can serve (restore step 3).</summary>
+    public Sequence Lowest { get; init; } = new(1);
 
     public OriginStream Stream => new(Site, Incarnation);
 }
@@ -122,6 +131,13 @@ public enum SiteAlertKind
     /// writes nothing of its own. It stands while the instance is fenced, which is for good.
     /// </summary>
     SelfFenced,
+
+    /// <summary>
+    /// Restore step 3: the peer no longer holds history this site needs. It stands while a restore
+    /// stopped there, and at a site that runs while the peer's last report shows a stream it cannot
+    /// serve from where this site holds it, which therefore cannot advance from that peer.
+    /// </summary>
+    PrunedHistory,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -188,6 +204,9 @@ public sealed record ReplicationObservation(
     public IReadOnlyList<BufferedObservation> Buffer { get; init; } = [];
 
     public RestorePhase? RestorePhase { get; init; }
+
+    /// <summary>The restore stopped at the pruned-history check (step 3).</summary>
+    public bool PrunedHistory { get; init; }
 
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 

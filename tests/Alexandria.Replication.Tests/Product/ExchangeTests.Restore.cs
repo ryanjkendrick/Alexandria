@@ -64,10 +64,18 @@ public sealed partial class ExchangeTests
         pair.A.CopyDatabaseTo(restored);
         var written = (await pair.B.Site.CreateProject(pair.Administrator, "b", "At B after the backup", Cancel)).Changes.Single();
 
+        var backedUp = (await pair.A.Read(r => r.Counter(default)))!;
         var progress = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: false), new Unreachable(), Cancel);
 
         Assert.Equal(RestorePhase.Adopted, progress.Phase);
         Assert.True((await restored.Read(r => r.State(default)))!.MarkPending);
+
+        // With the peer out of reach the fence of the backup's incarnation is what the site holds
+        // of it, its cursor (I-3, I-7).
+        var own = Assert.Single(await restored.Read(r => r.All<SiteRow>(default)), s => s.Id == SiteA);
+        var heldCursor = Assert.Single(await restored.Read(r => r.Cursors(default)), c => c.Stream == backedUp.Stream);
+        Assert.Equal(heldCursor.ReceivedSequence, own.RetiredIncarnations[backedUp.Incarnation!.Value]);
+        Assert.Equal(backedUp.Head, heldCursor.ReceivedSequence);
         Assert.Equal((RestorePhase.Replaying, ServiceMode.Maintenance), Of(await restored.Site.CompleteRestore(Cancel)));
         Assert.Equal((RestorePhase.Replaying, ServiceMode.Maintenance), Of(await restored.Site.CompleteRestore(new Unreachable(), Cancel)));
 
@@ -120,6 +128,131 @@ public sealed partial class ExchangeTests
         Assert.Equal(incarnation, (await restored.Read(r => r.Counter(default)))!.Incarnation);
 
         static (RestorePhase, ServiceMode) Of(RestoreProgress p) => (p.Phase, p.Mode);
+    }
+
+    // T-5 at an adoption judges the time against the last HLC the loaded rows hold, before the
+    // peer's adoption HLCs are merged (item 10). The peer reports an incarnation of this site adopted
+    // ten minutes after the backup's last HLC, and its clock in the answer disagrees; the restored
+    // machine's wall clock is five minutes past the backup's last HLC with its flag off: within the
+    // bound of the merged clock, beyond it of the loaded rows, so the adoption is refused.
+    [Fact]
+    public async Task An_adoption_is_judged_against_the_last_hlc_its_loaded_rows_hold_and_not_against_the_clock_merged_with_the_peers()
+    {
+        await using var pair = await Pair.Create();
+        await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
+        await using var restored = await Instance.Create(SiteA, "A", seed: 10);
+        pair.A.CopyDatabaseTo(restored);
+        var loadedHlc = (await pair.A.Read(r => r.Counter(default)))!.LastHlc!.Value;
+        var other = new IncarnationId(Guid.Parse("0a000000-0000-0000-0000-0000000000a2"));
+        var merged = new Hlc(loadedHlc.PhysicalMilliseconds + (long)TimeSpan.FromMinutes(10).TotalMilliseconds, 0, SiteA, other);
+        var answer = new IncarnationsAnswer(Start - TimeSpan.FromHours(1), [new ReportedIncarnation(SiteA, other, true, new Sequence(3), merged, null)]);
+        restored.Clock.JumpWall(TimeSpan.FromMinutes(5));
+        restored.Clock.IsSynchronised = false;
+
+        var progress = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true), new Answering(answer.ToBytes()), Cancel);
+
+        Assert.Equal((RestorePhase.Loaded, WriteRefusal.ReadOnlyBecause(ReadOnlyCause.ClockUncorroborated)), (progress.Phase, progress.Refusal));
+        Assert.Null((await restored.Read(r => r.Counter(default)))!.Incarnation);
+    }
+
+    // The exchange in which an instance fences itself reports it, and the next does not (I-8): as
+    // responder, a stale copy of A answering B; as puller, another stale copy pulling from B.
+    [Fact]
+    public async Task The_exchange_in_which_an_instance_fences_itself_reports_it_and_the_next_exchange_does_not()
+    {
+        await using var pair = await Pair.Create();
+        await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
+        await using var stalePuller = await Instance.Create(SiteA, "A", seed: 15);
+        await using var restored = await Instance.Create(SiteA, "A", seed: 16);
+        pair.A.CopyDatabaseTo(stalePuller);
+        pair.A.CopyDatabaseTo(restored);
+        await stalePuller.Site.Start(Cancel);
+        var link = new Link(pair.B.Site, SiteA);
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true), link, Cancel);
+        Assert.Equal(ExchangeOutcome.Completed, (await restored.Site.OpenPull(SiteB, link, Cancel)).Outcome);
+
+        var first = await pair.B.Site.Pull(SiteA, pair.LinkFromBToA, Cancel);
+        var second = await pair.B.Site.Pull(SiteA, pair.LinkFromBToA, Cancel);
+        Assert.Equal((true, false), (first.ResponderFenced, second.ResponderFenced));
+
+        var asPuller = await stalePuller.Site.Pull(SiteB, link, Cancel);
+        var nextAsPuller = await stalePuller.Site.Pull(SiteB, link, Cancel);
+        Assert.Equal((true, false), (asPuller.PullerFenced, nextAsPuller.PullerFenced));
+        Assert.Contains((await stalePuller.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.SelfFenced);
+    }
+
+    // A fence of zero is a fence (I-1): B retires a restore's incarnation of which it received
+    // nothing, at zero. Its first change is then rejected at admission, and a responder that reports
+    // it current and held to 5 has none of it selected.
+    [Fact]
+    public async Task A_fence_of_zero_is_a_fence_at_admission_and_at_selection()
+    {
+        await using var pair = await Pair.Create();
+        await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
+        await using var lower = await Instance.Create(SiteA, "A", seed: 17);
+        await using var higher = await Instance.Create(SiteA, "A", seed: 18);
+        pair.A.CopyDatabaseTo(lower);
+        pair.A.CopyDatabaseTo(higher);
+        var link = new Link(pair.B.Site, SiteA);
+        var stop = new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true);
+        await lower.Site.RestoreBackup(stop, link, Cancel);
+        await lower.Site.OpenPull(SiteB, link, Cancel);
+        higher.Clock.Advance(TimeSpan.FromMinutes(1));
+        await higher.Site.RestoreBackup(stop, link, Cancel);
+        await higher.Site.OpenPull(SiteB, link, Cancel);
+        var lowerCounter = (await lower.Read(r => r.Counter(default)))!;
+        var lowerIncarnation = lowerCounter.Incarnation!.Value;
+        var aAtB = Assert.Single(await pair.B.Read(r => r.All<SiteRow>(default)), s => s.Id == SiteA);
+        Assert.Equal(Sequence.Zero, aAtB.RetiredIncarnations[lowerIncarnation]);
+
+        var firstOfLower = (await lower.Read(r => r.Changes(default))).First(c => c.OriginIncarnation == lowerIncarnation).ToEnvelope();
+        var admitted = Assert.Single((await pair.B.Site.ReceiveOutOfStream(firstOfLower, Cancel)).Received);
+        Assert.Equal(ChangeDisposition.Rejected(RejectionReason.AboveFence), admitted.Disposition);
+
+        var own = Assert.Single(await lower.Read(r => r.All<SiteRow>(default)), s => s.Id == SiteA);
+        var claim = new PullAnswer(Start, ReplicationProtocol.Version, RulesStated.Of(pair.B.Site.Build.Rules),
+            [new ReportedIncarnation(SiteA, lowerIncarnation, true, new Sequence(5), own.CurrentIncarnationHlc, null)]);
+        var handshake = await pair.B.Site.OpenPull(SiteA, new Answering(claim.ToBytes()), Cancel);
+        Assert.Equal(ExchangeOutcome.Completed, handshake.Outcome);
+        Assert.DoesNotContain(handshake.Streams, s => s.Stream == new OriginStream(SiteA, lowerIncarnation));
+    }
+
+    // The fresh adoption of replication enable is an ordinary write of a running site (lead's
+    // ruling on choice 4): its wall clock jumped two minutes within the boot, so it is refused as a
+    // jump, though judged as after a reboot the operating system's flag would have accepted it.
+    [Fact]
+    public async Task The_fresh_adoption_of_replication_enable_is_judged_as_an_ordinary_write_of_a_running_site()
+    {
+        await using var pair = await Pair.Create();
+        await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
+        await using var isolated = await Instance.Create(SiteA, "A", seed: 19);
+        await using var higher = await Instance.Create(SiteA, "A", seed: 20);
+        pair.A.CopyDatabaseTo(isolated);
+        pair.A.CopyDatabaseTo(higher);
+        var link = new Link(pair.B.Site, SiteA);
+        Assert.Equal(ServiceMode.OpenIsolated, (await isolated.Site.RestoreBackup(new RestoreOptions(false, false, false), link, Cancel)).Mode);
+        var incarnation = (await isolated.Read(r => r.Counter(default)))!.Incarnation;
+        higher.Clock.Advance(TimeSpan.FromMinutes(1));
+        await higher.Site.RestoreBackup(new RestoreOptions(true, false, true), link, Cancel);
+        await higher.Site.OpenPull(SiteB, link, Cancel);
+        isolated.Clock.JumpWall(TimeSpan.FromMinutes(2));
+
+        var enabled = await isolated.Site.EnableReplication(link, Cancel);
+
+        Assert.Equal(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.ClockJumped), enabled.Refusal);
+        Assert.Equal(ServiceMode.OpenIsolated, (await isolated.Read(r => r.State(default)))!.Mode);
+        Assert.Equal(incarnation, (await isolated.Read(r => r.Counter(default)))!.Incarnation);
+
+        isolated.Clock.JumpWall(-TimeSpan.FromMinutes(2));
+        var fresh = await isolated.Site.EnableReplication(link, Cancel);
+        Assert.Equal(RestorePhase.Adopted, fresh.Phase);
+        Assert.NotEqual(incarnation, fresh.Incarnation);
+    }
+
+    /// <summary>A link that answers every request with the same bytes.</summary>
+    private sealed class Answering(byte[] answer) : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(answer);
     }
 
     /// <summary>A link through which nothing is ever answered: the peer is out of reach.</summary>

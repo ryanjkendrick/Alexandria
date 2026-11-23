@@ -284,6 +284,13 @@ public sealed record SiteStateRow
     /// </summary>
     public bool MarkPending { get; init; }
 
+    /// <summary>
+    /// The pruned-history check (step 3) failed: the peer can no longer serve a stream from where
+    /// this site holds it, so a replay cannot make the site coherent; nothing was replayed, and the
+    /// site is to be seeded instead.
+    /// </summary>
+    public bool PrunedHistory { get; init; }
+
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>
@@ -333,14 +340,22 @@ public sealed record ReplicationPeerRow
 
 /// <summary>
 /// One incarnation as a peer reported it: current with its adoption HLC, or retired with its fence
-/// (I-3 to I-5), and the head of its stream as the peer holds it (I-7). A fence of zero is a fence:
-/// nothing of that incarnation was accepted (I-1).
+/// (I-3 to I-5), the head of its stream as the peer holds it (I-7), and the lowest sequence of that
+/// stream the peer can serve (restore step 3). A fence of zero is a fence: nothing of that
+/// incarnation was accepted (I-1).
 /// </summary>
 public sealed record PeerIncarnation(SiteId Site, IncarnationId Incarnation, bool IsCurrent, Sequence Head)
 {
     public Hlc? AdoptionHlc { get; init; }
 
     public Sequence? Fence { get; init; }
+
+    /// <summary>
+    /// The lowest sequence of the stream the peer can serve: the first change row it holds of it, or
+    /// the sequence after what it holds where it holds no row of it, as after a seed. Absent from a
+    /// report of a build that does not say it.
+    /// </summary>
+    public Sequence? Lowest { get; init; }
 
     [System.Text.Json.Serialization.JsonIgnore]
     public OriginStream Stream => new(Site, Incarnation);
