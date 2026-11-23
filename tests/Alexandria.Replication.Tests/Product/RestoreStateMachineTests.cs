@@ -314,10 +314,11 @@ public sealed class RestoreStateMachineTests
     }
 
     // The same position met by a site already open (lead's question): A is restored from the old
-    // backup while B is out of reach and opens degraded; B was re-seeded meanwhile. When the link
-    // returns, A's own earlier stream cannot advance from B, which holds it only from its seed point:
-    // A does not take it, the pruned-history alert names B and stands, and everything else of the
-    // exchange goes on in both directions.
+    // backup while B is out of reach and opens degraded; B was re-seeded meanwhile, and took one
+    // more change of A's earlier stream after its seed point. When the link returns, A's own earlier
+    // stream cannot advance from B, which holds it only from its seed point: A does not take it,
+    // so the change above the gap is not applied across it, the pruned-history alert names B and
+    // stands, and everything else of the exchange goes on in both directions.
     [Fact]
     public async Task A_site_open_degraded_whose_peer_can_serve_a_stream_only_from_above_what_it_holds_does_not_take_it_and_reports_pruned_history()
     {
@@ -330,6 +331,8 @@ public sealed class RestoreStateMachineTests
         var after = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup" })).Last();
         await w.Settle();
         var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        var beyond = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the seed" })).Last();
+        (await w.Pull(b2, w.A)).Got(beyond).AssertDisposition(ChangeDisposition.Applied, "A's change after the seed point, at the re-seeded B");
         await w.Cut(w.A, b2);
 
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
@@ -344,6 +347,7 @@ public sealed class RestoreStateMachineTests
         var siteB = (await w.Replication(b2)).Site;
         Assert.Equal(held, r.CursorOf(original)?.Received);
         Assert.Null(await w.StoredChange(a2, after));
+        Assert.Null(await w.StoredChange(a2, beyond));
         Assert.Contains((await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory), a => a.Origin == siteB);
         Assert.Equal(ChangeDisposition.Applied, await w.Disposition(b2, degraded));
         Assert.Equal(SiteMode.OpenDegraded, r.Mode);

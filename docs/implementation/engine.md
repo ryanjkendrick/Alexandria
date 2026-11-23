@@ -113,8 +113,27 @@ replays and completes it. The host keeps the channel it was given at a restore, 
 enable, as a service keeps its configured peer: `CompleteRestore` and `Start` pass it, so that an
 adoption refused as uncorroborated, or a load interrupted before its adoption, is attempted again
 from the database alone, and a restore whose peer was out of reach captures its mark when the peer
-answers. A refused adoption is reported `Replaying` with its refusal (lead's ruling), and an
+answers, adopting afresh first where the peer now holds an incarnation of the site adopted above
+its own, as enabling does. This is a limit of the harness, not of the product: the channel kept is
+to one peer instance, so once that instance is replaced a retried adoption or a capture of the mark
+sees the peer as out of reach, where a product that dials its configured peer would reach its new
+instance. A refused adoption is reported `Replaying` with its refusal (lead's ruling), and an
 instance loaded and not adopted is observed with the empty identifier as its current incarnation.
+
+The high-water mark of a stream is the highest sequence some holder in reach has received: what the
+loaded rows hold and the head the peer reports; a fence bounds admission and never the mark (lead's
+ruling). Step 3, the pruned-history check, is built for what phase 0 has: every report of an
+incarnation, in the exchange and in the incarnation call, carries the lowest sequence of its
+stream the reporting side can serve (its first change row, or the sequence after what it holds
+where it holds no row, as after a seed). A restore that rejoins, and a site that enables, check it
+on the incarnation call before anything is written: a stream the peer can serve only from above
+what the site holds reports `PrunedHistory`, with no refusal, and the site stays where it was (in
+maintenance and not adopted, or opened isolated). A running site never selects such a stream from
+that peer, which would apply changes across a gap; the contract's alert `PrunedHistory` names the
+peer and stands while the peer's last report shows one. P0-16 extends the same report to pruning.
+At an adoption the clock merges the adoption HLCs the peer reports for incarnations of this site
+only (lead's ruling on I-6): another site's HLC reaches the clock only through changes that pass
+the skew check.
 `EnableReplication` makes the incarnation call; it adopts afresh only where the peer reports an
 incarnation of this site adopted above the isolated one, and otherwise keeps it; either way it
 captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
