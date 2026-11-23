@@ -68,6 +68,7 @@ public sealed partial class ProductSiteHost
             ConfigurePeer { Action: PeerAction.Enable or PeerAction.Disable } peer =>
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer peer => throw Missing($"{nameof(Write)}({nameof(ConfigurePeer)} {peer.Action})", "P0-16"),
+            AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
             _ => throw Missing($"{nameof(Write)}({write.GetType().Name})", PackageOf(write)),
         };
         return (WriteOutcome<T>)outcome;
@@ -162,7 +163,6 @@ public sealed partial class ProductSiteHost
     /// <summary>The package expected to provide a write's handler, as engine.md lists it.</summary>
     private static string PackageOf<T>(SiteWrite<T> write) => write switch
     {
-        AcceptSkew => "P0-10",
         Delete or Restore => "P0-12",
         Expunge => "P0-13",
         DeleteConversation or DismissConversationFlag => "P0-14",

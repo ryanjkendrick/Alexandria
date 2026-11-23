@@ -103,11 +103,11 @@ public class MergeTests
             RunTime = RunningTime.Zero,
         };
 
-        var observed = counter.Observed(Hlc(WallMs + 50_000, site: SiteHigh));
+        var observed = counter.Observed(Hlc(WallMs + 50_000, site: SiteHigh), Wall);
 
         Assert.Equal(Hlc(WallMs + 50_000, site: SiteHigh), observed.LastHlc);
         Assert.Equal(counter.Evidence, observed.Evidence);
-        Assert.Same(observed, observed.Observed(Hlc(WallMs - 1)));
+        Assert.Same(observed, observed.Observed(Hlc(WallMs - 1), Wall));
     }
 
     [Fact]
@@ -128,7 +128,7 @@ public class MergeTests
         var now = new ClockNow(Wall.AddHours(2), new MonotonicReading(Boot, TimeSpan.FromMinutes(1)));
         Assert.Equal(StampRefusal.ClockUncorroborated, Stamp.Decide(counter, now, TimeSpan.FromSeconds(60), () => false, hasPeer: true).Refusal);
 
-        var received = counter.Observed(Hlc(Wall.AddHours(2).ToUnixTimeMilliseconds() - 1_000, site: SiteHigh));
+        var received = counter.Observed(Hlc(Wall.AddHours(2).ToUnixTimeMilliseconds() - 1_000, site: SiteHigh), Wall.AddHours(2));
 
         Assert.Equal(StampRefusal.ClockUncorroborated, Stamp.Decide(received, now, TimeSpan.FromSeconds(60), () => false, hasPeer: true).Refusal);
         var accepted = Stamp.Decide(received, now, TimeSpan.FromSeconds(60), () => true, hasPeer: true).Stamp!;

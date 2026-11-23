@@ -110,6 +110,14 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return lowest;
     }
 
+    public async Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, SiteId site, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<AuditEventRow>().AsNoTracking()
+            .Where(a => a.Action == action && a.SiteId == site)
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(a => a.Id)];
+    }
+
     public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
     {
         var rows = await context.Set<RejectedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);

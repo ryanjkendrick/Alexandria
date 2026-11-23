@@ -132,6 +132,7 @@ public sealed class Stamp
         return counter with
         {
             NextSequence = new Sequence(_next),
+            ClockAheadOrigin = counter.OriginAfter(_hlc, _now.WallClock),
             LastHlc = _hlc,
             LastStampedHlc = _hlc,
             LastHlcBoot = _now.Monotonic.Boot,

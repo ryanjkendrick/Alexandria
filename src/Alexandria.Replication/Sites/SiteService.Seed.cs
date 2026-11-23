@@ -174,7 +174,7 @@ public sealed partial class SiteService
             {
                 if (incarnation.AdoptionHlc is { } hlc)
                 {
-                    merged = merged.Observed(hlc);
+                    merged = merged.Observed(hlc, environment.WallClock.GetUtcNow());
                 }
             }
 

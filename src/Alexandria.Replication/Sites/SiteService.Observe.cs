@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 
 namespace Alexandria.Replication.Sites;
@@ -49,7 +50,10 @@ public sealed partial class SiteService
     /// The alerts and dashboard figures: those of the guard (T-5); one for every change rejected,
     /// whichever rule turned it away (D-7); one for each peer that refused this site as not
     /// registered in the last exchange with it (K-4); one while changes are buffered as unknown
-    /// (D-9); and the lag of every stream of which something is applied, zero when its applied
+    /// (D-9); one per origin while changes of it are deferred for skew (T-4); one for each override
+    /// run here while its consequence stands (T-6); the two conditions of the drift alert, each
+    /// computed now with its figure and never latched, and the figure of the first always (T-8);
+    /// and the lag of every stream of which something is applied, zero when its applied
     /// watermark has reached the head the peer last reported and otherwise the wall clock less the
     /// creation time of the change at the watermark, never negative (T-7).
     /// </summary>
@@ -74,7 +78,8 @@ public sealed partial class SiteService
                 }));
                 alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
-                var unknown = (await BufferOf(reader, cancellationToken)).Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
+                var buffer = await BufferOf(reader, cancellationToken);
+                var unknown = buffer.Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
                 if (unknown.Count != 0)
                 {
                     alerts.Add(new SiteAlert(SiteAlertKind.BufferedUnknown)
@@ -83,8 +88,31 @@ public sealed partial class SiteService
                     });
                 }
 
+                alerts.AddRange(buffer.Where(b => b.Entry.Reason == BufferReason.ClockSkew)
+                    .GroupBy(b => b.Entry.OriginSite)
+                    .OrderBy(g => g.Key)
+                    .Select(g => new SiteAlert(SiteAlertKind.ClockSkewDeferred)
+                    {
+                        Origin = g.Key,
+                        Changes = [.. g.Select(b => new ChangeKey(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc))],
+                    }));
+
+                var now = _environment.Now();
+                var wall = now.WallClock;
+                alerts.AddRange(await SkewAcceptedAlerts(reader, wall, cancellationToken));
+                var ahead = Drift.HlcAheadOfWallClock(counter?.LastHlc, wall);
+                if (Drift.Raises(ahead, _environment.SkewBound))
+                {
+                    alerts.Add(new SiteAlert(SiteAlertKind.HlcAheadOfWallClock) { Origin = counter?.ClockAheadOrigin ?? _environment.Site, Figure = ahead });
+                }
+
+                var parted = Drift.WallClockParting(counter?.LastCorroboration, now);
+                if (Drift.Raises(parted, _environment.SkewBound))
+                {
+                    alerts.Add(new SiteAlert(SiteAlertKind.WallClockParted) { Figure = parted });
+                }
+
                 var heads = peers.SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
-                var wall = _environment.WallClock.GetUtcNow();
                 var lag = new Dictionary<OriginStream, TimeSpan>();
                 foreach (var cursor in await reader.Cursors(cancellationToken))
                 {
@@ -98,9 +126,26 @@ public sealed partial class SiteService
                     lag[cursor.Stream] = caughtUp || behind < TimeSpan.Zero ? TimeSpan.Zero : behind;
                 }
 
-                return new SiteReportObservation(alerts) { Lag = new ValueMap<OriginStream, TimeSpan>(lag) };
+                return new SiteReportObservation(alerts) { Lag = new ValueMap<OriginStream, TimeSpan>(lag), HlcAheadOfWallClock = ahead };
             },
             cancellationToken);
+
+    /// <summary>
+    /// One alert for each override run here whose consequence stands (T-6): the clock it carried this
+    /// site to is still ahead of the wall clock, read from its audit event's HLC, stamped above every
+    /// change it accepted. It names the origin whose stream it accepted, the audit event's target.
+    /// </summary>
+    private async Task<IEnumerable<SiteAlert>> SkewAcceptedAlerts(ISiteReader reader, DateTimeOffset wallClock, CancellationToken cancellationToken)
+    {
+        var wall = HlcClock.PhysicalOf(wallClock);
+        return (await reader.AuditEvents(AuditActions.SkewAccepted, _environment.Site, cancellationToken))
+            .Where(a => a.Hlc.PhysicalMilliseconds > wall)
+            .Select(a => new SiteAlert(SiteAlertKind.SkewAccepted)
+            {
+                Origin = a.TargetId is { } origin ? new SiteId(origin.Value) : null,
+                Subjects = a.TargetId is { } site ? [new EntityRef(EntityKind.Site, site)] : [],
+            });
+    }
 
     /// <summary>Every replicated row this site holds, table by table, each in key order.</summary>
     public Task<IReadOnlyList<ReplicatedRow>> ObserveRows(CancellationToken cancellationToken = default) =>

@@ -28,7 +28,7 @@ public sealed record ReceivedChange(ChangeId Id, Coordinates Coordinates, Hlc Hl
 /// Each change is flushed into the transaction before the next is judged, so that a later change of
 /// the batch sees what an earlier one created.
 /// </summary>
-internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTimeOffset now, RunningTime runTime)
+internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpan skewBound, DateTimeOffset now, RunningTime runTime)
 {
     private readonly HashSet<OriginStream> _touched = [];
 
@@ -100,6 +100,36 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
 
         context.Arrived.Clear();
         return left;
+    }
+
+    /// <summary>
+    /// The <c>accept-skew</c> override (T-6): passes every change of <paramref name="origin"/> deferred
+    /// for skew through the skew check as it is, in the order of streams and sequences, and does
+    /// nothing else. Each one's judgement continues from the check after it (D-7), so one of an
+    /// unknown type then waits as unknown and one whose dependencies are absent waits for them, and
+    /// the clock takes the HLC of each (T-3). What a change it applied makes exist releases what
+    /// waits for it, as after any batch (D-1). Returns what left the buffer and how many were passed.
+    /// </summary>
+    public async Task<(IReadOnlyList<ReceivedChange> Left, int Passed)> AcceptSkew(SiteId origin)
+    {
+        var left = new List<ReceivedChange>();
+        var passed = 0;
+        foreach (var entry in await Data.Buffer(Cancel))
+        {
+            if (entry.OriginSite != origin || entry.Reason != BufferReason.ClockSkew)
+            {
+                continue;
+            }
+
+            passed++;
+            if (await JudgeAgain(entry, skewAccepted: true) is { } outcome)
+            {
+                left.Add(outcome);
+            }
+        }
+
+        left.AddRange(await JudgeWaitingAgain());
+        return (left, passed);
     }
 
     /// <summary>
@@ -208,9 +238,10 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
     /// <summary>
     /// The order of judgement of an admitted change (D-7): the purge check, the skew check, an
     /// unknown type, dependencies, and then its own rule. The clock takes the HLC of every change
-    /// that passed the skew check, whatever becomes of it (T-3).
+    /// that passed the skew check, whatever becomes of it (T-3); a change deferred for skew leaves it
+    /// where it was. <paramref name="skewAccepted"/> is the override's pass through the check (T-6).
     /// </summary>
-    private async Task<ReceivedChange> Judge(ChangeEnvelope change)
+    private async Task<ReceivedChange> Judge(ChangeEnvelope change, bool skewAccepted = false)
     {
         // 1. The purge check (X-2): a stub is a no-op wherever it is received. The purge set arrives
         //    with package P0-13, which judges here a whole change with a purged entity in its scope.
@@ -219,15 +250,23 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
             return Outcome(change, ChangeDisposition.NoOpStub, moved: false);
         }
 
-        // 2. The skew check (T-4) arrives with package P0-10; until then every change passes it.
-        context.Counter = context.Counter.Observed(change.Hlc);
+        // 2. The skew check (T-4): more than the bound ahead of the reference time, the later of the
+        //    wall clock and the physical component of the site's HLC, is deferred, unaltered and
+        //    without moving the clock; exactly the bound is accepted. A change that passes moves the
+        //    clock before anything else is judged, and records the origin that carried it (T-3, T-8).
+        if (!skewAccepted && context.Counter.IsBeyondSkewBound(change.Hlc, now, skewBound))
+        {
+            return Waiting(change, BufferReason.ClockSkew, ValueSet<EntityRef>.Empty, moved: false);
+        }
+
+        context.Counter = context.Counter.Observed(change.Hlc, now);
 
         // 3. An unknown type, operation or removal version (D-9); and a change of a known type whose
         //    payload this build cannot read, which it does not know how to apply either. Nothing
         //    reads the payload before this.
         if (build.RuleOf(change) is not { } rule || !rule.CanRead(change))
         {
-            return Waiting(change, BufferReason.UnknownOperation, ValueSet<EntityRef>.Empty);
+            return Waiting(change, BufferReason.UnknownOperation, ValueSet<EntityRef>.Empty, moved: true);
         }
 
         // 4. Dependencies (D-1): what the change names, and for a change that is not a creation its
@@ -235,25 +274,34 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
         var missing = await Missing(change, rule);
         if (missing.Count != 0)
         {
-            return Waiting(change, BufferReason.MissingDependencies, missing);
+            return Waiting(change, BufferReason.MissingDependencies, missing, moved: true);
         }
 
         // 5. Its own rule.
         return Outcome(change, await rule.Apply(context, change), moved: true);
     }
 
-    private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry)
+    private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry, bool skewAccepted = false)
     {
         var row = await Data.ChangeById(entry.ChangeId, Cancel)
             ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
         var change = row.ToEnvelope();
-        var verdict = await Judge(change);
+        var verdict = await Judge(change, skewAccepted);
         if (verdict.Buffered is { } reason)
         {
             var missing = verdict.MissingDependencies;
             if (reason != entry.Reason || !missing.Equals(entry.MissingDependencies))
             {
-                await Data.Put(entry with { Reason = reason, MissingDependencies = missing }, Cancel);
+                // A change released from skew deferral that waits on for another reason has waited
+                // for that reason only from now: its time deferred for skew is never counted towards
+                // lost history (D-10). Otherwise the time it was first buffered stays.
+                var updated = entry with { Reason = reason, MissingDependencies = missing };
+                if (entry.Reason == BufferReason.ClockSkew)
+                {
+                    updated = updated with { ReceivedAt = now, BufferedRunTime = runTime };
+                }
+
+                await Data.Put(updated, Cancel);
                 await Data.Flush(Cancel);
             }
 
@@ -370,10 +418,8 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
         }
     }
 
-    private ReceivedChange Waiting(ChangeEnvelope change, BufferReason reason, ValueSet<EntityRef> missing)
-    {
-        return new ReceivedChange(change.Id, change.Coordinates, change.Hlc, change.Type) { Buffered = reason, MovedClock = true, MissingDependencies = missing };
-    }
+    private static ReceivedChange Waiting(ChangeEnvelope change, BufferReason reason, ValueSet<EntityRef> missing, bool moved) =>
+        new(change.Id, change.Coordinates, change.Hlc, change.Type) { Buffered = reason, MovedClock = moved, MissingDependencies = missing };
 
     private static ReceivedChange Outcome(ChangeEnvelope change, ChangeDisposition disposition, bool moved) =>
         new(change.Id, change.Coordinates, change.Hlc, change.Type) { Disposition = disposition, MovedClock = moved };

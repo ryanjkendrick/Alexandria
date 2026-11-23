@@ -29,6 +29,7 @@ internal sealed class ReceiveTransaction(
     IReadOnlyList<ChangeEnvelope> changes,
     OriginStream? stream,
     BuildProfile build,
+    TimeSpan skewBound,
     Func<DateTimeOffset> wallClock,
     Func<RunningTime> runTime,
     IBatchObserver? observer) : ISiteTransaction<BatchResult>
@@ -43,7 +44,7 @@ internal sealed class ReceiveTransaction(
         }
 
         var context = new ApplyContext(writer, counter, cancellationToken);
-        var receiver = new Receiver(context, build, wallClock(), runTime());
+        var receiver = new Receiver(context, build, skewBound, wallClock(), runTime());
         // A change rejected as above a fence ends the batch: the received cursor does not pass it,
         // since a fence can rise later (I-3) and the change must then be admitted (D-5). A change
         // rejected at admission for another reason is recorded, and the cursor may pass it.
