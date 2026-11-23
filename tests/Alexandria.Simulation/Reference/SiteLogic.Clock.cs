@@ -1,0 +1,317 @@
+using System.Text.Json.Nodes;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Reference;
+
+// Stage 3, clocks: the guard of T-5, corroboration, the skew check of T-4 and its override (T-6), and
+// the figures of T-8. What a site holds for them: the last HLC with the boot and monotonic reading of
+// the stamp, the time accepted when the boot began, and the readings of the last corroboration.
+
+internal sealed partial class SiteLogic
+{
+    public enum GuardState
+    {
+        Ok,
+        Jumped,
+        Uncorroborated,
+        CounterExhausted,
+    }
+
+    private long BoundMilliseconds => (long)Context.Settings.SkewBound.TotalMilliseconds;
+
+    private IMonotonicClock Monotonic => Context.Sources.Monotonic;
+
+    private long ElapsedMilliseconds(TimeSpan since) => (long)(Monotonic.SinceBootIncludingSuspend - since).TotalMilliseconds;
+
+    /// <summary>
+    /// T-5: the guard, judged now and never latched. The site's wall clock is compared with two references,
+    /// each carried forward by the suspend-counting time elapsed since: the last HLC, where it was taken in
+    /// this boot, and the time accepted when the boot began. The one that puts the wall clock less far
+    /// ahead decides.
+    /// </summary>
+    public GuardState Guard()
+    {
+        if (Store.Awaiting)
+        {
+            return GuardState.Uncorroborated;
+        }
+
+        var wall = WallMilliseconds;
+        long? ahead = null;
+        if (Store.LastHlc is { } last && Store.GuardBoot == Monotonic.CurrentBoot)
+        {
+            ahead = wall - (last.PhysicalMilliseconds + ElapsedMilliseconds(Store.GuardMono));
+        }
+
+        if (Store.AcceptedWall is { } accepted && Store.AcceptedBoot == Monotonic.CurrentBoot)
+        {
+            var fromAccepted = wall - (accepted.ToUnixTimeMilliseconds() + ElapsedMilliseconds(Store.AcceptedMono));
+            ahead = ahead is { } fromHlc ? Math.Min(fromHlc, fromAccepted) : fromAccepted;
+        }
+
+        if (ahead is { } figure && figure > BoundMilliseconds)
+        {
+            return GuardState.Jumped;
+        }
+
+        return Store.LastHlc is { IsLogicalCounterExhausted: true } counter && counter.PhysicalMilliseconds >= wall
+            ? GuardState.CounterExhausted
+            : GuardState.Ok;
+    }
+
+    /// <summary>T-5: a time is accepted; it is the second reference of the guard, and a corroboration event.</summary>
+    private void Accept()
+    {
+        Store.Awaiting = false;
+        Store.AcceptedWall = Now;
+        Store.AcceptedBoot = Monotonic.CurrentBoot;
+        Store.AcceptedMono = Monotonic.SinceBootIncludingSuspend;
+        Corroborate();
+    }
+
+    /// <summary>T-5, T-8: corroboration is an event; the site keeps the readings taken then, with the boot.</summary>
+    private void Corroborate()
+    {
+        Store.CorroboratedWall = Now;
+        Store.CorroboratedSinceBoot = Monotonic.SinceBootIncludingSuspend;
+        Store.CorroboratedBoot = Monotonic.CurrentBoot;
+    }
+
+    /// <summary>T-5: an exchange whose peer's clock agrees with this site's within the bound, the bound included, corroborates; one that disagrees corroborates nothing.</summary>
+    public void CorroborateByExchange(DateTimeOffset peerWall)
+    {
+        if (Math.Abs((peerWall - Now).TotalMilliseconds) > BoundMilliseconds)
+        {
+            return;
+        }
+
+        if (Store.Awaiting)
+        {
+            Accept();
+        }
+        else
+        {
+            Corroborate();
+        }
+    }
+
+    private bool HasPeer() => Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered);
+
+    /// <summary>
+    /// T-5: after a reboot the elapsed-time evidence is gone. A wall clock no further ahead of the last HLC
+    /// than the bound is accepted; so is one further ahead when the operating system reports its clock
+    /// synchronised; a site with no peer accepts it with an audit event; otherwise the time awaits
+    /// corroboration. A service restart within one boot needs none of this.
+    /// </summary>
+    public void OnStart()
+    {
+        if (Store.Incarnation is null || Store.AcceptedBoot == Monotonic.CurrentBoot)
+        {
+            return;
+        }
+
+        if (Store.LastHlc is not { } last
+            || WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds
+            || Context.Sources.Synchronisation.IsSynchronised)
+        {
+            Accept();
+        }
+        else if (!HasPeer())
+        {
+            Accept();
+            WriteClockAcceptedWithoutPeer();
+        }
+        else
+        {
+            Store.Awaiting = true;
+        }
+    }
+
+    private void WriteClockAcceptedWithoutPeer()
+    {
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, new EntityId(Site.Value)));
+        AddAudit(tx, AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, new EntityRef(EntityKind.Site, new EntityId(Site.Value)));
+    }
+
+    /// <summary>T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag.</summary>
+    private void LookAgainAtTheTime()
+    {
+        if (Store.Awaiting
+            && ((Store.LastHlc is { } last && WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds)
+                || Context.Sources.Synchronisation.IsSynchronised))
+        {
+            Accept();
+        }
+    }
+
+    /// <summary>The refusal of a write that the clock, a fence or an unfinished restore forbids, or null.</summary>
+    public Refusal? ReadOnlyRefusal(bool lookAgain = true)
+    {
+        if (Store.Incarnation is null)
+        {
+            return new Refusal(RefusalKind.NotAdopted);
+        }
+
+        if (IsFenced)
+        {
+            return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.IncarnationRetired };
+        }
+
+        if (Store.Mode == SiteMode.Maintenance)
+        {
+            return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Maintenance };
+        }
+
+        if (lookAgain)
+        {
+            LookAgainAtTheTime();
+        }
+
+        return Guard() switch
+        {
+            GuardState.Jumped => new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockJumped },
+            GuardState.Uncorroborated => new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated },
+            GuardState.CounterExhausted => new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted },
+            _ => null,
+        };
+    }
+
+    /// <summary>I-8: an instance whose incarnation is in the retired map is fenced for good.</summary>
+    public bool IsFenced => Store.Incarnation is { } incarnation && Store.Retired.ContainsKey(incarnation);
+
+    // ---- Stamping (T-2, T-3) ----------------------------------------------------------------------
+
+    /// <summary>T-2, T-3: one HLC for a transaction, above the last the site stamped or accepted.</summary>
+    public Hlc Stamp()
+    {
+        var last = Store.LastHlc;
+        var wall = WallMilliseconds;
+        var physical = Math.Max(wall, last?.PhysicalMilliseconds ?? 0);
+        uint logical = 0;
+        if (last is { } held && held.PhysicalMilliseconds == physical)
+        {
+            logical = held.IsLogicalCounterExhausted
+                ? throw new InvalidOperationException("The logical counter would overflow: writes stop (T-5).")
+                : held.Logical + 1;
+        }
+
+        var hlc = new Hlc(physical, logical, Site, CurrentStream.Incarnation);
+        if (physical > wall && (last is null || last.Value.PhysicalMilliseconds <= wall))
+        {
+            Store.ClockAheadOrigin = Site; // T-8: this site's own stamping put its clock ahead.
+        }
+
+        Store.LastHlc = hlc;
+        Store.GuardBoot = Monotonic.CurrentBoot;
+        Store.GuardMono = Monotonic.SinceBootIncludingSuspend;
+        return hlc;
+    }
+
+    /// <summary>T-3: the site's clock advances to every received change that passed the skew check.</summary>
+    private void AdvanceTo(Hlc received)
+    {
+        if (Store.LastHlc is { } last && last >= received)
+        {
+            return;
+        }
+
+        Store.LastHlc = received;
+        if (received.PhysicalMilliseconds > WallMilliseconds)
+        {
+            Store.ClockAheadOrigin = received.Site; // T-8: the origin of the change that last carried the clock ahead.
+        }
+    }
+
+    // ---- Skew (T-4, T-6) --------------------------------------------------------------------------
+
+    /// <summary>T-4: a change whose physical time is more than the bound ahead of the reference time, the later of the wall clock and the site's own last HLC. Exactly the bound is accepted.</summary>
+    private bool BeyondSkew(Hlc hlc) =>
+        hlc.PhysicalMilliseconds > Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0) + BoundMilliseconds;
+
+    /// <summary>T-4: the buffer is judged again in every exchange: a deferred change that passes the check now is released, and moves the clock.</summary>
+    private HashSet<ChangeRecord> ReleaseDeferred()
+    {
+        var released = new HashSet<ChangeRecord>();
+        foreach (var record in Store.Records.Where(r => r.Deferred).OrderBy(r => r.Arrival).ToList())
+        {
+            if (!BeyondSkew(record.Envelope.Hlc))
+            {
+                record.Deferred = false;
+                AdvanceTo(record.Envelope.Hlc);
+                released.Add(record);
+            }
+        }
+
+        return released;
+    }
+
+    /// <summary>T-6: the override passes the changes of one origin deferred for skew through the check as they are, moves the clock to each, and does nothing else.</summary>
+    private WriteOutcome<Done> AcceptSkew(AcceptSkew write)
+    {
+        var origin = Context.Directory.IdOf(write.Origin);
+        var released = new HashSet<ChangeRecord>();
+        foreach (var record in Store.Records.Where(r => r.Deferred && r.Envelope.Coordinates.Origin == origin).OrderBy(r => r.Arrival).ToList())
+        {
+            record.Deferred = false;
+            AdvanceTo(record.Envelope.Hlc);
+            released.Add(record);
+        }
+
+        Rejudge(null, [], released);
+        var tx = Begin(write.Actor);
+        AddAudit(tx, AuditClass.Administrative, AuditActions.SkewAccepted, new EntityRef(EntityKind.Site, new EntityId(origin.Value)));
+        return tx.Done(default(Done));
+    }
+
+    // ---- Alerts and figures (T-4, T-5, T-8) -----------------------------------------------------------
+
+    public IEnumerable<Alert> ClockAlerts(RegisterState rows)
+    {
+        switch (Guard())
+        {
+            case GuardState.Jumped:
+                yield return new Alert(AlertKind.ClockJumped, true);
+                break;
+            case GuardState.Uncorroborated:
+                yield return new Alert(AlertKind.ClockUncorroborated, true);
+                break;
+            case GuardState.CounterExhausted:
+                yield return new Alert(AlertKind.LogicalCounterExhausted, true);
+                break;
+        }
+
+        foreach (var origin in Store.Records.Where(r => r.Deferred).GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key))
+        {
+            yield return new Alert(AlertKind.ClockSkewDeferred, true)
+            {
+                Origin = origin.Key,
+                Changes = new ValueSet<ChangeRef>(origin.Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
+            };
+        }
+
+        foreach (var audit in rows.AuditEvents.Values.Where(a => a.Action == AuditActions.SkewAccepted && a.Site == Site && a.Target is not null))
+        {
+            yield return new Alert(AlertKind.SkewAccepted, true) { Origin = new SiteId(audit.Target!.Value.Id.Value) };
+        }
+
+        // T-8, first condition: the site's own HLC is ahead of its wall clock by more than the bound.
+        if (Store.LastHlc is { } last && last.PhysicalMilliseconds - WallMilliseconds > BoundMilliseconds)
+        {
+            yield return new Alert(AlertKind.HlcAheadOfWallClock, true)
+            {
+                Origin = Store.ClockAheadOrigin ?? Site,
+                Figure = TimeSpan.FromMilliseconds(last.PhysicalMilliseconds - WallMilliseconds),
+            };
+        }
+
+        // T-8, second condition: the wall clock has parted from the suspend-counting clock since the last corroboration, either way.
+        if (Store.CorroboratedWall is { } wall && Store.CorroboratedBoot == Monotonic.CurrentBoot && Store.CorroboratedSinceBoot is { } mono)
+        {
+            var parted = (Now - wall) - (Monotonic.SinceBootIncludingSuspend - mono);
+            if (Math.Abs(parted.TotalMilliseconds) > BoundMilliseconds)
+            {
+                yield return new Alert(AlertKind.WallClockParted, true) { Figure = parted.Duration() };
+            }
+        }
+    }
+}

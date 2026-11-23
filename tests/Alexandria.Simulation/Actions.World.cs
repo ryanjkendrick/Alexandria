@@ -125,9 +125,11 @@ public abstract record ClockStep
     /// looks at the operating system's flag (<paramref name="OperatingSystemSynchronised"/>, then
     /// as <see cref="SetOperatingSystemSynchronised"/> sets it) when it starts and at every write,
     /// and at its peer's clock at every exchange, whether it pulls or answers; a site with no peer
-    /// accepts the time with an audit event. Once a time is accepted, the flag is not read again
-    /// until the next reboot, and the guard measures from the accepted time. The guard is judged
-    /// at each write and is not latched: a write that finds the clock put right is accepted.
+    /// accepts the time with an audit event. A received change applied while the time waits moves
+    /// the HLC but is no corroboration of this site's clock. Once a time is accepted, the flag is
+    /// not read again until the next reboot, and the guard measures from the accepted time. The
+    /// guard is judged at each write and is not latched: a write that finds the clock put right is
+    /// accepted.
     /// </summary>
     public sealed record Reboot(TimeSpan Downtime, bool OperatingSystemSynchronised) : ClockStep
     {
@@ -290,7 +292,10 @@ public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 /// <see cref="StopBeforeReplay"/>: isolated, opens isolated; with <see cref="Rejoin"/>, runs the
 /// pruned-history check, replays by pulling from the peer to the high-water mark captured then,
 /// and opens, or opens degraded if the peer is unreachable and <see cref="OpenDegradedIfUnreachable"/>.
-/// The new instance is judged by T-5 as after a reboot.
+/// The new instance is judged by T-5 at its adoption, as after a reboot, against the last HLC the
+/// backup holds: a time beyond the skew bound is accepted on the operating system's flag or on the
+/// peer's clock in the incarnation answer, a site with no peer accepts it with an audit event, and
+/// otherwise the adoption is refused as uncorroborated.
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -337,7 +342,12 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// <summary>
 /// Ends a restore or seed stopped before its replay: checks that the cursors reached the high-water
 /// mark and nothing below it is buffered, and opens the instance; otherwise reports
-/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance.
+/// <see cref="RestoreStep.Replaying"/> and leaves it in maintenance. An instance that learned
+/// during its replay that its incarnation is retired does not open: it reports
+/// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and
+/// completing it again answers the same (I-8). Completing a restore or seed that is loaded and not
+/// adopted answers as the refused load did and does not throw; which step reports a refused
+/// adoption is decided in P0-11.
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 
@@ -347,13 +357,18 @@ public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 /// <summary>
 /// Rebuilds one of the world's two sites from a seed export taken at the other into a new instance
 /// (phase 0 worlds have two sites, ruling Q2): the earlier instance of that site is stopped, the new
-/// one starts with empty site-local tables, serves no embedding space, loads the rows and starting
-/// cursors, adopts a fresh incarnation (judged by T-5 as after a reboot), then catches up and opens,
-/// or stops before catching up with the high-water mark captured. If the exporter had deregistered
-/// the rebuilt site, it is registered again there before this action, because loading the seed
-/// makes the read-only incarnation call, which would otherwise meet the refusal (K-4). An exporter
-/// that never registered the rebuilt site refuses the call as not registered, and the load treats
-/// it as a peer it cannot reach (K-4, I-6).
+/// one starts with empty site-local tables but for the exporter, which its adoption registers as an
+/// enabled peer (K-4), serves no embedding space, loads the rows and starting cursors, adopts a
+/// fresh incarnation, then catches up and opens, or stops before catching up with the high-water
+/// mark captured. The adoption is judged by T-5 against the seed's HLC: a time beyond the skew
+/// bound is accepted on the operating system's flag or on the exporter's clock in the incarnation
+/// answer, and otherwise the adoption is refused as uncorroborated. The cursor of the rebuilt
+/// site's own retired incarnation starts at what the seed holds, and its fence and the high-water
+/// mark at the highest sequence known (I-7). If the exporter had deregistered the rebuilt site, it
+/// is registered again there before this action, because loading the seed makes the read-only
+/// incarnation call, which would otherwise meet the refusal (K-4). An exporter that is out of
+/// reach, or never registered the rebuilt site and refuses the call as not registered, is a peer
+/// the load cannot reach, and the seed opens, not degraded (K-4, I-6).
 /// </summary>
 public sealed record SeedSite(SeedRef Seed, SiteRef Rebuild) : SimulationAction<RestoreReport>
 {

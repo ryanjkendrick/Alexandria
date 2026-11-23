@@ -4,7 +4,6 @@
 # specification tests. A line that matches no test, or no case, fails the meta-test.
 
 # The worked examples of the specification-test support (Spec/Support/Examples), one per group.
-C-003 0
 C-004 0
 C-012 0
 C-013 0
@@ -51,9 +50,6 @@ C-076 0
 # worked examples; C-001, C-005 and C-052 pass at P0-8. C-118 to C-121 are P0-8 cases placed at
 # P0-9. C-030, C-112, C-122, C-123 and C-124 carry P0-8 rule tests that can first pass in later
 # packages; the P0-8 tests on C-002, C-017, C-059, C-066 and C-097 rely on the lines above.
-C-001 0
-C-005 0
-C-052 0
 C-118 0
 C-119 0
 C-120 0
@@ -115,6 +111,20 @@ C-069 0
 C-088 0
 C-099 0
 C-103 0
+
+# Group P0-14 (Spec/P0-14: redaction and conversations). C-092 and C-093 are listed above. C-080
+# and C-093 first pass at P0-15 (a citation needs a generation), C-091 and C-105 at P0-16
+# (retention); the P0-14 clauses of C-080, C-093 and C-105 are tested on C-078 and C-065.
+C-053 0
+C-065 0
+C-078 0
+C-079 0
+C-080 0
+C-081 0
+C-082 0
+C-091 0
+C-100 0
+C-105 0
 
 # Group P0-15 (Spec/P0-15): derived data. C-038, C-063, C-076, C-087, C-112 and C-124 are listed
 # above and carry this group's tests too. C-036 prunes a change-log entry and first passes at P0-16.

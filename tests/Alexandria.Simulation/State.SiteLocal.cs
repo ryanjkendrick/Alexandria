@@ -2,7 +2,9 @@ namespace Alexandria.Simulation;
 
 /// <summary>
 /// One instance's replication machinery: mode, clocks, incarnations and fences, cursors, the
-/// buffer and its peers. Site-local; two sites are not expected to agree on it.
+/// buffer and its peers. Site-local; two sites are not expected to agree on it. Its
+/// <see cref="CurrentIncarnation"/> is the incarnation this instance writes under, or wrote under
+/// before it was fenced (I-8).
 /// </summary>
 public sealed record ReplicationState(
     SiteId Site,
@@ -23,8 +25,11 @@ public sealed record ReplicationState(
     public Hlc? LastHlc { get; init; }
 
     /// <summary>
-    /// Every incarnation of every site this instance knows: the current one of each site with its
-    /// adoption HLC, and the retired ones with their fences (I-3 to I-5; ruling M3).
+    /// Every incarnation of every site this instance knows: the current one of each site, where
+    /// one is current, with its adoption HLC, and the retired ones with their fences (I-3 to I-5;
+    /// ruling M3). None of a site is current when a request retired its incarnation before the
+    /// site's new one is known (I-5). A fenced instance lists its own incarnation as retired, with
+    /// the raised fence (I-8).
     /// </summary>
     public ValueList<KnownIncarnation> Incarnations { get; init; } = ValueList<KnownIncarnation>.Empty;
 

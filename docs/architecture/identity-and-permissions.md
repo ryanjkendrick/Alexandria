@@ -187,8 +187,10 @@ the last entry can never widen access.
 ## Administration
 
 - A first-run wizard creates the bootstrap local administrator and, optionally, the directory
-  connection. Local accounts can be disabled once directory login works, except for break-glass
-  accounts flagged as such.
+  connection. Initialising the site writes, in one transaction, the site's row, the administrator
+  and one administrative audit event: the bootstrap is audited like any other administrative act
+  (see the data model). Local accounts can be disabled once directory login works, except for
+  break-glass accounts flagged as such.
 - Admins see effective permissions per user ("why can this person see this project?") including
   the group chain that granted it.
 - Removing a member, a local group member, a label, a role or an allow-list entry writes a

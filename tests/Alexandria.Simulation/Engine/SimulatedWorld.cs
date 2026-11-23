@@ -146,10 +146,12 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     /// <summary>
     /// The first site is initialised with the bootstrap administrator and, with RegisterPeers,
-    /// registers the second; the second is seeded from it, completes, and registers the first. The
-    /// link is up while this happens and is then set as the spec says. The second site must end
-    /// open. It then holds changes the first has not pulled (its adoption, its registration): the
-    /// build does not settle, so that a world needs no exchange to exist.
+    /// registers the second; the second is seeded from it and completes. Loading the seed registers
+    /// the first at the second (the product's adoption does it), so the engine registers nothing
+    /// there, and with RegisterPeers = false only the first site has no peer. The link is up while
+    /// this happens and is then set as the spec says. The second site must end open. It then holds
+    /// changes the first has not pulled (its adoption, its registration): the build does not settle,
+    /// so that a world needs no exchange to exist.
     /// </summary>
     internal async Task Build(CancellationToken cancellationToken)
     {
@@ -198,11 +200,6 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         {
             throw new InvalidOperationException(
                 $"{second} did not open while the world was built: {step} answered {report.Step}.");
-        }
-
-        if (Spec.RegisterPeers)
-        {
-            await Register(second, first.Ref);
         }
 
         SetLinkState(first.Ref, second.Ref, Spec.Connected);
