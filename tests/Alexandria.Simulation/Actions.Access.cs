@@ -6,7 +6,8 @@ namespace Alexandria.Simulation;
 /// Creates a principal. A directory principal's identifier is derived from provider, realm and
 /// external identifier (N-2), so the same one created at two sites is one row; a local one is a
 /// UUID v7 (N-1).
-/// Logs: <c>Principal.Create</c>.
+/// Logs: <c>Principal.Create</c>; for a directory principal the site already holds, nothing, or a
+/// <c>Principal.Update</c> of the registers that differ (N-2).
 /// </summary>
 public sealed record CreatePrincipal(SiteRef Site, EntityRef Actor, PrincipalSpec Principal)
     : SiteWrite<EntityRef>(Site, Actor);

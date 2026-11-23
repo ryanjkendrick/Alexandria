@@ -156,7 +156,7 @@ public sealed record Restore(SiteRef Site, EntityRef Actor, EntityRef Target) : 
 
 /// <summary>
 /// Creates a label; its identifier is derived from the normalised name (N-2).
-/// Logs: <c>Label.Create</c>.
+/// Logs: <c>Label.Create</c>, or nothing where the site already holds the label.
 /// </summary>
 public sealed record CreateLabel(SiteRef Site, EntityRef Actor, string Name) : SiteWrite<EntityRef>(Site, Actor);
 
