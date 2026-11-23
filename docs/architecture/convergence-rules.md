@@ -249,26 +249,34 @@ of that site is current until an update brings one; the `Site` row goes on showi
 incarnation it showed last, which the retired map holds.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
-`CurrentIncarnationHlc` values the peer reports into its own HLC before adopting its new
-incarnation, and a seed does the same with its exporter. A peer that refuses the request as not
-registered (K-4), or that a transport failure keeps out of reach, is one it cannot reach. A restore
-that cannot reach its peer opens degraded, and only on the operator's acknowledgement, because it
-may lack its own site's later writes, which the peer holds. A seed that cannot reach its exporter
-opens, and not degraded: it adopts a fresh incarnation from the exporter's own state and lacks
-only what replication brings.
+`CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
+HLC before adopting its new incarnation, and a seed does the same with its exporter. That is all the
+contest of I-5 needs: the new incarnation adopts above every other incarnation of its site. The
+adoption HLCs of another site's incarnations are not merged: another site's clock reaches this one
+only through changes that pass the skew check (T-4), or the merge would be an override nobody ran. A
+restore whose mark was pending because its peer was out of reach makes the same check when the peer
+answers, and adopts afresh where the peer holds an incarnation of the site with a higher adoption
+HLC. A peer that refuses the request as not registered (K-4), or that a transport failure keeps out
+of reach, is one it cannot reach. A restore that cannot reach its peer opens degraded, and only on
+the operator's acknowledgement, because it may lack its own site's later writes, which the peer
+holds. A seed that cannot reach its exporter opens, and not degraded: it adopts a fresh incarnation
+from the exporter's own state and lacks only what replication brings.
 
 **I-7. Retired streams are ordinary streams.** Every cycle pulls every known incarnation of every
-site up to its fence, including the puller's own retired incarnations held by the peer. A cursor
-is never pruned: a complete retired stream is a no-op until its fence rises. A site keeps a cursor
-for an incarnation of its own that it has retired as well, starting at the sequence that incarnation
-had reached, so that its own earlier changes count as applied (P-6). At a restore that is the
-sequence the backup holds; at a seed, the sequence of that stream the seed holds. The fence of that
-incarnation, and the high-water mark the replay drains to, are each the highest sequence known (the
-loaded rows' own, the peer's head and its fence) and are kept apart from the cursor, so that a
-stream the peer holds further than the loaded rows is pulled from the cursor up to the fence before
-the site opens. A responder serves every
-stream it holds, whoever its origin: that is what makes a site's own retired streams reachable. It
-is not forwarding between three live sites, which is out of scope.
+site up to its fence, including the puller's own retired incarnations held by the peer. A cursor is
+never pruned: a complete retired stream is a no-op until its fence rises. A site keeps a cursor for
+an incarnation of its own that it has retired as well, starting at the sequence that incarnation had
+reached, so that its own earlier changes count as applied (P-6). At a restore that is the sequence
+the backup holds; at a seed, the sequence of that stream the seed holds. The fence of that
+incarnation is the highest sequence known (the loaded rows' own, the peer's head and its fence). The
+high-water mark the replay drains to is the highest sequence a holder in reach has received: what
+the loaded rows hold and the head the peer reports. A fence bounds what is admitted and never the
+mark: what lies between the peer's head and a fence was never reported before its instance was lost
+(I-8), and a mark set there could never be reached. Fence and mark are kept apart from the cursor,
+so that a stream the peer holds further than the loaded rows is pulled from the cursor before the
+site opens. A responder serves every stream it holds, whoever its origin: that is what makes a
+site's own retired streams reachable. It is not forwarding between three live sites, which is out of
+scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -519,11 +527,12 @@ behind therefore ends at step 5 or step 8, and does not hold the applied waterma
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
 pull. The *applied* watermark is the highest sequence below which nothing is buffered, and drives
-lag, acknowledgement and retention. A change rejected at admission as above a fence (I-2) is none
-of the three, and the received cursor does not pass it: a fence can rise later (I-3), and the
-change must then be pulled again. The batch that meets one stops there. A change rejected because
-its coordinates are held under another identifier is recorded as rejected, and the cursor may
-pass it.
+lag, acknowledgement and retention. A change rejected at admission as above a fence (I-2) is none of
+the three, and the received cursor does not pass it: a fence can rise later (I-3), and the change
+must then be pulled again. The batch that meets one stops there, and the record of that rejection is
+removed when the change is admitted under the raised fence, so that its alert stands only while a
+rejection stands. A change rejected because its coordinates are held under another identifier is
+recorded as rejected, and the cursor may pass it.
 
 A change buffered for a missing dependency is judged again when what it waits for arrives, in the
 batch that brings it and not only at the next exchange, so that the applied watermark is held back

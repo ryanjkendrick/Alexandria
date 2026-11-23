@@ -346,8 +346,8 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// during its replay that its incarnation is retired does not open: it reports
 /// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and
 /// completing it again answers the same (I-8). Completing a restore or seed that is loaded and not
-/// adopted answers as the refused load did and does not throw; which step reports a refused
-/// adoption is decided in P0-11.
+/// adopted attempts the adoption again; while it is still refused the report is
+/// <see cref="RestoreStep.Replaying"/> with the refusal, as the load's was.
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 
