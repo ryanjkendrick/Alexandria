@@ -313,6 +313,90 @@ public sealed class RestoreStateMachineTests
         (await w.Act(new CreateProject(restored.Instance, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.NotAdopted);
     }
 
+    // Step 3 judges only what the site needs: a holder whose only row of a stream lies above what it
+    // has received (a forged change held in its buffer, at coordinates the origin never reaches)
+    // serves that stream from far above, but holds no more of it than the restoring site does, so a
+    // healthy restore is not stopped for pruned history.
+    [Fact]
+    public async Task A_holder_whose_only_rows_of_a_stream_lie_above_what_it_received_does_not_stop_a_restore_that_needs_nothing_of_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        var last = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "last of A's stream" })).Last();
+        await w.Settle();
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        var backup = await w.TakeBackup(w.A);
+        var absent = new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("01900000-0000-7000-8000-0000000b0001")));
+        (await w.DeliverForged(b2, last, new Forgery.ExtraDependency(absent))).Delivered.Single()
+            .AssertBuffered(BufferReason.MissingDependencies, "a forged change of A's stream, held in B's buffer far above what B received");
+        Assert.Null(await w.StoredChange(b2, last));
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+
+        Assert.Equal(RestoreStep.Open, restored.Step);
+        (await w.Report(restored.Instance)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+    }
+
+    // A restore that rejoins with its peer out of reach and no acknowledgement waits with its mark
+    // pending. When completing it reaches the peer, the peer (re-seeded meanwhile) can serve the
+    // site's own earlier stream only from above what the backup holds: the capture records pruned
+    // history, and the restore reports it whenever it is completed again, writing nothing more.
+    [Fact]
+    public async Task A_pending_mark_captured_when_the_peer_cannot_serve_the_site_records_pruned_history_and_the_restore_writes_nothing_more()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup" });
+        await w.Settle();
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        await w.Cut(w.A, b2);
+
+        var waiting = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+        Assert.Equal(RestoreStep.Replaying, waiting.Step);
+        await w.Heal(waiting.Instance, b2);
+        var logBefore = (await w.Log(waiting.Instance)).Changes;
+
+        var captured = await w.Act(new CompleteRestore(waiting.Instance));
+        var again = await w.Act(new CompleteRestore(waiting.Instance));
+
+        Assert.Equal((RestoreStep.PrunedHistory, RestoreStep.PrunedHistory), (captured.Step, again.Step));
+        var r = await w.Replication(waiting.Instance);
+        Assert.Equal((SiteMode.Maintenance, RestoreStep.PrunedHistory), (r.Mode, r.RestoreStep));
+        (await w.Report(waiting.Instance)).AssertAlertActive(AlertKind.PrunedHistory);
+        Assert.Equal(logBefore, (await w.Log(waiting.Instance)).Changes);
+    }
+
+    // Enabling replication after an isolated restore, where the peer (re-seeded meanwhile) can serve
+    // the site's own earlier stream only from above what the backup holds, is refused for pruned
+    // history: the site stays opened isolated, and its state keeps the finding, which its report
+    // shows afterwards.
+    [Fact]
+    public async Task Enabling_replication_that_meets_pruned_history_keeps_the_site_isolated_and_records_the_finding_in_its_state()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup" });
+        await w.Settle();
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        var isolated = await w.Restore(new RestoreBackup(backup));
+        Assert.Equal(RestoreStep.OpenIsolated, isolated.Step);
+        (await w.Report(isolated.Instance)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+
+        var enabled = await w.Act(new EnableReplication(isolated.Instance));
+
+        Assert.Equal(RestoreStep.PrunedHistory, enabled.Step);
+        Assert.Equal(SiteMode.OpenIsolated, (await w.Replication(isolated.Instance)).Mode);
+        (await w.Report(isolated.Instance)).AssertAlertActive(AlertKind.PrunedHistory);
+        Assert.Null(await w.StoredChange(isolated.Instance, (await w.Log(b2)).Changes.Last().Ref));
+    }
+
     // The same position met by a site already open (lead's question): A is restored from the old
     // backup while B is out of reach and opens degraded; B was re-seeded meanwhile, and took one
     // more change of A's earlier stream after its seed point. When the link returns, A's own earlier
