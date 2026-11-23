@@ -138,6 +138,13 @@ public enum SiteAlertKind
     /// serve from where this site holds it, which therefore cannot advance from that peer.
     /// </summary>
     PrunedHistory,
+
+    /// <summary>
+    /// P-9: a peer's rule version, as it last reported it, is below this site's minimum compatible
+    /// version; this site refuses to replicate with it. It names the peer, and stands until the
+    /// peer reports a version this site replicates with.
+    /// </summary>
+    PeerBelowMinimumRuleVersion,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -170,6 +177,12 @@ public sealed record SiteReportObservation(IReadOnlyList<SiteAlert> Alerts)
     /// dashboard always shows whatever its size; null before the site has an HLC.
     /// </summary>
     public TimeSpan? HlcAheadOfWallClock { get; init; }
+
+    /// <summary>
+    /// P-9: a registered peer last reported a rule version other than the one this site runs, so the
+    /// claim that the two sites' projections are equal is suspended, and the dashboard says so.
+    /// </summary>
+    public bool ProjectionsMayDiffer { get; init; }
 }
 
 /// <summary>An instance's clocks as it reads them now, with the readings of the last corroboration.</summary>

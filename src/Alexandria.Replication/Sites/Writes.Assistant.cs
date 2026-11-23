@@ -72,7 +72,7 @@ public sealed class SetProjectPolicyWrite(
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (await reader.Find<ProjectRow>(project, cancellationToken) is null
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null || await SiteSees.ProjectDeleted(reader, project, cancellationToken)
             || (defaultProfile is { Value: { } profile } && await reader.Find<ModelProfileRow>(profile, cancellationToken) is null))
         {
             return WriteRefusal.Invalid;

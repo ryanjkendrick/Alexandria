@@ -56,9 +56,11 @@ public sealed partial class SiteService
     /// (D-9); one per origin while changes of it are deferred for skew (T-4); one for each override
     /// run here while its consequence stands (T-6); the two conditions of the drift alert, each
     /// computed now with its figure and never latched, and the figure of the first always (T-8);
-    /// and the lag of every stream of which something is applied, zero when its applied
+    /// the lag of every stream of which something is applied, zero when its applied
     /// watermark has reached the head the peer last reported and otherwise the wall clock less the
-    /// creation time of the change at the watermark, never negative (T-7).
+    /// creation time of the change at the watermark, never negative (T-7); and, from the rule
+    /// versions the peers last reported, one alert per peer below this build's minimum and whether
+    /// the claim of equal projections is suspended (P-9).
     /// </summary>
     public Task<SiteReportObservation> ObserveReport(CancellationToken cancellationToken = default) =>
         _store.Read(
@@ -132,7 +134,19 @@ public sealed partial class SiteService
                     lag[cursor.Stream] = caughtUp || behind < TimeSpan.Zero ? TimeSpan.Zero : behind;
                 }
 
-                return new SiteReportObservation(alerts) { Lag = new ValueMap<OriginStream, TimeSpan>(lag), HlcAheadOfWallClock = ahead };
+                // P-9: the versions each registered peer last reported, against this build's.
+                var rules = _build.Rules;
+                alerts.AddRange(peers
+                    .Where(p => p.IsPeer && p.LastReportedRuleVersion is { } version && version < rules.MinimumCompatible.Value)
+                    .Select(p => new SiteAlert(SiteAlertKind.PeerBelowMinimumRuleVersion) { Origin = p.Site }));
+                var differ = peers.Any(p => p.IsPeer && p.LastReportedRuleVersion is { } version && version != rules.Current.Value);
+
+                return new SiteReportObservation(alerts)
+                {
+                    Lag = new ValueMap<OriginStream, TimeSpan>(lag),
+                    HlcAheadOfWallClock = ahead,
+                    ProjectionsMayDiffer = differ,
+                };
             },
             cancellationToken);
 

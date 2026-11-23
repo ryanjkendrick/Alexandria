@@ -1,6 +1,7 @@
 using System.Security.Cryptography;
 using System.Text;
 using Alexandria.Core;
+using Alexandria.Core.Projections;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
 
@@ -8,7 +9,9 @@ namespace Alexandria.Replication.Sites;
 
 // The local writes of content: projects, pages and their revisions, documents and their versions,
 // attachments, moves and labels. Each validates under the exclusion and records its changes, whose
-// rows the changes' own rules write (StampedWriter.Record). Deletes and restores arrive with P0-12.
+// rows the changes' own rules write (StampedWriter.Record). A write to a project the site sees as
+// deleted, or to anything in it, is refused as invalid (P-6); deletes and restores, with the two
+// exceptions of P-6, are in Writes.Liveness.cs.
 
 /// <summary>The fields of a project an update writes; null leaves a field.</summary>
 public sealed record ProjectEdit(FieldValue<string>? RequestedKey, FieldValue<string>? Name, FieldValue<ProjectVisibility>? Visibility, FieldValue<bool>? IsArchived);
@@ -21,12 +24,9 @@ internal static class Valid
 {
     /// <summary>
     /// A project key (P-3): ASCII letters, digits and hyphens, not empty. Keys are compared and stored
-    /// in their normalised form, their lower-case form.
+    /// in their normalised form, their lower-case form; null when the key is not one.
     /// </summary>
-    public static string? Key(string? key) =>
-        !string.IsNullOrEmpty(key) && key.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-')
-            ? key.ToLowerInvariant()
-            : null;
+    public static string? Key(string? key) => ProjectKeys.IsValid(key) ? ProjectKeys.Normalise(key!) : null;
 
     /// <summary>
     /// The hash and size of a file's bytes, computed when the write is made and before its
@@ -55,6 +55,66 @@ internal static class Valid
         };
 }
 
+/// <summary>
+/// What a local write reads of the projections it is refused or decided by: whether the site sees a
+/// project as deleted (P-6), the project a page, document or attachment is in by its registers, and
+/// whether the site sees a page or document as deleted or delete-conflicted (P-5). These are what
+/// the site can see; a handler reads them to decide what it records, and no rule reads them (P-1).
+/// </summary>
+internal static class SiteSees
+{
+    /// <summary>Whether this site sees the project as deleted (P-6).</summary>
+    public static async Task<bool> ProjectDeleted(ISiteReader reader, EntityId project, CancellationToken cancellationToken) =>
+        (await reader.ProjectsProjected([project], cancellationToken)).GetValueOrDefault(project)?.IsDeleted == true;
+
+    /// <summary>
+    /// Whether the content is in a project this site sees as deleted: a page or document by its
+    /// <c>ProjectId</c> register, an attachment by its page's.
+    /// </summary>
+    public static async Task<bool> InDeletedProject(ISiteReader reader, EntityRef content, CancellationToken cancellationToken) =>
+        await ProjectOf(reader, content, cancellationToken) is { } project && await ProjectDeleted(reader, project, cancellationToken);
+
+    /// <summary>The project of a page or document by its register, of an attachment by its page's; null when the row is absent.</summary>
+    public static async Task<EntityId?> ProjectOf(ISiteReader reader, EntityRef content, CancellationToken cancellationToken)
+    {
+        if (content.Kind == EntityKind.Page)
+        {
+            return (await reader.Find<PageRow>(content.Id, cancellationToken))?.ProjectId;
+        }
+
+        if (content.Kind == EntityKind.Document)
+        {
+            return (await reader.Find<DocumentRow>(content.Id, cancellationToken))?.ProjectId;
+        }
+
+        return content.Kind == EntityKind.Attachment && await reader.Find<AttachmentRow>(content.Id, cancellationToken) is { } attachment
+            ? (await reader.Find<PageRow>(attachment.PageId, cancellationToken))?.ProjectId
+            : null;
+    }
+
+    /// <summary>Whether this site sees a page or document as deleted or delete-conflicted (P-5).</summary>
+    public static async Task<bool> DeletedOrConflicted(ISiteReader reader, EntityRef content, CancellationToken cancellationToken)
+    {
+        if (content.Kind == EntityKind.Page)
+        {
+            return (await reader.PagesProjected([content.Id], cancellationToken)).GetValueOrDefault(content.Id) is { } page
+                && (page.IsDeleted || page.IsDeleteConflicted);
+        }
+
+        return (await reader.DocumentsProjected([content.Id], cancellationToken)).GetValueOrDefault(content.Id) is { } document
+            && (document.IsDeleted || document.IsDeleteConflicted);
+    }
+
+    /// <summary>The effective heads this site sees for a page or document (P-4): what a delete of it records (P-5).</summary>
+    public static async Task<ValueSet<EntityId>> Heads(ISiteReader reader, EntityRef content, CancellationToken cancellationToken)
+    {
+        var graph = content.Kind == EntityKind.Page
+            ? (await reader.RevisionsOf(content.Id, cancellationToken)).Select(r => new GraphNode(r.Id, r.ParentRevisionId, r.MergedFromRevisionIds, r.Hlc)).ToList()
+            : (await reader.VersionsOf(content.Id, cancellationToken)).Select(v => new GraphNode(v.Id, v.ParentVersionId, v.MergedFromVersionIds, v.Hlc)).ToList();
+        return RevisionGraph.Project(graph).EffectiveHeads;
+    }
+}
+
 /// <summary>Creates a project (P-3: the requested key is a register, the key a projection); its key a UUID v7 (N-1).</summary>
 public sealed class CreateProjectWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, string requestedKey, string name)
     : LocalWrite<EntityRef>(environment, runTime)
@@ -75,13 +135,13 @@ public sealed class CreateProjectWrite(SiteEnvironment environment, Func<Running
     }
 }
 
-/// <summary>Writes project registers, each with its own HLC (R-2).</summary>
+/// <summary>Writes project registers, each with its own HLC (R-2); refused in a project this site sees as deleted (P-6).</summary>
 public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, ProjectEdit edit)
     : LocalWrite<bool>(environment, runTime)
 {
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (await reader.Find<ProjectRow>(project, cancellationToken) is null)
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null || await SiteSees.ProjectDeleted(reader, project, cancellationToken))
         {
             return WriteRefusal.Invalid;
         }
@@ -109,8 +169,8 @@ public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<Running
 
 /// <summary>
 /// Creates a page with its first revision, two changes in one transaction so that no revision text
-/// travels in the page's own change (X-9). The page needs its project and its requested parent, a
-/// page of the same project (D-1).
+/// travels in the page's own change (X-9). The page needs its project, which this site does not
+/// see as deleted (P-6), and its requested parent, a page of the same project (D-1).
 /// </summary>
 public sealed class CreatePageWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string text, EntityId? parent, string? position)
@@ -118,7 +178,8 @@ public sealed class CreatePageWrite(
 {
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || text is null)
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || text is null
+            || await SiteSees.ProjectDeleted(reader, project, cancellationToken))
         {
             return WriteRefusal.Invalid;
         }
@@ -137,14 +198,17 @@ public sealed class CreatePageWrite(
     }
 }
 
-/// <summary>Writes page registers with their per-field HLCs (R-2); a requested parent is a page of the same project.</summary>
+/// <summary>
+/// Writes page registers with their per-field HLCs (R-2); a requested parent is a page of the same
+/// project. Refused in a project this site sees as deleted (P-6).
+/// </summary>
 public sealed class UpdatePageWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, PageEdit edit)
     : LocalWrite<bool>(environment, runTime)
 {
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         var row = await reader.Find<PageRow>(page, cancellationToken);
-        if (row is null)
+        if (row is null || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken))
         {
             return WriteRefusal.Invalid;
         }
@@ -166,9 +230,10 @@ public sealed class UpdatePageWrite(SiteEnvironment environment, Func<RunningTim
 /// <summary>
 /// Moves a page or document into a project: its <c>ProjectId</c> register, whose write's coordinates
 /// become its membership coordinates (N-3), and for a page its requested parent. With descendants,
-/// every page that this site sees below it by the requested parents of the pages of its project is
+/// every page that this site sees below it in its project's tree, the projected tree of P-2, is
 /// moved too, each by a change of its own in tree order and keeping its own parent register, all in
-/// the one transaction.
+/// the one transaction. Refused when this site sees the project it leaves or the one it enters as
+/// deleted (P-6).
 /// </summary>
 public sealed class MoveWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityRef target, EntityId project, EntityId? parent, bool withDescendants)
@@ -178,30 +243,41 @@ public sealed class MoveWrite(
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
-        if (await reader.Find<ProjectRow>(project, cancellationToken) is null)
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null || await SiteSees.ProjectDeleted(reader, project, cancellationToken))
         {
             return WriteRefusal.Invalid;
         }
 
         if (target.Kind == EntityKind.Document)
         {
-            return await reader.Find<DocumentRow>(target.Id, cancellationToken) is null || parent is not null ? WriteRefusal.Invalid : null;
+            var document = await reader.Find<DocumentRow>(target.Id, cancellationToken);
+            return document is null || parent is not null || await SiteSees.ProjectDeleted(reader, document.ProjectId, cancellationToken)
+                ? WriteRefusal.Invalid
+                : null;
         }
 
         var page = target.Kind == EntityKind.Page ? await reader.Find<PageRow>(target.Id, cancellationToken) : null;
-        if (page is null || (parent is { } id && (id == target.Id || (await reader.Find<PageRow>(id, cancellationToken))?.ProjectId != project)))
+        if (page is null
+            || await SiteSees.ProjectDeleted(reader, page.ProjectId, cancellationToken)
+            || (parent is { } id && (id == target.Id || (await reader.Find<PageRow>(id, cancellationToken))?.ProjectId != project)))
         {
             return WriteRefusal.Invalid;
         }
 
         if (withDescendants)
         {
-            var pages = (await reader.All<PageRow>(cancellationToken)).Where(p => p.ProjectId == page.ProjectId).ToList();
+            // The pages this site sees below the target: the projected tree of its project (P-2).
+            var pages = await reader.PagesIn(page.ProjectId, cancellationToken);
+            var tree = await reader.PagesProjected([.. pages.Select(p => p.Id)], cancellationToken);
             var seen = new HashSet<EntityId> { target.Id };
             var level = new List<EntityId> { target.Id };
             while (level.Count != 0)
             {
-                var next = pages.Where(p => p.RequestedParentId is { } up && level.Contains(up) && seen.Add(p.Id)).Select(p => p.Id).OrderBy(i => i).ToList();
+                var next = pages
+                    .Where(p => tree.GetValueOrDefault(p.Id)?.ParentPageId is { } up && level.Contains(up) && seen.Add(p.Id))
+                    .Select(p => p.Id)
+                    .Order()
+                    .ToList();
                 _descendants.AddRange(next);
                 level = next;
             }
@@ -228,15 +304,27 @@ public sealed class MoveWrite(
 
 /// <summary>
 /// Adds a revision to a page or a version to a document (<c>AddRevision</c>): its parent and the
-/// revisions it merges from are revisions of the same page or document (P-4), and are dependencies
-/// of the change with its owner (D-1, D-3). A version's file name is its parent's when none is given.
+/// revisions it merges from are revisions of the same page or document, any of them and not only
+/// the current one (P-4), and are dependencies of the change with its owner (D-1, D-3). A version's
+/// file name is its parent's when none is given. A save through the editor on an entity this site
+/// sees as deleted or delete-conflicted also writes its restore, in the same transaction (P-5); a
+/// save through the API never does. Refused in a project this site sees as deleted (P-6).
 /// </summary>
 public sealed class AddRevisionWrite(
-    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityRef target, EntityId parent, ValueSet<EntityId> mergedFrom, string content, string? fileName)
+    SiteEnvironment environment,
+    Func<RunningTime> runTime,
+    EntityId actor,
+    EntityRef target,
+    EntityId parent,
+    ValueSet<EntityId> mergedFrom,
+    string content,
+    string? fileName,
+    bool throughEditor = true)
     : LocalWrite<EntityRef>(environment, runTime)
 {
     private readonly FileBytes _bytes = target.Kind == EntityKind.Document ? Valid.Measure(content) : default;
     private string _fileName = string.Empty;
+    private bool _restores;
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -247,7 +335,7 @@ public sealed class AddRevisionWrite(
 
         if (target.Kind == EntityKind.Page)
         {
-            if (await reader.Find<PageRow>(target.Id, cancellationToken) is null)
+            if (await reader.Find<PageRow>(target.Id, cancellationToken) is not { } page || await SiteSees.ProjectDeleted(reader, page.ProjectId, cancellationToken))
             {
                 return WriteRefusal.Invalid;
             }
@@ -259,39 +347,50 @@ public sealed class AddRevisionWrite(
                     return WriteRefusal.Invalid;
                 }
             }
-
-            return null;
         }
-
-        if (target.Kind != EntityKind.Document || await reader.Find<DocumentRow>(target.Id, cancellationToken) is null)
+        else
         {
-            return WriteRefusal.Invalid;
-        }
-
-        foreach (var version in mergedFrom.Add(parent))
-        {
-            var row = await reader.Find<DocumentVersionRow>(version, cancellationToken);
-            if (row?.DocumentId != target.Id)
+            if (target.Kind != EntityKind.Document
+                || await reader.Find<DocumentRow>(target.Id, cancellationToken) is not { } document
+                || await SiteSees.ProjectDeleted(reader, document.ProjectId, cancellationToken))
             {
                 return WriteRefusal.Invalid;
             }
 
-            if (version == parent)
+            foreach (var version in mergedFrom.Add(parent))
             {
-                _fileName = fileName ?? row.FileName;
+                var row = await reader.Find<DocumentVersionRow>(version, cancellationToken);
+                if (row?.DocumentId != target.Id)
+                {
+                    return WriteRefusal.Invalid;
+                }
+
+                if (version == parent)
+                {
+                    _fileName = fileName ?? row.FileName;
+                }
             }
         }
 
+        _restores = throughEditor && await SiteSees.DeletedOrConflicted(reader, target, cancellationToken);
         return null;
     }
 
-    protected override Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken) =>
-        target.Kind == EntityKind.Page
-            ? PageWrites.AddRevision(writer, actor, target, parent, mergedFrom, content)
-            : PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, _bytes);
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var revision = target.Kind == EntityKind.Page
+            ? await PageWrites.AddRevision(writer, actor, target, parent, mergedFrom, content)
+            : await PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, _bytes);
+        if (_restores)
+        {
+            await writer.Record(target, OperationKind.Restore, new PurgeScope([target]), new LivenessPayload(), actor);
+        }
+
+        return revision;
+    }
 }
 
-/// <summary>Creates a document with its first version, two changes in one transaction (X-9).</summary>
+/// <summary>Creates a document with its first version, two changes in one transaction (X-9); refused in a project this site sees as deleted (P-6).</summary>
 public sealed class CreateDocumentWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string fileName, string content, string folderPath)
     : LocalWrite<(EntityRef Document, EntityRef Version)>(environment, runTime)
@@ -300,6 +399,7 @@ public sealed class CreateDocumentWrite(
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || fileName is null || content is null || folderPath is null
+            || await SiteSees.ProjectDeleted(reader, project, cancellationToken)
             ? WriteRefusal.Invalid
             : null;
 
@@ -318,13 +418,15 @@ public sealed class CreateDocumentWrite(
     }
 }
 
-/// <summary>Writes document metadata registers (R-2).</summary>
+/// <summary>Writes document metadata registers (R-2); refused in a project this site sees as deleted (P-6).</summary>
 public sealed class UpdateDocumentWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId document, FieldValue<string>? title, FieldValue<string>? folderPath)
     : LocalWrite<bool>(environment, runTime)
 {
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
-        await reader.Find<DocumentRow>(document, cancellationToken) is null ? WriteRefusal.Invalid : null;
+        await reader.Find<DocumentRow>(document, cancellationToken) is not { } row || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken)
+            ? WriteRefusal.Invalid
+            : null;
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
@@ -334,14 +436,20 @@ public sealed class UpdateDocumentWrite(
     }
 }
 
-/// <summary>Attaches a file to a page; its bytes are named by their hash, which the change lists among its blobs (K-5).</summary>
+/// <summary>
+/// Attaches a file to a page; its bytes are named by their hash, which the change lists among its
+/// blobs (K-5). Refused in a project this site sees as deleted (P-6).
+/// </summary>
 public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, string fileName, string content)
     : LocalWrite<EntityRef>(environment, runTime)
 {
     private readonly FileBytes _bytes = Valid.Measure(content);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
-        await reader.Find<PageRow>(page, cancellationToken) is null || fileName is null || content is null ? WriteRefusal.Invalid : null;
+        await reader.Find<PageRow>(page, cancellationToken) is not { } row || fileName is null || content is null
+            || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken)
+            ? WriteRefusal.Invalid
+            : null;
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {

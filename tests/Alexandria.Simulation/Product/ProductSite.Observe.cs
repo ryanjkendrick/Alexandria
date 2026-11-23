@@ -1,4 +1,5 @@
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Projections;
 using Alexandria.Replication.Sites;
 using Stored = Alexandria.Core.Storage;
 
@@ -9,16 +10,18 @@ namespace Alexandria.Simulation.Product;
 public sealed partial class ProductSiteHost
 {
     /// <summary>
-    /// The registers, sets, graphs and history this instance holds. Projections arrive with package
-    /// P0-12, purges with P0-13, derived rows with P0-15; until then those parts are empty.
+    /// The registers, sets, graphs and history this instance holds, and its projections as it keeps
+    /// them. Purges arrive with P0-13, derived rows and the projections per source with P0-15; until
+    /// then those parts are empty.
     /// </summary>
     public async Task<ReplicatedState> State()
     {
         var rows = await _site.ObserveRows();
-        return new ReplicatedState(RegistersOf(rows), new ProjectionState());
+        return new ReplicatedState(RegistersOf(rows), ProjectionsOf(await _site.ObserveProjections()));
     }
 
-    public Task<ProjectionState> RecomputedProjections() => throw Missing(nameof(RecomputedProjections), "P0-12");
+    /// <summary>Every projection recomputed from scratch by the product's re-projection (P-1, P-9).</summary>
+    public async Task<ProjectionState> RecomputedProjections() => ProjectionsOf(await _site.RecomputeProjections());
 
     public Task<DerivedDataState> Derived() => throw Missing(nameof(Derived), "P0-15");
 
@@ -92,8 +95,28 @@ public sealed partial class ProductSiteHost
         {
             Lag = seen.Lag,
             HlcAheadOfWallClock = seen.HlcAheadOfWallClock,
+            ProjectionsMayDiffer = seen.ProjectionsMayDiffer,
         };
     }
+
+    // ---- The projections ---------------------------------------------------------------------
+
+    /// <summary>The product's projections as the contract shows them; nothing is computed here.</summary>
+    internal static ProjectionState ProjectionsOf(ProjectionSnapshot snapshot) => new()
+    {
+        Projects = new ValueMap<EntityId, ProjectProjection>(snapshot.Projects.Select(p =>
+            KeyValuePair.Create(p.Key, new ProjectProjection(p.Value.Key, p.Value.KeyTaken, p.Value.IsDeleted, p.Value.HasUnseenContent)))),
+        Tree = new ValueMap<EntityId, TreeProjection>(snapshot.Tree.Select(t =>
+            KeyValuePair.Create(t.Key, new TreeProjection(t.Value.Parent is { } parent ? Ref(EntityKind.Page, parent) : null, t.Value.IsDisplaced)))),
+        Content = new ValueMap<EntityId, ContentProjection>(snapshot.Content.Select(c => KeyValuePair.Create(c.Key, new ContentProjection(
+            c.Value.Graph.EffectiveHeads,
+            c.Value.Graph.Current is { } current ? Ref(c.Value.RevisionKind, current) : null,
+            c.Value.Graph.IsInConflict,
+            c.Value.IsDeleted,
+            c.Value.IsDeleteConflicted,
+            c.Value.IsOrphaned)))),
+        AttachmentIsDeleted = snapshot.AttachmentIsDeleted,
+    };
 
     /// <summary>Every removal of a replicated row the storage recorded, with its cause (K-3).</summary>
     public async Task<ValueList<RowRemoval>> Removals() =>
@@ -157,8 +180,8 @@ public sealed partial class ProductSiteHost
                 Reg(p.RequestedKey, p.FieldHlcs, nameof(ProjectRow.RequestedKey), p.UpdatedHlc),
                 Reg(p.Name, p.FieldHlcs, nameof(ProjectRow.Name), p.UpdatedHlc),
                 Reg(To<ProjectVisibility>(p.Visibility), p.FieldHlcs, nameof(ProjectRow.Visibility), p.UpdatedHlc),
-                ValueSet<ProjectDeleteRecord>.Empty,
-                null)),
+                new ValueSet<ProjectDeleteRecord>(p.Deletes.Select(d => new ProjectDeleteRecord(d.DeletedHlc, d.ObservedWatermarks, d.ObservedAbove, d.Origin, d.CreatedAt))),
+                p.RestoreHlc)),
             Pages = Map(rows.OfType<PageRow>(), p => p.Id, p => new PageView(
                 p.Entity,
                 p.Origin,
@@ -167,8 +190,8 @@ public sealed partial class ProductSiteHost
                 Reg(p.RequestedParentId is { } parent ? Ref(EntityKind.Page, parent) : (EntityRef?)null, p.FieldHlcs, nameof(PageRow.RequestedParentId), p.UpdatedHlc),
                 Reg(p.Title, p.FieldHlcs, nameof(PageRow.Title), p.UpdatedHlc),
                 Reg(p.Position, p.FieldHlcs, nameof(PageRow.Position), p.UpdatedHlc),
-                ValueSet<ContentDeleteRecord>.Empty,
-                null)),
+                DeletesOf(p.Deletes),
+                p.RestoreHlc)),
             Documents = Map(rows.OfType<DocumentRow>(), d => d.Id, d => new DocumentView(
                 d.Entity,
                 d.Origin,
@@ -176,10 +199,15 @@ public sealed partial class ProductSiteHost
                 d.ProjectIdOrigin,
                 Reg(d.Title, d.FieldHlcs, nameof(DocumentRow.Title), d.UpdatedHlc),
                 Reg(d.FolderPath, d.FieldHlcs, nameof(DocumentRow.FolderPath), d.UpdatedHlc),
-                ValueSet<ContentDeleteRecord>.Empty,
-                null)),
+                DeletesOf(d.Deletes),
+                d.RestoreHlc)),
             Revisions = new ValueMap<EntityId, RevisionView>(revisions),
-            Attachments = Map(rows.OfType<AttachmentRow>(), a => a.Id, a => new AttachmentView(a.Entity, Ref(EntityKind.Page, a.PageId), a.Origin, null, null)
+            Attachments = Map(rows.OfType<AttachmentRow>(), a => a.Id, a => new AttachmentView(
+                a.Entity,
+                Ref(EntityKind.Page, a.PageId),
+                a.Origin,
+                a.DeletedHlc is { } deleted && a.DeletedOrigin is { } origin && a.DeletedCreatedAt is { } createdAt ? new AttachmentDelete(deleted, origin, createdAt) : null,
+                a.RestoreHlc)
             {
                 FileName = a.FileName,
             }),
@@ -254,6 +282,9 @@ public sealed partial class ProductSiteHost
 
     private static EntityRef Ref(EntityKind kind, EntityId id) => new(kind, id);
 
+    private static ValueSet<ContentDeleteRecord> DeletesOf(ValueSet<Stored.ContentDeleteRecord> deletes) =>
+        new(deletes.Select(d => new ContentDeleteRecord(d.DeletedHlc, d.DeletedHeads, d.Origin, d.CreatedAt)));
+
     /// <summary>A field as a register: its value with the HLC its row keeps for it (R-2).</summary>
     private static Register<T> Reg<T>(T value, ValueMap<string, Hlc> fieldHlcs, string field, Hlc fallback) =>
         new(value, fieldHlcs.TryGetValue(field, out var hlc) ? hlc : fallback);
@@ -303,6 +334,7 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.WallClockParted => AlertKind.WallClockParted,
         SiteAlertKind.SelfFenced => AlertKind.SelfFenced,
         SiteAlertKind.PrunedHistory => AlertKind.PrunedHistory,
+        SiteAlertKind.PeerBelowMinimumRuleVersion => AlertKind.PeerBelowMinimumRuleVersion,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 
