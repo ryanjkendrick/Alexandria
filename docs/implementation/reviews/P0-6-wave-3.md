@@ -145,5 +145,34 @@ Left out: that a corroboration by an exchange later in the boot does not move th
 reference, and corroboration by a later pull, both of which need the exchange (P0-9) and belong
 on C-119; the variant of C-127 at a seeded site.
 
-**Adversarial review.** Pending, by the reviewer of P0-8, who is asked to say for each wrong
-engine these tests exist to catch whether they catch it.
+**Adversarial review**, by the reviewer of P0-8. It built twelve mutants of the product's clock
+code in a scratch copy and ran the tests of C-125, C-129, C-003 and C-005 against each. Verdict:
+C-126, C-127 and C-130 freeze as they are; C-125 and C-129 after one added row each. Every reading
+of the author holds.
+
+| Wrong engine | Caught? |
+|--------------|---------|
+| C-129: the last-HLC reference only; the boot reference only; the stricter of the two; the boot reference not carried forward | Yes |
+| C-129: the last-HLC reference **not carried forward** by elapsed time | **No**, by no test of C-129, C-003 or C-005: wherever time passes, the boot reference alone accepts. One elapse added to the third test catches it. |
+| C-125: judged as a site with no peer; the answer's clock ignored; the exporter's clock compared with the seed's HLC; the bound strict, too generous, or checked one way; the adoption written and then refused | Yes |
+| C-125: judged against **the export time** and not the last HLC the loaded rows hold | **No**: in every row the exporter writes and exports at once. One row added, and the theory renamed, since its name stated the wrong criterion. |
+
+Also: a row of C-127 held only because the skew bound is inclusive, and is moved off the bound;
+the sketch of C-125 kept the flag of the replaced machine, where the contract gives a new instance
+the flag of its site's spec; and the row of C-125 in the rules said "after its export", which is
+corrected to the last HLC the loaded rows hold.
+
+**What the review found in the product**, for the packages that follow:
+
+- The guard reads its first reference from the site's clock, stamped or observed, paired with the
+  reading of the site's own last stamp. The moment P0-9's apply records an observed HLC, a received
+  HLC becomes the first reference, against T-5 as it now reads. P0-9 keeps "the last HLC the site
+  itself stamped" apart; its engineer has been told.
+- An adoption is judged against the seed's clock merged with the peer's adoption HLCs, which is
+  more lenient than "the last HLC its loaded rows hold" whenever the peer's are higher. No test
+  shows it. Carried to P0-11.
+
+**Tests added from this review**, on C-119 (T-5, a case of P0-9), since each needs an exchange:
+that a received change does not move the guard's first reference; that a change applied while a
+time awaits corroboration is no evidence; that a corroboration by an exchange does not move the
+second reference; and corroboration of an awaited time by a later exchange, on either side.
