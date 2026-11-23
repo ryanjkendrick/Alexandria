@@ -59,6 +59,10 @@ Rows keyed by what they belong to are likewise one row wherever they are created
 policy, a profile's access restriction, a principal's credential, a global setting by name, a
 site's own row.
 
+A local creation of such a row at a site that already holds it writes what differs and nothing
+else: nothing where nothing differs, as for a label, and an update of the registers that differ,
+as for a directory principal created again under another display name.
+
 When two sites create one such row, a field that is a register merges as a register (R-1), and
 every other field of the creation follows the creation from the lowest site id, where the row's own
 rule does not say otherwise (G-3 for a generation, G-4 for a vector). A space's probe vectors,
@@ -501,7 +505,11 @@ behind therefore ends at step 5 or step 8, and does not hold the applied waterma
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
 pull. The *applied* watermark is the highest sequence below which nothing is buffered, and drives
-lag, acknowledgement and retention.
+lag, acknowledgement and retention. A change rejected at admission as above a fence (I-2) is none
+of the three, and the received cursor does not pass it: a fence can rise later (I-3), and the
+change must then be pulled again. The batch that meets one stops there. A change rejected because
+its coordinates are held under another identifier is recorded as rejected, and the cursor may
+pass it.
 
 **D-6. A buffered change keeps its blobs.** Blobs named by a buffered change are live to the
 collector while it is buffered, and every apply, including a retry from the buffer, re-checks that
@@ -561,7 +569,11 @@ permissions are not re-evaluated, because the membership that authorised the cha
 later.
 
 **D-9. Unknown is buffered, never dropped.** A change with an unknown `EntityType` or `Operation`
-is buffered without stalling the received cursor and applied once the site is upgraded. A `Purge`
+is buffered without stalling the received cursor and applied once the site is upgraded. So is a
+change of a known type whose payload the receiver's build cannot read, or whose payload carries a
+member that build does not know: it is a change the build does not know how to apply, and applying
+it in part would leave the two sites different on what was skipped. A release may therefore add a
+member to a payload without a new operation; older builds wait. A `Purge`
 carries the **removal version** its origin implements for the entity type, and a receiver that
 implements a lower one treats it as an unknown operation: it is buffered whole and never applied in
 part. Writes the receiver accepts to that entity meanwhile are removed when the purge is applied.
