@@ -110,19 +110,16 @@ internal sealed partial class SiteLogic
             Build.Rules,
             Build)
         {
-            ReadOnly = mode switch
-            {
-                SiteMode.Maintenance => ReadOnlyReason.Maintenance,
-                SiteMode.Stopped => ReadOnlyReason.Stopped,
-                _ => null,
-            },
+            ReadOnly = mode == SiteMode.Stopped
+                ? ReadOnlyReason.Stopped
+                : Store.Incarnation is null ? null : ReadOnlyRefusal(false)?.ReadOnlyReason,
             LastHlc = Store.LastHlc,
             Incarnations = new ValueList<KnownIncarnation>(Entries().Select(e => new KnownIncarnation(e.Site, e.Incarnation, e.IsCurrent) { AdoptionHlc = e.Hlc, Fence = e.Fence })),
             Cursors = new ValueMap<OriginStream, StreamCursor>(cursors),
             Buffer = new ValueList<BufferEntry>(buffered.Select(r => new BufferEntry(
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,
-                Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
+                r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
                 r.StoredAt,
                 r.StoredRunTime)
             {
@@ -153,7 +150,7 @@ internal sealed partial class SiteLogic
         var alerts = new List<Alert>();
         ChangeRef Ref(ChangeRecord r) => new(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc);
 
-        var unknown = buffered.Where(r => Recomputation.IsUnknown(r, Build)).ToList();
+        var unknown = buffered.Where(r => !r.Deferred && Recomputation.IsUnknown(r, Build)).ToList();
         if (unknown.Count != 0)
         {
             alerts.Add(new Alert(AlertKind.BufferedUnknown, true) { Changes = new ValueSet<ChangeRef>(unknown.Select(Ref)) });
@@ -161,7 +158,7 @@ internal sealed partial class SiteLogic
 
         var existing = Recomputation.ExistingInRows(Rows());
         var lost = buffered
-            .Where(r => !Recomputation.IsUnknown(r, Build) && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound)
+            .Where(r => !r.Deferred && !Recomputation.IsUnknown(r, Build) && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound)
             .ToList();
         if (lost.Count != 0)
         {
@@ -170,6 +167,12 @@ internal sealed partial class SiteLogic
                 Changes = new ValueSet<ChangeRef>(lost.Select(Ref)),
                 Subjects = new ValueSet<EntityRef>(lost.SelectMany(r => Recomputation.MissingDependencies(r.Envelope, existing))),
             });
+        }
+
+        alerts.AddRange(ClockAlerts(Rows()));
+        if (IsFenced)
+        {
+            alerts.Add(new Alert(AlertKind.SelfFenced, true));
         }
 
         var rejected = Store.AdmissionRejections.Concat(Store.Records.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }).Select(Ref)).ToList();

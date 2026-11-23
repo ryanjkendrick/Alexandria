@@ -113,7 +113,10 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>The payload read as JSON. The payload of a change is immutable, so this is a reading, not a cache of a derived value.</summary>
     public JsonObject Body => _body ??= Envelope.Payload is { } text && JsonNode.Parse(text) is JsonObject parsed ? parsed : [];
 
-    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder };
+    /// <summary>T-4: stored and not applied because its HLC was beyond the skew bound of the reference time. Cleared when it passes the check again, or by the override.</summary>
+    public bool Deferred { get; set; }
+
+    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred };
 }
 
 /// <summary>A registered peer (K-4): site-local.</summary>
@@ -179,6 +182,24 @@ internal sealed class ReferenceStore
 
     public DateTimeOffset? CorroboratedWall { get; set; }
 
+    public BootId? CorroboratedBoot { get; set; }
+
+    /// <summary>T-5: the second reference of the guard, the time accepted when the boot began (a first start, an acceptance after a reboot, an adoption), with its boot and monotonic reading.</summary>
+    public DateTimeOffset? AcceptedWall { get; set; }
+
+    public BootId? AcceptedBoot { get; set; }
+
+    public TimeSpan AcceptedMono { get; set; }
+
+    /// <summary>T-5: after a reboot, a restore or a seed, the time is further ahead than the bound and nothing has corroborated it.</summary>
+    public bool Awaiting { get; set; }
+
+    /// <summary>T-8: the origin of the received change that last carried the HLC ahead of the wall clock, or this site.</summary>
+    public SiteId? ClockAheadOrigin { get; set; }
+
+    /// <summary>A rejoining restore that could not reach its peer: the high-water mark is not known yet.</summary>
+    public bool HwmUnknown { get; set; }
+
     public TimeSpan? CorroboratedSinceBoot { get; set; }
 
     public TimeSpan RunTimeBase { get; set; }
@@ -215,6 +236,13 @@ internal sealed class ReferenceStore
         GuardMono = GuardMono,
         CorroboratedWall = CorroboratedWall,
         CorroboratedSinceBoot = CorroboratedSinceBoot,
+        CorroboratedBoot = CorroboratedBoot,
+        AcceptedWall = AcceptedWall,
+        AcceptedBoot = AcceptedBoot,
+        AcceptedMono = AcceptedMono,
+        Awaiting = Awaiting,
+        ClockAheadOrigin = ClockAheadOrigin,
+        HwmUnknown = HwmUnknown,
         RunTimeBase = RunTimeBase,
         AwakeAtStart = AwakeAtStart,
         Running = Running,
@@ -243,6 +271,13 @@ internal sealed class ReferenceStore
         GuardMono = other.GuardMono;
         CorroboratedWall = other.CorroboratedWall;
         CorroboratedSinceBoot = other.CorroboratedSinceBoot;
+        CorroboratedBoot = other.CorroboratedBoot;
+        AcceptedWall = other.AcceptedWall;
+        AcceptedBoot = other.AcceptedBoot;
+        AcceptedMono = other.AcceptedMono;
+        Awaiting = other.Awaiting;
+        ClockAheadOrigin = other.ClockAheadOrigin;
+        HwmUnknown = other.HwmUnknown;
         RunTimeBase = other.RunTimeBase;
         AwakeAtStart = other.AwakeAtStart;
         Running = other.Running;

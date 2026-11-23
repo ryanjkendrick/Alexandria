@@ -64,77 +64,6 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     // ---- Clocks and stamping (T-1, T-2, T-3) ------------------------------------------------------
 
-    /// <summary>T-5 is stage 3: a write that the guard would refuse is not covered.</summary>
-    private void GuardWrite()
-    {
-        if (Store.LastHlc is not { } last)
-        {
-            return;
-        }
-
-        var bound = (long)Context.Settings.SkewBound.TotalMilliseconds;
-        var monotonic = Context.Sources.Monotonic;
-        var ahead = Store.GuardBoot == monotonic.CurrentBoot
-            ? WallMilliseconds - (last.PhysicalMilliseconds + (long)(monotonic.SinceBootIncludingSuspend - Store.GuardMono).TotalMilliseconds)
-            : WallMilliseconds - last.PhysicalMilliseconds;
-        if (ahead > bound)
-        {
-            throw new SiteHostNotImplementedException("the clock guard of T-5", "stage 3 of P0-7 (clocks)");
-        }
-    }
-
-    /// <summary>
-    /// T-5: after a reboot, a wall clock no further ahead of the last HLC than the bound is accepted at
-    /// once, and acceptance is a corroboration event. One further ahead awaits corroboration: stage 3.
-    /// </summary>
-    public void OnStart()
-    {
-        var monotonic = Context.Sources.Monotonic;
-        if (Store.LastHlc is { } last && Store.GuardBoot != monotonic.CurrentBoot
-            && (WallMilliseconds - last.PhysicalMilliseconds <= (long)Context.Settings.SkewBound.TotalMilliseconds
-                || Context.Sources.Synchronisation.IsSynchronised))
-        {
-            Store.GuardBoot = monotonic.CurrentBoot;
-            Store.GuardMono = monotonic.SinceBootIncludingSuspend;
-            Store.CorroboratedWall = Now;
-            Store.CorroboratedSinceBoot = monotonic.SinceBootIncludingSuspend;
-        }
-    }
-
-    /// <summary>T-2, T-3: one HLC for a transaction, above the last the site stamped or accepted.</summary>
-    public Hlc Stamp()
-    {
-        GuardWrite();
-        var last = Store.LastHlc;
-        var physical = Math.Max(WallMilliseconds, last?.PhysicalMilliseconds ?? 0);
-        uint logical;
-        if (last is { } held && held.PhysicalMilliseconds == physical)
-        {
-            if (held.IsLogicalCounterExhausted)
-            {
-                throw new SiteHostNotImplementedException("the logical counter overflow of T-5", "stage 3 of P0-7 (clocks)");
-            }
-
-            logical = held.Logical + 1;
-        }
-        else
-        {
-            logical = 0;
-        }
-
-        var hlc = new Hlc(physical, logical, Site, CurrentStream.Incarnation);
-        Store.LastHlc = hlc;
-        Store.GuardBoot = Context.Sources.Monotonic.CurrentBoot;
-        Store.GuardMono = Context.Sources.Monotonic.SinceBootIncludingSuspend;
-        return hlc;
-    }
-
-    /// <summary>T-3: the site's clock advances to every received change that passed the skew check.</summary>
-    private void AdvanceTo(Hlc received)
-    {
-        Store.LastHlc = Store.LastHlc is { } last && last >= received ? last : received;
-    }
-
     public EntityId NewId() => new(Context.Sources.Identifiers.NewVersion7());
 
     // ---- Appending a change this site writes -----------------------------------------------------
@@ -242,11 +171,12 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             throw new SiteHostNotImplementedException("the application of a purge (X-1)", "stage 3 of P0-7 (the purge)");
         }
 
-        // D-7 step 2: the skew check (T-4). Deferral is stage 3.
-        var referenceTime = Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0);
-        if (change.Hlc.PhysicalMilliseconds > referenceTime + (long)Context.Settings.SkewBound.TotalMilliseconds)
+        // D-7 step 2: the skew check (T-4). A deferred change is stored and not applied, does not move the clock,
+        // and does not pass the received cursor's applied watermark.
+        if (BeyondSkew(change.Hlc))
         {
-            throw new SiteHostNotImplementedException("the deferral of a change for clock skew (T-4)", "stage 3 of P0-7 (skew)");
+            record.Deferred = true;
+            return new DeliveredChange(reference, change.Type) { Buffered = BufferReason.ClockSkew };
         }
 
         // T-3: the clock moves with every change that passed the skew check, whatever becomes of it.
@@ -260,7 +190,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// comparing the rows before and after it joins (D-7). Returns the fate of
     /// <paramref name="subject"/>, which is buffered if it did not join.
     /// </summary>
-    public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer)
+    public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null)
     {
         var counted = Counted();
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
@@ -279,7 +209,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             var delivered = new DeliveredChange(new ChangeRef(record.Envelope.Id, record.Envelope.Coordinates, record.Envelope.Hlc), record.Envelope.Type)
             {
                 Disposition = disposition,
-                MovedClock = ReferenceEquals(record, subject),
+                MovedClock = ReferenceEquals(record, subject) || (movedOnRelease?.Contains(record) ?? false),
             };
             if (ReferenceEquals(record, subject))
             {
