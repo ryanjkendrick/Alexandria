@@ -282,7 +282,12 @@ internal static partial class IlScanner
         return tokens;
     }
 
-    private sealed record Call(string Type, string Member, IReadOnlyList<string> Parameters, IReadOnlyList<string> BannedTypeArguments);
+    private sealed record Call(
+        string Type,
+        string Member,
+        IReadOnlyList<string> Parameters,
+        IReadOnlyList<string> BannedTypeArguments,
+        IReadOnlyList<string>? MethodArguments = null);
 
     private static Call? Resolve(MetadataReader reader, EntityHandle handle)
     {
@@ -290,11 +295,13 @@ internal static partial class IlScanner
         {
             case HandleKind.MethodSpecification:
                 var specification = reader.GetMethodSpecification((MethodSpecificationHandle)handle);
-                var arguments = specification.DecodeSignature(SignatureNames.Instance, null).SelectMany(BannedTypesIn).ToList();
+                var decoded = specification.DecodeSignature(SignatureNames.Instance, null);
+                var arguments = decoded.SelectMany(BannedTypesIn).ToList();
                 var inner = Resolve(reader, specification.Method);
                 return (inner ?? new Call(string.Empty, string.Empty, [], [])) with
                 {
                     BannedTypeArguments = [.. inner?.BannedTypeArguments ?? [], .. arguments],
+                    MethodArguments = [.. decoded],
                 };
 
             case HandleKind.MemberReference:
@@ -313,9 +320,9 @@ internal static partial class IlScanner
                 }
                 else if (parent.Kind == HandleKind.TypeSpecification)
                 {
-                    var decoded = reader.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(SignatureNames.Instance, null);
-                    type = GenericDefinition(decoded);
-                    bannedArguments = [.. BannedTypesIn(decoded)];
+                    var specified = reader.GetTypeSpecification((TypeSpecificationHandle)parent).DecodeSignature(SignatureNames.Instance, null);
+                    type = GenericDefinition(specified);
+                    bannedArguments = [.. BannedTypesIn(specified)];
                 }
                 else
                 {
