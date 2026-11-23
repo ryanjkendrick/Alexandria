@@ -111,3 +111,9 @@ C-069 0
 C-088 0
 C-099 0
 C-103 0
+
+# Cases added after the second wave (Spec/P0-11/ReseedAndSecondCreationTests.cs): C-126, C-127
+# and C-130 first pass at P0-11. C-125 and C-129 (Spec/P0-8) pass at P0-8 and are not listed.
+C-126 0
+C-127 0
+C-130 0
