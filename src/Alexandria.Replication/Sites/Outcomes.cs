@@ -27,6 +27,9 @@ public enum ReadOnlyCause
 
     /// <summary>A restore or seed is between its adoption and the open check.</summary>
     Maintenance,
+
+    /// <summary>I-8: this instance learned that its incarnation is retired and fenced itself, for good.</summary>
+    IncarnationRetired,
 }
 
 /// <summary>A refusal: an outcome the rules require, not a failure.</summary>
@@ -55,13 +58,27 @@ public sealed record LocalWriteOutcome<T>(T? Result, WriteRefusal? Refusal, IRea
 /// <summary>What initialising a first site created.</summary>
 public sealed record SiteBootstrapResult(EntityRef Administrator, EntityRef Jobs);
 
-/// <summary>Where a restore or seed stands after a step of it.</summary>
+/// <summary>
+/// Where a restore or seed stands after a step of it, with the mode it left the instance in: an
+/// ended restore is open, opened isolated or opened degraded. An adoption refused after a load
+/// stands at <see cref="RestorePhase.Loaded"/> with its refusal; a restore that learned during its
+/// replay that its incarnation is retired stands at <see cref="RestorePhase.Replaying"/>, refused
+/// as read-only for that reason (I-8).
+/// </summary>
 public sealed record RestoreProgress(RestorePhase Phase)
 {
     /// <summary>The incarnation adopted, once adoption is done.</summary>
     public IncarnationId? Incarnation { get; init; }
 
     public WriteRefusal? Refusal { get; init; }
+
+    public ServiceMode Mode { get; init; } = ServiceMode.Maintenance;
+
+    /// <summary>
+    /// The pruned-history check (step 3) stopped the state machine: the peer can no longer serve a
+    /// stream from where this site holds it; nothing was replayed, and the site is to be seeded.
+    /// </summary>
+    public bool PrunedHistory { get; init; }
 }
 
 /// <summary>An incarnation this site knows: the current one of a site with its adoption HLC, or a retired one with its fence.</summary>
@@ -70,6 +87,9 @@ public sealed record IncarnationReport(SiteId Site, IncarnationId Incarnation, b
     public Hlc? AdoptionHlc { get; init; }
 
     public Sequence? Fence { get; init; }
+
+    /// <summary>The lowest sequence of the stream this site can serve (restore step 3).</summary>
+    public Sequence Lowest { get; init; } = new(1);
 
     public OriginStream Stream => new(Site, Incarnation);
 }
@@ -105,6 +125,19 @@ public enum SiteAlertKind
 
     /// <summary>T-8, second condition: the wall clock has parted from the suspend-counting clock since the last corroboration.</summary>
     WallClockParted,
+
+    /// <summary>
+    /// I-8: this instance's incarnation is retired; it raised its fence to what it had written and
+    /// writes nothing of its own. It stands while the instance is fenced, which is for good.
+    /// </summary>
+    SelfFenced,
+
+    /// <summary>
+    /// Restore step 3: the peer no longer holds history this site needs. It stands while a restore
+    /// stopped there, and at a site that runs while the peer's last report shows a stream it cannot
+    /// serve from where this site holds it, which therefore cannot advance from that peer.
+    /// </summary>
+    PrunedHistory,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -171,6 +204,9 @@ public sealed record ReplicationObservation(
     public IReadOnlyList<BufferedObservation> Buffer { get; init; } = [];
 
     public RestorePhase? RestorePhase { get; init; }
+
+    /// <summary>The restore stopped at the pruned-history check (step 3).</summary>
+    public bool PrunedHistory { get; init; }
 
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 

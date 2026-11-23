@@ -1,7 +1,10 @@
+using System.Text.Json;
+using System.Text.Json.Nodes;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Protocol;
+using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation.Hosting;
 
@@ -33,11 +36,54 @@ public sealed class ProductSite : ISiteProduct
         new ValueList<ChangeTypeDescription>(ChangeRules.All.Select(r => new ChangeTypeDescription(r.Type, ProductSiteHost.Map(r.Scope)))),
         ValueList<RowRemovalDescription>.Empty));
 
-    public Task<SeedContents> DescribeSeed(SeedFile seed) => throw Missing(nameof(DescribeSeed), "P0-11");
+    /// <summary>The seed's replicated rows as registers, read as the product reads its own rows, and its starting cursors.</summary>
+    public Task<SeedContents> DescribeSeed(SeedFile seed)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        var document = SeedDocument.FromBytes(seed.Content.Span);
+        var cursors = new ValueMap<OriginStream, Sequence>(document.StartingCursors.Select(c => KeyValuePair.Create(c.Stream, c.Sequence)));
+        return Task.FromResult(new SeedContents(ProductSiteHost.RegistersOf([.. document.Rows.All()]), cursors));
+    }
 
     public Task<TextOccurrences> FindText(SiteDatabase database, string marker) => throw Missing("FindText in a database", "P0-13");
 
-    public Task<TextOccurrences> FindText(SeedFile seed, string marker) => throw Missing("FindText in a seed", "P0-11");
+    /// <summary>
+    /// Every place a seed holds the marker: any text in any column of any of its rows, at any depth
+    /// of a column that holds a collection. A seed carries no change log.
+    /// </summary>
+    public Task<TextOccurrences> FindText(SeedFile seed, string marker)
+    {
+        ArgumentNullException.ThrowIfNull(seed);
+        ArgumentException.ThrowIfNullOrEmpty(marker);
+        var document = SeedDocument.FromBytes(seed.Content.Span);
+        var found = new List<TextOccurrence>();
+        foreach (var row in document.Rows.All())
+        {
+            var table = row.GetType().Name is var name && name.EndsWith("Row", StringComparison.Ordinal) ? name[..^3] : row.GetType().Name;
+            if (JsonNode.Parse(JsonSerializer.Serialize(row, row.GetType(), CoreJson.Options)) is not JsonObject columns)
+            {
+                continue;
+            }
+
+            foreach (var (column, value) in columns)
+            {
+                if (Holds(value, marker))
+                {
+                    found.Add(new TextOccurrence($"{table}.{column}") { Row = row.Entity });
+                }
+            }
+        }
+
+        return Task.FromResult(new TextOccurrences(new ValueList<TextOccurrence>(found)));
+    }
+
+    private static bool Holds(JsonNode? node, string marker) => node switch
+    {
+        JsonObject o => o.Any(p => Holds(p.Value, marker)),
+        JsonArray a => a.Any(e => Holds(e, marker)),
+        JsonValue v => v.TryGetValue<string>(out var text) && text.Contains(marker, StringComparison.Ordinal),
+        _ => false,
+    };
 
     internal static SiteHostNotImplementedException Missing(string member, string package) => new(member, package);
 }
@@ -50,6 +96,13 @@ public sealed partial class ProductSiteHost : ISiteHost
 {
     private readonly SiteService _site;
     private SiteBuild _build;
+
+    /// <summary>
+    /// The link to the peer a restore, a seed or <c>replication enable</c> was given, as a service
+    /// keeps its configured peer: completing the restore and starting the service use it to attempt
+    /// a refused or interrupted adoption again.
+    /// </summary>
+    private IPeerLink? _peer;
 
     public ProductSiteHost(SiteHostContext context)
     {
@@ -83,7 +136,7 @@ public sealed partial class ProductSiteHost : ISiteHost
 
     // ---- Lifecycle --------------------------------------------------------------------------
 
-    public Task Start() => _site.Start();
+    public Task Start() => _site.Start(_peer);
 
     public Task Stop() => _site.Stop();
 
@@ -107,11 +160,29 @@ public sealed partial class ProductSiteHost : ISiteHost
 
     // ---- Restore and seed -------------------------------------------------------------------
 
-    public Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer) => throw Missing(nameof(RestoreBackup), "P0-11");
+    /// <summary>
+    /// Steps 1 to 4 on the database the engine restored: the product's load, adoption and, for an
+    /// isolated restore that does not stop, its opening. <c>KeepSiteCredentials</c> is read by the
+    /// site-local security reset of phase 1A, which phase 0 does not run.
+    /// </summary>
+    public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
+    {
+        ArgumentNullException.ThrowIfNull(restore);
+        ArgumentNullException.ThrowIfNull(peer);
+        _peer = new ChannelLink(peer);
+        var options = new RestoreOptions(restore.Rejoin, restore.OpenDegradedIfUnreachable, restore.StopBeforeReplay);
+        return Map(await _site.RestoreBackup(options, _peer));
+    }
 
-    public Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer) => throw Missing(nameof(EnableReplication), "P0-11");
+    public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
+    {
+        ArgumentNullException.ThrowIfNull(enable);
+        ArgumentNullException.ThrowIfNull(peer);
+        _peer = new ChannelLink(peer);
+        return Map(await _site.EnableReplication(_peer));
+    }
 
-    public async Task<RestoreReport> CompleteRestore() => Map(await _site.CompleteRestore());
+    public async Task<RestoreReport> CompleteRestore() => Map(await _site.CompleteRestore(_peer));
 
     public async Task<SeedFile> ExportSeed() => new(await _site.ExportSeed());
 
@@ -119,7 +190,8 @@ public sealed partial class ProductSiteHost : ISiteHost
     {
         ArgumentNullException.ThrowIfNull(seed);
         ArgumentNullException.ThrowIfNull(peer);
-        return Map(await _site.LoadSeed(seed.Content.ToArray(), new ChannelLink(peer)));
+        _peer = new ChannelLink(peer);
+        return Map(await _site.LoadSeed(seed.Content.ToArray(), _peer));
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;
@@ -133,22 +205,32 @@ public sealed partial class ProductSiteHost : ISiteHost
         var other => throw new NotSupportedException($"The product site host has no mapping for the database provider '{other}' yet."),
     };
 
-    private RestoreReport Map(RestoreProgress progress)
-    {
-        if (progress.Refusal is { } refusal)
+    /// <summary>
+    /// A restore's progress as the contract reports it. By the lead's ruling an adoption refused
+    /// after a load reports the step <see cref="RestoreStep.Replaying"/> with its refusal, as does a
+    /// restore that learned during its replay that its incarnation is retired (I-8). A refused
+    /// <c>replication enable</c> reports where the site stands, with the refusal. A state machine
+    /// stopped at step 3 reports <see cref="RestoreStep.PrunedHistory"/>, with no refusal: the
+    /// contract has no refusal of that kind, and the step says it.
+    /// </summary>
+    private RestoreReport Map(RestoreProgress progress) =>
+        new(Context.Instance, progress.PrunedHistory ? RestoreStep.PrunedHistory : Map(progress.Phase, progress.Mode))
         {
-            // The adoption was refused (T-5 or I-9): the state machine stopped before step 2 ended.
-            return new RestoreReport(Context.Instance, RestoreStep.Replaying) { Refusal = Map(refusal) };
-        }
+            Incarnation = progress.Phase == RestorePhase.Loaded ? null : progress.Incarnation,
+            Refusal = progress.Refusal is { } refusal ? Map(refusal) : null,
+        };
 
-        return new RestoreReport(Context.Instance, Map(progress.Phase)) { Incarnation = progress.Incarnation };
-    }
-
-    private static RestoreStep Map(RestorePhase phase) => phase switch
+    internal static RestoreStep Map(RestorePhase phase, ServiceMode mode) => phase switch
     {
+        RestorePhase.Loaded => RestoreStep.Replaying,
         RestorePhase.Adopted => RestoreStep.Adopted,
         RestorePhase.Replaying => RestoreStep.Replaying,
-        RestorePhase.Open => RestoreStep.Open,
+        RestorePhase.Open => mode switch
+        {
+            ServiceMode.OpenIsolated => RestoreStep.OpenIsolated,
+            ServiceMode.OpenDegraded => RestoreStep.OpenDegraded,
+            _ => RestoreStep.Open,
+        },
         _ => throw new ArgumentOutOfRangeException(nameof(phase), phase, null),
     };
 

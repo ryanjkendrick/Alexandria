@@ -21,7 +21,8 @@ public sealed partial class SiteService
                 var peers = await reader.Peers(cancellationToken);
                 var clock = _environment.Monotonic;
                 var now = _environment.Now();
-                var readOnly = ReadOnlyNow(counter, state, peers);
+                var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
+                var readOnly = ReadOnlyNow(counter, state, peers, fenced);
                 var clocks = new ClockObservation(
                     now.WallClock,
                     clock.CurrentBoot,
@@ -40,6 +41,7 @@ public sealed partial class SiteService
                     Peers = peers,
                     Buffer = await BufferOf(reader, cancellationToken),
                     RestorePhase = state?.RestorePhase,
+                    PrunedHistory = state?.PrunedHistory ?? false,
                     HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
                     Alerts = SiteRules.AlertOf(readOnly) is { } alert ? [alert] : [],
                 };
@@ -47,7 +49,8 @@ public sealed partial class SiteService
             cancellationToken);
 
     /// <summary>
-    /// The alerts and dashboard figures: those of the guard (T-5); one for every change rejected,
+    /// The alerts and dashboard figures: those of the guard (T-5), or the alert of an instance that
+    /// fenced itself, which stands for good (I-8); one for every change rejected,
     /// whichever rule turned it away (D-7); one for each peer that refused this site as not
     /// registered in the last exchange with it (K-4); one while changes are buffered as unknown
     /// (D-9); one per origin while changes of it are deferred for skew (T-4); one for each override
@@ -64,10 +67,12 @@ public sealed partial class SiteService
                 var counter = await reader.Counter(cancellationToken);
                 var state = await reader.State(cancellationToken);
                 var peers = await reader.Peers(cancellationToken);
+                var cursors = await reader.Cursors(cancellationToken);
+                var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
-                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers)) is { } clock)
+                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced)) is { } readOnly)
                 {
-                    alerts.Add(new SiteAlert(clock));
+                    alerts.Add(new SiteAlert(readOnly));
                 }
 
                 alerts.AddRange((await reader.Rejections(cancellationToken)).Select(r => new SiteAlert(SiteAlertKind.ChangeRejected)
@@ -78,6 +83,7 @@ public sealed partial class SiteService
                 }));
                 alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
+                alerts.AddRange(PrunedHistoryAlerts(cursors, counter, state, peers));
                 var buffer = await BufferOf(reader, cancellationToken);
                 var unknown = buffer.Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
                 if (unknown.Count != 0)
@@ -114,7 +120,7 @@ public sealed partial class SiteService
 
                 var heads = peers.SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
                 var lag = new Dictionary<OriginStream, TimeSpan>();
-                foreach (var cursor in await reader.Cursors(cancellationToken))
+                foreach (var cursor in cursors)
                 {
                     if (cursor.AppliedWatermark == Sequence.Zero)
                     {
@@ -129,6 +135,35 @@ public sealed partial class SiteService
                 return new SiteReportObservation(alerts) { Lag = new ValueMap<OriginStream, TimeSpan>(lag), HlcAheadOfWallClock = ahead };
             },
             cancellationToken);
+
+    /// <summary>
+    /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>): one alert while a restore stands
+    /// stopped at the pruned-history check, and one for each peer whose last report shows a stream
+    /// it cannot serve from where this site holds it, naming the peer. Such a stream is never
+    /// selected from that peer, so it cannot advance from it; the rest of the exchange goes on.
+    /// </summary>
+    private static List<SiteAlert> PrunedHistoryAlerts(
+        IReadOnlyList<ReplicationCursorRow> cursors, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
+    {
+        var alerts = new List<SiteAlert>();
+        if (state?.PrunedHistory == true)
+        {
+            alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
+        }
+
+        var held = cursors.ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        foreach (var peer in peers.Where(p => p.IsPeer))
+        {
+            var unservable = peer.LastReportedIncarnations.Any(i =>
+                i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
+            if (unservable)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });
+            }
+        }
+
+        return alerts;
+    }
 
     /// <summary>
     /// One alert for each override run here whose consequence stands (T-6): the clock it carried this
@@ -172,9 +207,17 @@ public sealed partial class SiteService
         return buffered;
     }
 
-    /// <summary>Why a write now would be refused for the site as a whole, if it would.</summary>
-    private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
+    /// <summary>
+    /// Why a write now would be refused for the site as a whole, if it would: fenced for good (I-8),
+    /// in maintenance, or by the clock guard (T-5), in the order a write is refused.
+    /// </summary>
+    private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, bool fenced)
     {
+        if (fenced)
+        {
+            return ReadOnlyCause.IncarnationRetired;
+        }
+
         if (state?.Mode == ServiceMode.Maintenance)
         {
             return ReadOnlyCause.Maintenance;
@@ -193,7 +236,9 @@ public sealed partial class SiteService
     /// <summary>
     /// Every incarnation this site knows, from the site rows it holds: each site's current one with
     /// its adoption HLC, and the retired ones with their fences, each with how far this site holds
-    /// its stream: its own counter for its own current incarnation, its received cursor otherwise.
+    /// its stream (its own counter for its own current incarnation, its received cursor otherwise)
+    /// and the lowest sequence of it this site can serve (restore step 3): its first change row of
+    /// the stream, or the sequence after what it holds where it holds no row of it.
     /// </summary>
     private static async Task<IReadOnlyList<IncarnationReport>> KnownIncarnations(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -202,18 +247,27 @@ public sealed partial class SiteService
         Sequence HeadOf(OriginStream stream) =>
             counter?.Stream == stream ? counter.Head : received.GetValueOrDefault(stream, Sequence.Zero);
 
+        var firstRows = await reader.LowestChanges(cancellationToken);
+        Sequence LowestOf(OriginStream stream) =>
+            firstRows.TryGetValue(stream, out var first) ? first : new Sequence(HeadOf(stream).Value + 1);
+
         var known = new List<IncarnationReport>();
         foreach (var row in await reader.Sites(cancellationToken))
         {
             var current = new OriginStream(row.Id, row.CurrentIncarnation);
             if (!row.RetiredIncarnations.ContainsKey(row.CurrentIncarnation))
             {
-                known.Add(new IncarnationReport(row.Id, row.CurrentIncarnation, true, HeadOf(current)) { AdoptionHlc = row.CurrentIncarnationHlc });
+                known.Add(new IncarnationReport(row.Id, row.CurrentIncarnation, true, HeadOf(current))
+                {
+                    AdoptionHlc = row.CurrentIncarnationHlc,
+                    Lowest = LowestOf(current),
+                });
             }
 
             foreach (var (incarnation, fence) in row.RetiredIncarnations)
             {
-                known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(new OriginStream(row.Id, incarnation))) { Fence = fence });
+                var stream = new OriginStream(row.Id, incarnation);
+                known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(stream)) { Fence = fence, Lowest = LowestOf(stream) });
             }
         }
 

@@ -15,8 +15,10 @@ public sealed partial class SiteService
     /// site deferred for skew passes the skew check as it is and its judgement continues (D-7); the
     /// clock advances to each (T-3); the applied watermarks move over what it applied (D-5); and an
     /// administrative audit event records it, stamped after the changes it passed. Refused as a write
-    /// is refused (read-only, not adopted), and as invalid for this site itself or for an origin of
-    /// which nothing is deferred for skew.
+    /// is refused (fenced, not adopted, the clock guard), but not in maintenance once the instance
+    /// has adopted and is replaying; and refused as invalid for an origin of which nothing is
+    /// deferred for skew. The origin may be this site, for the stream of an incarnation of its own
+    /// that it has retired (T-6, I-7).
     /// </summary>
     public Task<LocalWriteOutcome<SkewAccepted>> AcceptSkew(EntityRef actor, SiteId origin, CancellationToken cancellationToken = default) =>
         _store.Transactions.Run(new AcceptSkewWrite(this, actor.Id, origin), cancellationToken);
@@ -36,35 +38,32 @@ public sealed partial class SiteService
             ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var environment = site._environment;
-            if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
-            {
-                return Refuse(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance));
-            }
 
-            if (counter is null)
+            // The override is refused as a write is (fenced, not adopted), and in maintenance only
+            // before the adoption: an instance that has adopted and is replaying may run it, since a
+            // catch-up that meets a change beyond the bound could otherwise not open until time
+            // passes (T-6, the lead's ruling on choice c of P0-10).
+            if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken) is { } before
+                && !(before.ReadOnly == ReadOnlyCause.Maintenance
+                    && (await writer.State(cancellationToken))?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying))
             {
-                return Refuse(WriteRefusal.NotAdopted);
+                return Refuse(before);
             }
 
             var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
             var now = environment.Now();
-            var guard = Stamp.Decide(counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
+            var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
             if (guard.Refusal is { } refused)
             {
                 return Refuse(SiteRules.RefusalOf(refused));
             }
 
-            // P0-11 lifts this refusal for changes of a retired incarnation of this site (its own
-            // retired stream is an ordinary stream, I-7), and the refusal in maintenance above for an
-            // instance that has adopted and is replaying, whose catch-up may meet a change beyond the
-            // bound (lead's ruling on choice c of P0-10).
-            if (origin == environment.Site)
-            {
-                return Refuse(WriteRefusal.Invalid);
-            }
-
+            // The origin may be this site itself: the changes of an incarnation of its own that it
+            // has retired come in an ordinary stream (I-7) and may be deferred for skew. Its own
+            // current stream is never received, so nothing of it is deferred, and naming the site is
+            // invalid exactly when nothing of a retired incarnation of it is deferred either.
             var runTime = site.CurrentRunTime();
-            var context = new ApplyContext(writer, counter, cancellationToken);
+            var context = new ApplyContext(writer, counter!, cancellationToken);
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, runTime);
             var (left, passed) = await receiver.AcceptSkew(origin);
             if (passed == 0)

@@ -75,6 +75,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         configurationBuilder.Properties<ValueList<EntityId>>().HaveConversion<JsonConverter<ValueList<EntityId>>>();
         configurationBuilder.Properties<ValueList<PromptSourceRecord>>().HaveConversion<JsonConverter<ValueList<PromptSourceRecord>>>();
         configurationBuilder.Properties<ValueList<CitationRecord>>().HaveConversion<JsonConverter<ValueList<CitationRecord>>>();
+        configurationBuilder.Properties<ValueList<PeerIncarnation>>().HaveConversion<JsonConverter<ValueList<PeerIncarnation>>>();
         configurationBuilder.Properties<Enum>().HaveConversion<string>();
     }
 

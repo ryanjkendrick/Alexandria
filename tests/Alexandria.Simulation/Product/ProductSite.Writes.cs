@@ -157,6 +157,7 @@ public sealed partial class ProductSiteHost
         ReadOnlyCause.ClockUncorroborated => ReadOnlyReason.ClockUncorroborated,
         ReadOnlyCause.LogicalCounterExhausted => ReadOnlyReason.LogicalCounterExhausted,
         ReadOnlyCause.Maintenance => ReadOnlyReason.Maintenance,
+        ReadOnlyCause.IncarnationRetired => ReadOnlyReason.IncarnationRetired,
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
     };
 

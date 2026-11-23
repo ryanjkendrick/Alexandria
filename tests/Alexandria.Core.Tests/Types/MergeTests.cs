@@ -88,6 +88,28 @@ public class MergeTests
     }
 
     [Fact]
+    public void An_update_that_brings_no_current_incarnation_merges_the_retired_map_and_judges_the_held_candidate_alone()
+    {
+        var held = new IncarnationCandidate(IncarnationLow, Hlc(10));
+        var none = ValueMap<IncarnationId, Sequence>.Empty;
+        var retiresHeld = new ValueMap<IncarnationId, Sequence>([KeyValuePair.Create(IncarnationLow, new Sequence(4))]);
+
+        // An exchange whose other side holds no current incarnation of the site retires the held one
+        // at the higher of the fence reported and this site's received sequence (I-3, I-5).
+        var fenced = IncarnationUpdate.Evaluate(held, none, null, retiresHeld, _ => new Sequence(9));
+        Assert.Equal((held, false), (fenced.Shown, fenced.ShownIsCurrent));
+        Assert.Equal(new Sequence(9), fenced.Retired[IncarnationLow]);
+
+        // A fence of zero is a fence: nothing of that incarnation was accepted (I-1).
+        var zero = new ValueMap<IncarnationId, Sequence>([KeyValuePair.Create(IncarnationHigh, Sequence.Zero)]);
+        var kept = IncarnationUpdate.Evaluate(held, none, null, zero, _ => Sequence.Zero);
+        Assert.Equal((held, true), (kept.Shown, kept.ShownIsCurrent));
+        Assert.Equal(Sequence.Zero, kept.Retired[IncarnationHigh]);
+
+        Assert.Throws<ArgumentException>(() => IncarnationUpdate.Evaluate(null, none, null, none, _ => Sequence.Zero));
+    }
+
+    [Fact]
     public void A_received_hlc_moves_the_sites_clock_and_neither_the_guards_reference_nor_its_reading()
     {
         var stamped = Hlc(WallMs);

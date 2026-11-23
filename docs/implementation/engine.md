@@ -17,7 +17,8 @@ and the one place the model does not write its rows out as bytes.
 `ISiteProduct` (no instance): `CreateHost` P0-8; `Model` P0-9 (the tables, read from the EF Core
 model with the role each column is mapped with, and the change types the handlers register with
 their rows of the X-9 table), extended by each package that adds a table or a handler;
-`DescribeSeed` and `FindText` in a seed P0-11; `FindText` in a database P0-13.
+`DescribeSeed` and `FindText` in a seed P0-11 (the seed's rows read as the host reads an
+instance's, and every text value of every column); `FindText` in a database P0-13.
 
 | `ISiteHost` member | Product procedure | Package |
 |---|---|---|
@@ -32,17 +33,17 @@ their rows of the X-9 table), extended by each package that adds a table or a ha
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
 | `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); chunk sets answer nothing until P0-15 | P0-9 |
 | `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
-| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
-| `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; above a fence P0-11 | P0-9 |
-| `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark | P0-8 |
-| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors | P0-8 |
-| `RestoreBackup`, `EnableReplication` | restore, adoption after isolation; and completing the seed's adoption | P0-11 |
+| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); the merge of the request's incarnations and fences and self-fencing before the answer P0-11; chunk sets P0-15, K-4 P0-16 | P0-9 |
+| `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; refused before an adoption P0-11 | P0-9 |
+| `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
+| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
+| `RestoreBackup`, `EnableReplication` | the load and adoption of a restore, its isolated and degraded openings; enabling after isolation, with a fresh adoption where the peer holds a higher incarnation | P0-11 |
 | `State` | registers P0-9 (purge set P0-13, derived rows P0-15); projections P0-12, empty until then | P0-9 |
 | `Removals` | the record of every removal of a replicated row, kept where rows are stored | P0-9 |
 | `RecomputedProjections`, `Derived` | P0-12, P0-15 | |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
-| | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; forms P0-13 | P0-8 |
+| | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11 | |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; forms P0-13 | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -77,9 +78,11 @@ forgeries in its original's stream, a new identifier from the instance's source 
 original's HLC; a second write is an `Update` of the original's row with other content. A batch
 ends at a change rejected as above a fence, and the received cursor stays below it (lead's
 ruling), so a second fetch of that stream is answered from the same place, which the engine fails
-as a delivery that does not advance. The handshake's selection still asks an incarnation that
-reports itself current for its head; P0-11 bounds it by the fence the puller holds, after which no
-fetch asks for a change above a fence.
+as a delivery that does not advance. Since P0-11 the handshake merges what the responder reports
+before it selects, and selects every stream no further than the fence the puller then holds, so a
+fetch the engine makes from the handshake's selection never asks for a change above a fence: a
+batch meets one only when a faulty responder serves beyond what it was asked, or a fetch is made
+without a handshake, and the rejection then stays one record however often it is fetched.
 
 **As built in P0-10.** `Write(AcceptSkew)` maps the origin's `SiteRef` to its identifier and
 calls `SiteService.AcceptSkew`, one transaction under the exclusion: the guard judged first, the
@@ -90,6 +93,52 @@ already carries the reason `ClockSkew`. The skew check reads the wall clock once
 as the receiver did already, so a batch is judged against one reference time. Before a batch of
 a stream is judged, that stream's changes held for skew are judged again in coordinate order, so
 that no later change of the stream overtakes one held for skew (lead's ruling after the review).
+
+**As built in P0-11.** Each side of an exchange merges, under the exclusion, the incarnations and
+fences the other reports into its site rows (`IncarnationMerge`): the responder in the
+transaction of its handshake, before it answers, and the puller in the transaction that evaluates
+the answer, before it selects. A merge that retires the instance's own incarnation fences it at
+what it has written; the answer says so once (`PullAnswer.Fenced`), and the host passes both flags
+into the `PullHandshake` and the `DeliveryReport` of the product's loop. Every write reads the
+fence under the same exclusion before it takes a sequence, which is what C-117 races. A site of
+which no row is held yet has nothing to merge into; its row arrives with its own stream.
+
+`RestoreBackup` starts the service on the database the engine restored and calls
+`SiteService.RestoreBackup`: a load transaction of site-local rows only (the counter loses its
+incarnation and its evidence, a cursor is kept for the incarnation the backup last wrote under,
+and `SiteState` records the load, the options and the phase), the incarnation call, and the
+adoption in one transaction. An isolated restore that does not stop is then completed by the
+product itself and opens isolated; a restore that rejoins returns `Adopted`, and the engine
+replays and completes it. The host keeps the channel it was given at a restore, a seed or an
+enable, as a service keeps its configured peer: `CompleteRestore` and `Start` pass it, so that an
+adoption refused as uncorroborated, or a load interrupted before its adoption, is attempted again
+from the database alone, and a restore whose peer was out of reach captures its mark when the peer
+answers, adopting afresh first where the peer now holds an incarnation of the site adopted above
+its own, as enabling does. This is a limit of the harness, not of the product: the channel kept is
+to one peer instance, so once that instance is replaced a retried adoption or a capture of the mark
+sees the peer as out of reach, where a product that dials its configured peer would reach its new
+instance. A refused adoption is reported `Replaying` with its refusal (lead's ruling), and an
+instance loaded and not adopted is observed with the empty identifier as its current incarnation.
+
+The high-water mark of a stream is the highest sequence some holder in reach has received: what the
+loaded rows hold and the head the peer reports; a fence bounds admission and never the mark (lead's
+ruling). Step 3, the pruned-history check, is built for what phase 0 has: every report of an
+incarnation, in the exchange and in the incarnation call, carries the lowest sequence of its
+stream the reporting side can serve (its first change row, or the sequence after what it holds
+where it holds no row, as after a seed). A restore that rejoins, and a site that enables, check it
+on the incarnation call before anything is written: a stream the peer can serve only from above
+what the site holds reports `PrunedHistory`, with no refusal, and the site stays where it was (in
+maintenance and not adopted, or opened isolated). A running site never selects such a stream from
+that peer, which would apply changes across a gap; the contract's alert `PrunedHistory` names the
+peer and stands while the peer's last report shows one. P0-16 extends the same report to pruning.
+At an adoption the clock merges the adoption HLCs the peer reports for incarnations of this site
+only (lead's ruling on I-6): another site's HLC reaches the clock only through changes that pass
+the skew check.
+`EnableReplication` makes the incarnation call; it adopts afresh only where the peer reports an
+incarnation of this site adopted above the isolated one, and otherwise keeps it; either way it
+captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
+be asked leaves the site opened isolated, with no refusal; a site not opened isolated is refused
+as invalid.
 
 ## What must exist before a test can run
 

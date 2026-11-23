@@ -27,17 +27,29 @@ public enum ExchangeOutcome
 /// <summary>One stream the puller selects: it holds it through <see cref="After"/> and takes it through <see cref="Through"/> (I-7).</summary>
 public sealed record StreamSpan(OriginStream Stream, Sequence After, Sequence Through);
 
-/// <summary>The evaluated handshake of a pull: its outcome, the streams selected, and the changes that left the buffer.</summary>
+/// <summary>
+/// The evaluated handshake of a pull: its outcome, the streams selected, the changes that left the
+/// buffer, and whether either side fenced itself in it (I-8): the responder before it answered, or
+/// this site, the puller, on what the answer reported.
+/// </summary>
 public sealed record HandshakeResult(ExchangeOutcome Outcome)
 {
     public IReadOnlyList<StreamSpan> Streams { get; init; } = [];
 
     public IReadOnlyList<ReceivedChange> FromBuffer { get; init; } = [];
+
+    public bool ResponderFenced { get; init; }
+
+    public bool PullerFenced { get; init; }
 }
 
-/// <summary>What a pull, or one batch of it, did.</summary>
+/// <summary>What a pull, or one batch of it, did; for a whole pull, whether either side fenced itself in its handshake (I-8).</summary>
 public sealed record PullResult(ExchangeOutcome Outcome, IReadOnlyList<ReceivedChange> Delivered, IReadOnlyList<ReceivedChange> FromBuffer)
 {
+    public bool ResponderFenced { get; init; }
+
+    public bool PullerFenced { get; init; }
+
     public static PullResult Of(ExchangeOutcome outcome) => new(outcome, [], []);
 }
 
@@ -69,9 +81,15 @@ public sealed partial class SiteService
         var handshake = await OpenPull(peer, link, cancellationToken);
         var delivered = new List<ReceivedChange>();
         var fromBuffer = new List<ReceivedChange>(handshake.FromBuffer);
+        PullResult Result(ExchangeOutcome outcome) => new(outcome, delivered, fromBuffer)
+        {
+            ResponderFenced = handshake.ResponderFenced,
+            PullerFenced = handshake.PullerFenced,
+        };
+
         if (handshake.Outcome != ExchangeOutcome.Completed)
         {
-            return new PullResult(handshake.Outcome, delivered, fromBuffer);
+            return Result(handshake.Outcome);
         }
 
         foreach (var span in handshake.Streams)
@@ -84,7 +102,7 @@ public sealed partial class SiteService
                 fromBuffer.AddRange(batch.FromBuffer);
                 if (batch.Outcome != ExchangeOutcome.Completed)
                 {
-                    return new PullResult(batch.Outcome, delivered, fromBuffer);
+                    return Result(batch.Outcome);
                 }
 
                 var highest = batch.Delivered.Where(d => d.Coordinates.Stream == span.Stream).Select(d => d.Coordinates.Sequence).DefaultIfEmpty(reached).Max();
@@ -99,28 +117,41 @@ public sealed partial class SiteService
 
         var chunks = await PullChunkSets(peer, link, cancellationToken);
         fromBuffer.AddRange(chunks.FromBuffer);
-        return new PullResult(chunks.Outcome, delivered, fromBuffer);
+        return Result(chunks.Outcome);
     }
 
     /// <summary>
-    /// Opens a pull: sends the handshake (the acknowledgement, the incarnations this site knows, the
-    /// versions, its wall clock) and evaluates the answer under the exclusion: the refusals of K-4
-    /// and P-9; the responder's clock, which may corroborate this site's (T-5); the peer's report,
-    /// kept for retention and lag (X-3, T-7) and for the incarnation update of P0-11; the buffer
-    /// judged again (T-4); and the selection of every stream the responder holds beyond what this
-    /// site holds, each to its head, a retired incarnation to its fence (I-7).
+    /// Opens a pull: sends the handshake (the acknowledgement, the incarnations this site knows,
+    /// among them its own current one with its adoption HLC and every retired one with its fence,
+    /// the versions, its wall clock) and evaluates the answer under the exclusion: the refusals of
+    /// K-4 and P-9; the responder's clock, which may corroborate this site's (T-5); the peer's
+    /// report, kept for retention and lag (X-3, T-7); the incarnations and fences the responder
+    /// reported, merged into this site's rows before anything is selected or admitted (I-3, I-5),
+    /// which fences this site if they retire its own incarnation (I-8); the buffer judged again
+    /// (T-4); and the selection of every stream the responder holds beyond what this site holds,
+    /// each to its head, and none beyond the fence this site now holds for it (I-7), so that no
+    /// batch of the pull meets a fence the handshake could have known. An instance that has adopted
+    /// no incarnation yet takes part in no exchange (I-9), and nor does one opened isolated, whose
+    /// replication stays off until it is enabled.
     /// </summary>
     public async Task<HandshakeResult> OpenPull(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(link);
         var request = await _store.Read(
-            async reader => new PullRequest(
-                _environment.WallClock.GetUtcNow(),
-                ReplicationProtocol.Version,
-                RulesStated.Of(_build.Rules),
-                [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)],
-                [.. (await reader.Cursors(cancellationToken)).Select(c => new StreamPosition(c.Stream, c.AppliedWatermark))]),
+            async reader => (await reader.Counter(cancellationToken))?.Incarnation is null
+                || (await reader.State(cancellationToken))?.Mode == ServiceMode.OpenIsolated
+                ? null
+                : new PullRequest(
+                    _environment.WallClock.GetUtcNow(),
+                    ReplicationProtocol.Version,
+                    RulesStated.Of(_build.Rules),
+                    [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)],
+                    [.. (await reader.Cursors(cancellationToken)).Select(c => new StreamPosition(c.Stream, c.AppliedWatermark))]),
             cancellationToken);
+        if (request is null)
+        {
+            return new HandshakeResult(ExchangeOutcome.Unreachable);
+        }
 
         switch (await Ask(link, request, cancellationToken))
         {
@@ -244,7 +275,7 @@ public sealed partial class SiteService
         return verdict.Corroborated is not null ? counter.Accepted(now) : counter.Corroborated(now);
     }
 
-    private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence);
+    private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
 
     /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
     private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<HandshakeResult>
@@ -253,7 +284,7 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<HandshakeResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (counter is null)
+            if (counter?.Incarnation is null)
             {
                 return TransactionEnd<HandshakeResult>.RolledBack(new HandshakeResult(ExchangeOutcome.Unreachable));
             }
@@ -283,34 +314,75 @@ public sealed partial class SiteService
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
                         LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible,
-                        LastReportedIncarnations = CoreJson.Serialize(answer.Incarnations),
+                        LastReportedIncarnations = new ValueList<PeerIncarnation>(answer.Incarnations.Select(i => i.ToKept())),
                     },
                     cancellationToken);
             }
 
+            // The responder's incarnations and fences are merged before anything is selected or
+            // admitted (I-3, I-5); a merge that retires this instance's own incarnation fences it
+            // here, under the exclusion (I-8).
             var context = new ApplyContext(writer, site.Corroborate(counter, now, answer.WallClock), cancellationToken);
-            var streams = new List<StreamSpan>();
-            foreach (var reported in answer.Incarnations.OrderBy(i => i.Stream))
-            {
-                if (reported.Stream == counter.Stream)
-                {
-                    continue;
-                }
-
-                var held = (await writer.Cursor(reported.Stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
-                var through = reported.IsCurrent || reported.Fence is not { } fence || fence >= reported.Head ? reported.Head : fence;
-                if (through > held)
-                {
-                    streams.Add(new StreamSpan(reported.Stream, held, through));
-                }
-            }
+            var pullerFenced = await IncarnationMerge.Merge(context, environment.Site, answer.Incarnations);
+            var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
             await receiver.UpdateWatermarks();
             return TransactionEnd<HandshakeResult>.Committed(
-                new HandshakeResult(ExchangeOutcome.Completed) { Streams = streams, FromBuffer = fromBuffer },
+                new HandshakeResult(ExchangeOutcome.Completed)
+                {
+                    Streams = streams,
+                    FromBuffer = fromBuffer,
+                    ResponderFenced = answer.Fenced,
+                    PullerFenced = pullerFenced,
+                },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// The puller's selection (I-7): every stream the responder holds beyond what this site has
+        /// received, whoever its origin and this site's own retired incarnations among them, each to
+        /// the responder's head, and an incarnation retired here or at the responder no further than
+        /// its fence, the fence this site holds once it has merged the answer. A fence of zero is a
+        /// fence: nothing of that incarnation is taken (I-1). This site's own current stream is its
+        /// own to hold, never pulled, and a stream the responder can serve only from above what this
+        /// site holds is not taken from it (restore step 3).
+        /// </summary>
+        private static async Task<List<StreamSpan>> Select(
+            ISiteReader reader, SiteCounter counter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+        {
+            var fences = (await reader.Sites(cancellationToken)).ToDictionary(s => s.Id, s => s.RetiredIncarnations);
+            var streams = new List<StreamSpan>();
+            foreach (var incarnation in reported.OrderBy(i => i.Stream))
+            {
+                if (incarnation.Stream == counter.Stream)
+                {
+                    continue;
+                }
+
+                var through = incarnation.Head;
+                if (!incarnation.IsCurrent && incarnation.Fence is { } reportedFence && reportedFence < through)
+                {
+                    through = reportedFence;
+                }
+
+                if (fences.TryGetValue(incarnation.Site, out var held) && held.TryGetValue(incarnation.Incarnation, out var fence) && fence < through)
+                {
+                    through = fence;
+                }
+
+                // A stream the responder cannot serve from where this site holds it cannot advance
+                // from it: taken from higher up, it would be applied across a gap. It is left, and the
+                // report of pruned history stands while the responder's last report says so (step 3).
+                var received = (await reader.Cursor(incarnation.Stream, cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+                if (through > received && !PrunedHistoryCheck.CannotServe(through, incarnation.Lowest, received))
+                {
+                    streams.Add(new StreamSpan(incarnation.Stream, received, through));
+                }
+            }
+
+            return streams;
         }
     }
 
@@ -424,10 +496,14 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// The responder's handshake, under the exclusion: the refusal of P-9; the caller's clock, which
-    /// may corroborate this site's (T-5); the caller's acknowledgement and the incarnations it
-    /// reported, kept for retention and for the incarnation update of P0-11; and the answer, read
-    /// in the same transaction so that it is one consistent state.
+    /// The responder's handshake, under the exclusion: the refusal of P-9; the caller's
+    /// acknowledgement and report, kept for retention (K-1, X-3); the incarnations and fences the
+    /// caller reported, merged into this site's rows as any incarnation update (I-3, I-5), which
+    /// fences this instance before it answers if they retire its own incarnation, at what it has
+    /// written (I-8), under the same exclusion that allocates sequences, so that no write of its own
+    /// commits above the fence it reports (T-1); the caller's clock, which may corroborate this
+    /// site's (T-5); and the answer, read in the same transaction so that it is one consistent
+    /// state, saying whether this exchange fenced the responder.
     /// </summary>
     private sealed class ResponderHandshake(SiteService site, SiteId caller, PullRequest request) : ISiteTransaction<ReplicationMessage>
     {
@@ -452,7 +528,7 @@ public sealed partial class SiteService
                         LastReportedWatermarks = new ValueMap<OriginStream, Sequence>(request.Applied.Select(a => KeyValuePair.Create(a.Stream, a.Sequence))),
                         LastReportedRuleVersion = request.Rules.Current,
                         LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible,
-                        LastReportedIncarnations = CoreJson.Serialize(request.Incarnations),
+                        LastReportedIncarnations = new ValueList<PeerIncarnation>(request.Incarnations.Select(i => i.ToKept())),
                     },
                     cancellationToken);
             }
@@ -462,13 +538,23 @@ public sealed partial class SiteService
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);
             }
 
-            var corroborated = counter is null ? null : site.Corroborate(counter, now, request.WallClock);
+            if (counter?.Incarnation is null)
+            {
+                // Serving no one before an adoption; the caller's mode check refuses this already.
+                return TransactionEnd<ReplicationMessage>.RolledBack(new RefusedAnswer(now.WallClock, RefusalReason.NotServing));
+            }
+
+            var context = new ApplyContext(writer, site.Corroborate(counter, now, request.WallClock), cancellationToken);
+            var fenced = await IncarnationMerge.Merge(context, environment.Site, request.Incarnations);
             var answer = new PullAnswer(
                 now.WallClock,
                 ReplicationProtocol.Version,
                 rules,
-                [.. (await KnownIncarnations(writer, cancellationToken)).Select(Reported)]);
-            return TransactionEnd<ReplicationMessage>.Committed(answer, corroborated);
+                [.. (await KnownIncarnations(writer, cancellationToken)).Select(Reported)])
+            {
+                Fenced = fenced,
+            };
+            return TransactionEnd<ReplicationMessage>.Committed(answer, context.Counter);
         }
     }
 }

@@ -260,12 +260,11 @@ public sealed partial class ExchangeTests
         Assert.Equal(ExchangeOutcome.Completed, (await pair.A.Site.Pull(SiteB, new Link(rebuilt.Site, SiteA), Cancel)).Outcome);
         var bAtA = Assert.Single(await pair.A.Read(r => r.All<SiteRow>(default)), s => s.Id == SiteB);
         Assert.Equal(fence, bAtA.RetiredIncarnations[oldStream.Incarnation]);
+        var oldHead = (await pair.B.Read(r => r.Counter(default)))!.Head;
 
-        // The old incarnation still reports itself current; what it serves beyond the fence is
-        // rejected at admission, and the batch ends there.
-        var handshake = await pair.A.Site.OpenPull(SiteB, pair.LinkFromAToB, Cancel);
-        var span = Assert.Single(handshake.Streams, s => s.Stream == oldStream);
-        var batch = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, span.Stream, span.Through, null, null, Cancel);
+        // A batch asked for beyond the fence, as no handshake of this build selects it: what the old
+        // incarnation serves above the fence is rejected at admission, and the batch ends there.
+        var batch = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, oldStream, oldHead, null, null, Cancel);
 
         var rejected = Assert.Single(batch.Delivered);
         Assert.Equal(beyond.Id, rejected.Id);
@@ -274,11 +273,34 @@ public sealed partial class ExchangeTests
         Assert.Contains((await pair.A.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.ChangeRejected && a.Changes.Any(c => c.Id == beyond.Id));
         Assert.DoesNotContain(await pair.A.Read(r => r.All<ProjectRow>(default)), p => p.Name is "Old 2" or "Old 3");
 
-        // The product's loop asks for it again, is turned away again, and ends.
+        // Asked for again, it is turned away again, the cursor stays, and its rejection stays one
+        // record, the first.
+        var first = Assert.Single(await pair.A.Read(r => r.Rejections(default)));
+        pair.A.Clock.Advance(TimeSpan.FromSeconds(5));
+        var again = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, oldStream, oldHead, null, null, Cancel);
+        Assert.Equal((beyond.Id, ChangeDisposition.Rejected(RejectionReason.AboveFence)), (Assert.Single(again.Delivered).Id, again.Delivered[0].Disposition));
+        Assert.Equal(fence, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
+        Assert.Equal(first, Assert.Single(await pair.A.Read(r => r.Rejections(default))));
+
+        // The product's loop merges before it selects and admits (P0-11): its request tells the old
+        // incarnation that it is retired, which fences itself at what it wrote and reports that
+        // fence; A raises its own and takes the rest, and no batch meets a fence.
         var pulled = await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
         Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
-        Assert.All(pulled.Delivered, d => Assert.Equal((beyond.Id, ChangeDisposition.Rejected(RejectionReason.AboveFence)), (d.Id, d.Disposition)));
-        Assert.Equal(fence, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
+        Assert.True(pulled.ResponderFenced);
+        Assert.All(pulled.Delivered, d => Assert.Equal(ChangeDisposition.Applied, d.Disposition));
+        Assert.Contains(pulled.Delivered, d => d.Id == beyond.Id);
+        Assert.Equal(oldHead, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
+        bAtA = Assert.Single(await pair.A.Read(r => r.All<SiteRow>(default)), s => s.Id == SiteB);
+        Assert.Equal(oldHead, bAtA.RetiredIncarnations[oldStream.Incarnation]);
+        Assert.Equal(2, (await pair.A.Read(r => r.All<ProjectRow>(default))).Count(p => p.Name is "Old 2" or "Old 3"));
+        var refused = await pair.B.Site.CreateProject(pair.Administrator, "old4", "Old 4", Cancel);
+        Assert.Equal(ReadOnlyCause.IncarnationRetired, refused.Refusal?.ReadOnly);
+
+        // Admitted under the raised fence, the change's rejection above the fence was no fault (D-5):
+        // its record went in the transaction that admitted it, and the alert with it.
+        Assert.Empty(await pair.A.Read(r => r.Rejections(default)));
+        Assert.DoesNotContain((await pair.A.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.ChangeRejected);
     }
 
     [Fact]
@@ -445,6 +467,9 @@ public sealed partial class ExchangeTests
 
         /// <summary>Runs <paramref name="step"/> against the store once the site's next plain read has returned.</summary>
         public void AfterNextRead(Func<ISiteStore, Task> step) => _interleaving.Arm(step);
+
+        /// <summary>Copies this instance's whole database into another's, as a backup restored there would be.</summary>
+        public void CopyDatabaseTo(Instance target) => _keepAlive.BackupDatabase(target._keepAlive);
 
         public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
     }

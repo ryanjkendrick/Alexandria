@@ -39,7 +39,9 @@ internal sealed class ReceiveTransaction(
 
     public async Task<TransactionEnd<BatchResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
     {
-        if (counter is null)
+        // An instance that has adopted no incarnation receives nothing (I-9): its clock stays at the
+        // last HLC its loaded rows hold, which its adoption is judged against (T-5).
+        if (counter?.Incarnation is null)
         {
             return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty);
         }

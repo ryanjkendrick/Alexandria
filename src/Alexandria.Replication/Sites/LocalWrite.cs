@@ -6,11 +6,15 @@ namespace Alexandria.Replication.Sites;
 /// <summary>
 /// A local write through a domain handler, in one transaction. Everything a decision reads, and
 /// every decision, is under the exclusion, so that nothing it reads can change before it commits:
-/// first the site's own refusals (a restore in progress, no adopted incarnation), then the clock
-/// guard and the HLC (T-5, T-3), then the handler's own validation, whose refusal ranks after them
-/// (finding H3), and only then the stamped rows and their changes. A refused write rolls back: it
-/// takes no sequence and leaves the log and the clock as they were (T-1). Before the exclusion a
-/// handler may only write unstamped rows that no decision reads (<see cref="ISiteTransaction{T}"/>).
+/// first the site's own refusals (a fenced incarnation, no adopted incarnation, a restore in
+/// progress), then the clock guard and the HLC (T-5, T-3), then the handler's own validation, whose
+/// refusal ranks after them (finding H3), and only then the stamped rows and their changes. A
+/// refused write rolls back: it takes no sequence and leaves the log and the clock as they were
+/// (T-1). The fence is read under the same exclusion as the sequence is taken, so that a write and
+/// the exchange that fences the instance are ordered: the write commits first and is at or below
+/// the fence the exchange then reports, or the fence comes first and the write is refused (I-8).
+/// Before the exclusion a handler may only write unstamped rows that no decision reads
+/// (<see cref="ISiteTransaction{T}"/>).
 /// </summary>
 public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
 {
@@ -31,18 +35,13 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(writer);
-        if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+        if (await SiteRules.RefusalBeforeStamp(writer, counter, Environment.Site, cancellationToken) is { } refused)
         {
-            return Refuse(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance));
-        }
-
-        if (counter is null)
-        {
-            return Refuse(WriteRefusal.NotAdopted);
+            return Refuse(refused);
         }
 
         var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
-        var decision = Stamp.Decide(counter, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer);
+        var decision = Stamp.Decide(counter!, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer);
         if (decision.Stamp is not { } stamp)
         {
             return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
@@ -82,6 +81,30 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
 /// <summary>Mappings from the kernel's decisions to the site's refusals and alerts.</summary>
 internal static class SiteRules
 {
+    /// <summary>
+    /// The site's own refusals of a write, read under the exclusion before anything is stamped, in
+    /// their order: an instance that fenced itself writes nothing of its own, for good (I-8); one
+    /// that has adopted no incarnation writes nothing before it does (I-9); and one between its
+    /// adoption and the open check is in maintenance. Null when none applies, and then the counter
+    /// has an incarnation.
+    /// </summary>
+    public static async Task<WriteRefusal?> RefusalBeforeStamp(ISiteReader reader, SiteCounter? counter, SiteId self, CancellationToken cancellationToken)
+    {
+        if (await IncarnationMerge.IsFenced(reader, counter, self, cancellationToken))
+        {
+            return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.IncarnationRetired);
+        }
+
+        if (counter?.Incarnation is null)
+        {
+            return WriteRefusal.NotAdopted;
+        }
+
+        return (await reader.State(cancellationToken))?.Mode == ServiceMode.Maintenance
+            ? WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance)
+            : null;
+    }
+
     public static WriteRefusal RefusalOf(StampRefusal refusal) => refusal switch
     {
         StampRefusal.NotAdopted => WriteRefusal.NotAdopted,
@@ -96,6 +119,7 @@ internal static class SiteRules
         ReadOnlyCause.ClockJumped => SiteAlertKind.ClockJumped,
         ReadOnlyCause.ClockUncorroborated => SiteAlertKind.ClockUncorroborated,
         ReadOnlyCause.LogicalCounterExhausted => SiteAlertKind.LogicalCounterExhausted,
+        ReadOnlyCause.IncarnationRetired => SiteAlertKind.SelfFenced,
         _ => null,
     };
 }

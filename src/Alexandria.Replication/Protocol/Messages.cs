@@ -63,11 +63,23 @@ public sealed record IncarnationsRequest(DateTimeOffset WallClock) : Replication
 public sealed record IncarnationsAnswer(DateTimeOffset WallClock, IReadOnlyList<ReportedIncarnation> Incarnations)
     : ReplicationMessage(WallClock);
 
-/// <summary>One incarnation as a responder reports it.</summary>
+/// <summary>
+/// One incarnation as a side of an exchange reports it: current with its adoption HLC, or retired
+/// with its fence (I-3 to I-5), and how far that side holds its stream (I-7).
+/// </summary>
 public sealed record ReportedIncarnation(SiteId Site, IncarnationId Incarnation, bool IsCurrent, Sequence Head, Hlc? AdoptionHlc, Sequence? Fence)
 {
+    /// <summary>
+    /// The lowest sequence of the stream the reporting side can serve: its first change row of the
+    /// stream, or the sequence after what it holds where it holds no row of it (restore step 3).
+    /// </summary>
+    public Sequence? Lowest { get; init; }
+
     [JsonIgnore]
     public OriginStream Stream => new(Site, Incarnation);
+
+    /// <summary>The report as a site keeps it on the peer's row.</summary>
+    public PeerIncarnation ToKept() => new(Site, Incarnation, IsCurrent, Head) { AdoptionHlc = AdoptionHlc, Fence = Fence, Lowest = Lowest };
 }
 
 /// <summary>Why a responder refuses a request (K-4).</summary>
@@ -128,13 +140,18 @@ public sealed record PullRequest(
 /// <summary>
 /// The responder's answer to the handshake: the protocol and rule versions, its wall clock, and
 /// every incarnation it knows, of every site, with how far it holds each stream, its adoption HLC
-/// or its fence (I-7).
+/// or its fence (I-7), as it holds them once it has merged what the request reported (I-5).
+/// <see cref="Fenced"/> says that the responder found its own incarnation retired in this exchange
+/// and fenced itself before it answered (I-8); an exchange after that one does not say it again.
 /// </summary>
 public sealed record PullAnswer(
     DateTimeOffset WallClock,
     int Protocol,
     RulesStated Rules,
-    IReadOnlyList<ReportedIncarnation> Incarnations) : ReplicationMessage(WallClock);
+    IReadOnlyList<ReportedIncarnation> Incarnations) : ReplicationMessage(WallClock)
+{
+    public bool Fenced { get; init; }
+}
 
 /// <summary>A batch: the next changes of one stream after <see cref="After"/>, none above <see cref="Through"/>, at most <see cref="Limit"/>.</summary>
 public sealed record ChangesRequest(DateTimeOffset WallClock, OriginStream Stream, Sequence After, Sequence Through, int Limit)

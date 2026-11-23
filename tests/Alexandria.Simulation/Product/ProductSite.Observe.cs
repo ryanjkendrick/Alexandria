@@ -36,8 +36,9 @@ public sealed partial class ProductSiteHost
             LastCorroboratedWallClock = seen.Clocks.LastCorroboratedWallClock,
             LastCorroboratedSinceBoot = seen.Clocks.LastCorroboratedSinceBoot,
         };
-        var incarnation = seen.CurrentIncarnation
-            ?? throw new InvalidOperationException($"{Context.Instance} has no incarnation yet: it is observed before its load adopted one.");
+        // An instance loaded and not adopted writes under no incarnation (I-9): the contract's
+        // current incarnation, which is never absent, is then the empty identifier.
+        var incarnation = seen.CurrentIncarnation ?? default;
         return new ReplicationState(Context.Site, Context.Instance, seen.IsRunning ? Map(seen.Mode) : SiteMode.Stopped, incarnation, clocks, _build.Rules, _build)
         {
             ReadOnly = seen.IsRunning ? Map(seen.ReadOnly) : ReadOnlyReason.Stopped,
@@ -61,7 +62,9 @@ public sealed partial class ProductSiteHost
                         ? new RuleVersions(new RuleVersion(current), new RuleVersion(minimum))
                         : null,
                 })),
-            RestoreStep = seen.RestorePhase is { } phase && phase != RestorePhase.Loaded ? Map(phase) : null,
+            RestoreStep = seen.RestorePhase is not { } phase ? null
+                : seen.PrunedHistory && phase != RestorePhase.Open ? Simulation.RestoreStep.PrunedHistory
+                : Map(phase, seen.Mode),
             HighWaterMark = seen.HighWaterMark,
         };
     }
@@ -98,7 +101,7 @@ public sealed partial class ProductSiteHost
 
     // ---- The registers -----------------------------------------------------------------------
 
-    private static RegisterState RegistersOf(IReadOnlyList<ReplicatedRow> rows)
+    internal static RegisterState RegistersOf(IReadOnlyList<ReplicatedRow> rows)
     {
         var relations = new List<RelationView>();
         relations.AddRange(rows.OfType<ProjectMembershipRow>().Select(r =>
@@ -298,6 +301,8 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.SkewAccepted => AlertKind.SkewAccepted,
         SiteAlertKind.HlcAheadOfWallClock => AlertKind.HlcAheadOfWallClock,
         SiteAlertKind.WallClockParted => AlertKind.WallClockParted,
+        SiteAlertKind.SelfFenced => AlertKind.SelfFenced,
+        SiteAlertKind.PrunedHistory => AlertKind.PrunedHistory,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 

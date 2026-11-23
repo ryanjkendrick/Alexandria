@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Protocol;
 
 namespace Alexandria.Replication.Sites;
 
@@ -43,17 +44,26 @@ public sealed partial class SiteService
         return await _store.Transactions.Run(new InitialiseTransaction(this), cancellationToken);
     }
 
+    /// <summary>Starts the service again with no peer to ask; see <see cref="Start(IPeerLink?, CancellationToken)"/>.</summary>
+    public Task Start(CancellationToken cancellationToken = default) => Start(null, cancellationToken);
+
     /// <summary>
     /// Starts the service again on the database it ran on, and judges the time (T-5): within the
     /// boot it stopped in, the elapsed-time evidence stands and nothing happens; after a reboot the
-    /// guard accepts the time or leaves it awaiting corroboration.
+    /// guard accepts the time or leaves it awaiting corroboration. A site loaded by a restore or a
+    /// seed and not adopted, its adoption refused or interrupted, attempts the adoption again,
+    /// asking <paramref name="peer"/> when there is one; it stays loaded if it is refused again.
     /// </summary>
-    public async Task Start(CancellationToken cancellationToken = default)
+    public async Task Start(IPeerLink? peer, CancellationToken cancellationToken = default)
     {
         var (counter, state) = await _store.Read(
             async r => (await r.Counter(cancellationToken), await r.State(cancellationToken)), cancellationToken);
         StartRunning(counter?.RunTime ?? RunningTime.Zero);
-        if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance)
+        if (counter is not null && state?.RestorePhase == RestorePhase.Loaded)
+        {
+            await Adopt(peer, cancellationToken);
+        }
+        else if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance)
         {
             await _store.Transactions.Run(new ClockAcceptanceWrite(_environment, CurrentRunTime), cancellationToken);
         }
