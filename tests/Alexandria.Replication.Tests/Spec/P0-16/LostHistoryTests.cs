@@ -16,7 +16,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_16;
 // Cases: C-057 (D-10), C-083 (X-2, D-1, D-10), C-096 (D-9, D-10, X-8), C-101 (D-9, D-10),
 // C-116 (X-2, D-10).
 // Rule tests of D-10 beyond the cases: on C-057, the bound is measured in running time, and a
-// change deferred for skew or buffered as unknown past the bound is never lost history; on C-116,
+// change deferred for skew or buffered as unknown, or an embedding set waiting for its generation
+// (step 9 of D-4), past the bound is never lost history; on C-116,
 // the bound in running time for a stub, the report cleared once the purge arrives, and a stub whose
 // purge waits for skew reported with that purge. On C-096, naming X-8, the test asked of the group:
 // retention never purges a conversation.
@@ -82,6 +83,11 @@ public sealed class LostHistoryTests
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
         var x = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "x" })).Last();
         await w.Settle();
+
+        // Two days of running first: the bound runs from when the change was buffered, not from the
+        // site's first start, which an engine comparing its total running time with 24 hours would.
+        await w.Elapse(TimeSpan.FromDays(2));
+        await w.Settle();
         var forged = Assert.Single((await w.DeliverForged(w.B, x, new Forgery.ExtraDependency(NeverArrives))).Delivered);
         forged.AssertBuffered(BufferReason.MissingDependencies, "x again, also depending on a page that never arrives");
 
@@ -121,6 +127,61 @@ public sealed class LostHistoryTests
         var report = await w.Report(w.B);
         report.AssertAlertActive(reason == "skew" ? AlertKind.ClockSkewDeferred : AlertKind.BufferedUnknown);
         report.AssertNoActiveAlert(AlertKind.LostHistory);
+    }
+
+    // An embedding set held at step 9 of D-4 (AwaitingGeneration) past the bound: B has the lower
+    // identifier and is not the origin of r. A is backed up while both sites serve the space. Cut
+    // off, B publishes text "Y" for r and A, a second later, "X"; healed and settled, A's text has
+    // won at B, which embeds it (eB). A is restored and replays B's stream alone, through eB: gB
+    // creates the row with "Y", published by B, and eB, of "X", meets that row of another hash that
+    // the origin did not publish, so it waits for the origin's generation. 25 hours of running time
+    // later it still waits, and is reported neither as lost history nor as waiting for a purge. A's
+    // old stream then brings the origin's text, and the set leaves the buffer under D-4's own
+    // re-judging. (The recipe of group P0-15's step 9 test on C-035.)
+    [CaseFact("C-057", "D-10")]
+    public async Task C057_an_embedding_set_waiting_for_its_generation_past_the_bound_is_never_reported_as_lost_history()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        await w.Settle();
+        var spec = new EmbeddingSpaceSpec(ModelBackend.Builtin, "model-file-hash", "mean-pooling", 4);
+        var space = (await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, spec))).Value;
+        var profile = (await w.ActAssertCommitted(new CreateModelProfile(
+            w.A, w.Admin, new ModelProfileSpec("Embedding", ModelRole.Embedding, spec.Backend, spec.ModelIdentity) { EmbeddingSpace = space }))).Value;
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)))).Value;
+        await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, SettingKeys.ActiveChunkingConfigurationId, configuration.Id.ToString()));
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            await w.ActAssertCommitted(new SetEmbeddingRole(site, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        }
+
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        await w.ActAssertCommitted(new PublishGeneration(w.B, w.Jobs, revision, page, 1, 1, configuration, new ValueList<string>(["Y"])));
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var gA = await w.ActAssertCommitted(new PublishGeneration(w.A, w.Jobs, revision, page, 1, 1, configuration, new ValueList<string>(["X"])));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        AssertSetup((await w.Registers(w.B)).Generations[gA.Value.Generation.Id].OutputHash == gA.Value.OutputHash, "the origin's text to have won at B");
+        var eB = (await w.ActAssertCommitted(new PublishEmbeddings(w.B, w.Jobs, revision, page, gA.Value.Generation, space))).Last();
+        await w.Settle();
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted, "the restore to stop before its replay");
+        var a2 = restored.Instance;
+        (await w.PullInOrder(a2, w.B, eB)).Got(eB).AssertBuffered(BufferReason.AwaitingGeneration, "B's set at the restored instance, meeting B's row of another text (step 9)");
+
+        await w.Elapse(PastTheBound);
+        (await w.Replication(a2)).AssertBufferHolds(eB, BufferReason.AwaitingGeneration);
+        var report = await w.Report(a2);
+        report.AssertNoActiveAlert(AlertKind.LostHistory);
+        report.AssertNoActiveAlert(AlertKind.WaitingForUnknownPurge);
+
+        await w.CompleteAssertOpen(a2, w.B);
+        (await w.Replication(a2)).AssertBufferEmpty();
+        await w.AssertFreshOk(a2, w.B);
     }
 
     // ---- C-083 -----------------------------------------------------------------------------------
@@ -202,8 +263,8 @@ public sealed class LostHistoryTests
     // A implements removal version 2 for conversations and B version 1. A deletes conversation c: B
     // buffers the purge as unknown. B, still holding c, accepts a message m to it. 25 hours later
     // the purge is reported as buffered unknown and never as lost history. After B's upgrade the
-    // next exchange applies the purge whole: c and m are gone at B, m's change is a stub, A treats m
-    // as a no-op, and m's text is nowhere.
+    // next exchange applies the purge whole: c and m are gone at B, m's change is a stub, A receives
+    // that stub as a no-op, and m's text is nowhere.
     [CaseFact("C-096", "D-9", "D-10", "X-8")]
     public async Task C096_a_purge_of_a_removal_version_the_receiver_does_not_implement_waits_as_unknown_and_removes_what_was_accepted_meanwhile_once_applied()
     {
@@ -233,8 +294,10 @@ public sealed class LostHistoryTests
         Assert.Equal(StoredForm.Stub, (await w.StoredChange(w.B, message.Last()))?.Form);
         (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.BufferedUnknown);
 
+        // B's purge stubbed its copy of m's change, so A is served a stub: a no-op as a stub, though
+        // A knows the purge (X-2).
         await w.Settle();
-        (await w.Disposition(w.A, message.Last())).AssertDisposition(ChangeDisposition.NoOpPurged, "B's message at A, after A's purge");
+        (await w.Disposition(w.A, message.Last())).AssertDisposition(ChangeDisposition.NoOpStub, "B's message at A, served as a stub after B applied the purge");
         await w.AssertNoTextAnywhere(marker);
         await w.AssertFreshOk(w.A, w.B);
     }
@@ -369,6 +432,11 @@ public sealed class LostHistoryTests
     {
         await using var w = await SpecWorld.TwoSites();
         var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+
+        // Two days of running first: the bound runs from when the stubs were stored, not from the
+        // site's first start.
+        await w.Elapse(TimeSpan.FromDays(2));
         await w.Settle();
         var created = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "Text"));
         var purge = (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(created.Value.Page), "removed"))).Changes[0];

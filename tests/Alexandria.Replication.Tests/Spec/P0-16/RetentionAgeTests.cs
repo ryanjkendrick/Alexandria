@@ -117,6 +117,13 @@ public sealed class RetentionAgeTests
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
+
+        // A hundred days of running first, so that A's counter is far from zero when it stores the
+        // delete: an engine reading the bare counter, or one whose counter restarts from zero at a
+        // service start, does not pass for one that measures the counter less its reading at the
+        // store. The arithmetic below counts from that store.
+        await w.Elapse(TimeSpan.FromDays(100));
+        await w.Settle();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
         await w.ActAssertCommitted(new Delete(w.A, w.Admin, page));
         await w.Settle();

@@ -14,8 +14,11 @@ namespace Alexandria.Replication.Tests.Spec.P0_16;
 // The example test of C-077 (Spec/Support/Examples) shows the refusal, the fence and the alert;
 // the rule test here on C-077 adds what the deregistering site reports, that a write the peer made
 // before it learned reaches nobody, that the deregistering site pulls nothing more, and that the
-// fence and the alert stand. A rule test of K-4 on C-049: deregistration releases retention (X-3)
-// as well as pruning.
+// fence and the alert stand; and a second, that the fence lifts once the peer is registered again
+// and an exchange completes, the site writing on under the same incarnation, never retired. Rule
+// tests of K-4 on C-049: deregistration releases retention (X-3) as well as pruning; and a site
+// seeded from a peer that deregistered it opens fenced, and writes once registered again. Both of
+// the last two follow the lead's rulings on K-4 after the review of this group.
 //
 // K-4 also says the deregistering site "asks for confirmation": the contract's ConfigurePeer
 // performs the operation and has no confirmation step, so that clause is not asserted.
@@ -84,7 +87,10 @@ public sealed class DeregistrationTests
             Assert.False((await w.Registers(w.A)).Projects.ContainsKey(project.Id), "K-4: B's unreceived changes are lost to A.");
         }
 
-        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        var registered = await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        Assert.Contains(
+            (await w.Registers(w.A)).AuditEvents.Values,
+            e => e.Action == AuditActions.PeerChanged && e.Site == siteA && e.Class == AuditClass.Administrative && e.Hlc == registered.Hlc);
         var seeded = await w.SeedFrom(w.A, w.B, stop: true);
         Assert.Equal(RestoreStep.Adopted, seeded.Step);
         var b2 = seeded.Instance;
@@ -125,7 +131,77 @@ public sealed class DeregistrationTests
         Assert.Equal(new[] { page }, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
     }
 
-    // ---- C-077: rule test of K-4 -----------------------------------------------------------------
+    // A seed whose read-only incarnation call meets the deregistered refusal treats the exporter,
+    // for the load, as a peer it cannot reach: it adopts and opens, not degraded. From the moment
+    // it opens it is fenced by that refusal: read-only, with the alert. Once A registers B again and
+    // an exchange completes, the seeded instance writes, and the two converge (lead's ruling on K-4).
+    // The engine registers nothing before a seed (Engine/SimulatedWorld.cs registers only while the
+    // world is built), so this state is reached through the contract's SeedSite as it stands.
+    [CaseFact("C-049", "K-4")]
+    public async Task C049_a_site_seeded_from_a_peer_that_deregistered_it_opens_fenced_and_writes_once_registered_again_and_an_exchange_completes()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+
+        var seeded = await w.SeedFrom(w.A, w.B);
+        Assert.Equal(RestoreStep.Open, seeded.Step);
+        var b2 = seeded.Instance;
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(b2)).ReadOnly);
+        (await w.Report(b2)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        (await w.Act(new CreateProject(b2, w.Admin, "early", "Early"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        Assert.Equal(PeerStatus.Enabled, (await w.Replication(w.A)).PeerOf(siteB)?.Status);
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+        Assert.Null((await w.Replication(b2)).ReadOnly);
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        var written = (await w.ActAssertCommitted(new CreateProject(b2, w.Admin, "late", "Late"))).Value;
+
+        await w.Settle();
+        Assert.True((await w.Registers(w.A)).Projects.ContainsKey(written.Id), "The seeded site's write reaches the peer once it is registered again.");
+        await w.AssertFreshOk(w.A, b2);
+    }
+
+    // ---- C-077: rule tests of K-4 ----------------------------------------------------------------
+
+    // B writes e, which A has not pulled, and A deregisters B. B's pull is refused: it fences itself
+    // read-only. A registers B again, which makes it an enabled peer, and B's next pull completes:
+    // the fence lifts, the alert clears, and B writes again under the same incarnation, which was
+    // never retired. What it wrote before, e, reaches A, since nothing has been pruned (lead's
+    // ruling on K-4: that fence is not the retirement of I-8).
+    [CaseFact("C-077", "K-4")]
+    public async Task C077_a_running_deregistered_peer_registered_again_writes_again_under_its_incarnation_after_an_exchange_and_its_earlier_writes_reach_the_peer()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var streamB = await w.CurrentStream(w.B);
+        var earlier = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "earlier", "Earlier"))).Value;
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.B)).ReadOnly);
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        Assert.Equal(PeerStatus.Enabled, (await w.Replication(w.A)).PeerOf(siteB)?.Status);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        var atB = await w.Replication(w.B);
+        Assert.Null(atB.ReadOnly);
+        Assert.Equal(streamB.Incarnation, atB.CurrentIncarnation);
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+
+        var after = await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "after", "After"));
+        Assert.Equal(streamB, after.Last().Coordinates.Stream);
+
+        await w.Settle();
+        var atA = await w.Registers(w.A);
+        Assert.True(atA.Projects.ContainsKey(earlier.Id), "K-4: what B wrote before it was deregistered reaches A once B is registered again.");
+        Assert.True(atA.Projects.ContainsKey(after.Value.Id));
+        Assert.True((await w.Replication(w.A)).IncarnationOf(streamB.Incarnation)?.IsCurrent, "B's incarnation was never retired.");
+        await w.AssertFreshOk(w.A, w.B);
+    }
 
     // After a settle A deregisters B, which has nothing A has not received. B, not knowing, writes
     // y. B's next pull is refused as deregistered: it fences itself, alerts and refuses writes. A

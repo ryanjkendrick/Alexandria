@@ -16,7 +16,8 @@ namespace Alexandria.Replication.Tests.Spec.P0_16;
 // Rule tests of X-3 beyond the cases, each with one condition alone missing and the purge issued
 // once it is restored, on C-104: the purge itself (jobs principal, reason, audit, peer); a
 // delete-conflicted page and the age taken from the latest delete record; a project with unseen
-// content; the peer's acknowledgement; the freshness window; heads not covered by the last pull,
+// content; the peer's acknowledgement, of the latest delete record and not an earlier one; the
+// freshness window; heads not covered by the last pull,
 // and the ruled reading that a newer change the site has not pulled does not matter; a forged
 // change of the peer left in the buffer; a disabled peer; what retention purges and what it does
 // not (a deleted attachment); a site with no peer. And, on C-104 naming X-1 and X-3, the test asked
@@ -232,6 +233,40 @@ public sealed class RetentionConditionTests
         await w.Handshake(w.B, w.A);
         AssertSetup(AcknowledgedBy(await w.Replication(w.A), siteB, delete), "B's next exchange to report the delete as applied");
         AssertPurges(await w.RunJob(w.A, SiteJob.Retention), "once B has acknowledged the delete", page);
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // A deletes p and B acknowledges that record. A then restores p and deletes it again; B has not
+    // pulled the second delete. 91 days later A's pull from B is fresh and covers B's heads, and both
+    // records are past the age, but the latest delete record is not acknowledged: nothing is purged
+    // until B has applied it and reported its watermark.
+    [CaseFact("C-104", "X-3")]
+    public async Task C104_retention_waits_for_the_acknowledgement_of_the_latest_delete_record_not_of_an_earlier_one()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var first = (await w.ActAssertCommitted(new Delete(w.A, w.Admin, page))).Last();
+        await w.Settle();
+        AssertSetup(AcknowledgedBy(await w.Replication(w.A), siteB, first), "B to have acknowledged the first delete record");
+
+        await w.ActAssertCommitted(new Restore(w.A, w.Admin, page));
+        var latest = (await w.ActAssertCommitted(new Delete(w.A, w.Admin, page))).Last();
+        await w.Elapse(PastTheAge);
+        await w.Pull(w.A, w.B);
+        var atA = await w.Replication(w.A);
+        AssertSetup(atA.PeerOf(siteB)!.IsCurrent, "B to be current at A");
+        AssertSetup(!AcknowledgedBy(atA, siteB, latest), "B not to have acknowledged the latest delete record");
+        AssertSetup((await w.Projections(w.A)).Content[page.Id].IsDeleted, "p to be deleted at A by the latest record");
+
+        AssertNoPurge(await w.RunJob(w.A, SiteJob.Retention), "while only an earlier delete record is acknowledged");
+
+        await w.Pull(w.B, w.A);
+        await w.Handshake(w.B, w.A);
+        AssertSetup(AcknowledgedBy(await w.Replication(w.A), siteB, latest), "B's next exchange to report the latest delete record as applied");
+        AssertPurges(await w.RunJob(w.A, SiteJob.Retention), "once B has acknowledged the latest delete record", page);
         await w.AssertFreshOk(w.A, w.B);
     }
 
@@ -526,9 +561,10 @@ public sealed class RetentionConditionTests
         await w.AssertFreshOk(w.A, w.B);
     }
 
-    // B raises its minimum compatible version to 2 while A runs 1: each side's pull is refused, and
-    // B's dashboard reports the peer below its minimum (asserted after both exchanges, as the test of
-    // C-051 does, since which exchange shows B the version is the handshake's to decide). B's last completed pull reported
+    // B raises its minimum compatible version to 2 while A runs 1: each side's pull is refused. B
+    // has A's version from the answer to its own refused pull, so its dashboard reports the peer
+    // below its minimum from then on; A, whose minimum B's version meets, reports nothing of the
+    // kind. B's last completed pull reported
     // version 1 while B now runs 2, so B issues no purge either.
     [CaseFact("C-075", "P-9", "X-3")]
     public async Task C075_a_peer_below_the_minimum_compatible_version_is_refused_and_retention_issues_no_purge()
@@ -541,8 +577,10 @@ public sealed class RetentionConditionTests
 
         await w.SetBuild(w.B, Builds.Rules(2, 2));
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+        (await w.Report(w.B)).AssertAlertActive(AlertKind.PeerBelowMinimumRuleVersion);
         (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
         (await w.Report(w.B)).AssertAlertActive(AlertKind.PeerBelowMinimumRuleVersion);
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.PeerBelowMinimumRuleVersion);
 
         AssertNoPurge(await w.RunJob(w.B, SiteJob.Retention), "at B, whose peer runs a version below B's own");
         Assert.False((await w.Registers(w.B)).PurgeSet.ContainsKey(page.Id));
