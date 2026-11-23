@@ -25,7 +25,7 @@
     <ProjectReference Include="..\..\src\Alexandria.Documents\Alexandria.Documents.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\Alexandria.Inference\Alexandria.Inference.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\Alexandria.Inference.Contracts\Alexandria.Inference.Contracts.csproj" ReferenceOutputAssembly="false" />
-        <ProjectReference Include="..\..\src\Alexandria.Jobs\Alexandria.Jobs.csproj" ReferenceOutputAssembly="false" />
+    <ProjectReference Include="..\..\src\Alexandria.Jobs\Alexandria.Jobs.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\Alexandria.Replication\Alexandria.Replication.csproj" ReferenceOutputAssembly="false" />
     <ProjectReference Include="..\..\src\Alexandria.Web\Alexandria.Web.csproj" ReferenceOutputAssembly="false" />
   </ItemGroup>
