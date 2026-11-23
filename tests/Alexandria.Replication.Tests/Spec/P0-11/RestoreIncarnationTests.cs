@@ -431,19 +431,37 @@ public sealed class RestoreIncarnationTests
         await w.AssertRegistersEqual(isolated.Instance, w.B);
     }
 
-    // The world registers no peer; A then registers B, and B never registers A. A rejoining
-    // restore of A makes the read-only incarnation call, which B refuses as not registered: the
-    // restore treats B as a peer it cannot reach (I-6), opens degraded on the operator's
-    // acknowledgement, and does not fence itself, since nothing deregistered it. Once B registers
-    // A the two converge.
+    // A world built without registrations: A never registers B, so A refuses every request of B
+    // as not registered (K-4); B was seeded from A, and loading the seed registered A at B, so B
+    // answers A. The restoring site must be one its peer never registered: B, restored against A.
+    //
+    // 1. B writes a project (its first incarnation's head, h) and is backed up. Nothing has been
+    //    exchanged: the world's own build made only the read-only call, which A refused.
+    // 2. The restore replaces B and keeps its machine, so its wall clock is world time. Adoption:
+    //    the read-only incarnation call goes to A, which refuses it as not registered; the restore
+    //    treats A as a peer it cannot reach (I-6), so it merges no HLC and knows only the backup's
+    //    own counter: B's first incarnation is retired with fence h. T-5 at the adoption: the wall
+    //    clock is not ahead of the last HLC the loaded rows hold (no time has passed), so the time
+    //    is accepted at once (the operating system's flag is on as well). The new incarnation logs
+    //    its adoption from sequence 1. With the peer out of reach and the operator's
+    //    acknowledgement, it opens degraded, and it does not fence itself: nothing deregistered it.
+    // 3. It writes a project under the new incarnation.
+    // 4. A registers B. Settle pairs A with the restored instance (A has B registered) and the
+    //    restored instance with A (its backup holds A registered). A pulls first: its request
+    //    announces A's current incarnation and an empty retired map, which change nothing at B;
+    //    B's answer announces its new incarnation and its retired map with B's first incarnation at
+    //    h. A knew no incarnation of B before, so the new one is current and the first is retired at
+    //    max(h, A's received 0) = h, and A takes both streams from the restored instance: the first
+    //    up to h, the project included, and the new one. Then the restored instance pulls from A,
+    //    whose answer it merges without change, and takes A's registration of B.
     [CaseFact("C-008", "I-6")]
     public async Task C008_a_restore_whose_peer_refuses_it_as_not_registered_treats_the_peer_as_out_of_reach_and_opens_degraded_without_fencing_itself()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
-        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
-        var original = (await w.Replication(w.A)).CurrentIncarnation;
-        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Last();
-        var backup = await w.TakeBackup(w.A);
+        var siteB = (await w.Replication(w.B)).Site;
+        var original = (await w.Replication(w.B)).CurrentIncarnation;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "ops", "Ops"))).Last();
+        var backup = await w.TakeBackup(w.B);
 
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
 
@@ -451,18 +469,21 @@ public sealed class RestoreIncarnationTests
         var r = await w.Replication(restored.Instance);
         Assert.Null(r.ReadOnly);
         Assert.NotEqual(original, r.CurrentIncarnation);
-
-        // Out of reach, only the backup's own counter is known for the retired incarnation.
         AssertRetired(r, original, project.Coordinates.Sequence, restored.Instance);
+        await AssertStreamStartsAtOne(w, restored.Instance, new OriginStream(siteB, r.CurrentIncarnation));
         var written = (await w.ActAssertCommitted(new CreateProject(restored.Instance, w.Admin, "after", "After the restore"))).Last();
+        Assert.Equal(new OriginStream(siteB, r.CurrentIncarnation), written.Coordinates.Stream);
 
-        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
         await w.Settle();
 
         Assert.Null((await w.Replication(restored.Instance)).ReadOnly);
-        (await w.Disposition(w.B, project)).AssertDisposition(ChangeDisposition.Applied, "the backed-up project at B");
-        (await w.Disposition(w.B, written)).AssertDisposition(ChangeDisposition.Applied, "the restored instance's write at B");
-        await w.AssertRegistersEqual(restored.Instance, w.B);
+        var atA = await w.Replication(w.A);
+        Assert.Equal(r.CurrentIncarnation, Assert.Single(atA.Incarnations, i => i.Site == siteB && i.IsCurrent).Incarnation);
+        AssertRetired(atA, original, project.Coordinates.Sequence, w.A);
+        (await w.Disposition(w.A, project)).AssertDisposition(ChangeDisposition.Applied, "the backed-up project at A");
+        (await w.Disposition(w.A, written)).AssertDisposition(ChangeDisposition.Applied, "the restored instance's write at A");
+        await w.AssertRegistersEqual(restored.Instance, w.A);
     }
 
     // ---- Helpers -------------------------------------------------------------------------------
