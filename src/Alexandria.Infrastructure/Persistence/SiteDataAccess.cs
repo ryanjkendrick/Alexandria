@@ -212,18 +212,24 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return (IEnumerable<ReplicatedRow>)task.GetType().GetProperty(nameof(Task<int>.Result))!.GetValue(task)!;
     }
 
-    /// <summary>The predicate that a row's key, an entity identifier or a site's, is the given one.</summary>
+    /// <summary>
+    /// The predicate that a row's key, an entity identifier or a site's, is the given one. The key is
+    /// a captured variable, so that the query is parameterised and compiled once per table.
+    /// </summary>
     private Expression<Func<T, bool>> KeyIs<T>(EntityId key)
+        where T : class
     {
         var entityType = context.Model.FindEntityType(typeof(T))
             ?? throw new InvalidOperationException($"{typeof(T).Name} is not in the model.");
         var keyProperty = entityType.FindPrimaryKey()!.Properties.Single();
-        var row = Expression.Parameter(typeof(T), "row");
-        object value = keyProperty.ClrType == typeof(SiteId) ? new SiteId(key.Value) : key;
-        var body = Expression.Equal(
-            Expression.Property(row, keyProperty.PropertyInfo!),
-            Expression.Constant(value, keyProperty.ClrType));
-        return Expression.Lambda<Func<T, bool>>(body, row);
+        var name = keyProperty.Name;
+        if (keyProperty.ClrType == typeof(SiteId))
+        {
+            var site = new SiteId(key.Value);
+            return row => EF.Property<SiteId>(row, name) == site;
+        }
+
+        return row => EF.Property<EntityId>(row, name) == key;
     }
 
     private async Task Upsert<T>(T row, Expression<Func<T, bool>> sameKey, CancellationToken cancellationToken)
