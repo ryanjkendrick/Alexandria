@@ -270,11 +270,31 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     /// <summary>
     /// Replaces a row's registers, sets and history with the record's, and nothing else: the
     /// projected columns, which the record does not hold, keep what the projections stored (P-1).
+    /// A row this context already tracks takes the record's values in place, so that what it has
+    /// not saved yet is kept: an insert stays an insert, and projected values stored on it stay.
+    /// A row removed in the same unsaved work cannot be replaced.
     /// </summary>
     public void Replace(ReplicatedRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        Detach(row);
+        if (Tracked(row) is { } tracked)
+        {
+            if (tracked.State == EntityState.Deleted)
+            {
+                throw new InvalidOperationException($"{row.Entity} is removed in this transaction's unsaved work and cannot be replaced.");
+            }
+
+            foreach (var property in tracked.Properties)
+            {
+                if (!property.Metadata.IsShadowProperty() && !property.Metadata.IsPrimaryKey())
+                {
+                    property.CurrentValue = property.Metadata.PropertyInfo!.GetValue(row);
+                }
+            }
+
+            return;
+        }
+
         var entry = context.Attach((object)row);
         foreach (var property in entry.Properties)
         {
@@ -476,20 +496,25 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     /// <summary>Stops tracking another instance with the same key, and says in what state it was.</summary>
     private EntityState? Detach(object row)
     {
+        if (Tracked(row) is not { } entry)
+        {
+            return null;
+        }
+
+        var state = entry.State;
+        entry.State = EntityState.Detached;
+        return state;
+    }
+
+    /// <summary>The entry this context tracks for another instance with the same key, if any.</summary>
+    private Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry? Tracked(object row)
+    {
         var entityType = context.Model.FindEntityType(row.GetType())
             ?? throw new InvalidOperationException($"{row.GetType().Name} is not in the model.");
         var key = entityType.FindPrimaryKey()!;
         var values = key.Properties.Select(p => p.PropertyInfo!.GetValue(row)).ToArray();
-        foreach (var entry in context.ChangeTracker.Entries().Where(e => e.Metadata == entityType).ToList())
-        {
-            if (key.Properties.Select(p => entry.Property(p.Name).CurrentValue).SequenceEqual(values))
-            {
-                var state = entry.State;
-                entry.State = EntityState.Detached;
-                return state;
-            }
-        }
-
-        return null;
+        return context.ChangeTracker.Entries()
+            .Where(e => e.Metadata == entityType)
+            .FirstOrDefault(e => key.Properties.Select(p => e.Property(p.Name).CurrentValue).SequenceEqual(values));
     }
 }
