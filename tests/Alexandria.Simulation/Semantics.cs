@@ -156,8 +156,10 @@
 //   the page and its first revision; a document, the document and its first version. A
 //   conversation is created empty, and each message is a change of its own (ruling D7).
 // - **Refusals.** When several apply, the first in this order is given (finding H3): read-only or
-//   not yet adopted; then purged, whenever an entity in the write's scope or among its purge
-//   references is in the purge set, whether or not its rows remain; then forbidden; then invalid.
+//   not yet adopted; then purged, whenever an entity in the write's scope, or the project a page
+//   or document is created in or moved into, is in the purge set, whether or not its rows
+//   remain; then forbidden; then invalid. A purged source or citation of a message refuses
+//   nothing: the message is stored as X-5 and X-7 require (X-2).
 //   Every local write to a project the site sees as deleted, or to anything in it, is invalid
 //   (P-6, rulings N11, D7), except three: the project's own restore, its confirming delete, and
 //   any purge (X-3, X-7).
