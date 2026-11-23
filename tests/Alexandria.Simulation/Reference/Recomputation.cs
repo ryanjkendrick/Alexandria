@@ -32,7 +32,7 @@ internal static class Recomputation
     /// entity it depends on exists in the rows of the seed or is created by a change that counts.
     /// The rest wait. The result is the least fixed point, so it does not depend on arrival order.
     /// </summary>
-    public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current)
+    public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current, bool includeScopeHits = false)
     {
         var existing = ExistingInRows(baseRows);
         var waiting = records.Where(r => !r.Excluded && !r.Deferred && !r.Awaiting && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
@@ -41,7 +41,7 @@ internal static class Recomputation
         // purge scope in it is a no-op and never counts. D-2: a purged entity satisfies a dependency.
         var purged = PurgedEntities(waiting.Where(r => r.Envelope.Operation == OperationKind.Purge), baseRows);
         existing.UnionWith(purged);
-        var remaining = waiting.Where(r => r.Envelope.Operation == OperationKind.Purge || !r.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToList();
+        var remaining = waiting.Where(r => includeScopeHits || r.Envelope.Operation == OperationKind.Purge || !r.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToList();
         var counted = new List<ChangeRecord>();
         bool progress;
         do

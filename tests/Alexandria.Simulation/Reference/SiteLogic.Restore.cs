@@ -188,7 +188,7 @@ internal sealed partial class SiteLogic
     /// in the adoption, with the audit event any registration writes. A seed whose exporter is out of reach
     /// still adopts and opens: it lacks only what replication brings.
     /// </summary>
-    public RestoreReport LoadSeed(SeedPayload seed, PeerAnswer? peer)
+    public RestoreReport LoadSeed(SeedPayload seed, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.BaseRows = seed.Rows;
         foreach (var (stream, sequence) in seed.Cursors)
@@ -228,6 +228,7 @@ internal sealed partial class SiteLogic
 
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
+        Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
 
@@ -236,7 +237,7 @@ internal sealed partial class SiteLogic
     /// adoption (I-9). Without a rejoin it opens isolated; with one it is left at the replay, or, when the peer
     /// could not be reached, opens degraded on the operator's acknowledgement.
     /// </summary>
-    public RestoreReport Restore(RestoreBackup restore, PeerAnswer? peer)
+    public RestoreReport Restore(RestoreBackup restore, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, Store.LastHlc is { } held && Store.Incarnation is not null ? held : null, false, null);
@@ -245,6 +246,7 @@ internal sealed partial class SiteLogic
             return refused;
         }
 
+        Store.DeregisteredByPeer |= refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         var incarnation = Store.Incarnation;
         if (restore.StopBeforeReplay)
         {

@@ -239,7 +239,9 @@ internal sealed partial class SiteLogic
             if (RulesRefused(theirs))
             {
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
-                return Refusal("RuleVersion");
+                var refused = Refusal("RuleVersion");
+                refused["Rules"] = RulesJson(); // the refusing site tells its version, so the refused one knows at once whether the peer is below its own minimum.
+                return refused;
             }
 
             peer.BelowMinimum = false;

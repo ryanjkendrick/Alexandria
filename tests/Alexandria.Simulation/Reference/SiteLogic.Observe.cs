@@ -92,7 +92,7 @@ internal sealed partial class SiteLogic
     {
         var removals = new List<RowRemoval>();
         Recomputation.Registers(Counted(), Store.BaseRows, removals);
-        return new ValueList<RowRemoval>(removals);
+        return new ValueList<RowRemoval>(Store.RemovalLog.Concat(removals.Where(r => !Store.RemovalLog.Contains(r))));
     }
 
     /// <summary>
@@ -123,6 +123,7 @@ internal sealed partial class SiteLogic
         // A change waiting for an entity named by a purge buffered as unknown is reported with that purge, not as lost history.
         var existing = Recomputation.ExistingInRows(Rows());
         var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
+            && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
             && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
         if (waiters.Count != 0)
         {

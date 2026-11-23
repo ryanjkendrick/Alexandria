@@ -157,14 +157,14 @@ internal sealed partial class SiteLogic
             return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.IncarnationRetired };
         }
 
-        if (Store.DeregisteredByPeer)
-        {
-            return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.DeregisteredByPeer };
-        }
-
         if (Store.Mode == SiteMode.Maintenance)
         {
             return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Maintenance };
+        }
+
+        if (Store.DeregisteredByPeer)
+        {
+            return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.DeregisteredByPeer };
         }
 
         if (lookAgain)
