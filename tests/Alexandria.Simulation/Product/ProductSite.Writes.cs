@@ -91,11 +91,15 @@ public sealed partial class ProductSiteHost
         PrincipalSpec.LocalGroup g => new PrincipalRequest(Stored.PrincipalKind.Group, g.DisplayName),
         PrincipalSpec.DirectoryUser u => new PrincipalRequest(Stored.PrincipalKind.User, u.DisplayName)
         {
-            IdentityProvider = u.IdentityProvider, Realm = u.Realm, ExternalId = u.ExternalId,
+            IdentityProvider = u.IdentityProvider,
+            Realm = u.Realm,
+            ExternalId = u.ExternalId,
         },
         PrincipalSpec.DirectoryGroup g => new PrincipalRequest(Stored.PrincipalKind.Group, g.DisplayName)
         {
-            IdentityProvider = g.IdentityProvider, Realm = g.Realm, ExternalId = g.ExternalId,
+            IdentityProvider = g.IdentityProvider,
+            Realm = g.Realm,
+            ExternalId = g.ExternalId,
         },
         _ => throw new NotSupportedException($"The host does not know the principal {spec.GetType().Name}."),
     };
