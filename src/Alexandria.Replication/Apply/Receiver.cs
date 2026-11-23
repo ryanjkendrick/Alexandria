@@ -139,7 +139,8 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
 
     /// <summary>
     /// Moves the received cursor of a stream over the changes of a batch that follow it without a
-    /// gap, whatever became of each (D-5): stored, applied, buffered, or turned away at admission.
+    /// gap (D-5): stored, applied or buffered, or turned away at admission as held already or for
+    /// reused coordinates. The caller gives no change rejected above a fence, nor any after it.
     /// </summary>
     public async Task AdvanceReceived(OriginStream stream, IEnumerable<ChangeEnvelope> batch)
     {

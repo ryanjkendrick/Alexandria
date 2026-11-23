@@ -44,16 +44,27 @@ internal sealed class ReceiveTransaction(
 
         var context = new ApplyContext(writer, counter, cancellationToken);
         var receiver = new Receiver(context, build, wallClock(), runTime());
+        // A change rejected as above a fence ends the batch: the received cursor does not pass it,
+        // since a fence can rise later (I-3) and the change must then be admitted (D-5). A change
+        // rejected at admission for another reason is recorded, and the cursor may pass it.
         var received = new List<ReceivedChange>();
+        var passed = new List<ChangeEnvelope>();
         foreach (var change in changes)
         {
-            received.Add(await receiver.Receive(change));
+            var outcome = await receiver.Receive(change);
+            received.Add(outcome);
             observer?.Judged(received.Count, changes.Count);
+            if (outcome.Disposition is { Kind: DispositionKind.Rejected, Rejection: RejectionReason.AboveFence })
+            {
+                break;
+            }
+
+            passed.Add(change);
         }
 
         if (stream is { } fetched)
         {
-            await receiver.AdvanceReceived(fetched, changes);
+            await receiver.AdvanceReceived(fetched, passed);
         }
 
         var fromBuffer = await receiver.JudgeWaitingAgain();

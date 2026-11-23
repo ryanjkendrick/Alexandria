@@ -12,8 +12,8 @@ namespace Alexandria.Replication.Tests.Product;
 
 // The exchange of P0-9 driven directly on two site services, for what the specification tests cannot
 // reach: what a responder serves and refuses, a batch abandoned before it commits, a received change
-// that is no evidence about a rebooted clock (the lead's ruling on T-5), and a change whose payload
-// this build cannot read.
+// that is no evidence about a rebooted clock (the lead's ruling on T-5), a change whose payload this
+// build cannot read, and a change above a fence, which the received cursor does not pass.
 public sealed class ExchangeTests
 {
     private static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-00000000000a"));
@@ -199,6 +199,47 @@ public sealed class ExchangeTests
         Assert.Equal(BufferReason.MissingDependencies, buffer[dependent.Id]);
         Assert.Equal(unreadable.Coordinates.Sequence.Value - 1, Assert.Single(await pair.B.Read(r => r.Cursors(default)), c => c.OriginSite == SiteA).AppliedWatermark.Value);
         Assert.Equal(["Project 0", "Project 3"], (await pair.B.Read(r => r.All<ProjectRow>(default))).Select(p => p.Name).Order());
+    }
+
+    [Fact]
+    public async Task A_change_above_the_fence_of_a_retired_incarnation_ends_its_batch_and_the_received_cursor_does_not_pass_it()
+    {
+        await using var pair = await Pair.Create();
+        (await pair.B.Site.CreateProject(pair.Administrator, "old1", "Old 1", Cancel)).AssertCommitted();
+        await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
+        var old = (await pair.B.Read(r => r.Counter(default)))!;
+        var oldStream = old.Stream!.Value;
+        var fence = old.Head;
+
+        // B is rebuilt from a seed of A while its old incarnation goes on writing: the rebuilt site
+        // retires the old one at what A held of it (I-2), and A learns the fence from it.
+        await using var rebuilt = await Instance.Create(SiteB, "B", seed: 3);
+        await rebuilt.Site.LoadSeed(await pair.A.Site.ExportSeed(Cancel), new Link(pair.A.Site, SiteB), Cancel);
+        Assert.Equal(RestorePhase.Open, (await rebuilt.Site.CompleteRestore(Cancel)).Phase);
+        var beyond = (await pair.B.Site.CreateProject(pair.Administrator, "old2", "Old 2", Cancel)).Changes.Single();
+        (await pair.B.Site.CreateProject(pair.Administrator, "old3", "Old 3", Cancel)).AssertCommitted();
+        Assert.Equal(ExchangeOutcome.Completed, (await pair.A.Site.Pull(SiteB, new Link(rebuilt.Site, SiteA), Cancel)).Outcome);
+        var bAtA = Assert.Single(await pair.A.Read(r => r.All<SiteRow>(default)), s => s.Id == SiteB);
+        Assert.Equal(fence, bAtA.RetiredIncarnations[oldStream.Incarnation]);
+
+        // The old incarnation still reports itself current; what it serves beyond the fence is
+        // rejected at admission, and the batch ends there.
+        var handshake = await pair.A.Site.OpenPull(SiteB, pair.LinkFromAToB, Cancel);
+        var span = Assert.Single(handshake.Streams, s => s.Stream == oldStream);
+        var batch = await pair.A.Site.PullChanges(SiteB, pair.LinkFromAToB, span.Stream, span.Through, null, null, Cancel);
+
+        var rejected = Assert.Single(batch.Delivered);
+        Assert.Equal(beyond.Id, rejected.Id);
+        Assert.Equal(ChangeDisposition.Rejected(RejectionReason.AboveFence), rejected.Disposition);
+        Assert.Equal(fence, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
+        Assert.Contains((await pair.A.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.ChangeRejected && a.Changes.Any(c => c.Id == beyond.Id));
+        Assert.DoesNotContain(await pair.A.Read(r => r.All<ProjectRow>(default)), p => p.Name is "Old 2" or "Old 3");
+
+        // The product's loop asks for it again, is turned away again, and ends.
+        var pulled = await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
+        Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
+        Assert.All(pulled.Delivered, d => Assert.Equal((beyond.Id, ChangeDisposition.Rejected(RejectionReason.AboveFence)), (d.Id, d.Disposition)));
+        Assert.Equal(fence, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
     }
 
     private static async Task<ChangesAnswer> Ask(SiteService responder, SiteId caller, ChangesRequest request) =>
