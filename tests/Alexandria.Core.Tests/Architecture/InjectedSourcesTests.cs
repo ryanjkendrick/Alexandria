@@ -9,29 +9,10 @@ public class InjectedSourcesTests
 
     private static readonly Lazy<IlScan> FixtureScan = new(() => IlScanner.Scan(typeof(DirectCall).Assembly.Location));
 
-    // The assemblies of src, found beside their projects. Core.Tests references every src project (for
-    // build order only, without referencing its assembly), so each is built before this test runs.
-    private static IReadOnlyList<(string Name, string Path)> SourceAssemblies()
-    {
-        var output = new DirectoryInfo(AppContext.BaseDirectory.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        var framework = output.Name;
-        var configuration = output.Parent!.Name;
-        return [.. Directory.EnumerateFiles(RepoLayout.Source, "*.csproj", SearchOption.AllDirectories)
-            .Select(p => Path.GetFileNameWithoutExtension(p))
-            .Order(StringComparer.Ordinal)
-            .Select(name => (name, Path.Combine(RepoLayout.Source, name, "bin", configuration, framework, name + ".dll")))];
-    }
-
     [Fact]
     public void Every_assembly_under_src_is_scanned_and_takes_its_clock_identifiers_and_randomness_from_injected_sources()
     {
-        var assemblies = SourceAssemblies();
-        var missing = assemblies.Where(a => !File.Exists(a.Path)).ToList();
-        Assert.True(
-            missing.Count == 0,
-            "These src assemblies were not found, so they were not scanned; give Alexandria.Core.Tests a ProjectReference with " +
-            "ReferenceOutputAssembly=\"false\" to each, and build the solution: " + string.Join(", ", missing.Select(m => $"{m.Name} ({m.Path})")));
-        Assert.NotEmpty(assemblies);
+        var assemblies = SourceAssemblies.AllOrFail();
 
         var scans = assemblies.Select(a => IlScanner.Scan(a.Path)).ToList();
         var exceptions = InjectedSourceExceptions.Load();
