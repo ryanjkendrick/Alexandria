@@ -201,6 +201,34 @@ public class InjectedSourcesTests
     }
 
     [Fact]
+    public void The_scanner_steps_over_a_jump_table_and_finds_what_follows_it()
+    {
+        var members = FixtureScan.Value.Uses.Where(u => u.Type == Fixtures + "AfterSwitch").Select(u => u.Member).ToList();
+
+        Assert.Equal(["System.Guid::NewGuid"], members);
+    }
+
+    [Fact]
+    public void The_decoder_steps_over_a_jump_table_by_its_exact_length()
+    {
+        // switch with two targets, then call 0x0A000001, then ret. The last target is 0x28, the
+        // opcode of call: a decoder that resumes four bytes early, inside the table, reads it as a
+        // call with a token made of the bytes that follow, and loses the real one.
+        byte[] il =
+        [
+            0x45, 0x02, 0x00, 0x00, 0x00,
+            0x00, 0x00, 0x00, 0x00,
+            0x28, 0x00, 0x00, 0x00,
+            0x28, 0x01, 0x00, 0x00, 0x0A,
+            0x2A,
+        ];
+
+        var tokens = IlScanner.Instructions(il);
+
+        Assert.Equal([(System.Reflection.Emit.OperandType.InlineMethod, 0x0A000001)], tokens);
+    }
+
+    [Fact]
     public void An_exception_for_an_outer_type_does_not_excuse_its_nested_type()
     {
         var scan = new IlScan("A", null, [new BannedUse("A", "N.Outer+Inner", "System.Guid::NewGuid", "M")]);

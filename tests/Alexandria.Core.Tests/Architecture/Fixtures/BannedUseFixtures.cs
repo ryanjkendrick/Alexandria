@@ -196,3 +196,36 @@ public static class Outer
         public static Func<object> Run() => () => Guid.NewGuid();
     }
 }
+
+// A jump table in the method body: the scanner must step over it exactly, or it reads on from
+// inside the table and misses, or misreads, what follows.
+public static class AfterSwitch
+{
+    public static object Run(int value)
+    {
+        var text = string.Empty;
+        switch (value)
+        {
+            case 0:
+                text = "zero";
+                break;
+            case 1:
+                text = "one";
+                break;
+            case 2:
+                text = "two";
+                break;
+            case 3:
+                text = "three";
+                break;
+            case 4:
+                text = "four";
+                break;
+            case 5:
+                text = "five";
+                break;
+        }
+
+        return text + Guid.NewGuid();
+    }
+}
