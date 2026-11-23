@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Collections.Immutable;
 using System.Reflection;
 using System.Reflection.Emit;
@@ -238,13 +239,22 @@ internal static partial class IlScanner
     }
 
     // The operands of every instruction that carries a metadata token: methods, tokens and strings.
-    private static List<(OperandType Operand, int Token)> Instructions(BlobReader il)
+    private static List<(OperandType Operand, int Token)> Instructions(BlobReader il) =>
+        Instructions(il.ReadBytes(il.RemainingBytes));
+
+    /// <summary>
+    /// Decodes a method body given as bytes. Every operand is stepped over by its exact length; a
+    /// jump table is a count followed by that many four-byte targets, and a decoder that resumes
+    /// inside the table reads targets as instructions and can miss, or misread, what follows.
+    /// </summary>
+    internal static List<(OperandType Operand, int Token)> Instructions(ReadOnlySpan<byte> il)
     {
         var tokens = new List<(OperandType, int)>();
-        while (il.RemainingBytes > 0)
+        var at = 0;
+        while (at < il.Length)
         {
-            var first = il.ReadByte();
-            var code = first == 0xFE ? (ushort)(0xFE00 | il.ReadByte()) : first;
+            var first = il[at++];
+            var code = first == 0xFE ? (ushort)(0xFE00 | il[at++]) : first;
             var operand = Operands[code];
             switch (operand)
             {
@@ -253,28 +263,30 @@ internal static partial class IlScanner
                 case OperandType.ShortInlineBrTarget:
                 case OperandType.ShortInlineI:
                 case OperandType.ShortInlineVar:
-                    il.Offset += 1;
+                    at += 1;
                     break;
                 case OperandType.InlineVar:
-                    il.Offset += 2;
+                    at += 2;
                     break;
                 case OperandType.InlineI8:
                 case OperandType.InlineR:
-                    il.Offset += 8;
+                    at += 8;
                     break;
                 case OperandType.ShortInlineR:
-                    il.Offset += 4;
+                    at += 4;
                     break;
                 case OperandType.InlineSwitch:
-                    il.Offset += 4 * il.ReadInt32();
+                    var targets = BinaryPrimitives.ReadInt32LittleEndian(il[at..]);
+                    at += 4 + (4 * targets);
                     break;
                 case OperandType.InlineMethod:
                 case OperandType.InlineTok:
                 case OperandType.InlineString:
-                    tokens.Add((operand, il.ReadInt32()));
+                    tokens.Add((operand, BinaryPrimitives.ReadInt32LittleEndian(il[at..])));
+                    at += 4;
                     break;
                 default:
-                    il.Offset += 4;
+                    at += 4;
                     break;
             }
         }
