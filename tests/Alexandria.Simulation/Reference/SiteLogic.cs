@@ -78,11 +78,12 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         IEnumerable<EntityRef> dependencies,
         IEnumerable<EntityRef> scope,
         EntityId? actor,
-        RevisionGraphFields? graph = null)
+        RevisionGraphFields? graph = null,
+        PurgeFields? purge = null)
     {
         var entity = new EntityRef(kind, id);
         var dependsOn = dependencies.ToList();
-        if (!Recomputation.CreatesRow(operation))
+        if (!Recomputation.CreatesRow(operation) && operation != OperationKind.Purge)
         {
             dependsOn.Add(entity);
         }
@@ -102,10 +103,16 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             actor,
             ValueSet<ContentHash>.Empty,
             false,
-            graph);
+            graph,
+            purge?.RemovalVersion,
+            purge?.Root,
+            purge?.Stub);
         Store.Records.Add(new ChangeRecord(envelope, true, Store.NextArrival++, Now, RunTime));
         return new ChangeRef(envelope.Id, coordinates, hlc);
     }
+
+    /// <summary>What only a purge carries (X-1, X-6, D-9): its removal version, the root it locks, and a revision's stub.</summary>
+    public sealed record PurgeFields(RemovalVersion RemovalVersion, EntityRef Root, RevisionStub? Stub);
 
     // ---- Admission and judgement of a received change (D-7) ----------------------------------------
 
@@ -166,9 +173,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             return new DeliveredChange(reference, change.Type) { Disposition = record.Disposition };
         }
 
-        if (change.Operation == OperationKind.Purge)
+        // X-2: the purge check comes first. A whole change with an entity of its purge scope in the purge set is a
+        // recorded no-op, never buffered, and it does not move the clock. A purge itself is never one.
+        if (change.Operation != OperationKind.Purge && change.PurgeScope.Entities.Any(PurgedNow().Contains))
         {
-            throw new SiteHostNotImplementedException("the application of a purge (X-1)", "stage 3 of P0-7 (the purge)");
+            record.Disposition = ChangeDisposition.NoOpPurged;
+            Scrub();
+            return new DeliveredChange(reference, change.Type) { Disposition = record.Disposition };
         }
 
         // D-7 step 2: the skew check (T-4). A deferred change is stored and not applied, does not move the clock,
@@ -221,6 +232,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
         }
 
+        fromBuffer.AddRange(Scrub()); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
         if (subject is not null && result is null)
         {
             var env = subject.Envelope;
@@ -240,6 +252,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         var change = record.Envelope;
         var kind = change.EntityType.Name;
         var operation = change.Operation.Name;
+
+        // X-1: a purge of an entity already in the set is merged; otherwise it is applied, even if it changes no row.
+        if (change.Operation == OperationKind.Purge)
+        {
+            var already = Recomputation.PurgedEntities(prefix.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows).Contains(change.Entity);
+            return (already ? ChangeDisposition.Merged : ChangeDisposition.Applied, Recomputation.Registers([.. prefix, record], Store.BaseRows));
+        }
 
         // R-5: history is immutable; any write to a row of user history that is not its creation is rejected.
         var isHistory = kind is "PageRevision" or "DocumentVersion" or "Message" or "AuditEvent";

@@ -1,0 +1,559 @@
+using System.Collections;
+using System.Text.Json.Nodes;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Reference;
+
+// Stage 4: the purge (X-1 to X-9). The purge set is computed from the purges held (Recomputation.PurgeSet);
+// what a site stores for a purge is the stub form of the log rows it concerns, which Scrub writes.
+
+/// <summary>The steps of one expunge, each a transaction of its own (X-4): the host runs them one at a time.</summary>
+internal sealed class ExpungeState
+{
+    public bool Started { get; set; }
+
+    public Queue<EntityRef> Targets { get; set; } = [];
+
+    public List<EntityRef> Purged { get; } = [];
+
+    public List<ChangeRef> Changes { get; } = [];
+
+    public Hlc? Last { get; set; }
+
+    public bool AuditDone { get; set; }
+}
+
+internal sealed partial class SiteLogic
+{
+    /// <summary>X-1: the entities in the purge set now.</summary>
+    public HashSet<EntityRef> PurgedNow() =>
+        Recomputation.PurgedEntities(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
+
+    // ---- Refusals of local writes (X-2) --------------------------------------------------------------------
+
+    /// <summary>
+    /// X-2: a local write is refused as purged when an entity of its purge scope, or one of its purge references
+    /// (the project a page or document is created in or moved into; the page or document of a prompt source or
+    /// citation), is in the purge set, whether or not its rows remain. The refusal names the purged entity.
+    /// </summary>
+    private Refusal? PurgedRefusal(object write)
+    {
+        var purged = PurgedNow();
+        if (purged.Count == 0)
+        {
+            return null;
+        }
+
+        var concerned = new List<EntityRef>();
+        switch (write)
+        {
+            case UpdateProject w:
+                concerned.Add(w.Project);
+                break;
+            case CreatePage w:
+                concerned.Add(w.Project);
+                break;
+            case CreateDocument w:
+                concerned.Add(w.Project);
+                break;
+            case UpdatePage w:
+                concerned.Add(w.Page);
+                break;
+            case UpdateDocument w:
+                concerned.Add(w.Document);
+                break;
+            case Move w:
+                concerned.AddRange([w.Target, w.Project]);
+                break;
+            case AddRevision w:
+                concerned.Add(w.Target);
+                break;
+            case AddAttachment w:
+                concerned.Add(w.Page);
+                break;
+            case Delete w:
+                concerned.AddRange(ScopeOfTarget(w.Target));
+                break;
+            case Restore w:
+                concerned.AddRange(ScopeOfTarget(w.Target));
+                break;
+            case SetMember { Relation: Relation.ProjectMembership r }:
+                concerned.Add(r.Project);
+                break;
+            case SetMember { Relation: Relation.LabelAssignment r }:
+                concerned.Add(r.Target);
+                break;
+            case AddMessage w:
+                concerned.Add(w.Conversation);
+                concerned.AddRange(w.PromptSources.Select(p => p.Root));
+                concerned.AddRange(w.Citations.Select(c => c.Root));
+                break;
+        }
+
+        return concerned.Where(purged.Contains).Cast<EntityRef?>().FirstOrDefault() is { } hit
+            ? new Refusal(RefusalKind.Purged) { Entity = hit }
+            : null;
+    }
+
+    /// <summary>X-9: an attachment's scope is the attachment and its page.</summary>
+    private IEnumerable<EntityRef> ScopeOfTarget(EntityRef target) =>
+        target.Kind == EntityKind.Attachment
+            ? Store.Records.FirstOrDefault(r => r.Envelope.EntityId == target.Id && r.Envelope.EntityType == EntityKind.Attachment && r.Envelope.PurgeScope.Entities.Count != 0)?.Envelope.PurgeScope.Entities.AsEnumerable() ?? [target]
+            : [target];
+
+    // ---- What the log stores for a purge (X-2, X-5, X-7) -------------------------------------------------------
+
+    private static ChangeEnvelope StubOf(ChangeEnvelope change) => new(
+        change.Id,
+        change.Coordinates,
+        change.Hlc,
+        change.CreatedAt,
+        change.EntityType,
+        change.EntityId,
+        change.PurgeScope,
+        change.Operation,
+        null,
+        ValueSet<EntityRef>.Empty,
+        null,
+        ValueSet<ContentHash>.Empty,
+        true,
+        change.RevisionGraph);
+
+    private static ChangeEnvelope WithPayload(ChangeEnvelope change, string payload) => new(
+        change.Id,
+        change.Coordinates,
+        change.Hlc,
+        change.CreatedAt,
+        change.EntityType,
+        change.EntityId,
+        change.PurgeScope,
+        change.Operation,
+        payload,
+        change.Dependencies,
+        change.ActorId,
+        change.BlobHashes,
+        change.IsStub,
+        change.RevisionGraph);
+
+    /// <summary>
+    /// X-2, X-5, X-7: the stored log follows the purge set. A change with an entity of its scope in the set is
+    /// replaced by its stub, so that sequences stay gap-free and nobody is sent the content again; one that was
+    /// buffered leaves the buffer as a no-op for a purged entity. A message that cites a purged source keeps its
+    /// row with the quoted text blank in its change, and one that drew on an expunged entity is stored redacted.
+    /// A purge itself is never changed. The rows a seed delivered follow the set too.
+    /// </summary>
+    public List<DeliveredChange> Scrub()
+    {
+        var left = new List<DeliveredChange>();
+        var purges = Counted().Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+        var set = Recomputation.PurgeSet(purges, Store.BaseRows);
+        if (set.Count == 0)
+        {
+            return left;
+        }
+
+        var purged = set.Values.Select(p => p.Entity).ToHashSet();
+        var expunged = set.Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
+        foreach (var record in Store.Records)
+        {
+            var change = record.Envelope;
+            if (change.Operation == OperationKind.Purge || change.IsStub)
+            {
+                continue;
+            }
+
+            if (change.PurgeScope.Entities.Any(purged.Contains))
+            {
+                record.Envelope = StubOf(change);
+                record.Form = StoredForm.Stub;
+                if (!record.Own && record.Disposition is null)
+                {
+                    record.Disposition = ChangeDisposition.NoOpPurged;
+                    left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition });
+                }
+
+                continue;
+            }
+
+            if (change.EntityType == EntityKind.Message && change.Payload is not null)
+            {
+                var body = record.Body;
+                var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
+                var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+                var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
+                var redact = sources.Concat(cited).Any(expunged.Contains);
+                var blank = cited.Any(purged.Contains);
+                if (redact && record.Form != StoredForm.Redacted)
+                {
+                    var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                    copy.Remove("Content");
+                    foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
+                    {
+                        citation["QuotedText"] = string.Empty;
+                    }
+
+                    record.Envelope = WithPayload(change, copy.ToJsonString());
+                    record.Form = StoredForm.Redacted;
+                }
+                else if (!redact && blank && record.Form == StoredForm.Whole)
+                {
+                    var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                    foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
+                    {
+                        if (purged.Contains(Payload.Reference(citation, "Source")) || purged.Contains(Payload.Reference(citation, "Root")))
+                        {
+                            citation["QuotedText"] = string.Empty;
+                        }
+                    }
+
+                    record.Envelope = WithPayload(change, copy.ToJsonString());
+                    record.Form = StoredForm.QuotedTextBlanked;
+                }
+            }
+        }
+
+        if (Store.BaseRows is { } rows)
+        {
+            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set });
+        }
+
+        return left;
+    }
+
+    // ---- Writing a purge --------------------------------------------------------------------------------------------
+
+    /// <summary>X-1, X-6, D-9: appends the purge of one entity: its reason in the payload, its removal version, its root, and a revision's stub.</summary>
+    private ChangeRef? PurgeEntity(Transaction tx, RegisterState rows, ValueMap<EntityId, PurgeRecord> set, EntityRef entity, PurgeReason reason, string? text)
+    {
+        RevisionStub? stub = null;
+        var root = entity;
+        if (entity.Kind.IsRevisionKind)
+        {
+            if (rows.Revisions.TryGetValue(entity.Id, out var revision))
+            {
+                stub = new RevisionStub(entity, new RevisionGraphFields(revision.Owner, revision.Parent, revision.MergedFrom), revision.Hlc, revision.Origin);
+            }
+            else if (set.TryGetValue(entity.Id, out var held) && held.Stub is { } kept)
+            {
+                stub = kept;
+            }
+            else
+            {
+                return null;
+            }
+
+            root = stub.Graph.Owner;
+        }
+        else if (entity.Kind == EntityKind.Attachment)
+        {
+            if (!rows.Attachments.TryGetValue(entity.Id, out var attachment))
+            {
+                return null;
+            }
+
+            root = attachment.Page;
+        }
+
+        var body = new JsonObject { ["Reason"] = reason.ToString() };
+        if (text is not null)
+        {
+            body["Text"] = text;
+        }
+
+        return tx.Add(
+            entity.Kind,
+            entity.Id,
+            OperationKind.Purge,
+            body,
+            purge: new PurgeFields(Recomputation.RemovalVersionOf(Build, entity.Kind), root, stub),
+            noActor: reason == PurgeReason.OwnerDelete);
+    }
+
+    private static bool Purgeable(EntityRef entity) => entity.Kind.IsPurgeable;
+
+    /// <summary>
+    /// X-4, X-7, X-8: one step of an expunge, in a transaction of its own. A project's pages and documents are
+    /// purged one by one, then the project, looking again until it holds nothing more. Returns the outcome when
+    /// the expunge is finished or refused, and null while there is more to do.
+    /// </summary>
+    public WriteOutcome<ExpungeResult>? ExpungeStep(Expunge write, ExpungeState state)
+    {
+        if (!state.Started)
+        {
+            if (ReadOnlyRefusal() is { } readOnly)
+            {
+                return new WriteOutcome<ExpungeResult>(default, readOnly, ValueList<ChangeRef>.Empty);
+            }
+
+            var rows = Rows();
+            var set = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
+            if (write.Target is ExpungeTarget.Entities entities)
+            {
+                bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e));
+                if (entities.Targets.Any(t => !Known(t)))
+                {
+                    return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
+                }
+
+                state.Targets = new Queue<EntityRef>(entities.Targets);
+            }
+            else if (write.Target is ExpungeTarget.ConversationsOf of)
+            {
+                var times = ConversationTimes(Counted());
+                state.Targets = new Queue<EntityRef>(rows.Conversations.Values
+                    .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
+                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id)
+                    .Select(c => c.Conversation));
+            }
+
+            state.Started = true;
+        }
+
+        var current = Rows();
+        var currentSet = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
+        if (state.Targets.Count > 0)
+        {
+            var target = state.Targets.Peek();
+            EntityRef next = target;
+            if (target.Kind == EntityKind.Project && write.Target is ExpungeTarget.Entities)
+            {
+                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Origin).Select(p => p.Page)
+                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Origin).Select(d => d.Document))
+                    .ToList();
+                if (held.Count > 0)
+                {
+                    next = held[0];
+                }
+            }
+
+            var tx = Begin(write.Actor);
+            if (PurgeEntity(tx, current, currentSet, next, PurgeReason.Expunge, write.Reason) is { } change)
+            {
+                state.Changes.Add(change);
+                state.Purged.Add(next);
+                state.Last = tx.Hlc;
+                if (next == target)
+                {
+                    state.Targets.Dequeue();
+                }
+
+                return null;
+            }
+
+            return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
+        }
+
+        if (!state.AuditDone)
+        {
+            var tx = Begin(write.Actor);
+            if (write.Target is ExpungeTarget.ConversationsOf of)
+            {
+                var extra = new JsonObject { ["Principal"] = Payload.Ref(of.Principal) };
+                if (of.Kind is { } kind)
+                {
+                    extra["LimitKind"] = kind.ToString();
+                }
+
+                if (of.ActiveFrom is { } from)
+                {
+                    extra["From"] = from.UtcTicks;
+                }
+
+                if (of.ActiveTo is { } to)
+                {
+                    extra["To"] = to.UtcTicks;
+                }
+
+                AddAudit(tx, AuditClass.Administrative, AuditActions.ConversationsOfExpunged, of.Principal, extra);
+            }
+            else
+            {
+                AddAudit(tx, AuditClass.Administrative, AuditActions.Expunge, state.Purged.Cast<EntityRef?>().FirstOrDefault(), new JsonObject { ["Text"] = write.Reason });
+            }
+
+            state.Changes.AddRange(tx.Changes);
+            state.Last = tx.Hlc;
+            state.AuditDone = true;
+        }
+
+        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), null, new ValueList<ChangeRef>(state.Changes)) { Hlc = state.Last };
+    }
+
+    // ---- Conversations (X-8) -----------------------------------------------------------------------------------------
+
+    private WriteOutcome<Done> DeleteConversation(DeleteConversation write)
+    {
+        var rows = Rows();
+        var set = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
+        if (!rows.Conversations.ContainsKey(write.Conversation.Id) && !set.ContainsKey(write.Conversation.Id))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        // X-8: the owner's delete is a purge, final at once, with no actor recorded; an activity audit event follows.
+        var tx = Begin(write.Actor);
+        PurgeEntity(tx, rows, set, write.Conversation, PurgeReason.OwnerDelete, null);
+        AddAudit(tx, AuditClass.Activity, AuditActions.ConversationDeleted, write.Conversation);
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<Done> DismissFlag(DismissConversationFlag write)
+    {
+        if (!FlaggedNow().Contains(new FlaggedConversation(write.Conversation, write.Request)))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        AddAudit(
+            tx,
+            AuditClass.Administrative,
+            AuditActions.ConversationFlagDismissed,
+            write.Conversation,
+            new JsonObject { ["Conversation"] = Payload.Ref(write.Conversation), ["Request"] = Payload.Ref(write.Request) });
+        return tx.Done(default(Done));
+    }
+
+    /// <summary>X-8: the times a conversation was active: its creation and each of its messages (the origin's CreatedAt).</summary>
+    private static Dictionary<EntityId, List<DateTimeOffset>> ConversationTimes(IEnumerable<ChangeRecord> counted)
+    {
+        var times = new Dictionary<EntityId, List<DateTimeOffset>>();
+        foreach (var record in counted)
+        {
+            var change = record.Envelope;
+            EntityId? conversation = change.EntityType == EntityKind.Conversation && change.Operation == OperationKind.Create
+                ? change.EntityId
+                : change.EntityType == EntityKind.Message && !change.IsStub ? Payload.Reference(record.Body, "Conversation").Id : null;
+            if (conversation is { } id)
+            {
+                if (!times.TryGetValue(id, out var list))
+                {
+                    times[id] = list = [];
+                }
+
+                list.Add(change.CreatedAt);
+            }
+        }
+
+        return times;
+    }
+
+    private static bool WithinLimits(ConversationView conversation, ConversationKind? kind, DateTimeOffset? from, DateTimeOffset? to, Dictionary<EntityId, List<DateTimeOffset>> times) =>
+        (kind is null || conversation.Kind == kind)
+        && (from is null && to is null
+            || (times.TryGetValue(conversation.Conversation.Id, out var active) && active.Any(t => (from is null || t >= from) && (to is null || t <= to))));
+
+    /// <summary>
+    /// X-8: a conversation of the principal of a request that is not purged, whose CreatedHlc is below the
+    /// request's HLC and that falls within its limits, is flagged until a further request purges it or a dismissal
+    /// naming it and the request clears it.
+    /// </summary>
+    public IReadOnlyList<FlaggedConversation> FlaggedNow()
+    {
+        var counted = Counted();
+        var rows = Recomputation.Registers(counted, Store.BaseRows);
+        var times = ConversationTimes(counted);
+        var flagged = new List<FlaggedConversation>();
+        var audits = counted.Where(r => r.Envelope.EntityType == EntityKind.AuditEvent && !r.Envelope.IsStub).ToList();
+        foreach (var request in audits.Where(r => Payload.Str(r.Body, "Action") == AuditActions.ConversationsOfExpunged))
+        {
+            var body = request.Body;
+            var principal = Payload.Reference(body, "Principal");
+            var kind = body["LimitKind"] is { } k ? Enum.Parse<ConversationKind>((string)k!) : (ConversationKind?)null;
+            DateTimeOffset? from = body["From"] is { } f ? new DateTimeOffset((long)f!, TimeSpan.Zero) : null;
+            DateTimeOffset? to = body["To"] is { } t ? new DateTimeOffset((long)t!, TimeSpan.Zero) : null;
+            var requestRef = request.Envelope.Entity;
+            foreach (var conversation in rows.Conversations.Values.Where(c => c.Owner == principal && c.CreatedHlc < request.Envelope.Hlc && WithinLimits(c, kind, from, to, times)))
+            {
+                var dismissed = audits.Any(a => Payload.Str(a.Body, "Action") == AuditActions.ConversationFlagDismissed
+                    && Payload.ReferenceOrNull(a.Body, "Conversation") == conversation.Conversation
+                    && Payload.ReferenceOrNull(a.Body, "Request") == requestRef);
+                if (!dismissed)
+                {
+                    flagged.Add(new FlaggedConversation(conversation.Conversation, requestRef));
+                }
+            }
+        }
+
+        return flagged;
+    }
+
+    // ---- Observations of text (FindText) and removals ------------------------------------------------------------------
+
+    /// <summary>A naive scan of everything a store holds: every text of every row, and every stored change's payload.</summary>
+    public static TextOccurrences FindText(ReferenceStore store, string marker)
+    {
+        var found = new List<TextOccurrence>();
+        var build = store.Build ?? SiteBuild.Current;
+        Scan(Recomputation.Registers(Recomputation.Counted(store.Records, store.BaseRows, build), store.BaseRows), "Row", marker, found);
+        foreach (var record in store.Records)
+        {
+            if (record.Envelope.Payload is { } payload && payload.Contains(marker, StringComparison.Ordinal))
+            {
+                var change = record.Envelope;
+                found.Add(new TextOccurrence("Change.Payload") { Change = new ChangeRef(change.Id, change.Coordinates, change.Hlc) });
+            }
+        }
+
+        return new TextOccurrences(new ValueList<TextOccurrence>(found));
+    }
+
+    public static TextOccurrences FindText(RegisterState rows, string marker)
+    {
+        var found = new List<TextOccurrence>();
+        Scan(rows, "Seed", marker, found);
+        return new TextOccurrences(new ValueList<TextOccurrence>(found));
+    }
+
+    private static void Scan(object? value, string place, string marker, List<TextOccurrence> found, EntityRef? row = null, int depth = 0)
+    {
+        if (value is null || depth > 12)
+        {
+            return;
+        }
+
+        switch (value)
+        {
+            case string text:
+                if (text.Contains(marker, StringComparison.Ordinal))
+                {
+                    found.Add(new TextOccurrence(place) { Row = row });
+                }
+
+                return;
+            case EntityRef or EntityId or Guid or Hlc or Coordinates or DateTimeOffset or TimeSpan or ContentHash:
+                return;
+        }
+
+        var type = value.GetType();
+        if (type.IsPrimitive || type.IsEnum)
+        {
+            return;
+        }
+
+        if (value is IEnumerable items)
+        {
+            foreach (var item in items)
+            {
+                var entryType = item?.GetType();
+                if (entryType is { IsGenericType: true } && entryType.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                {
+                    Scan(entryType.GetProperty("Value")!.GetValue(item), place, marker, found, row, depth + 1);
+                }
+                else
+                {
+                    Scan(item, place, marker, found, row, depth + 1);
+                }
+            }
+
+            return;
+        }
+
+        var self = type.GetProperties().Where(p => p.PropertyType == typeof(EntityRef) && p.GetIndexParameters().Length == 0)
+            .Select(p => (EntityRef?)p.GetValue(value)).FirstOrDefault() ?? row;
+        foreach (var property in type.GetProperties().Where(p => p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract"))
+        {
+            Scan(property.GetValue(value), place + "." + property.Name, marker, found, self, depth + 1);
+        }
+    }
+}
