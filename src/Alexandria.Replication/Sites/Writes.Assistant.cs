@@ -37,7 +37,6 @@ public sealed class CreateModelProfileWrite(SiteEnvironment environment, Func<Ru
         await writer.Record(
             profile,
             OperationKind.Create,
-            PurgeScope.Empty,
             new ModelProfilePayload(request.Name, request.Role, request.Backend, request.ModelIdentity, request.EmbeddingSpace, IsRetired: false, request.IdentityVerified),
             actor);
         return profile;
@@ -55,7 +54,7 @@ public sealed class UpdateModelProfileWrite(
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         await writer.Record(
-            new EntityRef(EntityKind.ModelProfile, profile), OperationKind.Update, PurgeScope.Empty, new ModelProfileUpdatePayload(isRetired, identityVerified), actor);
+            new EntityRef(EntityKind.ModelProfile, profile), OperationKind.Update, new ModelProfileUpdatePayload(isRetired, identityVerified), actor);
         return true;
     }
 }
@@ -69,6 +68,9 @@ public sealed class SetProjectPolicyWrite(
     : LocalWrite<bool>(environment, runTime)
 {
     private bool _exists;
+
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Project, project)]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -92,7 +94,7 @@ public sealed class SetProjectPolicyWrite(
         object payload = _exists
             ? new ProjectModelPolicyUpdatePayload(isRestricted, defaultProfile)
             : new ProjectModelPolicyPayload(isRestricted?.Value ?? false, defaultProfile?.Value);
-        await writer.Record(entity, _exists ? OperationKind.Update : OperationKind.Create, new PurgeScope([projectRef]), payload, actor, dependencies);
+        await writer.Record(entity, _exists ? OperationKind.Update : OperationKind.Create, payload, actor, dependencies, belongsTo: [projectRef]);
         await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Policy = project });
         return true;
     }
@@ -121,7 +123,6 @@ public sealed class SetProfileAccessWrite(SiteEnvironment environment, Func<Runn
         await writer.Record(
             entity,
             _exists ? OperationKind.Update : OperationKind.Create,
-            PurgeScope.Empty,
             new ModelProfileAccessPayload(isRestricted),
             actor,
             new ValueSet<EntityRef>([new EntityRef(EntityKind.ModelProfile, profile)]));
@@ -141,7 +142,7 @@ public sealed class CreateConversationWrite(
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var conversation = new EntityRef(EntityKind.Conversation, Environment.NewId());
-        await writer.Record(conversation, OperationKind.Create, new PurgeScope([conversation]), new ConversationPayload(actor, kind, title, projectScope), actor);
+        await writer.Record(conversation, OperationKind.Create, new ConversationPayload(actor, kind, title, projectScope), actor);
         return conversation;
     }
 }
@@ -153,6 +154,13 @@ public sealed class CreateConversationWrite(
 public sealed class AddMessageWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, MessageRequest request)
     : LocalWrite<EntityRef>(environment, runTime)
 {
+    /// <summary>
+    /// The conversation, the message's scope (X-9). The sources and citations it names are purge
+    /// references of the other kind: they change what is stored (X-5) and refuse nothing (X-2).
+    /// </summary>
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Conversation, request.Conversation)]);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         if (request.Content is null || await reader.Find<ConversationRow>(request.Conversation, cancellationToken) is null)
@@ -176,7 +184,6 @@ public sealed class AddMessageWrite(SiteEnvironment environment, Func<RunningTim
         await writer.Record(
             message,
             OperationKind.Create,
-            new PurgeScope([conversation]),
             new MessagePayload(
                 request.Conversation,
                 request.Role,
@@ -187,7 +194,8 @@ public sealed class AddMessageWrite(SiteEnvironment environment, Func<RunningTim
                 new ValueList<PromptSourceRecord>(sources),
                 new ValueList<CitationRecord>(request.Citations)),
             actor,
-            new ValueSet<EntityRef>([conversation]));
+            new ValueSet<EntityRef>([conversation]),
+            belongsTo: [conversation]);
         return message;
     }
 }

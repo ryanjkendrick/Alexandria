@@ -28,6 +28,9 @@ public sealed class DeleteWrite(SiteEnvironment environment, Func<RunningTime> r
     private ValueSet<EntityId> _heads = ValueSet<EntityId>.Empty;
     private EntityId _page;
 
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        ScopeOfExisting(reader, target, cancellationToken);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         if (target.Kind == EntityKind.Project)
@@ -59,11 +62,11 @@ public sealed class DeleteWrite(SiteEnvironment environment, Func<RunningTime> r
     {
         if (target.Kind == EntityKind.Project)
         {
-            await writer.Record(target, OperationKind.Delete, new PurgeScope([target]), await ProjectRecord(writer, cancellationToken), actor);
+            await writer.Record(target, OperationKind.Delete, await ProjectRecord(writer, cancellationToken), actor);
         }
         else if (target.Kind == EntityKind.Attachment)
         {
-            await writer.Record(target, OperationKind.Delete, new PurgeScope([target, new EntityRef(EntityKind.Page, _page)]), new LivenessPayload(), actor);
+            await writer.Record(target, OperationKind.Delete, new LivenessPayload(), actor, belongsTo: [new EntityRef(EntityKind.Page, _page)]);
         }
         else
         {
@@ -71,7 +74,6 @@ public sealed class DeleteWrite(SiteEnvironment environment, Func<RunningTime> r
             await writer.Record(
                 target,
                 OperationKind.Delete,
-                new PurgeScope([target]),
                 new ContentDeletePayload(_heads),
                 actor,
                 new ValueSet<EntityRef>(_heads.Select(h => new EntityRef(revisionKind, h))));
@@ -115,13 +117,15 @@ public sealed class DeleteWrite(SiteEnvironment environment, Func<RunningTime> r
 public sealed class RestoreWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityRef target)
     : LocalWrite<bool>(environment, runTime)
 {
-    private PurgeScope _scope = PurgeScope.Empty;
+    private IReadOnlyList<EntityRef> _belongsTo = [];
+
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        ScopeOfExisting(reader, target, cancellationToken);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         if (target.Kind == EntityKind.Project)
         {
-            _scope = new PurgeScope([target]);
             return await reader.Find<ProjectRow>(target.Id, cancellationToken) is null ? WriteRefusal.Invalid : null;
         }
 
@@ -135,15 +139,15 @@ public sealed class RestoreWrite(SiteEnvironment environment, Func<RunningTime> 
             return WriteRefusal.Invalid;
         }
 
-        _scope = target.Kind == EntityKind.Attachment && await reader.Find<AttachmentRow>(target.Id, cancellationToken) is { } attachment
-            ? new PurgeScope([target, new EntityRef(EntityKind.Page, attachment.PageId)])
-            : new PurgeScope([target]);
+        _belongsTo = target.Kind == EntityKind.Attachment && await reader.Find<AttachmentRow>(target.Id, cancellationToken) is { } attachment
+            ? [new EntityRef(EntityKind.Page, attachment.PageId)]
+            : [];
         return null;
     }
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
-        await writer.Record(target, OperationKind.Restore, _scope, new LivenessPayload(), actor);
+        await writer.Record(target, OperationKind.Restore, new LivenessPayload(), actor, belongsTo: _belongsTo);
         return true;
     }
 }

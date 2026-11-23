@@ -4,7 +4,8 @@ namespace Alexandria.Core.Storage;
 
 // The replicated rows of content (data model, "Portal"): pages and their revisions, documents and
 // their versions, attachments, labels and their assignments, with the delete records and restore
-// registers the liveness projections read; stubs arrive with P0-13. The projected columns of a
+// registers the liveness projections read, and the stub rows of purged revisions and versions
+// (X-6), which are the revisions' own rows marked as stubs. The projected columns of a
 // page or a document (P-2, P-5) are stored on its table but are no member of these records: a rule
 // reads and writes rows, and so can read no projection (P-1).
 
@@ -63,7 +64,9 @@ public sealed record PageRow : ReplicatedRow
 
 /// <summary>
 /// <c>PageRevision</c>: immutable (R-5). Its parent and merged-from edges form the revision graph
-/// (P-4, D-3).
+/// (P-4, D-3). A purged revision keeps a stub row (X-6) while its page is not purged: its identifier,
+/// page, edges, HLC and coordinates, marked by <see cref="IsStub"/>, and nothing else; the text, the
+/// author and the creation time are gone.
 /// </summary>
 public sealed record PageRevisionRow : ReplicatedRow
 {
@@ -77,13 +80,37 @@ public sealed record PageRevisionRow : ReplicatedRow
 
     public EntityId? AuthorId { get; init; }
 
-    public required DateTimeOffset CreatedAt { get; init; }
+    /// <summary>The origin's creation time; null on a stub.</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
 
     public required Hlc Hlc { get; init; }
 
-    public required string Markdown { get; init; }
+    /// <summary>The text; null on a stub.</summary>
+    public string? Markdown { get; init; }
+
+    /// <summary>The mark of a stub row (X-6).</summary>
+    public bool IsStub { get; init; }
 
     public override EntityRef Entity => new(EntityKind.PageRevision, Id);
+
+    /// <summary>The stub a purge leaves of this revision (X-6): what X-6 lists, and nothing else.</summary>
+    public PageRevisionRow AsStub() => this with { AuthorId = null, CreatedAt = null, Markdown = null, IsStub = true };
+
+    /// <summary>The stub row of a purged revision, from the stub its purge carries (X-6).</summary>
+    public static PageRevisionRow StubOf(RevisionStub stub)
+    {
+        ArgumentNullException.ThrowIfNull(stub);
+        return new PageRevisionRow
+        {
+            Id = stub.Revision.Id,
+            PageId = stub.Graph.Owner.Id,
+            ParentRevisionId = stub.Graph.Parent,
+            MergedFromRevisionIds = stub.Graph.MergedFrom,
+            Hlc = stub.Hlc,
+            IsStub = true,
+            Origin = stub.Origin,
+        };
+    }
 }
 
 /// <summary>
@@ -132,7 +159,11 @@ public sealed record DocumentRow : ReplicatedRow
     public override EntityRef Entity => new(EntityKind.Document, Id);
 }
 
-/// <summary><c>DocumentVersion</c>: immutable (R-5); its bytes are a blob named by its hash.</summary>
+/// <summary>
+/// <c>DocumentVersion</c>: immutable (R-5); its bytes are a blob named by its hash. A purged version
+/// keeps a stub row as a revision does (X-6): identifier, document, edges, HLC and coordinates, and
+/// no blob, file name, media type, size, uploader or creation time.
+/// </summary>
 public sealed record DocumentVersionRow : ReplicatedRow
 {
     public required EntityId Id { get; init; }
@@ -143,22 +174,57 @@ public sealed record DocumentVersionRow : ReplicatedRow
 
     public required ValueSet<EntityId> MergedFromVersionIds { get; init; }
 
-    public required ContentHash BlobHash { get; init; }
+    /// <summary>The hash of the version's bytes; null on a stub.</summary>
+    public ContentHash? BlobHash { get; init; }
 
-    public required string FileName { get; init; }
+    /// <summary>The file name; null on a stub.</summary>
+    public string? FileName { get; init; }
 
-    public required string MediaType { get; init; }
+    /// <summary>The media type; null on a stub.</summary>
+    public string? MediaType { get; init; }
 
-    /// <summary>The size of the version's bytes, a property of the immutable blob and not a count (R-6).</summary>
-    public required long SizeBytes { get; init; }
+    /// <summary>The size of the version's bytes, a property of the immutable blob and not a count (R-6); null on a stub.</summary>
+    public long? SizeBytes { get; init; }
 
     public EntityId? UploaderId { get; init; }
 
-    public required DateTimeOffset CreatedAt { get; init; }
+    /// <summary>The origin's creation time; null on a stub.</summary>
+    public DateTimeOffset? CreatedAt { get; init; }
 
     public required Hlc Hlc { get; init; }
 
+    /// <summary>The mark of a stub row (X-6).</summary>
+    public bool IsStub { get; init; }
+
     public override EntityRef Entity => new(EntityKind.DocumentVersion, Id);
+
+    /// <summary>The stub a purge leaves of this version (X-6).</summary>
+    public DocumentVersionRow AsStub() => this with
+    {
+        BlobHash = null,
+        FileName = null,
+        MediaType = null,
+        SizeBytes = null,
+        UploaderId = null,
+        CreatedAt = null,
+        IsStub = true,
+    };
+
+    /// <summary>The stub row of a purged version, from the stub its purge carries (X-6).</summary>
+    public static DocumentVersionRow StubOf(RevisionStub stub)
+    {
+        ArgumentNullException.ThrowIfNull(stub);
+        return new DocumentVersionRow
+        {
+            Id = stub.Revision.Id,
+            DocumentId = stub.Graph.Owner.Id,
+            ParentVersionId = stub.Graph.Parent,
+            MergedFromVersionIds = stub.Graph.MergedFrom,
+            Hlc = stub.Hlc,
+            IsStub = true,
+            Origin = stub.Origin,
+        };
+    }
 }
 
 /// <summary>

@@ -157,6 +157,51 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Id)];
     }
 
+    public async Task<IReadOnlyList<LabelAssignmentRow>> LabelAssignmentsOf(EntityRef target, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<LabelAssignmentRow>().AsNoTracking().Where(a => a.Target == target).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<ProjectMembershipRow>> MembershipsOf(EntityId project, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<ProjectMembershipRow>().AsNoTracking().Where(m => m.ProjectId == project).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<ProjectModelPolicyEntryRow>().AsNoTracking().Where(p => p.ProjectId == project).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    /// <summary>
+    /// The scope is stored as a JSON array of entity references in the form of <see cref="CoreJson"/>,
+    /// so the reference with its quotes is matched whole: one entity's text is never part of another's.
+    /// </summary>
+    public async Task<IReadOnlyList<ChangeRow>> ChangesInScope(EntityRef entity, CancellationToken cancellationToken)
+    {
+        var quoted = CoreJson.Serialize(entity);
+        var rows = await context.Set<ChangeRow>().AsNoTracking().Where(c => c.PurgeScope.Contains(quoted)).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<ChangeRow>> MessageChangesNaming(EntityRef entity, CancellationToken cancellationToken)
+    {
+        var quoted = CoreJson.Serialize(entity);
+        var message = EntityKind.Message;
+        var rows = await context.Set<ChangeRow>().AsNoTracking()
+            .Where(c => c.EntityType == message && c.Payload != null && c.Payload.Contains(quoted))
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public Task<BufferedChangeRow?> BufferedEntry(ChangeId change, CancellationToken cancellationToken) =>
+        context.Set<BufferedChangeRow>().AsNoTracking().SingleOrDefaultAsync(b => b.ChangeId == change, cancellationToken);
+
+    public async Task<IReadOnlyList<RowRemovalRow>> RemovalsOf(EntityRef row, CancellationToken cancellationToken) =>
+        await context.Set<RowRemovalRow>().AsNoTracking().Where(r => r.Row == row).OrderBy(r => r.Number).ToListAsync(cancellationToken);
+
     public async Task<IReadOnlyDictionary<EntityId, PageProjected>> PagesProjected(IReadOnlyCollection<EntityId>? pages, CancellationToken cancellationToken)
     {
         var found = new Dictionary<EntityId, PageProjected>();
@@ -305,10 +350,32 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         }
     }
 
+    /// <summary>
+    /// Removes a row through the tracked entity, so that the save records the removal with its cause
+    /// (K-3) and loses nothing else of the unsaved work: a row this context already tracks is marked
+    /// removed in place, as <see cref="Replace"/> writes one in place; a row added in this unsaved
+    /// work and never saved is simply not inserted, since no stored row is removed; and a row removed
+    /// already keeps the cause first declared for it.
+    /// </summary>
     public void Remove(ReplicatedRow row, RemovalCause cause, EntityRef? purgedEntity)
     {
         ArgumentNullException.ThrowIfNull(row);
-        Detach(row);
+        if (Tracked(row) is { } tracked)
+        {
+            switch (tracked.State)
+            {
+                case EntityState.Deleted:
+                    return;
+                case EntityState.Added:
+                    tracked.State = EntityState.Detached;
+                    return;
+                default:
+                    tracked.State = EntityState.Deleted;
+                    context.DeclareRemoval((ReplicatedRow)tracked.Entity, cause, purgedEntity);
+                    return;
+            }
+        }
+
         context.Remove((object)row);
         context.DeclareRemoval(row, cause, purgedEntity);
     }

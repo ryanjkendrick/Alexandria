@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
 
 namespace Alexandria.Replication.Sites;
 
@@ -200,9 +201,39 @@ public sealed partial class SiteService
     public Task<IReadOnlyList<ReplicatedRow>> ObserveRows(CancellationToken cancellationToken = default) =>
         _store.Read(r => r.ReplicatedRows(cancellationToken), cancellationToken);
 
-    /// <summary>Every change row this site stores, by origin, incarnation and sequence.</summary>
-    public Task<IReadOnlyList<ChangeRow>> ObserveLog(CancellationToken cancellationToken = default) =>
-        _store.Read(r => r.Changes(cancellationToken), cancellationToken);
+    /// <summary>
+    /// Every change row this site stores, by origin, incarnation and sequence, each with the form it
+    /// is stored in: a stub (X-2, X-5); a message whose citation has a purged source or root, its
+    /// quoted text blank (X-5), which X-5 makes exactly the state of the purge set here; or whole.
+    /// The redacted form of an expunge (X-7) arrives with package P0-14.
+    /// </summary>
+    public Task<IReadOnlyList<LoggedChange>> ObserveLog(CancellationToken cancellationToken = default) =>
+        _store.Read(
+            async reader =>
+            {
+                var purged = (await reader.All<PurgedEntityRow>(cancellationToken)).Select(p => p.EntityId).ToHashSet();
+                return (IReadOnlyList<LoggedChange>)[.. (await reader.Changes(cancellationToken)).Select(row => new LoggedChange(
+                    row,
+                    row.IsStub ? StoredChangeForm.Stub
+                    : PurgeForms.CitesPurged(row.ToEnvelope(), purged) ? StoredChangeForm.QuotedTextBlanked
+                    : StoredChangeForm.Whole))];
+            },
+            cancellationToken);
+
+    /// <summary>
+    /// The content whose project is purged (X-2): orphaned, shown to System Administrators until one
+    /// moves it to a project or expunges it.
+    /// </summary>
+    public Task<IReadOnlyList<EntityRef>> ObserveOrphans(CancellationToken cancellationToken = default) =>
+        _store.Read(
+            async reader =>
+            {
+                var purged = (await reader.All<PurgedEntityRow>(cancellationToken)).Select(p => p.EntityId).ToHashSet();
+                var pages = (await reader.All<PageRow>(cancellationToken)).Where(p => purged.Contains(p.ProjectId)).Select(p => p.Entity);
+                var documents = (await reader.All<DocumentRow>(cancellationToken)).Where(d => purged.Contains(d.ProjectId)).Select(d => d.Entity);
+                return (IReadOnlyList<EntityRef>)[.. pages.Concat(documents).Order()];
+            },
+            cancellationToken);
 
     /// <summary>Every removal of a replicated row recorded at this site, with its cause (K-3).</summary>
     public Task<IReadOnlyList<RowRemovalRow>> ObserveRemovals(CancellationToken cancellationToken = default) =>

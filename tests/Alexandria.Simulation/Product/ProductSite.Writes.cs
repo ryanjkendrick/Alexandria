@@ -71,6 +71,11 @@ public sealed partial class ProductSiteHost
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer peer => throw Missing($"{nameof(Write)}({nameof(ConfigurePeer)} {peer.Action})", "P0-16"),
             AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
+            Expunge { Target: ExpungeTarget.Entities e } when e.Targets.Any(t => t.Kind == EntityKind.Conversation) =>
+                throw Missing($"{nameof(Write)}({nameof(Expunge)} of a conversation)", "P0-14"),
+            Expunge { Target: ExpungeTarget.Entities e } x =>
+                Map(await _site.Expunge(actor, [.. e.Targets], x.Reason), purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
+            Expunge => throw Missing($"{nameof(Write)}({nameof(Expunge)} of a principal's conversations)", "P0-14"),
             _ => throw Missing($"{nameof(Write)}({write.GetType().Name})", PackageOf(write)),
         };
         return (WriteOutcome<T>)outcome;
@@ -150,6 +155,7 @@ public sealed partial class ProductSiteHost
     })
     {
         ReadOnlyReason = Map(refusal.ReadOnly),
+        Entity = refusal.Entity,
     };
 
     private static ReadOnlyReason? Map(ReadOnlyCause? cause) => cause switch
@@ -166,7 +172,6 @@ public sealed partial class ProductSiteHost
     /// <summary>The package expected to provide a write's handler, as engine.md lists it.</summary>
     private static string PackageOf<T>(SiteWrite<T> write) => write switch
     {
-        Expunge => "P0-13",
         DeleteConversation or DismissConversationFlag => "P0-14",
         CreateChunkingConfiguration or CreateEmbeddingSpace or SetEmbeddingRole or PublishGeneration or PublishEmbeddings => "P0-15",
         _ => "P0-9",

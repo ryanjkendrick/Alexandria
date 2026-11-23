@@ -89,14 +89,13 @@ public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<Runni
             await writer.Record(
                 _principal,
                 OperationKind.Create,
-                PurgeScope.Empty,
                 new PrincipalPayload(request.Kind, request.DisplayName, request.IdentityProvider, request.Realm, request.ExternalId, IsDisabled: false),
                 actor);
         }
         else if (_existing.DisplayName != request.DisplayName)
         {
             await writer.Record(
-                _principal, OperationKind.Update, PurgeScope.Empty, new PrincipalUpdatePayload(new FieldValue<string>(request.DisplayName), null), actor);
+                _principal, OperationKind.Update, new PrincipalUpdatePayload(new FieldValue<string>(request.DisplayName), null), actor);
         }
 
         return _principal;
@@ -116,7 +115,7 @@ public sealed class UpdatePrincipalWrite(
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         await writer.Record(
-            new EntityRef(EntityKind.Principal, principal), OperationKind.Update, PurgeScope.Empty, new PrincipalUpdatePayload(displayName, isDisabled), actor);
+            new EntityRef(EntityKind.Principal, principal), OperationKind.Update, new PrincipalUpdatePayload(displayName, isDisabled), actor);
         return true;
     }
 }
@@ -151,14 +150,13 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
         if (_exists)
         {
             await writer.Record(
-                entity, OperationKind.Update, PurgeScope.Empty, new LocalCredentialUpdatePayload(_hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword), actor);
+                entity, OperationKind.Update, new LocalCredentialUpdatePayload(_hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword), actor);
         }
         else
         {
             await writer.Record(
                 entity,
                 OperationKind.Create,
-                PurgeScope.Empty,
                 new LocalCredentialPayload(
                     _hash?.Value ?? string.Empty,
                     edit.IsEnabled?.Value ?? true,
@@ -185,7 +183,17 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
     private bool _created;
     private object _payload = new();
     private ValueSet<EntityRef> _dependencies = ValueSet<EntityRef>.Empty;
-    private PurgeScope _scope = PurgeScope.Empty;
+    private IReadOnlyList<EntityRef> _belongsTo = [];
+
+    /// <summary>The project of a membership or a policy entry, or the page or document of a label assignment: their scope (X-9).</summary>
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>(request switch
+        {
+            MemberRequest.ProjectMember m => [new EntityRef(EntityKind.Project, m.Project)],
+            MemberRequest.LabelAssigned l => [l.Target],
+            MemberRequest.ProjectProfile p => [new EntityRef(EntityKind.Project, p.Project)],
+            _ => [],
+        });
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -203,7 +211,7 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
                 exists = await reader.Find<ProjectMembershipRow>(_row.Id, cancellationToken) is not null;
                 _payload = new ProjectMembershipPayload(m.Project, m.Principal, m.Role, !exists);
                 _dependencies = new([new EntityRef(EntityKind.Project, m.Project), new EntityRef(EntityKind.Principal, m.Principal)]);
-                _scope = new PurgeScope([new EntityRef(EntityKind.Project, m.Project)]);
+                _belongsTo = [new EntityRef(EntityKind.Project, m.Project)];
                 break;
 
             case MemberRequest.GroupMember g:
@@ -231,7 +239,7 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
                 exists = await reader.Find<LabelAssignmentRow>(_row.Id, cancellationToken) is not null;
                 _payload = new LabelAssignmentPayload(l.Label, l.Target, l.IsAssigned, !exists);
                 _dependencies = new([new EntityRef(EntityKind.Label, l.Label), l.Target]);
-                _scope = new PurgeScope([l.Target]);
+                _belongsTo = [l.Target];
                 break;
 
             case MemberRequest.RoleHeld r:
@@ -257,7 +265,7 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
                 exists = await reader.Find<ProjectModelPolicyEntryRow>(_row.Id, cancellationToken) is not null;
                 _payload = new ProjectModelPolicyEntryPayload(p.Project, p.Profile, p.IsAllowed, !exists);
                 _dependencies = new([new EntityRef(EntityKind.Project, p.Project), new EntityRef(EntityKind.ModelProfile, p.Profile)]);
-                _scope = new PurgeScope([new EntityRef(EntityKind.Project, p.Project)]);
+                _belongsTo = [new EntityRef(EntityKind.Project, p.Project)];
                 break;
 
             case MemberRequest.ProfilePrincipal a:
@@ -282,7 +290,7 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
-        await writer.Record(_row, OperationKind.SetMember, _scope, _payload, actor, _dependencies);
+        await writer.Record(_row, OperationKind.SetMember, _payload, actor, _dependencies, belongsTo: _belongsTo);
         if (request is not MemberRequest.LabelAssigned)
         {
             await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, _row, new { Row = _row.Id, Created = _created });
@@ -326,7 +334,6 @@ public sealed class SetGlobalSettingWrite(SiteEnvironment environment, Func<Runn
         await writer.Record(
             new EntityRef(EntityKind.Setting, DerivedIds.Setting(key)),
             _exists ? OperationKind.Update : OperationKind.Create,
-            PurgeScope.Empty,
             new SettingPayload(key, value),
             actor);
         return true;

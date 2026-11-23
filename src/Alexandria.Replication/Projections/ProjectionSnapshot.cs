@@ -7,8 +7,8 @@ namespace Alexandria.Replication.Projections;
 public sealed record ProjectState(string Key, bool KeyTaken, bool IsDeleted, bool HasUnseenContent);
 
 /// <summary>
-/// P-4 and P-5 for one page or document, and whether its project is purged (X-2, with package
-/// P0-13; false until then). <see cref="RevisionKind"/> is the kind of its heads.
+/// P-4 and P-5 for one page or document, and whether it is orphaned, its project purged (X-2).
+/// <see cref="RevisionKind"/> is the kind of its heads.
 /// </summary>
 public sealed record ContentState(EntityKind RevisionKind, GraphProjection Graph, bool IsDeleted, bool IsDeleteConflicted, bool IsOrphaned);
 

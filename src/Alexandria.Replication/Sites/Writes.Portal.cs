@@ -128,7 +128,6 @@ public sealed class CreateProjectWrite(SiteEnvironment environment, Func<Running
         await writer.Record(
             project,
             OperationKind.Create,
-            new PurgeScope([project]),
             new ProjectPayload(Valid.Key(requestedKey)!, name, string.Empty, ProjectVisibility.Private, IsArchived: false),
             actor);
         return project;
@@ -139,6 +138,9 @@ public sealed class CreateProjectWrite(SiteEnvironment environment, Func<Running
 public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, ProjectEdit edit)
     : LocalWrite<bool>(environment, runTime)
 {
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Project, project)]);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         if (await reader.Find<ProjectRow>(project, cancellationToken) is null || await SiteSees.ProjectDeleted(reader, project, cancellationToken))
@@ -155,7 +157,6 @@ public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<Running
         await writer.Record(
             entity,
             OperationKind.Update,
-            new PurgeScope([entity]),
             new ProjectUpdatePayload(
                 edit.RequestedKey is { } key ? new FieldValue<string>(Valid.Key(key.Value)!) : null,
                 edit.Name,
@@ -176,6 +177,10 @@ public sealed class CreatePageWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string text, EntityId? parent, string? position)
     : LocalWrite<(EntityRef Page, EntityRef Revision)>(environment, runTime)
 {
+    /// <summary>The project the page is created in is a purge reference of the write (X-2).</summary>
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Project, project)]);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         if (await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || text is null
@@ -192,7 +197,7 @@ public sealed class CreatePageWrite(
         var page = new EntityRef(EntityKind.Page, Environment.NewId());
         var projectRef = new EntityRef(EntityKind.Project, project);
         var dependencies = parent is { } id ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.Page, id)]) : new ValueSet<EntityRef>([projectRef]);
-        await writer.Record(page, OperationKind.Create, new PurgeScope([page]), new PagePayload(project, parent, title, position ?? string.Empty), actor, dependencies);
+        await writer.Record(page, OperationKind.Create, new PagePayload(project, parent, title, position ?? string.Empty), actor, dependencies);
         var revision = await PageWrites.AddRevision(writer, actor, page, null, ValueSet<EntityId>.Empty, text);
         return (page, revision);
     }
@@ -205,6 +210,9 @@ public sealed class CreatePageWrite(
 public sealed class UpdatePageWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, PageEdit edit)
     : LocalWrite<bool>(environment, runTime)
 {
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Page, page)]);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         var row = await reader.Find<PageRow>(page, cancellationToken);
@@ -222,7 +230,7 @@ public sealed class UpdatePageWrite(SiteEnvironment environment, Func<RunningTim
     {
         var entity = new EntityRef(EntityKind.Page, page);
         var dependencies = edit.RequestedParent is { Value: { } parent } ? new ValueSet<EntityRef>([new EntityRef(EntityKind.Page, parent)]) : null;
-        await writer.Record(entity, OperationKind.Update, new PurgeScope([entity]), new PageUpdatePayload(edit.Title, edit.Position, edit.RequestedParent), actor, dependencies);
+        await writer.Record(entity, OperationKind.Update, new PageUpdatePayload(edit.Title, edit.Position, edit.RequestedParent), actor, dependencies);
         return true;
     }
 }
@@ -240,6 +248,13 @@ public sealed class MoveWrite(
     : LocalWrite<bool>(environment, runTime)
 {
     private readonly List<EntityId> _descendants = [];
+
+    /// <summary>
+    /// The target, in the scope of its move, and the project it moves into, a purge reference of the
+    /// write (X-2). Its descendants are pages this site holds, and a page held is not purged.
+    /// </summary>
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([target, new EntityRef(EntityKind.Project, project)]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -291,11 +306,11 @@ public sealed class MoveWrite(
         var projectRef = new EntityRef(EntityKind.Project, project);
         var dependencies = parent is { } id ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.Page, id)]) : new ValueSet<EntityRef>([projectRef]);
         var payload = new MovePayload(project, target.Kind == EntityKind.Page ? new FieldValue<EntityId?>(parent) : null);
-        await writer.Record(target, OperationKind.Move, new PurgeScope([target]), payload, actor, dependencies);
+        await writer.Record(target, OperationKind.Move, payload, actor, dependencies);
         foreach (var descendant in _descendants)
         {
             var entity = new EntityRef(EntityKind.Page, descendant);
-            await writer.Record(entity, OperationKind.Move, new PurgeScope([entity]), new MovePayload(project, null), actor, new ValueSet<EntityRef>([projectRef]));
+            await writer.Record(entity, OperationKind.Move, new MovePayload(project, null), actor, new ValueSet<EntityRef>([projectRef]));
         }
 
         return true;
@@ -325,6 +340,9 @@ public sealed class AddRevisionWrite(
     private readonly FileBytes _bytes = target.Kind == EntityKind.Document ? Valid.Measure(content) : default;
     private string _fileName = string.Empty;
     private bool _restores;
+
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([target]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -367,7 +385,14 @@ public sealed class AddRevisionWrite(
 
                 if (version == parent)
                 {
-                    _fileName = fileName ?? row.FileName;
+                    // The parent may be a stub (X-6), which keeps no file name: the new version then
+                    // needs one of its own.
+                    if ((fileName ?? row.FileName) is not { } name)
+                    {
+                        return WriteRefusal.Invalid;
+                    }
+
+                    _fileName = name;
                 }
             }
         }
@@ -383,7 +408,7 @@ public sealed class AddRevisionWrite(
             : await PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, _bytes);
         if (_restores)
         {
-            await writer.Record(target, OperationKind.Restore, new PurgeScope([target]), new LivenessPayload(), actor);
+            await writer.Record(target, OperationKind.Restore, new LivenessPayload(), actor);
         }
 
         return revision;
@@ -397,6 +422,10 @@ public sealed class CreateDocumentWrite(
 {
     private readonly FileBytes _bytes = Valid.Measure(content);
 
+    /// <summary>The project the document is created in is a purge reference of the write (X-2).</summary>
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Project, project)]);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || fileName is null || content is null || folderPath is null
             || await SiteSees.ProjectDeleted(reader, project, cancellationToken)
@@ -409,7 +438,6 @@ public sealed class CreateDocumentWrite(
         await writer.Record(
             document,
             OperationKind.Create,
-            new PurgeScope([document]),
             new DocumentPayload(project, folderPath, title),
             actor,
             new ValueSet<EntityRef>([new EntityRef(EntityKind.Project, project)]));
@@ -423,6 +451,9 @@ public sealed class UpdateDocumentWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId document, FieldValue<string>? title, FieldValue<string>? folderPath)
     : LocalWrite<bool>(environment, runTime)
 {
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Document, document)]);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         await reader.Find<DocumentRow>(document, cancellationToken) is not { } row || await SiteSees.ProjectDeleted(reader, row.ProjectId, cancellationToken)
             ? WriteRefusal.Invalid
@@ -431,7 +462,7 @@ public sealed class UpdateDocumentWrite(
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var entity = new EntityRef(EntityKind.Document, document);
-        await writer.Record(entity, OperationKind.Update, new PurgeScope([entity]), new DocumentUpdatePayload(folderPath, title), actor);
+        await writer.Record(entity, OperationKind.Update, new DocumentUpdatePayload(folderPath, title), actor);
         return true;
     }
 }
@@ -444,6 +475,9 @@ public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<Running
     : LocalWrite<EntityRef>(environment, runTime)
 {
     private readonly FileBytes _bytes = Valid.Measure(content);
+
+    protected override Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([new EntityRef(EntityKind.Page, page)]);
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         await reader.Find<PageRow>(page, cancellationToken) is not { } row || fileName is null || content is null
@@ -459,11 +493,11 @@ public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<Running
         await writer.Record(
             attachment,
             OperationKind.Create,
-            new PurgeScope([attachment, pageRef]),
             new AttachmentPayload(page, hash, fileName, Valid.MediaTypeOf(fileName)),
             actor,
             new ValueSet<EntityRef>([pageRef]),
-            blobHashes: new ValueSet<ContentHash>([hash]));
+            blobHashes: new ValueSet<ContentHash>([hash]),
+            belongsTo: [pageRef]);
         return attachment;
     }
 }
@@ -494,7 +528,7 @@ public sealed class CreateLabelWrite(SiteEnvironment environment, Func<RunningTi
     {
         if (!_exists)
         {
-            await writer.Record(Label, OperationKind.Create, PurgeScope.Empty, new LabelPayload(DerivedIds.NormalisedLabel(name)), actor);
+            await writer.Record(Label, OperationKind.Create, new LabelPayload(DerivedIds.NormalisedLabel(name)), actor);
         }
 
         return Label;
@@ -512,7 +546,6 @@ internal static class PageWrites
         await writer.Record(
             revision,
             OperationKind.AddRevision,
-            new PurgeScope([revision, page]),
             new RevisionPayload(text),
             actor,
             GraphDependencies(page, EntityKind.PageRevision, parent, mergedFrom),
@@ -527,7 +560,6 @@ internal static class PageWrites
         await writer.Record(
             version,
             OperationKind.AddRevision,
-            new PurgeScope([version, document]),
             new VersionPayload(bytes.Hash, fileName, Valid.MediaTypeOf(fileName), bytes.Size),
             actor,
             GraphDependencies(document, EntityKind.DocumentVersion, parent, mergedFrom),

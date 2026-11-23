@@ -198,15 +198,64 @@ public sealed partial class SiteService
                 }
 
                 changes = [.. changes.Where(c => c.Coordinates.Stream == stream && c.Coordinates.Sequence <= through).Take(most)];
-                var applied = await _store.Transactions.Run(
-                    new ReceiveTransaction(changes, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, observer),
-                    cancellationToken);
-                return new PullResult(ExchangeOutcome.Completed, applied.Received, applied.FromBuffer);
+                return await ApplyBatch(changes, stream, observer, cancellationToken);
             case RefusedAnswer refused:
                 return PullResult.Of(await Refused(peer, refused, cancellationToken));
             default:
                 return PullResult.Of(ExchangeOutcome.Unreachable);
         }
+    }
+
+    /// <summary>
+    /// Applies the changes of one batch, in order: a purge in a transaction of its own, the applier
+    /// committing what came before it and starting again after it (X-4; replication document, step
+    /// 4), so that a purge's removals never share a transaction with other changes, and a long run of
+    /// purges holds the exclusion one purge at a time. A change rejected as above a fence ends the
+    /// batch, as it ends a transaction. An observer is told of each change as counted in the whole
+    /// batch.
+    /// </summary>
+    private async Task<PullResult> ApplyBatch(IReadOnlyList<ChangeEnvelope> changes, OriginStream stream, IBatchObserver? observer, CancellationToken cancellationToken)
+    {
+        var received = new List<ReceivedChange>();
+        var fromBuffer = new List<ReceivedChange>();
+        var segments = new List<List<ChangeEnvelope>> { new() };
+        foreach (var change in changes)
+        {
+            if (change.Operation == OperationKind.Purge || (segments[^1].Count != 0 && segments[^1][^1].Operation == OperationKind.Purge))
+            {
+                if (segments[^1].Count != 0)
+                {
+                    segments.Add([]);
+                }
+            }
+
+            segments[^1].Add(change);
+        }
+
+        var offset = 0;
+        foreach (var segment in segments)
+        {
+            var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
+            var applied = await _store.Transactions.Run(
+                new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted),
+                cancellationToken);
+            received.AddRange(applied.Received);
+            fromBuffer.AddRange(applied.FromBuffer);
+            offset += segment.Count;
+            if (applied.Received.Count < segment.Count
+                || applied.Received.LastOrDefault()?.Disposition is { Kind: DispositionKind.Rejected, Rejection: RejectionReason.AboveFence })
+            {
+                break;
+            }
+        }
+
+        return new PullResult(ExchangeOutcome.Completed, received, fromBuffer);
+    }
+
+    /// <summary>An observer of the changes of one transaction of a batch, told of them as counted in the whole batch.</summary>
+    private sealed class CountedObserver(IBatchObserver observer, int offset, int total) : IBatchObserver
+    {
+        public void Judged(int count, int inTransaction) => observer.Judged(offset + count, total);
     }
 
     /// <summary>The last part of an exchange: the chunk sets asked for under G-8, which arrive with package P0-15.</summary>

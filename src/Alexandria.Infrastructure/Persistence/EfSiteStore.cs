@@ -1,4 +1,5 @@
 using System.Data;
+using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -82,5 +83,68 @@ public sealed class EfSiteStore : ISiteStore
         return result;
     }
 
+    /// <summary>
+    /// Every place the database stores <paramref name="marker"/>: any column of any row of any table,
+    /// the change log's payloads among them, read as the column stores it (after its conversion), so
+    /// that a value held only in a collection or a projected column is found too. It writes nothing;
+    /// it is how an operator, or a test, shows that a purge left no copy of a text behind (X-5).
+    /// </summary>
+    public async Task<IReadOnlyList<StoredText>> FindText(string marker, CancellationToken cancellationToken)
+    {
+        ArgumentException.ThrowIfNullOrEmpty(marker);
+        await using var context = NewContext();
+        var found = new List<StoredText>();
+        var load = typeof(EfSiteStore).GetMethod(nameof(LoadAll), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!;
+        foreach (var entityType in context.Model.GetEntityTypes().OrderBy(t => t.GetTableName(), StringComparer.Ordinal))
+        {
+            var table = entityType.GetTableName() ?? entityType.ClrType.Name;
+            var store = Microsoft.EntityFrameworkCore.Metadata.StoreObjectIdentifier.Table(table, entityType.GetSchema());
+            var rows = await (Task<List<object>>)load.MakeGenericMethod(entityType.ClrType).Invoke(null, [context, cancellationToken])!;
+            foreach (var row in rows)
+            {
+                foreach (var property in context.Entry(row).Properties)
+                {
+                    if (property.CurrentValue is not { } value)
+                    {
+                        continue;
+                    }
+
+                    var converter = property.Metadata.GetValueConverter();
+                    var stored = converter is null ? value : converter.ConvertToProvider(value);
+                    var text = stored switch
+                    {
+                        string s => s,
+                        byte[] bytes => System.Text.Encoding.UTF8.GetString(bytes),
+                        _ => null,
+                    };
+                    if (text is not null && text.Contains(marker, StringComparison.Ordinal))
+                    {
+                        found.Add(new StoredText(table, property.Metadata.GetColumnName(store) ?? property.Metadata.Name)
+                        {
+                            Row = (row as ReplicatedRow)?.Entity,
+                            Change = row as ChangeRow,
+                        });
+                    }
+                }
+            }
+
+            context.ChangeTracker.Clear();
+        }
+
+        return found;
+    }
+
+    private static async Task<List<object>> LoadAll<T>(SiteDbContext context, CancellationToken cancellationToken)
+        where T : class =>
+        [.. await context.Set<T>().ToListAsync(cancellationToken)];
+
     private SiteDbContext NewContext() => new(_options);
+}
+
+/// <summary>One place a text is stored: a table and column, with the replicated row or the change row it is in.</summary>
+public sealed record StoredText(string Table, string Column)
+{
+    public EntityRef? Row { get; init; }
+
+    public ChangeRow? Change { get; init; }
 }

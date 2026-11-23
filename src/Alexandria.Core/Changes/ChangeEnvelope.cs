@@ -148,6 +148,35 @@ public sealed record ChangeEnvelope
     /// <summary>On the purge of a revision or version only: the stub it carries (X-6).</summary>
     public RevisionStub? PurgedRevision { get; }
 
+    /// <summary>
+    /// The stub of this change (X-2, X-5): its identifier, coordinates, HLC, creation time, entity
+    /// type, entity, purge scope and operation, and for a revision or version its graph fields; no
+    /// payload, actor, dependency or blob. A stub is its own stub. A purge has none: it is never a
+    /// stub, and this throws.
+    /// </summary>
+    public ChangeEnvelope ToStub() =>
+        IsStub
+            ? this
+            : new ChangeEnvelope(
+                Id,
+                Coordinates,
+                Hlc,
+                CreatedAt,
+                EntityType,
+                EntityId,
+                PurgeScope,
+                Operation,
+                payload: null,
+                ValueSet<EntityRef>.Empty,
+                actorId: null,
+                ValueSet<ContentHash>.Empty,
+                isStub: true,
+                RevisionGraph);
+
+    /// <summary>The change with another payload, as a purge leaves a message whose citation's quoted text it blanked (X-5).</summary>
+    public ChangeEnvelope WithPayload(string? payload) =>
+        new(Id, Coordinates, Hlc, CreatedAt, EntityType, EntityId, PurgeScope, Operation, payload, Dependencies, ActorId, BlobHashes, IsStub, RevisionGraph, RemovalVersion, PurgeRoot, PurgedRevision);
+
     private static void CheckPurge(
         EntityRef entity,
         PurgeScope scope,

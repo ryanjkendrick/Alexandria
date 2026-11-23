@@ -27,6 +27,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         typeof(ProjectMembershipRow), typeof(LocalGroupMembershipRow), typeof(ModelProfileRow),
         typeof(ProjectModelPolicyRow), typeof(ProjectModelPolicyEntryRow), typeof(ModelProfileAccessRow),
         typeof(ModelProfileAccessEntryRow), typeof(ConversationRow), typeof(MessageRow), typeof(GlobalSettingRow),
+        typeof(PurgedEntityRow),
     ];
 
     /// <summary>The causes declared for the replicated rows removed in this context and not yet saved.</summary>
@@ -87,18 +88,46 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         ArgumentNullException.ThrowIfNull(modelBuilder);
         SiteLocal(modelBuilder);
 
-        // The log: neither replicated nor site-local; one row per change, unique by coordinates.
+        // The log: neither replicated nor site-local; one row per change, unique by coordinates. A
+        // stub is marked as one (X-2).
         modelBuilder.Entity<ChangeRow>(e =>
         {
             e.ToTable("Change");
             e.HasKey(c => c.Id);
             e.Property(c => c.OriginSite).HasColumnName("OriginSiteId");
+            e.Property(c => c.IsStub).Role(ColumnRole.StubFlag);
             e.HasIndex(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence }).IsUnique();
+            e.HasIndex(c => c.EntityType);
         });
 
         Identity(modelBuilder);
         Portal(modelBuilder);
         Assistant(modelBuilder);
+        Purge(modelBuilder);
+    }
+
+    private static void Purge(ModelBuilder modelBuilder)
+    {
+        // The purge set (X-1): one row per purged entity, keyed by it, merged as X-1 says.
+        Replicated<PurgedEntityRow>(modelBuilder, "PurgedEntity", p => p.EntityId, RowIdentity.KeyedByOwner, e =>
+        {
+            e.Property(p => p.EntityId).Role(ColumnRole.Key);
+            e.Property(p => p.EntityType).Role(ColumnRole.History);
+            e.Property(p => p.Reason).Role(ColumnRole.Register);
+            e.Property(p => p.PurgedHlc).Role(ColumnRole.Register);
+            e.Property(p => p.ActorId).Role(ColumnRole.Reference);
+            e.Property(p => p.Expunged).Role(ColumnRole.Register);
+            e.Property(p => p.ExpungeReason).Role(ColumnRole.Register);
+            e.Property(p => p.ExpungeActorId).Role(ColumnRole.Reference);
+            e.Property(p => p.ExpungeHlc).Role(ColumnRole.Register);
+            e.Property(p => p.StubOwner).Role(ColumnRole.Reference);
+            e.Property(p => p.StubParent).Role(ColumnRole.Reference);
+            e.Property(p => p.StubMergedFrom).Role(ColumnRole.Reference);
+            e.Property(p => p.StubHlc).Role(ColumnRole.History);
+            e.Property(p => p.StubOriginSite).HasColumnName("StubOriginSiteId").Role(ColumnRole.Coordinates);
+            e.Property(p => p.StubOriginIncarnation).Role(ColumnRole.Coordinates);
+            e.Property(p => p.StubOriginSequence).Role(ColumnRole.Coordinates);
+        });
     }
 
     private static void SiteLocal(ModelBuilder modelBuilder)
@@ -151,6 +180,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.ToTable("RowRemoval");
             e.HasKey(r => r.Number);
             e.Property(r => r.Number).ValueGeneratedNever();
+            e.HasIndex(r => r.Row);
         });
     }
 
@@ -273,6 +303,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(m => m.Role).Role(ColumnRole.Register);
             e.Property(m => m.UpdatedHlc).Role(ColumnRole.Register);
             e.Property(m => m.OriginHlc).Role(ColumnRole.Coordinates);
+            e.HasIndex(m => m.ProjectId);
         });
         Replicated<PageRow>(modelBuilder, "Page", p => p.Id, RowIdentity.Random, e =>
         {
@@ -305,6 +336,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(r => r.CreatedAt).Role(ColumnRole.History);
             e.Property(r => r.Hlc).Role(ColumnRole.History);
             e.Property(r => r.Markdown).Role(ColumnRole.History);
+            e.Property(r => r.IsStub).Role(ColumnRole.StubFlag);
             e.HasIndex(r => r.PageId);
         });
         Replicated<DocumentRow>(modelBuilder, "Document", d => d.Id, RowIdentity.Random, e =>
@@ -338,6 +370,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(v => v.UploaderId).Role(ColumnRole.Reference);
             e.Property(v => v.CreatedAt).Role(ColumnRole.History);
             e.Property(v => v.Hlc).Role(ColumnRole.History);
+            e.Property(v => v.IsStub).Role(ColumnRole.StubFlag);
             e.HasIndex(v => v.DocumentId);
         });
         Replicated<AttachmentRow>(modelBuilder, "Attachment", a => a.Id, RowIdentity.Random, e =>
@@ -374,6 +407,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(a => a.IsAssigned).Role(ColumnRole.Register);
             e.Property(a => a.UpdatedHlc).Role(ColumnRole.Register);
             e.Property(a => a.OriginHlc).Role(ColumnRole.Coordinates);
+            e.HasIndex(a => a.Target);
         });
     }
 
@@ -413,6 +447,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(p => p.IsAllowed).Role(ColumnRole.Register);
             e.Property(p => p.UpdatedHlc).Role(ColumnRole.Register);
             e.Property(p => p.OriginHlc).Role(ColumnRole.Coordinates);
+            e.HasIndex(p => p.ProjectId);
         });
         Replicated<ModelProfileAccessRow>(modelBuilder, "ModelProfileAccess", a => a.ProfileId, RowIdentity.KeyedByOwner, e =>
         {

@@ -28,13 +28,15 @@ public sealed class ProductSite : ISiteProduct
 
     /// <summary>
     /// The replicated model as the product's EF Core model maps it, with the role declared for each
-    /// column where it is mapped, and the change types its handlers register with their rows of the
-    /// X-9 table. No handler of this build removes a replicated row.
+    /// column where it is mapped, the change types its handlers register with their rows of the X-9
+    /// table, and the removals of replicated rows its handlers declare: those of the purges (X-5),
+    /// each a removal by purge (K-3). A table is named by the kind of row it holds.
     /// </summary>
     public Task<ReplicatedModelDescription> Model() => Task.FromResult(new ReplicatedModelDescription(
         new ValueList<TableDescription>(SiteModel.Describe().Select(ProductSiteHost.Map)),
         new ValueList<ChangeTypeDescription>(ChangeRules.All.Select(r => new ChangeTypeDescription(r.Type, ProductSiteHost.Map(r.Scope)))),
-        ValueList<RowRemovalDescription>.Empty));
+        new ValueList<RowRemovalDescription>(ChangeRules.All.SelectMany(r => r.RemovesRowsOf.Select(kind =>
+            new RowRemovalDescription(r.Type.ToString(), kind.Name, RemovalKind.Purge))))));
 
     /// <summary>The seed's replicated rows as registers, read as the product reads its own rows, and its starting cursors.</summary>
     public Task<SeedContents> DescribeSeed(SeedFile seed)
@@ -45,7 +47,22 @@ public sealed class ProductSite : ISiteProduct
         return Task.FromResult(new SeedContents(ProductSiteHost.RegistersOf([.. document.Rows.All()]), cursors));
     }
 
-    public Task<TextOccurrences> FindText(SiteDatabase database, string marker) => throw Missing("FindText in a database", "P0-13");
+    /// <summary>
+    /// Every place an instance's database, or a copy of a backup, holds the marker: any column of any
+    /// row of any table, change payloads among them, as the product's storage finds it.
+    /// </summary>
+    public async Task<TextOccurrences> FindText(SiteDatabase database, string marker)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        ArgumentException.ThrowIfNullOrEmpty(marker);
+        var store = new EfSiteStore(new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString));
+        var found = await store.FindText(marker, CancellationToken.None);
+        return new TextOccurrences(new ValueList<TextOccurrence>(found.Select(f => new TextOccurrence($"{f.Table}.{f.Column}")
+        {
+            Row = f.Row,
+            Change = f.Change is { } change ? new ChangeRef(change.Id, change.Coordinates, change.Hlc) : null,
+        })));
+    }
 
     /// <summary>
     /// Every place a seed holds the marker: any text in any column of any of its rows, at any depth
@@ -202,7 +219,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     private static BuildProfile BuildOf(SiteBuild build) =>
         new(build.Rules) { UnknownChangeTypes = build.UnknownChangeTypes, RemovalVersions = build.RemovalVersions };
 
-    private static string ProviderOf(SiteDatabase database) => database.Provider switch
+    internal static string ProviderOf(SiteDatabase database) => database.Provider switch
     {
         SiteDatabase.Sqlite => SiteDatabaseProviders.Sqlite,
         var other => throw new NotSupportedException($"The product site host has no mapping for the database provider '{other}' yet."),

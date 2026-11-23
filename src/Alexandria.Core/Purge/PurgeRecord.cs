@@ -91,6 +91,32 @@ public sealed record PurgeRecord
     public ExpungeDetails? Expunge { get; }
 
     public bool Expunged => Expunge is not null;
+
+    /// <summary>
+    /// X-1: the row of an entity after a purge of it is merged into the row held. The lowest
+    /// <see cref="PurgedHlc"/> of the two keeps its reason, actor, coordinates and stub; the expunge
+    /// details are those of the lower of the two expunges, when either is one. The merge is
+    /// commutative, associative and idempotent, so two sites that see the same purges in any order
+    /// end with the same row. No HLC decides whether the entity is purged: both rows say it is.
+    /// </summary>
+    public static PurgeRecord Merge(PurgeRecord held, PurgeRecord incoming)
+    {
+        ArgumentNullException.ThrowIfNull(held);
+        ArgumentNullException.ThrowIfNull(incoming);
+        if (held.Entity != incoming.Entity)
+        {
+            throw new ArgumentException($"A purge of {incoming.Entity} cannot be merged into the row of {held.Entity}.", nameof(incoming));
+        }
+
+        var lower = incoming.PurgedHlc < held.PurgedHlc ? incoming : held;
+        var expunge = (held.Expunge, incoming.Expunge) switch
+        {
+            (null, var only) => only,
+            (var only, null) => only,
+            ({ } a, { } b) => b.Hlc < a.Hlc ? b : a,
+        };
+        return new PurgeRecord(lower.Entity, lower.Reason, lower.PurgedHlc, lower.ActorId, lower.Origin, lower.Stub, expunge);
+    }
 }
 
 /// <summary>The lowest-HLC expunge of an entity: its typed reason, its actor and its HLC (X-1, X-7).</summary>

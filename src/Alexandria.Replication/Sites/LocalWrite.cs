@@ -47,6 +47,18 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
             return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
         }
 
+        // The purge check (X-2), after the site's own refusals and before the handler's validation
+        // (finding H3), under the exclusion that every purge is applied under too: no purge of an
+        // entity the write names commits between this check and the write's commit. It reads the
+        // purge set whether or not the entity's rows remain.
+        foreach (var entity in await PurgeChecked(writer, cancellationToken))
+        {
+            if (await writer.Find<PurgedEntityRow>(entity.Id, cancellationToken) is not null)
+            {
+                return Refuse(WriteRefusal.PurgedBecause(entity));
+            }
+        }
+
         if (await Validate(writer, cancellationToken) is { } refusal)
         {
             return Refuse(refusal);
@@ -67,6 +79,41 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
     /// <summary>The handler's own validation, under the exclusion: null to proceed.</summary>
     protected virtual Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         Task.FromResult<WriteRefusal?>(null);
+
+    /// <summary>
+    /// The entities the purge check reads for this write (X-2): those of the purge scopes of the
+    /// changes it would log that exist before it (an entity it creates is new, and cannot be purged),
+    /// and its purge references that refuse it (the project a page or document is created in or moved
+    /// into). Read under the exclusion; none by default.
+    /// </summary>
+    protected virtual Task<IReadOnlyList<EntityRef>> PurgeChecked(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<EntityRef>>([]);
+
+    /// <summary>
+    /// The purge check's entities for a write about an existing entity: the entity, and for an
+    /// attachment its page, which the attachment's scope holds (X-9). Where the attachment's row is
+    /// gone, removed with its page, the record of removals names the purge that removed it, and so
+    /// its page: the write is refused as purged whether or not the rows remain.
+    /// </summary>
+    protected static async Task<IReadOnlyList<EntityRef>> ScopeOfExisting(ISiteReader reader, EntityRef entity, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        if (entity.Kind != EntityKind.Attachment)
+        {
+            return [entity];
+        }
+
+        if (await reader.Find<AttachmentRow>(entity.Id, cancellationToken) is { } attachment)
+        {
+            return [entity, new EntityRef(EntityKind.Page, attachment.PageId)];
+        }
+
+        var removedBy = (await reader.RemovalsOf(entity, cancellationToken))
+            .Select(r => r.PurgedEntity)
+            .OfType<EntityRef>()
+            .Where(p => p.Kind == EntityKind.Page);
+        return [entity, .. removedBy];
+    }
 
     /// <summary>The handler's stamped rows and changes.</summary>
     protected abstract Task<T> Write(StampedWriter writer, CancellationToken cancellationToken);

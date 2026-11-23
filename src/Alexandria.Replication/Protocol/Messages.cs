@@ -190,15 +190,12 @@ public sealed record WireChange(
 
     public EntityRef? PurgeRoot { get; init; }
 
+    /// <summary>On the purge of a revision or version: the stub it carries (X-6).</summary>
+    public WireStub? PurgedRevision { get; init; }
+
     public static WireChange Of(ChangeEnvelope change)
     {
         ArgumentNullException.ThrowIfNull(change);
-        if (change.PurgedRevision is not null)
-        {
-            // The purge of a revision arrives with package P0-13, which carries its stub.
-            throw new NotSupportedException("This build sends no purged revision's stub.");
-        }
-
         return new WireChange(
             change.Id,
             change.Coordinates,
@@ -217,6 +214,9 @@ public sealed record WireChange(
             RevisionGraph = change.RevisionGraph is { } graph ? new WireGraph(graph.Owner, graph.Parent, graph.MergedFrom) : null,
             RemovalVersion = change.RemovalVersion?.Value,
             PurgeRoot = change.PurgeRoot,
+            PurgedRevision = change.PurgedRevision is { } stub
+                ? new WireStub(stub.Revision, new WireGraph(stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom), stub.Hlc, stub.Origin)
+                : null,
         };
     }
 
@@ -236,8 +236,14 @@ public sealed record WireChange(
         IsStub,
         RevisionGraph is { } graph ? new RevisionGraphFields(graph.Owner, graph.Parent, graph.MergedFrom) : null,
         RemovalVersion is { } version ? new RemovalVersion(version) : null,
-        PurgeRoot);
+        PurgeRoot,
+        PurgedRevision is { } stub
+            ? new RevisionStub(stub.Revision, new RevisionGraphFields(stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom), stub.Hlc, stub.Origin)
+            : null);
 }
+
+/// <summary>The stub a purge of a revision or version carries (X-6): the revision, its graph fields, its HLC and its coordinates.</summary>
+public sealed record WireStub(EntityRef Revision, WireGraph Graph, Hlc Hlc, Coordinates Origin);
 
 /// <summary>The version of the exchange's protocol, carried in every handshake.</summary>
 public static class ReplicationProtocol
