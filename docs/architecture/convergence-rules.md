@@ -117,7 +117,11 @@ with reason `ClockSkew` and not applied; one exactly the bound ahead is accepted
 watermark does not pass a deferred change. An alert names the origin; it stands while a change of
 that origin is deferred for skew, and clears when none is. The buffer is judged again in every
 exchange, one that is only a handshake included, so a deferred change is retried at each. The
-reference time is the later of the receiver's wall clock and the physical component of the
+changes of a stream that are deferred for skew are also judged again, in sequence order, before each
+batch of that stream is judged: the reference time moves between the batches of one pull, and no
+later change of a stream passes the skew check while an earlier one is held by it (D-7). Within a
+stream HLCs rise with sequences (T-2), so whenever a later change would pass, the earlier one passes
+too. The reference time is the later of the receiver's wall clock and the physical component of the
 receiver's own last HLC: if the receiver's clock is already there, accepting the change costs
 nothing. The skew check comes after the purge check and before every other judgement (D-7), so a
 recorded no-op of X-2 and a stub are never buffered for skew.
@@ -171,6 +175,16 @@ exemption for the origin: while the origin's clock still runs ahead, a later cha
 bound past the receiver's reference time is deferred again. The remedy is to correct the origin's
 clock. Its HLC then continues from its last value (T-5), and its changes stay within the bound of
 the receiver, which the override brought up to it.
+
+The override passes only the changes deferred for skew, and is refused as invalid when the named
+origin has none, whatever else of that origin is buffered. It may run on an instance that has
+adopted its incarnation and is still replaying, since a catch-up that meets a change beyond the
+bound could otherwise not open until time passes; and it may name the site itself where the
+deferred changes belong to an incarnation of the site that is retired, whose stream is an
+ordinary stream (I-7). Its audit event is stamped after everything it accepted. The site's own
+next stamps then follow from that HLC, and the guard of T-5 measures from them, as it does after
+any applied change: the site never stamps further ahead than the HLC it already held plus the
+bound.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
@@ -588,11 +602,13 @@ bound is measured in the site's running time (K-2) since the change was buffered
 jumps does not turn every buffered change into lost history. With purged entities settled by X-2 and
 D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A change
 buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy, and
-never as lost history. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is never
-reported as lost history either: it ends under D-4's own re-judging. A change waiting for an entity
-named by a purge that is buffered as unknown is reported with that purge, after the same bound, and
-not as lost history. Its buffer reason stays the missing dependency; that it waits on such a purge
-is worked out when it is reported, not stored.
+never as lost history; and the time it spent so buffered does not count towards the bound if it then
+waits on for a missing dependency: the bound runs from when it began to wait for that. An embedding
+set buffered under step 9 of D-4 (`AwaitingGeneration`) is never reported as lost history either: it
+ends under D-4's own re-judging. A change waiting for an entity named by a purge that is buffered as
+unknown is reported with that purge, after the same bound, and not as lost history. Its buffer
+reason stays the missing dependency; that it waits on such a purge is worked out when it is
+reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The
