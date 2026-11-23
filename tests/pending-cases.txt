@@ -126,8 +126,29 @@ C-091 0
 C-100 0
 C-105 0
 
+# Cases added after the second wave (Spec/P0-11/ReseedAndSecondCreationTests.cs): C-126, C-127
+# and C-130 first pass at P0-11. C-125 and C-129 (Spec/P0-8) pass at P0-8 and are not listed.
+C-126 0
+C-127 0
+C-130 0
+
+# Group P0-15 (Spec/P0-15): derived data. C-038, C-063, C-076, C-087, C-112 and C-124 are listed
+# above and carry this group's tests too. C-036 prunes a change-log entry and first passes at P0-16.
+C-034 0
+C-035 0
+C-036 0
+C-037 0
+C-039 0
+C-040 0
+C-062 0
+C-072 0
+C-073 0
+C-074 0
+C-106 0
+C-107 0
+
 # Group P0-16 (Spec/P0-16: retention, pruning, deregistration and lost history). C-077 and C-123
-# are listed above, with the worked examples and with group P0-8.
+# are listed above, with the worked examples and with group P0-8; C-036 above first passes at P0-16.
 C-006 0
 C-049 0
 C-057 0

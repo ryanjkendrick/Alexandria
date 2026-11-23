@@ -263,6 +263,13 @@ internal sealed partial class SiteLogic
         return tx.Done(default(Done));
     }
 
+    /// <summary>X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer.</summary>
+    private IEnumerable<ChangeRecord> StubsNaming(IEnumerable<ChangeRecord> purges)
+    {
+        var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
+        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains));
+    }
+
     // ---- Alerts and figures (T-4, T-5, T-8) -----------------------------------------------------------
 
     public IEnumerable<Alert> ClockAlerts(RegisterState rows)
@@ -285,7 +292,9 @@ internal sealed partial class SiteLogic
             yield return new Alert(AlertKind.ClockSkewDeferred, true)
             {
                 Origin = origin.Key,
-                Changes = new ValueSet<ChangeRef>(origin.Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
+                Changes = new ValueSet<ChangeRef>(origin
+                    .Concat(StubsNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)))
+                    .Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
             };
         }
 
