@@ -204,6 +204,25 @@ internal sealed partial class SiteLogic
         }
 
         Store.Peers[seed.Exporter] = new PeerRecord();
+        foreach (var held in seed.Chunks)
+        {
+            Store.Chunks[held.Key] = held.Value;
+        }
+
+        foreach (var (key, (view, generation)) in seed.Vectors)
+        {
+            Store.Vectors[key] = view;
+            Store.VectorGeneration[key] = generation;
+        }
+
+        // K-2: rows that arrived in a seed count as stored at the import.
+        foreach (var delete in seed.Rows.Projects.Values.SelectMany(p => p.Deletes.Select(d => d.Origin))
+            .Concat(seed.Rows.Pages.Values.SelectMany(p => p.Deletes.Select(d => d.Origin)))
+            .Concat(seed.Rows.Documents.Values.SelectMany(d => d.Deletes.Select(x => x.Origin))))
+        {
+            Store.Receipts[delete] = (Now, RunTime);
+        }
+
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
         return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
