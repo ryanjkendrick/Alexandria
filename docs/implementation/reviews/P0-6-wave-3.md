@@ -1,8 +1,9 @@
 # P0-6, third wave of specification tests: review record
 
-**State: complete.** Merged as pull requests 28 (P0-14), 31 (P0-15), 32 (the added cases) and 34 (P0-16). The tests of the groups of P0-14 (redaction and conversations), P0-15
-(derived data) and P0-16 (retention), each written by its own author (Opus, high) from the
-documents and the frozen contract.
+**State: complete.** Merged as pull requests 28 (P0-14), 31 (P0-15), 32 (the added cases) and 34
+(P0-16). The tests of the groups of P0-14 (redaction and conversations), P0-15 (derived data) and
+P0-16 (retention), each written by its own author (Opus, high) from the documents and the frozen
+contract.
 
 ## Group P0-14: redaction and conversations
 

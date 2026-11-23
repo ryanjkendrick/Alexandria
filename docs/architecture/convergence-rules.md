@@ -573,14 +573,14 @@ then. A newer receiver applies a purge of a lower removal version by its own pro
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. The
 bound is measured in the site's running time (K-2) since the change was buffered, so a clock that
-jumps does not turn every buffered change into lost history. With purged entities settled by X-2
-and D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A
-change buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy,
-and never as lost history. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
-never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
-entity named by a purge that is buffered as unknown is reported with that purge, after the same
-bound, and not as lost history. Its buffer reason stays the missing dependency; that it waits on such a purge is worked
-out when it is reported, not stored.
+jumps does not turn every buffered change into lost history. With purged entities settled by X-2 and
+D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A change
+buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy, and
+never as lost history. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is never
+reported as lost history either: it ends under D-4's own re-judging. A change waiting for an entity
+named by a purge that is buffered as unknown is reported with that purge, after the same bound, and
+not as lost history. Its buffer reason stays the missing dependency; that it waits on such a purge
+is worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The
