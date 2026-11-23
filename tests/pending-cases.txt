@@ -111,3 +111,32 @@ C-069 0
 C-088 0
 C-099 0
 C-103 0
+
+# Group P0-14 (Spec/P0-14: redaction and conversations). C-092 and C-093 are listed above. C-080
+# and C-093 first pass at P0-15 (a citation needs a generation), C-091 and C-105 at P0-16
+# (retention); the P0-14 clauses of C-080, C-093 and C-105 are tested on C-078 and C-065.
+C-053 0
+C-065 0
+C-078 0
+C-079 0
+C-080 0
+C-081 0
+C-082 0
+C-091 0
+C-100 0
+C-105 0
+
+# Group P0-15 (Spec/P0-15): derived data. C-038, C-063, C-076, C-087, C-112 and C-124 are listed
+# above and carry this group's tests too. C-036 prunes a change-log entry and first passes at P0-16.
+C-034 0
+C-035 0
+C-036 0
+C-037 0
+C-039 0
+C-040 0
+C-062 0
+C-072 0
+C-073 0
+C-074 0
+C-106 0
+C-107 0

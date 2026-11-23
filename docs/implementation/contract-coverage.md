@@ -1569,7 +1569,8 @@ Group P0-15, the first with an embedding space. The case was the second clause o
 ### C-125 A seed adopted beyond the skew bound: exporter's clock, flag, or refused (T-5)
 ```
 setup   w = TwoSites; settle; sd = ExportSeed(A); clock * Elapse(2 h)  // the seed's HLC is 2 h old
-        clock B SetOperatingSystemSynchronised(false)  // B's machine, which the new instance keeps
+        // the flag is off in B's site spec: a new instance takes its flag from the spec, not from
+        // the machine it replaces
 agree   B#2 = SeedSite(sd, Rebuild: B) -> Open         // A's clock in the incarnation answer agrees
 assert  R(B#2).Clocks.LastCorroboratedWallClock is the wall clock at the adoption; R(B#2).Peers
         has A, enabled (K-4); CreateProject(B#2).ok
