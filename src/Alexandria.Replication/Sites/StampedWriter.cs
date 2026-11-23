@@ -3,6 +3,7 @@ using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Projections;
 
 namespace Alexandria.Replication.Sites;
 
@@ -97,6 +98,7 @@ public sealed class StampedWriter
         _logged.Add(change);
         var rule = ChangeRules.Find(change.Type)
             ?? throw new InvalidOperationException($"This build has no rule for the change it writes, {change.Type}.");
+        _apply.TakeWritten();
         var disposition = await rule.Apply(_apply, change);
         if (disposition.Kind != DispositionKind.Applied)
         {
@@ -104,6 +106,7 @@ public sealed class StampedWriter
         }
 
         await Data.Flush(_apply.CancellationToken);
+        await IncrementalProjection.Update(Data, _apply.TakeWritten(), _apply.CancellationToken);
         return change;
     }
 

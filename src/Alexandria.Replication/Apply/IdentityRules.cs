@@ -65,7 +65,7 @@ internal static class IdentityRules
     /// creations of it, by two incarnations of the site, the one with the lowest HLC keeps its
     /// creation time and coordinates (N-2, N-3).
     /// </summary>
-    private static async Task<ChangeDisposition> ApplySite(ApplyContext context, ChangeEnvelope change)
+    private static async Task<ChangeDisposition> ApplySite(IRuleContext context, ChangeEnvelope change)
     {
         var payload = Payload<SitePayload>(change);
         var site = new SiteId(change.EntityId.Value);
@@ -142,7 +142,7 @@ internal static class IdentityRules
     /// A principal: a local one, made at one site (N-1), or a directory one, whose identifier is
     /// derived and which two sites can create (N-2); its name and its disabled flag are registers.
     /// </summary>
-    private static Task<ChangeDisposition> CreatePrincipal(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreatePrincipal(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<PrincipalPayload>(change);
         var row = new PrincipalRow
@@ -181,7 +181,7 @@ internal static class IdentityRules
             });
     }
 
-    private static Task<ChangeDisposition> UpdatePrincipal(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> UpdatePrincipal(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<PrincipalUpdatePayload>(change);
         return RowRules.Update<PrincipalRow>(context, change.EntityId, change, held => MergePrincipal(held, change.Hlc, p));
@@ -199,7 +199,7 @@ internal static class IdentityRules
     }
 
     /// <summary>A local credential, keyed by its principal so that two creations are one row (N-2); each field a register (R-2).</summary>
-    private static Task<ChangeDisposition> CreateCredential(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreateCredential(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<LocalCredentialPayload>(change);
         var row = new LocalCredentialRow
@@ -231,7 +231,7 @@ internal static class IdentityRules
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc });
     }
 
-    private static Task<ChangeDisposition> UpdateCredential(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> UpdateCredential(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<LocalCredentialUpdatePayload>(change);
         return RowRules.Update<LocalCredentialRow>(context, change.EntityId, change, held => MergeCredential(held, change.Hlc, p));
@@ -251,7 +251,7 @@ internal static class IdentityRules
     }
 
     /// <summary>An audit event: immutable history (R-5), made at one site.</summary>
-    private static Task<ChangeDisposition> CreateAuditEvent(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreateAuditEvent(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<AuditEventPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new AuditEventRow
@@ -271,7 +271,7 @@ internal static class IdentityRules
     }
 
     /// <summary>A global setting: one register, its row derived from its key (N-2).</summary>
-    private static async Task<ChangeDisposition> WriteSetting(ApplyContext context, ChangeEnvelope change)
+    private static async Task<ChangeDisposition> WriteSetting(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<SettingPayload>(change);
         var written = new GlobalSettingRow

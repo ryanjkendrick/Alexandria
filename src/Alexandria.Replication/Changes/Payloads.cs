@@ -94,6 +94,26 @@ public sealed record VersionPayload(ContentHash BlobHash, string FileName, strin
 /// <summary><c>Attachment.Create</c>.</summary>
 public sealed record AttachmentPayload(EntityId PageId, ContentHash BlobHash, string FileName, string MediaType);
 
+/// <summary>
+/// <c>Page.Delete</c> and <c>Document.Delete</c>: the effective heads the deleting site could see
+/// (P-5), which are the change's dependencies (D-1, D-3). The record's HLC, coordinates and creation
+/// time are the change's own.
+/// </summary>
+public sealed record ContentDeletePayload(ValueSet<EntityId> DeletedHeads);
+
+/// <summary>
+/// <c>Project.Delete</c>: the deleting site's applied watermark per origin incarnation, and the
+/// membership coordinates of the live content of the project it held above them (P-6).
+/// </summary>
+public sealed record ProjectDeletePayload(ValueMap<OriginStream, Sequence> ObservedWatermarks, ValueSet<Coordinates> ObservedAbove);
+
+/// <summary>
+/// <c>Attachment.Delete</c> and every <c>Restore</c>: nothing but the change itself, whose HLC is the
+/// value the register takes (P-5, P-6, P-7) and, for a delete, whose coordinates and creation time
+/// the register keeps beside it.
+/// </summary>
+public sealed record LivenessPayload();
+
 /// <summary><c>Label.Create</c>.</summary>
 public sealed record LabelPayload(string Name);
 

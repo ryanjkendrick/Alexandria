@@ -186,8 +186,10 @@ public enum ProjectVisibility
 }
 
 /// <summary>
-/// <c>Project</c>: its registers. The requested key is the register and the key a projection (P-3);
-/// delete records, the restore HLC and the projections arrive with the packages that need them.
+/// <c>Project</c>: its registers, its grow-only set of delete records and its restore register,
+/// the inputs of P-3 and P-6. The requested key is the register; the key, the liveness and the
+/// unseen-content flag are projections, stored on the row's table but no member of this record, so
+/// that nothing reading the row as a rule does can read them (P-1).
 /// </summary>
 public sealed record ProjectRow : ReplicatedRow
 {
@@ -206,6 +208,12 @@ public sealed record ProjectRow : ReplicatedRow
     public required ValueMap<string, Hlc> FieldHlcs { get; init; }
 
     public required Hlc UpdatedHlc { get; init; }
+
+    /// <summary>The grow-only set of delete records (R-4, P-6).</summary>
+    public ValueSet<ProjectDeleteRecord> Deletes { get; init; } = ValueSet<ProjectDeleteRecord>.Empty;
+
+    /// <summary>The register only a restore writes: the HLC of the restore it holds, the highest (P-6).</summary>
+    public Hlc? RestoreHlc { get; init; }
 
     public override EntityRef Entity => new(EntityKind.Project, Id);
 }

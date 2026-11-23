@@ -59,7 +59,7 @@ public static class ChangeRules
         /// <summary>A second write is rejected by what it is, whatever its payload holds.</summary>
         public override bool CanRead(ChangeEnvelope change) => true;
 
-        public override Task<ChangeDisposition> Apply(ApplyContext context, ChangeEnvelope change) =>
+        public override Task<ChangeDisposition> Apply(IRuleContext context, ChangeEnvelope change) =>
             Task.FromResult(ChangeDisposition.Rejected(RejectionReason.SecondWrite));
     }
 }
@@ -70,7 +70,7 @@ internal sealed class Rule(
     OperationKind operation,
     ScopeRow scope,
     Func<ChangeEnvelope, bool> canRead,
-    Func<ApplyContext, ChangeEnvelope, Task<ChangeDisposition>> apply,
+    Func<IRuleContext, ChangeEnvelope, Task<ChangeDisposition>> apply,
     Func<ChangeEnvelope, bool>? isCreation = null) : ChangeRule(entity, operation, scope)
 {
     public override bool CanRead(ChangeEnvelope change) => canRead(change);
@@ -78,11 +78,11 @@ internal sealed class Rule(
     public override bool IsCreation(ChangeEnvelope change) =>
         isCreation is { } creation ? creation(change) : Type.Operation == OperationKind.Create || Type.Operation == OperationKind.AddRevision;
 
-    public override Task<ChangeDisposition> Apply(ApplyContext context, ChangeEnvelope change) => apply(context, change);
+    public override Task<ChangeDisposition> Apply(IRuleContext context, ChangeEnvelope change) => apply(context, change);
 
     /// <summary>The rule of a change type whose payload is a <typeparamref name="TPayload"/>.</summary>
     public static Rule Of<TPayload>(
-        EntityKind entity, OperationKind operation, ScopeRow scope, Func<ApplyContext, ChangeEnvelope, Task<ChangeDisposition>> apply) =>
+        EntityKind entity, OperationKind operation, ScopeRow scope, Func<IRuleContext, ChangeEnvelope, Task<ChangeDisposition>> apply) =>
         new(entity, operation, scope, PayloadReader.CanRead<TPayload>, apply);
 
     /// <summary>

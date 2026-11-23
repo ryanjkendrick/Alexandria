@@ -57,7 +57,7 @@ internal static class AssistantRules
         Of<MessagePayload>(EntityKind.Message, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateMessage),
     ];
 
-    private static Task<ChangeDisposition> CreateProfile(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreateProfile(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ModelProfilePayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new ModelProfileRow
@@ -76,7 +76,7 @@ internal static class AssistantRules
         });
     }
 
-    private static Task<ChangeDisposition> UpdateProfile(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> UpdateProfile(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ModelProfileUpdatePayload>(change);
         return RowRules.Update<ModelProfileRow>(context, change.EntityId, change, held =>
@@ -92,7 +92,7 @@ internal static class AssistantRules
     }
 
     /// <summary>A project's model policy, keyed by its project so that two creations are one row (N-2).</summary>
-    private static Task<ChangeDisposition> CreateProjectPolicy(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreateProjectPolicy(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ProjectModelPolicyPayload>(change);
         var row = new ProjectModelPolicyRow
@@ -114,7 +114,7 @@ internal static class AssistantRules
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc });
     }
 
-    private static Task<ChangeDisposition> UpdateProjectPolicy(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> UpdateProjectPolicy(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ProjectModelPolicyUpdatePayload>(change);
         return RowRules.Update<ProjectModelPolicyRow>(context, change.EntityId, change, held => MergePolicy(held, change.Hlc, p));
@@ -132,7 +132,7 @@ internal static class AssistantRules
     }
 
     /// <summary>A profile's access restriction: one register, keyed by its profile (N-2).</summary>
-    private static async Task<ChangeDisposition> WriteProfileAccess(ApplyContext context, ChangeEnvelope change)
+    private static async Task<ChangeDisposition> WriteProfileAccess(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ModelProfileAccessPayload>(change);
         var written = new ModelProfileAccessRow
@@ -154,7 +154,7 @@ internal static class AssistantRules
             : await RowRules.Update<ModelProfileAccessRow>(context, change.EntityId, change, held => Merge(held, written));
     }
 
-    private static Task<ChangeDisposition> CreateConversation(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreateConversation(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ConversationPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new ConversationRow
@@ -173,7 +173,7 @@ internal static class AssistantRules
     }
 
     /// <summary>A message: immutable history (R-5), with its citations, made at one site.</summary>
-    private static Task<ChangeDisposition> CreateMessage(ApplyContext context, ChangeEnvelope change)
+    private static Task<ChangeDisposition> CreateMessage(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<MessagePayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new MessageRow

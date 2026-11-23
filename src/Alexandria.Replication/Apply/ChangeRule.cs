@@ -35,7 +35,7 @@ public abstract class ChangeRule
     public virtual bool IsCreation(ChangeEnvelope change) => false;
 
     /// <summary>Alters the rows and says what is recorded: applied, replayed, superseded, or rejected with its reason.</summary>
-    public abstract Task<ChangeDisposition> Apply(ApplyContext context, ChangeEnvelope change);
+    public abstract Task<ChangeDisposition> Apply(IRuleContext context, ChangeEnvelope change);
 }
 
 /// <summary>The shapes a rule takes: creations of each kind of row, and writes to registers.</summary>
@@ -46,7 +46,7 @@ internal static class RowRules
     /// absent, it is created; present with the change's coordinates, the creation is arriving again
     /// (D-7 case 1); present with other coordinates, a fault (D-7 case 3).
     /// </summary>
-    public static async Task<ChangeDisposition> CreateOnce<T>(ApplyContext context, EntityId key, ChangeEnvelope change, Func<T> build)
+    public static async Task<ChangeDisposition> CreateOnce<T>(IRuleContext context, EntityId key, ChangeEnvelope change, Func<T> build)
         where T : ReplicatedRow
     {
         var existing = await context.Find<T>(key);
@@ -70,7 +70,7 @@ internal static class RowRules
     /// <param name="mergeRegisters">The held row with the creation's registers merged in, and whether a register held its HLC.</param>
     /// <param name="takeRest">The held row with the creation's other fields and its coordinates.</param>
     public static async Task<ChangeDisposition> CreateContested<T>(
-        ApplyContext context,
+        IRuleContext context,
         EntityId key,
         ChangeEnvelope change,
         T created,
@@ -101,7 +101,7 @@ internal static class RowRules
     }
 
     /// <summary>A write to the registers of a row the site holds (R-1, R-2), which the dependency check guarantees.</summary>
-    public static async Task<ChangeDisposition> Update<T>(ApplyContext context, EntityId key, ChangeEnvelope change, Func<T, (T Row, bool HeldThisWrite)> merge)
+    public static async Task<ChangeDisposition> Update<T>(IRuleContext context, EntityId key, ChangeEnvelope change, Func<T, (T Row, bool HeldThisWrite)> merge)
         where T : ReplicatedRow
     {
         var existing = await context.Find<T>(key)
@@ -115,7 +115,7 @@ internal static class RowRules
     /// otherwise replayed when a field it writes held its HLC, the same write arriving again (R-1);
     /// otherwise superseded, every field it wrote having lost to a higher HLC.
     /// </summary>
-    public static ChangeDisposition Store<T>(ApplyContext context, T existing, T merged, bool heldThisWrite)
+    public static ChangeDisposition Store<T>(IRuleContext context, T existing, T merged, bool heldThisWrite)
         where T : ReplicatedRow
     {
         if (!merged.Equals(existing))

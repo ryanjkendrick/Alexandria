@@ -13,7 +13,8 @@ namespace Alexandria.Infrastructure.Persistence;
 /// replicated row refers to another by a database constraint (N-5); keys are given, never generated
 /// by the database (N-1). Every column of a replicated table is mapped with its role for the rules
 /// (<see cref="ColumnRole"/>), which <see cref="SiteModel"/> reads back for the schema checks; and
-/// every removal of a replicated row is recorded with its cause as the context saves.
+/// every removal of a replicated row is recorded with its cause as the context saves. A projected
+/// column (P-1) is a shadow property of its table, absent from the row record.
 /// </summary>
 public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbContext(options)
 {
@@ -76,6 +77,8 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         configurationBuilder.Properties<ValueList<PromptSourceRecord>>().HaveConversion<JsonConverter<ValueList<PromptSourceRecord>>>();
         configurationBuilder.Properties<ValueList<CitationRecord>>().HaveConversion<JsonConverter<ValueList<CitationRecord>>>();
         configurationBuilder.Properties<ValueList<PeerIncarnation>>().HaveConversion<JsonConverter<ValueList<PeerIncarnation>>>();
+        configurationBuilder.Properties<ValueSet<ContentDeleteRecord>>().HaveConversion<JsonConverter<ValueSet<ContentDeleteRecord>>>();
+        configurationBuilder.Properties<ValueSet<ProjectDeleteRecord>>().HaveConversion<JsonConverter<ValueSet<ProjectDeleteRecord>>>();
         configurationBuilder.Properties<Enum>().HaveConversion<string>();
     }
 
@@ -252,6 +255,11 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(p => p.IsArchived).Role(ColumnRole.Register);
             e.Property(p => p.FieldHlcs).Role(ColumnRole.FieldClocks);
             e.Property(p => p.UpdatedHlc).Role(ColumnRole.FieldClocks);
+            e.Property(p => p.Deletes).Role(ColumnRole.GrowOnlySet);
+            e.Property(p => p.RestoreHlc).Role(ColumnRole.Register);
+            e.Projected<string?>(ProjectedColumns.Key);
+            e.Projected<bool>(ProjectedColumns.IsDeleted);
+            e.Projected<bool>(ProjectedColumns.HasUnseenContent);
         });
         Replicated<ProjectMembershipRow>(modelBuilder, "ProjectMembership", m => m.Id, RowIdentity.Derived, e =>
         {
@@ -279,6 +287,13 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(p => p.Position).Role(ColumnRole.Register);
             e.Property(p => p.FieldHlcs).Role(ColumnRole.FieldClocks);
             e.Property(p => p.UpdatedHlc).Role(ColumnRole.FieldClocks);
+            e.Property(p => p.Deletes).Role(ColumnRole.GrowOnlySet);
+            e.Property(p => p.RestoreHlc).Role(ColumnRole.Register);
+            e.Projected<EntityId?>(ProjectedColumns.ParentPageId);
+            e.Projected<bool>(ProjectedColumns.IsDisplaced);
+            e.Projected<bool>(ProjectedColumns.IsDeleted);
+            e.Projected<bool>(ProjectedColumns.IsDeleteConflicted);
+            e.HasIndex(p => p.ProjectId);
         });
         Replicated<PageRevisionRow>(modelBuilder, "PageRevision", r => r.Id, RowIdentity.Random, e =>
         {
@@ -290,6 +305,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(r => r.CreatedAt).Role(ColumnRole.History);
             e.Property(r => r.Hlc).Role(ColumnRole.History);
             e.Property(r => r.Markdown).Role(ColumnRole.History);
+            e.HasIndex(r => r.PageId);
         });
         Replicated<DocumentRow>(modelBuilder, "Document", d => d.Id, RowIdentity.Random, e =>
         {
@@ -303,6 +319,11 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(d => d.Title).Role(ColumnRole.Register);
             e.Property(d => d.FieldHlcs).Role(ColumnRole.FieldClocks);
             e.Property(d => d.UpdatedHlc).Role(ColumnRole.FieldClocks);
+            e.Property(d => d.Deletes).Role(ColumnRole.GrowOnlySet);
+            e.Property(d => d.RestoreHlc).Role(ColumnRole.Register);
+            e.Projected<bool>(ProjectedColumns.IsDeleted);
+            e.Projected<bool>(ProjectedColumns.IsDeleteConflicted);
+            e.HasIndex(d => d.ProjectId);
         });
         Replicated<DocumentVersionRow>(modelBuilder, "DocumentVersion", v => v.Id, RowIdentity.Random, e =>
         {
@@ -317,14 +338,23 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(v => v.UploaderId).Role(ColumnRole.Reference);
             e.Property(v => v.CreatedAt).Role(ColumnRole.History);
             e.Property(v => v.Hlc).Role(ColumnRole.History);
+            e.HasIndex(v => v.DocumentId);
         });
         Replicated<AttachmentRow>(modelBuilder, "Attachment", a => a.Id, RowIdentity.Random, e =>
         {
+            e.Ignore(a => a.DeletedOrigin);
             e.Property(a => a.Id).Role(ColumnRole.Key);
             e.Property(a => a.PageId).Role(ColumnRole.Reference);
             e.Property(a => a.BlobHash).Role(ColumnRole.History);
             e.Property(a => a.FileName).Role(ColumnRole.History);
             e.Property(a => a.MediaType).Role(ColumnRole.History);
+            e.Property(a => a.DeletedHlc).Role(ColumnRole.Register);
+            e.Property(a => a.DeletedOriginSite).HasColumnName("DeletedOriginSiteId").Role(ColumnRole.Coordinates);
+            e.Property(a => a.DeletedOriginIncarnation).Role(ColumnRole.Coordinates);
+            e.Property(a => a.DeletedOriginSequence).Role(ColumnRole.Coordinates);
+            e.Property(a => a.DeletedCreatedAt).Role(ColumnRole.Register);
+            e.Property(a => a.RestoreHlc).Role(ColumnRole.Register);
+            e.HasIndex(a => a.PageId);
         });
         Replicated<LabelRow>(modelBuilder, "Label", l => l.Id, RowIdentity.Derived, e =>
         {
@@ -474,6 +504,21 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
     }
 }
 
+/// <summary>
+/// The names of the projected columns (P-1): shadow properties of the replicated tables, so that no
+/// row record a rule reads or writes has them as members. Only the projection port reads and
+/// writes them (<see cref="SiteDataAccess"/>).
+/// </summary>
+internal static class ProjectedColumns
+{
+    public const string ParentPageId = nameof(ParentPageId);
+    public const string IsDisplaced = nameof(IsDisplaced);
+    public const string IsDeleted = nameof(IsDeleted);
+    public const string IsDeleteConflicted = nameof(IsDeleteConflicted);
+    public const string Key = nameof(Key);
+    public const string HasUnseenContent = nameof(HasUnseenContent);
+}
+
 /// <summary>Declaring the role of a column of a replicated table where it is mapped.</summary>
 internal static class ColumnRoles
 {
@@ -482,6 +527,13 @@ internal static class ColumnRoles
         ArgumentNullException.ThrowIfNull(property);
         property.HasAnnotation(SiteModel.RoleAnnotation, role);
         return grants ? property.HasAnnotation(SiteModel.GrantsAnnotation, true) : property;
+    }
+
+    /// <summary>A projected column (P-1): a shadow property with the role of a projection.</summary>
+    public static PropertyBuilder<TValue> Projected<TValue>(this EntityTypeBuilder entity, string name)
+    {
+        ArgumentNullException.ThrowIfNull(entity);
+        return entity.Property<TValue>(name).Role(ColumnRole.Projection);
     }
 
     public static EntityTypeBuilder<T> Relation<T>(this EntityTypeBuilder<T> entity, RelationModel relation)
