@@ -293,7 +293,7 @@ internal sealed partial class SiteLogic
 
         if (result == "Deregistered")
         {
-            throw new SiteHostNotImplementedException("the deregistration refusal (K-4)", "stage 3 of P0-7 (deregistration)");
+            throw new SiteHostNotImplementedException("the deregistration refusal (K-4)", "stage 5 of P0-7 (deregistration)");
         }
 
         if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))

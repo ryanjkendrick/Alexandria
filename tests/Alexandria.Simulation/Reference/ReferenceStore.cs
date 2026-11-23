@@ -81,7 +81,18 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
 {
     private JsonObject? _body;
 
-    public ChangeEnvelope Envelope { get; } = envelope;
+    /// <summary>The change as stored. A purge replaces the stored envelope by a stub, or by the redacted form of a message (X-2, X-5, X-7).</summary>
+    public ChangeEnvelope Envelope
+    {
+        get => _envelope;
+        set
+        {
+            _envelope = value;
+            _body = null;
+        }
+    }
+
+    private ChangeEnvelope _envelope = envelope;
 
     public bool Own { get; } = own;
 
@@ -106,7 +117,7 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public SiteBuild? JudgedUnder { get; set; }
 
     /// <summary>A change turned away by its own rule or a no-op never counts in the set.</summary>
-    public bool Excluded => Disposition is { Kind: DispositionKind.Rejected or DispositionKind.NoOpStub or DispositionKind.NoOpPurged or DispositionKind.Discarded };
+    public bool Excluded => Form == StoredForm.Stub || Disposition is { Kind: DispositionKind.Rejected or DispositionKind.NoOpStub or DispositionKind.NoOpPurged or DispositionKind.Discarded };
 
     public OriginStream Stream => Envelope.Coordinates.Stream;
 

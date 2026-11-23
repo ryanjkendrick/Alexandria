@@ -153,7 +153,7 @@ internal static class Projections
             heads.Count > 1,
             isDeleted,
             inForce.Count != 0 && !isDeleted,
-            false); // X-2 orphaning needs the purge set: stage 3.
+            rows.PurgeSet.ContainsKey((owner.Kind == EntityKind.Page ? rows.Pages[owner.Id].ProjectId.Value : rows.Documents[owner.Id].ProjectId.Value).Id)); // X-2: content whose project is purged is orphaned.
     }
 
     /// <summary>P-4: the unpurged revisions that have no unpurged descendant; a stub is transparent.</summary>
