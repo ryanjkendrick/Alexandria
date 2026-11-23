@@ -48,9 +48,10 @@
 //
 // - **`Pull`** is one exchange from a puller to a responder, through the product's procedures. The
 //   request carries the puller's applied watermarks (its acknowledgement), the puller's wall clock,
-//   and its retired map with the fences, which the responder merges as any incarnation update
-//   (I-5, I-8). The answer comes first with the handshake: protocol and rule versions, the
-//   responder's wall clock, and every incarnation it knows with heads, adoption HLCs and fences.
+//   its current incarnation with its adoption HLC, and its retired map with the fences, which the
+//   responder merges as any incarnation update (I-5, I-8). The answer comes first with the
+//   handshake: protocol and rule versions, the responder's wall clock, and every incarnation it
+//   knows with heads, adoption HLCs and fences.
 //   Then the selected changes are applied in batches, then any chunk sets the puller asks for
 //   under G-8. Each side sees the other's wall clock, so either side may be corroborated (T-5).
 // - **`PullSelection.Everything`** is what the product's puller selects: every stream the
@@ -66,9 +67,9 @@
 //   registered (K-4, `NotRegistered`), and the read-only incarnation call too. That refusal is
 //   distinct: the puller does not fence itself, but treats the responder as unreachable for that
 //   exchange and raises `PeerNotRegistered`, which clears when an exchange with that peer
-//   succeeds; a site loading a seed or restoring treats it as a peer it cannot reach (I-6). A rule
-//   version is below the other side's minimum (P-9, `RefusedRuleVersion`). Nothing else refuses
-//   an exchange.
+//   succeeds; a site loading a seed or restoring treats it as a peer it cannot reach (I-6), and a
+//   seed then opens, not degraded. A rule version is below the other side's minimum (P-9,
+//   `RefusedRuleVersion`). Nothing else refuses an exchange.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the
 //   request fences itself before it answers: under the same exclusion that allocates sequences
@@ -127,10 +128,13 @@
 //    creation whose row is present with the same coordinates, D-7 case 1; an update whose HLC a
 //    field it writes already holds, the same write arriving again, R-1), `Superseded` only when it
 //    altered nothing (every field it wrote lost to a higher HLC, or it is the losing creation of a
-//    row two sites created and changed nothing there, D-7 case 2), `Discarded` with the step of
-//    D-4, or `Rejected` with its reason (`Fault` for D-7 case 3, `SecondWrite` for R-5). An update
-//    that arrives again after a higher write overwrote it cannot be told from a losing write and is
-//    `Superseded` (R-1).
+//    row that two sites, or two incarnations of one site, created and changed nothing there, D-7
+//    case 2), `Discarded` with the step of D-4, or `Rejected` with its reason (`Fault` for D-7 case
+//    3, `SecondWrite` for R-5). An update that arrives again after a higher write overwrote it
+//    cannot be told from a losing write and is `Superseded` (R-1). The purge of a revision whose
+//    page is purged already is `Applied`: the revision was not yet in the purge set, and no stub
+//    row is created (X-6). A buffered change that a purge turns into a stub leaves the buffer as
+//    `NoOpPurged`, since it arrived whole (X-5).
 //
 // A change that writes a row with a derived identifier says whether it created the row at its
 // origin. Only a creation contests the row's coordinates: a later write to a row the receiver
@@ -190,15 +194,23 @@
 //
 // Corroboration is an event, not a state (T-5; rulings Q5, D2). It happens when a site first
 // starts, which is at the creation of the world, and a first start never awaits corroboration;
-// when T-5 accepts a time after a reboot, a restored or seeded instance being judged as after a
-// reboot; and whenever an exchange shows the peer's clock agreeing with this site's within the
-// bound, the bound included. Either side of an exchange may be corroborated by it: the request
-// carries the puller's wall clock and the answer the responder's. After a reboot, a wall clock no
-// further ahead of the last HLC than the skew bound is accepted at once (ruling N8). One further
-// ahead awaits corroboration, and writes are refused meanwhile: the site looks at the operating
-// system's flag when it starts and at every write, and at its peer's clock at every exchange, and
-// a site with no peer accepts it with an audit event. Once a time is accepted, the flag is not
-// read again until the next reboot, and the guard measures from the accepted time. T-8 measures
+// when T-5 accepts a time after a reboot or at an adoption; and whenever an exchange shows the
+// peer's clock agreeing with this site's within the bound, the bound included. Either side of an
+// exchange may be corroborated by it: the request carries the puller's wall clock and the answer
+// the responder's. After a reboot, a wall clock no further ahead of the last HLC than the skew
+// bound is accepted at once (ruling N8). One further ahead awaits corroboration, and writes are
+// refused meanwhile: the site looks at the operating system's flag when it starts and at every
+// write, and at its peer's clock at every exchange, and a site with no peer accepts it with an
+// audit event. A received change applied meanwhile moves the HLC but corroborates nothing. A
+// restored or seeded instance is judged at its adoption as after a reboot, against the last HLC its
+// loaded rows hold: beyond the bound its time is accepted on the flag or on the peer's clock in the
+// answer to the read-only incarnation call (a seeded site's peer is its exporter), a site with no
+// peer accepts it with an audit event, and otherwise the adoption is refused as uncorroborated.
+// Once a time is accepted, the flag is not read again until the next reboot. Within a boot the
+// guard measures from the last HLC, or from the time accepted when the boot began (a first start,
+// an acceptance after a reboot, an adoption), each plus the time elapsed, whichever puts the wall
+// clock less far ahead; a corroboration by an exchange later in the boot does not move that
+// reference. T-8 measures
 // how far the wall clock and the suspend-counting reading have parted since the last
 // corroboration, in either direction. Two sites whose wall clocks move together corroborate each
 // other and raise neither condition of T-8.
@@ -233,10 +245,15 @@
 //    The site-local security reset of step 1 (tokens, hosts, sessions, the reset requirement on
 //    local accounts) is phase 1A.
 // 2. **Adopt.** The product's adoption procedure: with the peer reachable, the read-only
-//    incarnation call and its HLCs merged first (I-6); the old incarnations retired with their
-//    fences; the site's own retired cursors recorded (I-7); the `Site` row re-asserted. Writes
-//    before adoption are refused as `NotAdopted` (I-9). Adoption logs `Site.Update` and an
-//    administrative audit event (`AuditActions.IncarnationAdopted`) in the new incarnation.
+//    incarnation call and its HLCs merged first (I-6); the time judged by T-5 (a refused adoption
+//    makes no replicated write); the old incarnations retired with their fences; the site's own
+//    retired cursors recorded at what the loaded rows hold, with the fence and the high-water mark
+//    at the highest sequence known (I-7); the `Site` row re-asserted; at a seed, the exporter
+//    registered as an enabled peer (K-4). Writes before adoption are refused as `NotAdopted` (I-9).
+//    Adoption logs in the new incarnation the creation of the site's own `Site` row where the
+//    loaded rows hold none (the first seed of a new site) and `Site.Update` otherwise, an
+//    administrative audit event (`AuditActions.IncarnationAdopted`), and at a seed the audit event
+//    of the exporter's registration.
 // 3. **Pruned-history check**, with `Rejoin` and the peer reachable; on failure the report says
 //    `PrunedHistory` and nothing is replayed.
 // 4. **Replay** to the high-water mark captured at the start of this step. With `StopBeforeReplay`

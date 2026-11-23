@@ -329,7 +329,11 @@ public sealed record AuditEventView(EntityRef AuditEvent, AuditClass Class, stri
     public EntityRef? Target { get; init; }
 }
 
-/// <summary>A <c>Site</c> row: the incarnation registers, the retired map (I-3) and the served spaces (G-7).</summary>
+/// <summary>
+/// A <c>Site</c> row: the incarnation registers, the retired map (I-3) and the served spaces (G-7).
+/// When no candidate remains (I-5), <see cref="CurrentIncarnation"/> goes on showing the
+/// incarnation it showed last, which <see cref="RetiredIncarnations"/> holds.
+/// </summary>
 public sealed record SiteRowView(
     SiteId Site,
     IncarnationId CurrentIncarnation,

@@ -80,9 +80,7 @@ internal sealed partial class SiteLogic
     public SiteBootstrap Initialise()
     {
         Store.Incarnation = IncarnationId.NewRandom(Context.Sources.Random);
-        var monotonic = Context.Sources.Monotonic;
-        Store.CorroboratedWall = Now;
-        Store.CorroboratedSinceBoot = monotonic.SinceBootIncludingSuspend;
+        Accept(); // T-5: a first start is a corroboration, and its time is the second reference of the guard.
         var hlc = Stamp();
         Store.CurrentIncarnations[Site] = (Store.Incarnation.Value, hlc);
         var administrator = new EntityRef(EntityKind.Principal, NewId());
@@ -142,8 +140,9 @@ internal sealed partial class SiteLogic
     /// from the candidates; (3) the highest remaining candidate is current, and every other is retired
     /// with a fence equal to this site's received sequence for it.
     /// </summary>
-    public void Learn(IEnumerable<IncarnationEntry> entries)
+    public bool Learn(IEnumerable<IncarnationEntry> entries)
     {
+        var wasFenced = IsFenced;
         var incoming = entries.ToList();
         foreach (var entry in incoming.Where(e => e.Fence is not null))
         {
@@ -178,10 +177,8 @@ internal sealed partial class SiteLogic
             Store.CurrentIncarnations[site] = current;
         }
 
-        if (Store.Incarnation is { } mine && Store.Retired.ContainsKey(mine))
-        {
-            throw new SiteHostNotImplementedException("self-fencing of a retired instance (I-8)", "stage 3 of P0-7 (incarnations)");
-        }
+        // I-8: an instance that learns its incarnation is retired is fenced; its fence is what it has written (I-3).
+        return !wasFenced && IsFenced;
     }
 
     // ---- The handshake ----------------------------------------------------------------------------------------
@@ -223,6 +220,7 @@ internal sealed partial class SiteLogic
         }
 
         var kind = (string)request["Kind"]!;
+        var fenced = false;
         if (kind == "Changes")
         {
             return Serve(request);
@@ -245,7 +243,8 @@ internal sealed partial class SiteLogic
             peer.BelowMinimum = false;
 
             peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
-            Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
+            fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
+            CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
         }
 
         return new JsonObject
@@ -253,6 +252,7 @@ internal sealed partial class SiteLogic
             ["Result"] = "Ok",
             ["Wall"] = Now.UtcTicks,
             ["Rules"] = RulesJson(),
+            ["Fenced"] = fenced,
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
     }
@@ -307,7 +307,8 @@ internal sealed partial class SiteLogic
         }
 
         var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
-        Learn(entries);
+        var pullerFenced = Learn(entries);
+        CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
         if (peer is not null)
         {
             peer.RefusedAsNotRegistered = false;
@@ -323,7 +324,8 @@ internal sealed partial class SiteLogic
             record.JudgedUnder = Build;
         }
 
-        Rejudge(null, fromBuffer);
+        var released = ReleaseDeferred();
+        Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
         foreach (var entry in entries.OrderBy(e => e.Stream))
@@ -341,7 +343,13 @@ internal sealed partial class SiteLogic
             }
         }
 
-        return new PullHandshake(ExchangeResult.Completed) { Streams = new ValueList<StreamExtent>(streams), FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+        return new PullHandshake(ExchangeResult.Completed)
+        {
+            Streams = new ValueList<StreamExtent>(streams),
+            FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
+            ResponderFenced = answer["Fenced"] is { } responderFenced && (bool)responderFenced,
+            PullerFenced = pullerFenced,
+        };
     }
 
     // ---- The seed ----------------------------------------------------------------------------------------------
@@ -358,112 +366,5 @@ internal sealed partial class SiteLogic
             new ValueMap<OriginStream, Sequence>(cursors),
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))]);
-    }
-
-    /// <summary>
-    /// Loads a seed on an empty store and adopts a new incarnation (I-1, I-6, I-9): the peer's HLCs are
-    /// merged first, the old incarnation of this site, if the exporter knew one, is retired at what was
-    /// received of it, and the adoption is written under the new incarnation.
-    /// </summary>
-    public RestoreReport LoadSeed(SeedPayload seed, IReadOnlyList<IncarnationEntry>? reported)
-    {
-        Store.BaseRows = seed.Rows;
-        foreach (var (stream, sequence) in seed.Cursors)
-        {
-            Store.Cursors[stream] = new CursorRecord(sequence, null);
-        }
-
-        foreach (var (site, incarnation, hlc) in seed.Current)
-        {
-            Store.CurrentIncarnations[site] = (incarnation, hlc);
-        }
-
-        foreach (var (incarnation, site, fence) in seed.Retired)
-        {
-            Store.Retired[incarnation] = (site, fence);
-        }
-
-        // Ruling 8 of the second wave: loading a seed registers the exporter as an enabled peer, and fills nothing else site-local.
-        // The registration writes the audit event any registration writes, in the adoption below, under the new incarnation.
-        Store.Peers[seed.Exporter] = new PeerRecord();
-
-        // I-6: merge the HLCs the peer reports before adopting.
-        foreach (var entry in reported ?? [])
-        {
-            if (entry.Hlc is { } hlc)
-            {
-                AdvanceTo(hlc);
-            }
-        }
-
-        if (reported is not null)
-        {
-            Learn(reported);
-        }
-
-        var monotonic = Context.Sources.Monotonic;
-        Store.GuardBoot = null; // a seeded instance is judged as after a reboot (T-5).
-        Store.CorroboratedWall = Now;
-        Store.CorroboratedSinceBoot = monotonic.SinceBootIncludingSuspend;
-
-        var incarnationId = IncarnationId.NewRandom(Context.Sources.Random);
-        Store.Incarnation = incarnationId;
-        var hlcOfAdoption = Stamp();
-        var retiredHere = new List<KeyValuePair<OriginStream, Sequence>>();
-        if (Store.CurrentIncarnations.TryGetValue(Site, out var old) && old.Incarnation != incarnationId)
-        {
-            var oldStream = new OriginStream(Site, old.Incarnation);
-
-            // The peer's received sequence for the old incarnation is part of its fence (I-3).
-            var fence = new Sequence(Math.Max(Received(oldStream).Value, reported?.FirstOrDefault(e => e.Incarnation == old.Incarnation)?.Head.Value ?? 0));
-            Store.Retired[old.Incarnation] = (Site, fence);
-            // I-7: the cursor of an incarnation of its own that it retired starts at what the site holds of it, not at the fence.
-            Store.Cursors.TryAdd(oldStream, new CursorRecord(Received(oldStream), null));
-        }
-
-        Store.CurrentIncarnations[Site] = (incarnationId, hlcOfAdoption);
-        retiredHere.AddRange(Store.Retired.Where(e => e.Value.Site == Site).Select(e => KeyValuePair.Create(new OriginStream(Site, e.Key), e.Value.Fence)));
-
-        var hasRow = seed.Rows.SiteRows.ContainsKey(Site);
-        var actor = new EntityRef(EntityKind.Principal, NewId());
-        var tx = new Transaction(this, hlcOfAdoption, actor);
-        tx.Add(EntityKind.Site, new EntityId(Site.Value), hasRow ? OperationKind.Update : OperationKind.Create, SiteBody(incarnationId, retiredHere));
-        AddAudit(tx, AuditClass.Administrative, AuditActions.IncarnationAdopted, new EntityRef(EntityKind.Site, new EntityId(Site.Value)));
-        AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(seed.Exporter.Value)));
-
-        foreach (var entry in reported ?? [])
-        {
-            if (entry.Stream != CurrentStream)
-            {
-                Store.HighWaterMark[entry.Stream] = Store.Retired.TryGetValue(entry.Incarnation, out var retired)
-                    ? new Sequence(Math.Min(entry.Head.Value, retired.Fence.Value))
-                    : entry.Head;
-            }
-        }
-
-        Store.Mode = SiteMode.Maintenance;
-        Store.RestoreStep = RestoreStep.Adopted;
-        return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = incarnationId };
-    }
-
-    /// <summary>Step 5: open once the high-water mark is reached and nothing below it is buffered.</summary>
-    public RestoreReport CompleteRestore()
-    {
-        if (Store.Mode != SiteMode.Maintenance)
-        {
-            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = Store.Incarnation };
-        }
-
-        var buffered = Buffered();
-        var reached = Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value);
-        if (!reached)
-        {
-            Store.RestoreStep = RestoreStep.Replaying;
-            return new RestoreReport(Context.Instance, RestoreStep.Replaying) { Incarnation = Store.Incarnation };
-        }
-
-        Store.Mode = SiteMode.Open;
-        Store.RestoreStep = RestoreStep.Open;
-        return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = Store.Incarnation };
     }
 }

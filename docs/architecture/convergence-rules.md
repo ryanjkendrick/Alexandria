@@ -118,17 +118,18 @@ receiver's own last HLC: if the receiver's clock is already there, accepting the
 nothing. The skew check comes after the purge check and before every other judgement (D-7), so a
 recorded no-op of X-2 and a stub are never buffered for skew.
 
-**T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises
-an alert that stands while it refuses, when its wall clock is more than the skew bound ahead of its
+**T-5. An origin does not stamp a write from a jumped clock.** A site refuses a write, and raises an
+alert that stands while it refuses, when its wall clock is more than the skew bound ahead of its
 reference. Within a boot the guard has two references, each carried forward by the time elapsed
-since on a monotonic clock that counts suspend: the last HLC, where it was taken in this boot, and
-the time accepted when the boot began (at a first start, at an acceptance after a reboot, or at an
-adoption). It measures from whichever puts the wall clock less far ahead, so a clock that was set
-back and is then put right is not a jumped clock. A corroboration by an exchange later in the boot
-does not move the second reference; it serves T-8. The monotonic clock counts suspend because the
-wall clock rightly moves while the machine is suspended. The guard is judged at each write and is
-not a latched state: the site writes again once its clock is put right, or once a time is accepted
-after a reboot.
+since on a monotonic clock that counts suspend: the last HLC the site itself stamped, where it
+stamped one in this boot (a received change raises the site's HLC and is no evidence about its own
+clock), and the time accepted when the boot began (at a first start, at an acceptance after a
+reboot, or at an adoption). It measures from whichever puts the wall clock less far ahead, so a
+clock that was set back and is then put right is not a jumped clock. A corroboration by an exchange
+later in the boot does not move the second reference; it serves T-8. The monotonic clock counts
+suspend because the wall clock rightly moves while the machine is suspended. The guard is judged at
+each write and is not a latched state: the site writes again once its clock is put right, or once a
+time is accepted after a reboot.
 
 When that elapsed-time evidence is gone (after a reboot), a wall clock no further ahead of the
 last HLC than the skew bound is accepted without corroboration. One further ahead awaits
