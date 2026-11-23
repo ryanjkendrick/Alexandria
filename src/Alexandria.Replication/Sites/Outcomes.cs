@@ -80,6 +80,38 @@ public enum SiteAlertKind
     ClockJumped,
     ClockUncorroborated,
     LogicalCounterExhausted,
+
+    /// <summary>A change was rejected, whichever rule turned it away (D-7). It stands as the record of it.</summary>
+    ChangeRejected,
+
+    /// <summary>A peer refused this site as not registered in the last exchange with it (K-4).</summary>
+    PeerNotRegistered,
+
+    /// <summary>Changes are buffered as unknown, awaiting an upgrade (D-9).</summary>
+    BufferedUnknown,
+}
+
+/// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
+public readonly record struct ChangeKey(ChangeId Id, Coordinates Coordinates, Hlc Hlc);
+
+/// <summary>An alert with what it names: the origin, the entities and the changes concerned.</summary>
+public sealed record SiteAlert(SiteAlertKind Kind)
+{
+    public SiteId? Origin { get; init; }
+
+    public IReadOnlyList<EntityRef> Subjects { get; init; } = [];
+
+    public IReadOnlyList<ChangeKey> Changes { get; init; } = [];
+}
+
+/// <summary>A buffered change, with the HLC and type of its change.</summary>
+public sealed record BufferedObservation(BufferedChangeRow Entry, Hlc Hlc, ChangeType Type);
+
+/// <summary>Alerts and dashboard figures at one site.</summary>
+public sealed record SiteReportObservation(IReadOnlyList<SiteAlert> Alerts)
+{
+    /// <summary>Lag per stream of which something is applied (T-7).</summary>
+    public ValueMap<OriginStream, TimeSpan> Lag { get; init; } = ValueMap<OriginStream, TimeSpan>.Empty;
 }
 
 /// <summary>An instance's clocks as it reads them now, with the readings of the last corroboration.</summary>
@@ -110,6 +142,8 @@ public sealed record ReplicationObservation(
     public IReadOnlyList<ReplicationCursorRow> Cursors { get; init; } = [];
 
     public IReadOnlyList<ReplicationPeerRow> Peers { get; init; } = [];
+
+    public IReadOnlyList<BufferedObservation> Buffer { get; init; } = [];
 
     public RestorePhase? RestorePhase { get; init; }
 

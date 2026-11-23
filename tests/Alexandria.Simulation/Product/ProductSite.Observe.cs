@@ -1,0 +1,299 @@
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Sites;
+using Stored = Alexandria.Core.Storage;
+
+namespace Alexandria.Simulation.Product;
+
+// The observations: the product's rows and records mapped to the contract's snapshots. Nothing is
+// computed here that a rule decides; a register is a stored value with the HLC its row keeps for it.
+public sealed partial class ProductSiteHost
+{
+    /// <summary>
+    /// The registers, sets, graphs and history this instance holds. Projections arrive with package
+    /// P0-12, purges with P0-13, derived rows with P0-15; until then those parts are empty.
+    /// </summary>
+    public async Task<ReplicatedState> State()
+    {
+        var rows = await _site.ObserveRows();
+        return new ReplicatedState(RegistersOf(rows), new ProjectionState());
+    }
+
+    public Task<ProjectionState> RecomputedProjections() => throw Missing(nameof(RecomputedProjections), "P0-12");
+
+    public Task<DerivedDataState> Derived() => throw Missing(nameof(Derived), "P0-15");
+
+    public async Task<ReplicationState> Replication()
+    {
+        var seen = await _site.ObserveReplication();
+        var clocks = new ClockReadings(
+            seen.Clocks.WallClock,
+            seen.Clocks.Boot,
+            seen.Clocks.SinceBootIncludingSuspend,
+            seen.Clocks.SinceBootAwake,
+            seen.Clocks.RunningTime,
+            seen.Clocks.OperatingSystemSynchronised)
+        {
+            LastCorroboratedWallClock = seen.Clocks.LastCorroboratedWallClock,
+            LastCorroboratedSinceBoot = seen.Clocks.LastCorroboratedSinceBoot,
+        };
+        var incarnation = seen.CurrentIncarnation
+            ?? throw new InvalidOperationException($"{Context.Instance} has no incarnation yet: it is observed before its load adopted one.");
+        return new ReplicationState(Context.Site, Context.Instance, seen.IsRunning ? Map(seen.Mode) : SiteMode.Stopped, incarnation, clocks, _build.Rules, _build)
+        {
+            ReadOnly = seen.IsRunning ? Map(seen.ReadOnly) : ReadOnlyReason.Stopped,
+            LastHlc = seen.LastHlc,
+            Incarnations = new ValueList<KnownIncarnation>(seen.Incarnations.Select(i =>
+                new KnownIncarnation(i.Site, i.Incarnation, i.IsCurrent) { AdoptionHlc = i.AdoptionHlc, Fence = i.Fence })),
+            Cursors = new ValueMap<OriginStream, StreamCursor>(seen.Cursors.Select(c =>
+                KeyValuePair.Create(c.Stream, new StreamCursor(c.ReceivedSequence, c.AppliedWatermark)))),
+            Buffer = new ValueList<BufferEntry>(seen.Buffer.Select(b =>
+                new BufferEntry(new ChangeRef(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc), b.Type, b.Entry.Reason, b.Entry.ReceivedAt, b.Entry.BufferedRunTime)
+                {
+                    MissingDependencies = b.Entry.MissingDependencies,
+                })),
+            Peers = new ValueList<PeerView>(seen.Peers.Select(p =>
+                new PeerView(p.Site, !p.IsPeer ? PeerStatus.Deregistered : p.IsEnabled ? PeerStatus.Enabled : PeerStatus.Disabled)
+                {
+                    LastSuccessAt = p.LastSuccessAt,
+                    AcknowledgedWatermarks = p.LastReportedWatermarks,
+                    ReportedHeads = p.LastReportedHeads,
+                    ReportedRules = p.LastReportedRuleVersion is { } current && p.LastReportedMinimumRuleVersion is { } minimum
+                        ? new RuleVersions(new RuleVersion(current), new RuleVersion(minimum))
+                        : null,
+                })),
+            RestoreStep = seen.RestorePhase is { } phase && phase != RestorePhase.Loaded ? Map(phase) : null,
+            HighWaterMark = seen.HighWaterMark,
+        };
+    }
+
+    public async Task<ChangeLogState> Log()
+    {
+        var rows = await _site.ObserveLog();
+        return new ChangeLogState(new ValueList<StoredChange>(rows.Select(r =>
+            new StoredChange(r.ToEnvelope(), r.IsStub ? StoredForm.Stub : StoredForm.Whole, r.StoredAt, r.StoredRunTime)
+            {
+                Disposition = r.StoredDisposition,
+            })));
+    }
+
+    public async Task<SiteReport> Report()
+    {
+        var seen = await _site.ObserveReport();
+        return new SiteReport(new ValueList<Alert>(seen.Alerts.Select(a => new Alert(Map(a.Kind), IsActive: true)
+        {
+            Origin = a.Origin,
+            Subjects = new ValueSet<EntityRef>(a.Subjects),
+            Changes = new ValueSet<ChangeRef>(a.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc))),
+        })))
+        {
+            Lag = seen.Lag,
+        };
+    }
+
+    /// <summary>Every removal of a replicated row the storage recorded, with its cause (K-3).</summary>
+    public async Task<ValueList<RowRemoval>> Removals() =>
+        new((await _site.ObserveRemovals()).Select(r => new RowRemoval(r.Table, To<RemovalKind>(r.Cause)) { Row = r.Row, PurgedEntity = r.PurgedEntity }));
+
+    // ---- The registers -----------------------------------------------------------------------
+
+    private static RegisterState RegistersOf(IReadOnlyList<ReplicatedRow> rows)
+    {
+        var relations = new List<RelationView>();
+        relations.AddRange(rows.OfType<ProjectMembershipRow>().Select(r =>
+            new RelationView(r.Entity, Ref(EntityKind.Project, r.ProjectId), r.Origin)
+            {
+                Object = Ref(EntityKind.Principal, r.PrincipalId),
+                Role = new Register<ProjectRole>(To<ProjectRole>(r.Role), r.UpdatedHlc),
+            }));
+        relations.AddRange(rows.OfType<LocalGroupMembershipRow>().Select(r =>
+            new RelationView(r.Entity, Ref(EntityKind.Principal, r.GroupId), r.Origin)
+            {
+                Object = Ref(EntityKind.Principal, r.MemberId),
+                Flag = new Register<bool>(r.IsMember, r.UpdatedHlc),
+            }));
+        relations.AddRange(rows.OfType<LabelAssignmentRow>().Select(r =>
+            new RelationView(r.Entity, Ref(EntityKind.Label, r.LabelId), r.Origin) { Object = r.Target, Flag = new Register<bool>(r.IsAssigned, r.UpdatedHlc) }));
+        relations.AddRange(rows.OfType<RoleAssignmentRow>().Select(r =>
+            new RelationView(r.Entity, Ref(EntityKind.Principal, r.SubjectId), r.Origin)
+            {
+                SystemRole = To<SystemRole>(r.SystemRole),
+                Flag = new Register<bool>(r.IsRevoked, r.UpdatedHlc),
+            }));
+        relations.AddRange(rows.OfType<ProjectModelPolicyEntryRow>().Select(r =>
+            new RelationView(r.Entity, Ref(EntityKind.Project, r.ProjectId), r.Origin)
+            {
+                Object = Ref(EntityKind.ModelProfile, r.ProfileId),
+                Flag = new Register<bool>(r.IsAllowed, r.UpdatedHlc),
+            }));
+        relations.AddRange(rows.OfType<ModelProfileAccessEntryRow>().Select(r =>
+            new RelationView(r.Entity, Ref(EntityKind.ModelProfile, r.ProfileId), r.Origin)
+            {
+                Object = Ref(EntityKind.Principal, r.PrincipalId),
+                Flag = new Register<bool>(r.IsAllowed, r.UpdatedHlc),
+            }));
+
+        var revisions = rows.OfType<PageRevisionRow>().Select(r => KeyValuePair.Create(r.Id, new RevisionView(
+            r.Entity, Ref(EntityKind.Page, r.PageId), r.ParentRevisionId, r.MergedFromRevisionIds, r.Hlc, r.Origin, IsStub: false)
+        {
+            Content = r.Markdown,
+            Author = r.AuthorId is { } author ? Ref(EntityKind.Principal, author) : null,
+        })).Concat(rows.OfType<DocumentVersionRow>().Select(v => KeyValuePair.Create(v.Id, new RevisionView(
+            v.Entity, Ref(EntityKind.Document, v.DocumentId), v.ParentVersionId, v.MergedFromVersionIds, v.Hlc, v.Origin, IsStub: false)
+        {
+            Author = v.UploaderId is { } uploader ? Ref(EntityKind.Principal, uploader) : null,
+            FileName = v.FileName,
+        })));
+
+        return new RegisterState
+        {
+            Projects = Map(rows.OfType<ProjectRow>(), p => p.Id, p => new ProjectView(
+                p.Entity,
+                p.Origin,
+                Reg(p.RequestedKey, p.FieldHlcs, nameof(ProjectRow.RequestedKey), p.UpdatedHlc),
+                Reg(p.Name, p.FieldHlcs, nameof(ProjectRow.Name), p.UpdatedHlc),
+                Reg(To<ProjectVisibility>(p.Visibility), p.FieldHlcs, nameof(ProjectRow.Visibility), p.UpdatedHlc),
+                ValueSet<ProjectDeleteRecord>.Empty,
+                null)),
+            Pages = Map(rows.OfType<PageRow>(), p => p.Id, p => new PageView(
+                p.Entity,
+                p.Origin,
+                Reg(Ref(EntityKind.Project, p.ProjectId), p.FieldHlcs, nameof(PageRow.ProjectId), p.UpdatedHlc),
+                p.ProjectIdOrigin,
+                Reg(p.RequestedParentId is { } parent ? Ref(EntityKind.Page, parent) : (EntityRef?)null, p.FieldHlcs, nameof(PageRow.RequestedParentId), p.UpdatedHlc),
+                Reg(p.Title, p.FieldHlcs, nameof(PageRow.Title), p.UpdatedHlc),
+                Reg(p.Position, p.FieldHlcs, nameof(PageRow.Position), p.UpdatedHlc),
+                ValueSet<ContentDeleteRecord>.Empty,
+                null)),
+            Documents = Map(rows.OfType<DocumentRow>(), d => d.Id, d => new DocumentView(
+                d.Entity,
+                d.Origin,
+                Reg(Ref(EntityKind.Project, d.ProjectId), d.FieldHlcs, nameof(DocumentRow.ProjectId), d.UpdatedHlc),
+                d.ProjectIdOrigin,
+                Reg(d.Title, d.FieldHlcs, nameof(DocumentRow.Title), d.UpdatedHlc),
+                Reg(d.FolderPath, d.FieldHlcs, nameof(DocumentRow.FolderPath), d.UpdatedHlc),
+                ValueSet<ContentDeleteRecord>.Empty,
+                null)),
+            Revisions = new ValueMap<EntityId, RevisionView>(revisions),
+            Attachments = Map(rows.OfType<AttachmentRow>(), a => a.Id, a => new AttachmentView(a.Entity, Ref(EntityKind.Page, a.PageId), a.Origin, null, null)
+            {
+                FileName = a.FileName,
+            }),
+            Labels = Map(rows.OfType<LabelRow>(), l => l.Id, l => new LabelView(l.Entity, l.Name, l.Origin)),
+            Relations = new ValueMap<EntityId, RelationView>(relations.Select(r => KeyValuePair.Create(r.Row.Id, r))),
+            Principals = Map(rows.OfType<PrincipalRow>(), p => p.Id, p => new PrincipalView(
+                p.Entity,
+                To<PrincipalKind>(p.Kind),
+                p.Origin,
+                Reg(p.DisplayName, p.FieldHlcs, nameof(PrincipalRow.DisplayName), p.UpdatedHlc),
+                Reg(p.IsDisabled, p.FieldHlcs, nameof(PrincipalRow.IsDisabled), p.UpdatedHlc))),
+            Credentials = Map(rows.OfType<LocalCredentialRow>(), c => c.PrincipalId, c => new CredentialView(
+                Ref(EntityKind.Principal, c.PrincipalId),
+                Reg(c.PasswordHash, c.FieldHlcs, nameof(LocalCredentialRow.PasswordHash), c.UpdatedHlc),
+                Reg(c.IsEnabled, c.FieldHlcs, nameof(LocalCredentialRow.IsEnabled), c.UpdatedHlc),
+                Reg(c.IsBreakGlass, c.FieldHlcs, nameof(LocalCredentialRow.IsBreakGlass), c.UpdatedHlc),
+                Reg(c.MustChangePassword, c.FieldHlcs, nameof(LocalCredentialRow.MustChangePassword), c.UpdatedHlc))),
+            ModelProfiles = Map(rows.OfType<ModelProfileRow>(), p => p.Id, p => new ModelProfileView(
+                p.Entity,
+                p.Name,
+                To<ModelRole>(p.Role),
+                To<ModelBackend>(p.Backend),
+                p.EmbeddingSpaceId is { } space ? Ref(EntityKind.EmbeddingSpace, space) : null,
+                Reg(p.IsRetired, p.FieldHlcs, nameof(ModelProfileRow.IsRetired), p.UpdatedHlc),
+                Reg(p.IdentityVerified, p.FieldHlcs, nameof(ModelProfileRow.IdentityVerified), p.UpdatedHlc))),
+            ProjectModelPolicies = Map(rows.OfType<ProjectModelPolicyRow>(), p => p.ProjectId, p => new ProjectModelPolicyView(
+                Ref(EntityKind.Project, p.ProjectId),
+                Reg(p.IsRestricted, p.FieldHlcs, nameof(ProjectModelPolicyRow.IsRestricted), p.UpdatedHlc),
+                Reg(p.DefaultProfileId is { } profile ? Ref(EntityKind.ModelProfile, profile) : (EntityRef?)null, p.FieldHlcs, nameof(ProjectModelPolicyRow.DefaultProfileId), p.UpdatedHlc))),
+            ModelProfileAccess = Map(rows.OfType<ModelProfileAccessRow>(), a => a.ProfileId, a => new ModelProfileAccessView(
+                Ref(EntityKind.ModelProfile, a.ProfileId),
+                new Register<bool>(a.IsRestricted, a.UpdatedHlc))),
+            Conversations = Map(rows.OfType<ConversationRow>(), c => c.Id, c => new ConversationView(
+                c.Entity,
+                Ref(EntityKind.Principal, c.OwnerId),
+                To<ConversationKind>(c.Kind),
+                c.CreatedHlc,
+                c.Origin,
+                Reg(c.Title, c.FieldHlcs, nameof(ConversationRow.Title), c.UpdatedHlc))),
+            Messages = Map(rows.OfType<MessageRow>(), m => m.Id, m => new MessageView(
+                m.Entity,
+                Ref(EntityKind.Conversation, m.ConversationId),
+                To<MessageRole>(m.Role),
+                m.Hlc,
+                m.Origin,
+                IsRedacted: false,
+                new ValueList<PromptSource>(m.PromptSources.Select(p => new PromptSource(p.Source, p.Root))),
+                new ValueList<CitationView>(m.Citations.Select(c => new CitationView(c.Index, c.Source, c.Root, c.Generation, c.Ordinal, c.QuotedText))))
+            {
+                Content = m.Content,
+                InReplyTo = m.InReplyToId is { } question ? Ref(EntityKind.Message, question) : null,
+            }),
+            AuditEvents = Map(rows.OfType<AuditEventRow>(), a => a.Id, a => new AuditEventView(
+                a.Entity, To<AuditClass>(a.Class), a.Action, a.SiteId, a.Hlc, a.Origin)
+            {
+                Target = a.TargetType is { } kind && a.TargetId is { } target ? new EntityRef(kind, target) : null,
+            }),
+            Settings = new ValueMap<string, Register<string>>(rows.OfType<GlobalSettingRow>().Select(s =>
+                KeyValuePair.Create(s.Key, new Register<string>(s.Value, s.UpdatedHlc)))),
+            SiteRows = new ValueMap<SiteId, SiteRowView>(rows.OfType<SiteRow>().Select(s => KeyValuePair.Create(s.Id, new SiteRowView(
+                s.Id,
+                s.CurrentIncarnation,
+                s.CurrentIncarnationHlc,
+                s.RetiredIncarnations,
+                Reg(
+                    new ValueSet<EntityRef>(s.ServedEmbeddingSpaces.Select(space => Ref(EntityKind.EmbeddingSpace, space))),
+                    s.FieldHlcs,
+                    nameof(SiteRow.ServedEmbeddingSpaces),
+                    s.UpdatedHlc))))),
+        };
+    }
+
+    private static EntityRef Ref(EntityKind kind, EntityId id) => new(kind, id);
+
+    /// <summary>A field as a register: its value with the HLC its row keeps for it (R-2).</summary>
+    private static Register<T> Reg<T>(T value, ValueMap<string, Hlc> fieldHlcs, string field, Hlc fallback) =>
+        new(value, fieldHlcs.TryGetValue(field, out var hlc) ? hlc : fallback);
+
+    private static ValueMap<EntityId, TView> Map<TRow, TView>(IEnumerable<TRow> rows, Func<TRow, EntityId> key, Func<TRow, TView> view) =>
+        new(rows.Select(r => KeyValuePair.Create(key(r), view(r))));
+
+    // ---- The model ---------------------------------------------------------------------------
+
+    internal static TableDescription Map(TableModel table) =>
+        new(
+            table.Name,
+            table.IsReplicated,
+            table.Identity is { } identity ? To<IdentityKind>(identity) : IdentityKind.Random,
+            new ValueList<ColumnDescription>(table.Columns.Select(c =>
+                new ColumnDescription(c.Name, c.Role is { } role ? To<ColumnRole>(role) : ColumnRole.Undeclared) { Grants = c.Grants })))
+        {
+            Relation = table.Relation is { } relation
+                ? new RelationDescription(new ValueList<string>(relation.DerivedFrom), relation.RemovalColumn, relation.RemovedValue)
+                : null,
+        };
+
+    internal static PurgeScopeRow Map(ScopeRow row) => To<PurgeScopeRow>(row);
+
+    // ---- The rest ----------------------------------------------------------------------------
+
+    private static SiteMode Map(ServiceMode mode) => mode switch
+    {
+        ServiceMode.Open => SiteMode.Open,
+        ServiceMode.Maintenance => SiteMode.Maintenance,
+        ServiceMode.OpenIsolated => SiteMode.OpenIsolated,
+        ServiceMode.OpenDegraded => SiteMode.OpenDegraded,
+        _ => throw new ArgumentOutOfRangeException(nameof(mode), mode, null),
+    };
+
+    private static AlertKind Map(SiteAlertKind alert) => alert switch
+    {
+        SiteAlertKind.ClockJumped => AlertKind.ClockJumped,
+        SiteAlertKind.ClockUncorroborated => AlertKind.ClockUncorroborated,
+        SiteAlertKind.LogicalCounterExhausted => AlertKind.LogicalCounterExhausted,
+        SiteAlertKind.ChangeRejected => AlertKind.ChangeRejected,
+        SiteAlertKind.PeerNotRegistered => AlertKind.PeerNotRegistered,
+        SiteAlertKind.BufferedUnknown => AlertKind.BufferedUnknown,
+        _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
+    };
+
+    private static RemovalKind Map(Stored.RemovalCause cause) => To<RemovalKind>(cause);
+}

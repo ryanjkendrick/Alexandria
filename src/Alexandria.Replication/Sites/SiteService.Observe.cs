@@ -1,55 +1,15 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
-using Alexandria.Replication.Protocol;
 
 namespace Alexandria.Replication.Sites;
 
-// The responder and the observations. Both read; neither changes anything.
+// The observations. Each reads; none changes anything.
 public sealed partial class SiteService
 {
     /// <summary>
-    /// Answers one request from another site, known by its certificate as <paramref name="caller"/>.
-    /// The caller is checked before the request is read: a site that was never registered here is
-    /// refused as not registered whatever it sent, the read-only incarnation call included, and a
-    /// deregistered one gets the distinct refusal (K-4). A request from a peer that cannot be read,
-    /// or that this build does not answer, is refused as malformed. The answer is read in one read
-    /// transaction. The exchange of package P0-9 adds the other requests.
-    /// </summary>
-    public async Task<byte[]> Respond(SiteId caller, byte[] request, CancellationToken cancellationToken = default)
-    {
-        ArgumentNullException.ThrowIfNull(request);
-        var answer = await _store.ReadConsistent<ReplicationMessage>(
-            async reader =>
-            {
-                var now = _environment.WallClock.GetUtcNow();
-                var peer = (await reader.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller);
-                if (peer is null)
-                {
-                    return new RefusedAnswer(now, RefusalReason.NotRegistered);
-                }
-
-                if (!peer.IsPeer)
-                {
-                    return new RefusedAnswer(now, RefusalReason.Deregistered);
-                }
-
-                return ReplicationMessage.TryFromBytes(request) switch
-                {
-                    IncarnationsRequest => new IncarnationsAnswer(
-                        now,
-                        [.. (await KnownIncarnations(reader, cancellationToken)).Select(i =>
-                            new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence))]),
-                    _ => new RefusedAnswer(now, RefusalReason.Malformed),
-                };
-            },
-            cancellationToken);
-        return answer.ToBytes();
-    }
-
-    /// <summary>
-    /// Mode, clocks, the guard's judgement now, incarnations, cursors, peers and the restore's
-    /// progress. The guard is judged as a write would be judged now, without accepting anything:
-    /// a refusal it would give is the site's read-only state, and raises its alert (T-5).
+    /// Mode, clocks, the guard's judgement now, incarnations, cursors, peers, the buffer and the
+    /// restore's progress. The guard is judged as a write would be judged now, without accepting
+    /// anything: a refusal it would give is the site's read-only state, and raises its alert (T-5).
     /// </summary>
     public Task<ReplicationObservation> ObserveReplication(CancellationToken cancellationToken = default) =>
         _store.Read(
@@ -77,6 +37,7 @@ public sealed partial class SiteService
                     Incarnations = await KnownIncarnations(reader, cancellationToken),
                     Cursors = await reader.Cursors(cancellationToken),
                     Peers = peers,
+                    Buffer = await BufferOf(reader, cancellationToken),
                     RestorePhase = state?.RestorePhase,
                     HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
                     Alerts = SiteRules.AlertOf(readOnly) is { } alert ? [alert] : [],
@@ -84,9 +45,87 @@ public sealed partial class SiteService
             },
             cancellationToken);
 
+    /// <summary>
+    /// The alerts and dashboard figures: those of the guard (T-5); one for every change rejected,
+    /// whichever rule turned it away (D-7); one for each peer that refused this site as not
+    /// registered in the last exchange with it (K-4); one while changes are buffered as unknown
+    /// (D-9); and the lag of every stream of which something is applied, zero when its applied
+    /// watermark has reached the head the peer last reported and otherwise the wall clock less the
+    /// creation time of the change at the watermark, never negative (T-7).
+    /// </summary>
+    public Task<SiteReportObservation> ObserveReport(CancellationToken cancellationToken = default) =>
+        _store.Read(
+            async reader =>
+            {
+                var counter = await reader.Counter(cancellationToken);
+                var state = await reader.State(cancellationToken);
+                var peers = await reader.Peers(cancellationToken);
+                var alerts = new List<SiteAlert>();
+                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers)) is { } clock)
+                {
+                    alerts.Add(new SiteAlert(clock));
+                }
+
+                alerts.AddRange((await reader.Rejections(cancellationToken)).Select(r => new SiteAlert(SiteAlertKind.ChangeRejected)
+                {
+                    Origin = r.OriginSite,
+                    Subjects = [new EntityRef(r.EntityType, r.EntityId)],
+                    Changes = [new ChangeKey(r.ChangeId, r.Coordinates, r.Hlc)],
+                }));
+                alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
+                    .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
+                var unknown = (await BufferOf(reader, cancellationToken)).Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
+                if (unknown.Count != 0)
+                {
+                    alerts.Add(new SiteAlert(SiteAlertKind.BufferedUnknown)
+                    {
+                        Changes = [.. unknown.Select(b => new ChangeKey(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc))],
+                    });
+                }
+
+                var heads = peers.SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
+                var wall = _environment.WallClock.GetUtcNow();
+                var lag = new Dictionary<OriginStream, TimeSpan>();
+                foreach (var cursor in await reader.Cursors(cancellationToken))
+                {
+                    if (cursor.AppliedWatermark == Sequence.Zero)
+                    {
+                        continue;
+                    }
+
+                    var caughtUp = heads.TryGetValue(cursor.Stream, out var head) && cursor.AppliedWatermark >= head;
+                    var behind = cursor.AppliedCreatedAt is { } createdAt ? wall - createdAt : TimeSpan.Zero;
+                    lag[cursor.Stream] = caughtUp || behind < TimeSpan.Zero ? TimeSpan.Zero : behind;
+                }
+
+                return new SiteReportObservation(alerts) { Lag = new ValueMap<OriginStream, TimeSpan>(lag) };
+            },
+            cancellationToken);
+
+    /// <summary>Every replicated row this site holds, table by table, each in key order.</summary>
+    public Task<IReadOnlyList<ReplicatedRow>> ObserveRows(CancellationToken cancellationToken = default) =>
+        _store.Read(r => r.ReplicatedRows(cancellationToken), cancellationToken);
+
     /// <summary>Every change row this site stores, by origin, incarnation and sequence.</summary>
     public Task<IReadOnlyList<ChangeRow>> ObserveLog(CancellationToken cancellationToken = default) =>
         _store.Read(r => r.Changes(cancellationToken), cancellationToken);
+
+    /// <summary>Every removal of a replicated row recorded at this site, with its cause (K-3).</summary>
+    public Task<IReadOnlyList<RowRemovalRow>> ObserveRemovals(CancellationToken cancellationToken = default) =>
+        _store.Read(r => r.Removals(cancellationToken), cancellationToken);
+
+    private static async Task<IReadOnlyList<BufferedObservation>> BufferOf(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        var buffered = new List<BufferedObservation>();
+        foreach (var entry in await reader.Buffer(cancellationToken))
+        {
+            var change = await reader.ChangeById(entry.ChangeId, cancellationToken)
+                ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
+            buffered.Add(new BufferedObservation(entry, change.Hlc, new ChangeType(change.EntityType, change.Operation)));
+        }
+
+        return buffered;
+    }
 
     /// <summary>Why a write now would be refused for the site as a whole, if it would.</summary>
     private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
@@ -122,7 +161,11 @@ public sealed partial class SiteService
         foreach (var row in await reader.Sites(cancellationToken))
         {
             var current = new OriginStream(row.Id, row.CurrentIncarnation);
-            known.Add(new IncarnationReport(row.Id, row.CurrentIncarnation, true, HeadOf(current)) { AdoptionHlc = row.CurrentIncarnationHlc });
+            if (!row.RetiredIncarnations.ContainsKey(row.CurrentIncarnation))
+            {
+                known.Add(new IncarnationReport(row.Id, row.CurrentIncarnation, true, HeadOf(current)) { AdoptionHlc = row.CurrentIncarnationHlc });
+            }
+
             foreach (var (incarnation, fence) in row.RetiredIncarnations)
             {
                 known.Add(new IncarnationReport(row.Id, incarnation, false, HeadOf(new OriginStream(row.Id, incarnation))) { Fence = fence });
