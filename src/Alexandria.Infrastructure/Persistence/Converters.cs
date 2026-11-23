@@ -40,3 +40,6 @@ internal sealed class UtcTicksConverter() : ValueConverter<DateTimeOffset, long>
     v => new DateTimeOffset(v, TimeSpan.Zero));
 
 internal sealed class JsonConverter<T>() : ValueConverter<T, string>(v => CoreJson.Serialize(v), v => CoreJson.Deserialize<T>(v));
+
+/// <summary>A content hash as its 64 lower-case hexadecimal digits.</summary>
+internal sealed class ContentHashConverter() : ValueConverter<ContentHash, string>(v => v.ToString(), v => ContentHash.Parse(v));

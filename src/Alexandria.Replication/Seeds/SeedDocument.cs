@@ -75,9 +75,48 @@ public sealed record SeedRows
 
     public IReadOnlyList<AuditEventRow> AuditEvents { get; init; } = [];
 
+    public IReadOnlyList<PageRow> Pages { get; init; } = [];
+
+    public IReadOnlyList<PageRevisionRow> PageRevisions { get; init; } = [];
+
+    public IReadOnlyList<DocumentRow> Documents { get; init; } = [];
+
+    public IReadOnlyList<DocumentVersionRow> DocumentVersions { get; init; } = [];
+
+    public IReadOnlyList<AttachmentRow> Attachments { get; init; } = [];
+
+    public IReadOnlyList<LabelRow> Labels { get; init; } = [];
+
+    public IReadOnlyList<LabelAssignmentRow> LabelAssignments { get; init; } = [];
+
+    public IReadOnlyList<ProjectMembershipRow> ProjectMemberships { get; init; } = [];
+
+    public IReadOnlyList<LocalGroupMembershipRow> LocalGroupMemberships { get; init; } = [];
+
+    public IReadOnlyList<ModelProfileRow> ModelProfiles { get; init; } = [];
+
+    public IReadOnlyList<ProjectModelPolicyRow> ProjectModelPolicies { get; init; } = [];
+
+    public IReadOnlyList<ProjectModelPolicyEntryRow> ProjectModelPolicyEntries { get; init; } = [];
+
+    public IReadOnlyList<ModelProfileAccessRow> ModelProfileAccess { get; init; } = [];
+
+    public IReadOnlyList<ModelProfileAccessEntryRow> ModelProfileAccessEntries { get; init; } = [];
+
+    public IReadOnlyList<ConversationRow> Conversations { get; init; } = [];
+
+    public IReadOnlyList<MessageRow> Messages { get; init; } = [];
+
+    public IReadOnlyList<GlobalSettingRow> GlobalSettings { get; init; } = [];
+
     /// <summary>Every row, table by table.</summary>
     public IEnumerable<ReplicatedRow> All() =>
-        Sites.Cast<ReplicatedRow>().Concat(Principals).Concat(LocalCredentials).Concat(RoleAssignments).Concat(Projects).Concat(AuditEvents);
+        Sites.Cast<ReplicatedRow>()
+            .Concat(Principals).Concat(LocalCredentials).Concat(RoleAssignments).Concat(Projects).Concat(AuditEvents)
+            .Concat(Pages).Concat(PageRevisions).Concat(Documents).Concat(DocumentVersions).Concat(Attachments)
+            .Concat(Labels).Concat(LabelAssignments).Concat(ProjectMemberships).Concat(LocalGroupMemberships)
+            .Concat(ModelProfiles).Concat(ProjectModelPolicies).Concat(ProjectModelPolicyEntries).Concat(ModelProfileAccess)
+            .Concat(ModelProfileAccessEntries).Concat(Conversations).Concat(Messages).Concat(GlobalSettings);
 
     /// <summary>
     /// The rows sorted into their tables. A row of a table the seed format does not hold fails the
@@ -87,13 +126,7 @@ public sealed record SeedRows
     {
         ArgumentNullException.ThrowIfNull(rows);
         var all = rows.ToList();
-        var unknown = all.FirstOrDefault(r => r is not (SiteRow or PrincipalRow or LocalCredentialRow or RoleAssignmentRow or ProjectRow or AuditEventRow));
-        if (unknown is not null)
-        {
-            throw new NotSupportedException($"The seed format holds no table for {unknown.GetType().Name}.");
-        }
-
-        return new SeedRows
+        var seed = new SeedRows
         {
             Sites = [.. all.OfType<SiteRow>()],
             Principals = [.. all.OfType<PrincipalRow>()],
@@ -101,6 +134,30 @@ public sealed record SeedRows
             RoleAssignments = [.. all.OfType<RoleAssignmentRow>()],
             Projects = [.. all.OfType<ProjectRow>()],
             AuditEvents = [.. all.OfType<AuditEventRow>()],
+            Pages = [.. all.OfType<PageRow>()],
+            PageRevisions = [.. all.OfType<PageRevisionRow>()],
+            Documents = [.. all.OfType<DocumentRow>()],
+            DocumentVersions = [.. all.OfType<DocumentVersionRow>()],
+            Attachments = [.. all.OfType<AttachmentRow>()],
+            Labels = [.. all.OfType<LabelRow>()],
+            LabelAssignments = [.. all.OfType<LabelAssignmentRow>()],
+            ProjectMemberships = [.. all.OfType<ProjectMembershipRow>()],
+            LocalGroupMemberships = [.. all.OfType<LocalGroupMembershipRow>()],
+            ModelProfiles = [.. all.OfType<ModelProfileRow>()],
+            ProjectModelPolicies = [.. all.OfType<ProjectModelPolicyRow>()],
+            ProjectModelPolicyEntries = [.. all.OfType<ProjectModelPolicyEntryRow>()],
+            ModelProfileAccess = [.. all.OfType<ModelProfileAccessRow>()],
+            ModelProfileAccessEntries = [.. all.OfType<ModelProfileAccessEntryRow>()],
+            Conversations = [.. all.OfType<ConversationRow>()],
+            Messages = [.. all.OfType<MessageRow>()],
+            GlobalSettings = [.. all.OfType<GlobalSettingRow>()],
         };
+        var unknown = all.Except(seed.All()).FirstOrDefault();
+        if (unknown is not null)
+        {
+            throw new NotSupportedException($"The seed format holds no table for {unknown.GetType().Name}.");
+        }
+
+        return seed;
     }
 }

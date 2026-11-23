@@ -1,0 +1,74 @@
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+
+namespace Alexandria.Replication.Apply;
+
+/// <summary>
+/// Told of each change of a batch as it is judged, inside the transaction and before it commits:
+/// for progress and metrics. An exception it throws abandons the batch, which rolls back whole.
+/// </summary>
+public interface IBatchObserver
+{
+    void Judged(int count, int total);
+}
+
+/// <summary>What a batch did: every change received, and the buffered changes that left the buffer.</summary>
+public sealed record BatchResult(IReadOnlyList<ReceivedChange> Received, IReadOnlyList<ReceivedChange> FromBuffer)
+{
+    public static BatchResult Empty { get; } = new([], []);
+}
+
+/// <summary>
+/// One batch applied as one transaction through the allocator's exclusion (D-7): each change
+/// admitted or turned away and judged, in the order given; the received cursor of the batch's
+/// stream moved over what it delivered, unless the changes came from no stream (a forgery); the
+/// buffer judged again for what the batch made exist; the applied watermarks; and the clock, which
+/// took the HLC of every change that passed the skew check (T-3).
+/// </summary>
+internal sealed class ReceiveTransaction(
+    IReadOnlyList<ChangeEnvelope> changes,
+    OriginStream? stream,
+    BuildProfile build,
+    Func<DateTimeOffset> wallClock,
+    Func<RunningTime> runTime,
+    IBatchObserver? observer) : ISiteTransaction<BatchResult>
+{
+    public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task<TransactionEnd<BatchResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+    {
+        if (counter is null)
+        {
+            return TransactionEnd<BatchResult>.RolledBack(BatchResult.Empty);
+        }
+
+        var context = new ApplyContext(writer, counter, cancellationToken);
+        var receiver = new Receiver(context, build, wallClock(), runTime());
+        // A change rejected as above a fence ends the batch: the received cursor does not pass it,
+        // since a fence can rise later (I-3) and the change must then be admitted (D-5). A change
+        // rejected at admission for another reason is recorded, and the cursor may pass it.
+        var received = new List<ReceivedChange>();
+        var passed = new List<ChangeEnvelope>();
+        foreach (var change in changes)
+        {
+            var outcome = await receiver.Receive(change);
+            received.Add(outcome);
+            observer?.Judged(received.Count, changes.Count);
+            if (outcome.Disposition is { Kind: DispositionKind.Rejected, Rejection: RejectionReason.AboveFence })
+            {
+                break;
+            }
+
+            passed.Add(change);
+        }
+
+        if (stream is { } fetched)
+        {
+            await receiver.AdvanceReceived(fetched, passed);
+        }
+
+        var fromBuffer = await receiver.JudgeWaitingAgain();
+        await receiver.UpdateWatermarks();
+        return TransactionEnd<BatchResult>.Committed(new BatchResult(received, fromBuffer), context.Counter);
+    }
+}

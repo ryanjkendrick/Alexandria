@@ -17,14 +17,51 @@ public interface ISiteReader
     /// <summary>The change row at the given coordinates, if this site stores one.</summary>
     Task<ChangeRow?> ChangeAt(Coordinates coordinates, CancellationToken cancellationToken);
 
+    /// <summary>The change row with the given identifier, if this site stores one.</summary>
+    Task<ChangeRow?> ChangeById(ChangeId id, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The change rows of one stream above <paramref name="after"/> and at most
+    /// <paramref name="through"/>, in sequence order, at most <paramref name="limit"/> of them: read
+    /// from the database in that range and order, never by loading the log.
+    /// </summary>
+    Task<IReadOnlyList<ChangeRow>> ChangesOfStream(
+        OriginStream stream, Sequence after, Sequence through, int limit, CancellationToken cancellationToken);
+
     Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<ReplicationCursorRow>> Cursors(CancellationToken cancellationToken);
+
+    /// <summary>The cursor of one stream, if this site keeps one.</summary>
+    Task<ReplicationCursorRow?> Cursor(OriginStream stream, CancellationToken cancellationToken);
 
     Task<IReadOnlyList<SiteRow>> Sites(CancellationToken cancellationToken);
 
     /// <summary>Every replicated row of every replicated table, each table in key order (a seed's content).</summary>
     Task<IReadOnlyList<ReplicatedRow>> ReplicatedRows(CancellationToken cancellationToken);
+
+    /// <summary>The row of a replicated table with the given key (an entity identifier), if this site holds it.</summary>
+    Task<T?> Find<T>(EntityId key, CancellationToken cancellationToken)
+        where T : ReplicatedRow;
+
+    /// <summary>Every row of one replicated table, in key order.</summary>
+    Task<IReadOnlyList<T>> All<T>(CancellationToken cancellationToken)
+        where T : ReplicatedRow;
+
+    /// <summary>Every buffered change, by stream and sequence.</summary>
+    Task<IReadOnlyList<BufferedChangeRow>> Buffer(CancellationToken cancellationToken);
+
+    /// <summary>The buffered changes that wait for an entity, through the index of what they wait for.</summary>
+    Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken);
+
+    /// <summary>The lowest sequence of a stream held in the buffer, if any is.</summary>
+    Task<Sequence?> LowestBuffered(OriginStream stream, CancellationToken cancellationToken);
+
+    /// <summary>Every change this site rejected, in the order of their coordinates.</summary>
+    Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken);
+
+    /// <summary>Every removal of a replicated row recorded at this site, in the order recorded.</summary>
+    Task<IReadOnlyList<RowRemovalRow>> Removals(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -35,17 +72,39 @@ public interface ISiteWriter : ISiteReader
 {
     void AddChange(ChangeRow change);
 
+    /// <summary>Replaces a stored change row with the same identifier, as its disposition is recorded.</summary>
+    void ReplaceChange(ChangeRow change);
+
     /// <summary>Inserts a replicated row.</summary>
     void Add(ReplicatedRow row);
 
     /// <summary>Replaces an existing replicated row with the same key.</summary>
     void Replace(ReplicatedRow row);
 
+    /// <summary>
+    /// Removes a replicated row, declaring which removal of K-3 it is. The storage records every
+    /// removal of a replicated row with its cause when the transaction saves, whoever removed it,
+    /// so a removal made any other way is recorded too, as <see cref="RemovalCause.Other"/>.
+    /// </summary>
+    void Remove(ReplicatedRow row, RemovalCause cause, EntityRef? purgedEntity);
+
     Task Put(ReplicationPeerRow peer, CancellationToken cancellationToken);
 
     Task Put(ReplicationCursorRow cursor, CancellationToken cancellationToken);
 
     Task Put(SiteStateRow state, CancellationToken cancellationToken);
+
+    /// <summary>Holds a change in the buffer, or replaces its entry, with the index of what it waits for.</summary>
+    Task Put(BufferedChangeRow buffered, CancellationToken cancellationToken);
+
+    /// <summary>Lets a change leave the buffer, with its index entries.</summary>
+    Task Unbuffer(ChangeId change, CancellationToken cancellationToken);
+
+    /// <summary>Records a rejection, or replaces the record of the same change.</summary>
+    Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken);
+
+    /// <summary>Writes what the transaction has written so far, inside it, so that later reads see it.</summary>
+    Task Flush(CancellationToken cancellationToken);
 }
 
 /// <summary>What a transaction keeps when it ends: its result, whether it commits, and the counter to store.</summary>

@@ -105,7 +105,94 @@ public sealed class SiteStoreTests
         }
     }
 
+    [Fact]
+    public async Task Every_removal_of_a_replicated_row_is_recorded_with_its_cause_where_rows_are_stored_and_none_is_recorded_until_one_is_removed()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        await store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
+        var first = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000011"));
+        var second = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000012"));
+        await store.Transactions.Run(new CreateProject(first, Now(Start)), TestContext.Current.CancellationToken);
+        await store.Transactions.Run(new CreateProject(second, Now(Start.AddSeconds(1))), TestContext.Current.CancellationToken);
+        Assert.Empty(await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken));
+
+        var purged = new EntityRef(EntityKind.Project, first);
+        await store.Transactions.Run(new RemoveProjects([(first, RemovalCause.Purge, purged), (second, RemovalCause.Other, null)]), TestContext.Current.CancellationToken);
+
+        var removals = await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken);
+        Assert.Equal(
+            [
+                new RowRemovalRow { Number = 1, Table = "Project", Row = purged, Cause = RemovalCause.Purge, PurgedEntity = purged },
+                new RowRemovalRow { Number = 2, Table = "Project", Row = new EntityRef(EntityKind.Project, second), Cause = RemovalCause.Other },
+            ],
+            removals);
+        Assert.Empty(await store.Read(r => r.All<ProjectRow>(default), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_stream_is_read_in_a_range_in_sequence_order_and_never_past_the_range_or_the_limit()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        await store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
+        for (var i = 1; i <= 6; i++)
+        {
+            var id = new EntityId(new Guid(0x01900000, 0, 0x7000, [0x80, 0, 0, 0, 0, 0, 0, (byte)i]));
+            await store.Transactions.Run(new CreateProject(id, Now(Start.AddSeconds(i))), TestContext.Current.CancellationToken);
+        }
+
+        var stream = new OriginStream(Site, Incarnation);
+        var range = await store.Read(r => r.ChangesOfStream(stream, new Sequence(1), new Sequence(5), 3, default), TestContext.Current.CancellationToken);
+        Assert.Equal([2L, 3L, 4L], range.Select(c => c.Sequence.Value));
+        var rest = await store.Read(r => r.ChangesOfStream(stream, new Sequence(4), new Sequence(5), 100, default), TestContext.Current.CancellationToken);
+        Assert.Equal([5L], rest.Select(c => c.Sequence.Value));
+        var other = await store.Read(
+            r => r.ChangesOfStream(new OriginStream(Site, new IncarnationId(Guid.Parse("0b000000-0000-0000-0000-000000000099"))), Sequence.Zero, new Sequence(100), 100, default),
+            TestContext.Current.CancellationToken);
+        Assert.Empty(other);
+    }
+
+    [Fact]
+    public void The_model_declares_a_role_for_every_column_of_every_replicated_table_and_marks_the_site_local_tables()
+    {
+        var tables = SiteModel.Describe();
+
+        var replicated = tables.Where(t => t.IsReplicated).ToList();
+        Assert.Contains(replicated, t => t.Name == "Page");
+        Assert.All(replicated, t => Assert.NotNull(t.Identity));
+        var undeclared = replicated.SelectMany(t => t.Columns.Where(c => c.Role is null).Select(c => $"{t.Name}.{c.Name}")).ToList();
+        Assert.Empty(undeclared);
+        Assert.All(replicated.SelectMany(t => t.Columns), c => Assert.NotEqual(ColumnRole.Count, c.Role));
+        Assert.All(
+            tables.Where(t => t.Name is "Change" or "SiteCounter" or "ReplicationCursor" or "ReplicationPeer" or "BufferedChange" or "RowRemoval"),
+            t => Assert.False(t.IsReplicated, $"{t.Name} is not replicated."));
+        var membership = Assert.Single(tables, t => t.Name == "ProjectMembership");
+        var relation = Assert.IsType<RelationModel>(membership.Relation);
+        Assert.Equal(["ProjectId", "PrincipalId"], relation.DerivedFrom);
+        Assert.Equal(("Role", "None"), (relation.RemovalColumn, relation.RemovedValue));
+        Assert.Equal(RowIdentity.Derived, membership.Identity);
+    }
+
     private static ClockNow Now(DateTimeOffset wall) => new(wall, new MonotonicReading(Boot, TimeSpan.FromTicks(77)));
+
+    /// <summary>Removes projects, each with the cause its remover declares.</summary>
+    private sealed class RemoveProjects(IReadOnlyList<(EntityId Id, RemovalCause Cause, EntityRef? Purged)> removals) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            foreach (var (id, cause, purged) in removals)
+            {
+                writer.Remove((await writer.Find<ProjectRow>(id, cancellationToken))!, cause, purged);
+            }
+
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
 
     private static ProjectRow ProjectRowOf(EntityId id, Hlc hlc) => new()
     {

@@ -47,12 +47,26 @@ public abstract record ReplicatedRow : IReplicatedRow
 }
 
 /// <summary>
+/// A row that two sites, or two incarnations of one site, can create independently, being keyed by
+/// a derived identifier or by what it belongs to (N-2). Its coordinates are those of the creation
+/// that wins (N-3): the lowest site id, then the lowest HLC, so it keeps that creation's HLC beside
+/// them for the next creation to be compared with (D-7).
+/// </summary>
+public interface IContestedRow : IReplicatedRow
+{
+    /// <summary>The HLC of the creation whose coordinates the row records.</summary>
+    Hlc OriginHlc { get; }
+}
+
+/// <summary>
 /// <c>Site</c>: one row per site, keyed by its identifier, so two creations of it are one row
 /// (N-2). The current incarnation with its adoption HLC (<c>CurrentIncarnationHlc</c>, I-4), the
 /// grow-only retired map (I-3), and what the site serves (written only by the site itself, R-7).
 /// </summary>
-public sealed record SiteRow : ReplicatedRow
+public sealed record SiteRow : ReplicatedRow, IContestedRow
 {
+    public required Hlc OriginHlc { get; init; }
+
     public required SiteId Id { get; init; }
 
     public required string Name { get; init; }
@@ -85,8 +99,10 @@ public enum PrincipalKind
 /// <c>Principal</c>: a user or group. A local principal's key is a UUID v7 (N-1); a directory
 /// principal's is derived from provider, realm and external identifier (N-2).
 /// </summary>
-public sealed record PrincipalRow : ReplicatedRow
+public sealed record PrincipalRow : ReplicatedRow, IContestedRow
 {
+    public required Hlc OriginHlc { get; init; }
+
     public required EntityId Id { get; init; }
 
     public required PrincipalKind Kind { get; init; }
@@ -112,8 +128,10 @@ public sealed record PrincipalRow : ReplicatedRow
 /// <c>LocalCredential</c>: the password of a local account, keyed by the principal it belongs to,
 /// so two creations at two sites are one row (N-2). An empty hash means no password has been set.
 /// </summary>
-public sealed record LocalCredentialRow : ReplicatedRow
+public sealed record LocalCredentialRow : ReplicatedRow, IContestedRow
 {
+    public required Hlc OriginHlc { get; init; }
+
     public required EntityId PrincipalId { get; init; }
 
     public required string PasswordHash { get; init; }
@@ -142,8 +160,10 @@ public enum SystemRole
 /// <c>RoleAssignment</c>: one row per subject and system role, with an identifier derived from both
 /// (N-2, R-3); a revocation writes <see cref="IsRevoked"/> and keeps the row.
 /// </summary>
-public sealed record RoleAssignmentRow : ReplicatedRow
+public sealed record RoleAssignmentRow : ReplicatedRow, IContestedRow
 {
+    public required Hlc OriginHlc { get; init; }
+
     public required EntityId Id { get; init; }
 
     public required PrincipalKind SubjectKind { get; init; }

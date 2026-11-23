@@ -12,65 +12,29 @@ public sealed partial class SiteService
     /// <summary>The display name of the principal background jobs act as.</summary>
     public const string JobsName = "Background jobs";
 
-    /// <summary>
-    /// The derived identifier of a role assignment (N-2, R-3): tagged with its kind, from the
-    /// subject's kind, the subject and the role, in that order, each kind and role by its stable code.
-    /// </summary>
+    /// <summary>The derived identifier of a role assignment (N-2, R-3); see <see cref="DerivedIds.RoleAssignment"/>.</summary>
     public static EntityId RoleAssignmentId(PrincipalKind subjectKind, EntityId subject, SystemRole role) =>
-        new CanonicalInputs(EntityKind.RoleAssignment)
-            .Add((int)subjectKind)
-            .Add(subject.Value)
-            .Add((int)role)
-            .Identifier();
+        DerivedIds.RoleAssignment(subjectKind, subject, role);
 
-    /// <summary>Writes the site row of an instance's own site and logs it (R-7: only the site writes it).</summary>
-    private static Coordinates LogOwnSite(StampedWriter writer, SiteRow? existing, SitePayload payload)
+    /// <summary>
+    /// Writes the site row of an instance's own site and logs it (R-7: only the site writes it): its
+    /// creation where the rows hold none, an update otherwise, which leaves its coordinates (N-3).
+    /// </summary>
+    private static Task<ChangeEnvelope> LogOwnSite(StampedWriter writer, SiteRow? existing, SitePayload payload)
     {
         var entity = new EntityRef(EntityKind.Site, new EntityId(writer.Environment.Site.Value));
-        var origin = writer.Log(entity, existing is null ? OperationKind.Create : OperationKind.Update, PurgeScope.Empty, payload, actor: null);
-        var fields = existing?.FieldHlcs.Where(f => f.Key is not (nameof(SiteRow.Name) or nameof(SiteRow.ServedEmbeddingSpaces)))
-            ?? [];
-        var row = new SiteRow
-        {
-            Id = writer.Environment.Site,
-            Name = payload.Name,
-            CreatedAt = payload.CreatedAt,
-            CurrentIncarnation = payload.CurrentIncarnation,
-            CurrentIncarnationHlc = writer.Hlc,
-            RetiredIncarnations = payload.RetiredIncarnations,
-            ServedEmbeddingSpaces = payload.ServedEmbeddingSpaces,
-            FieldHlcs = new ValueMap<string, Hlc>(fields.Concat(writer.FieldHlcs(nameof(SiteRow.Name), nameof(SiteRow.ServedEmbeddingSpaces)))),
-            UpdatedHlc = writer.Hlc,
-            Origin = existing?.Origin ?? origin,
-        };
-        if (existing is null)
-        {
-            writer.Data.Add(row);
-        }
-        else
-        {
-            writer.Data.Replace(row);
-        }
-
-        return origin;
+        return writer.Record(entity, existing is null ? OperationKind.Create : OperationKind.Update, PurgeScope.Empty, payload, actor: null);
     }
 
-    private static EntityRef CreatePrincipal(StampedWriter writer, string displayName)
+    private static async Task<EntityRef> CreatePrincipal(StampedWriter writer, string displayName)
     {
-        var id = writer.Environment.NewId();
-        var entity = new EntityRef(EntityKind.Principal, id);
-        var payload = new PrincipalPayload(PrincipalKind.User, displayName, null, null, null, IsDisabled: false);
-        var origin = writer.Log(entity, OperationKind.Create, PurgeScope.Empty, payload, actor: null);
-        writer.Data.Add(new PrincipalRow
-        {
-            Id = id,
-            Kind = payload.Kind,
-            DisplayName = payload.DisplayName,
-            IsDisabled = payload.IsDisabled,
-            FieldHlcs = writer.FieldHlcs(nameof(PrincipalRow.DisplayName), nameof(PrincipalRow.IsDisabled)),
-            UpdatedHlc = writer.Hlc,
-            Origin = origin,
-        });
+        var entity = new EntityRef(EntityKind.Principal, writer.Environment.NewId());
+        await writer.Record(
+            entity,
+            OperationKind.Create,
+            PurgeScope.Empty,
+            new PrincipalPayload(PrincipalKind.User, displayName, null, null, null, IsDisabled: false),
+            actor: null);
         return entity;
     }
 
@@ -98,45 +62,36 @@ public sealed partial class SiteService
             var stamp = Stamp.Decide(first, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer: false).Stamp
                 ?? throw new InvalidOperationException("A first start is always accepted (T-5).");
             var runTime = site.CurrentRunTime();
-            var stamped = StampedWriter.Open(environment, writer, stamp, runTime);
+            var stamped = await StampedWriter.Open(environment, writer, stamp, runTime, cancellationToken);
 
-            LogOwnSite(stamped, null, new SitePayload(
-                environment.Name, now.WallClock, first.Incarnation!.Value, ValueMap<IncarnationId, Sequence>.Empty, ValueSet<EntityId>.Empty));
+            await LogOwnSite(stamped, null, new SitePayload(
+                environment.Name,
+                now.WallClock,
+                first.Incarnation!.Value,
+                stamped.Hlc,
+                ValueMap<IncarnationId, Sequence>.Empty,
+                ValueSet<EntityId>.Empty));
 
-            var administrator = CreatePrincipal(stamped, AdministratorName);
-            var credential = new EntityRef(EntityKind.LocalCredential, administrator.Id);
-            var credentialPayload = new LocalCredentialPayload(string.Empty, IsEnabled: true, IsBreakGlass: false, MustChangePassword: true);
-            var credentialOrigin = stamped.Log(credential, OperationKind.Create, PurgeScope.Empty, credentialPayload, actor: null);
-            writer.Add(new LocalCredentialRow
-            {
-                PrincipalId = administrator.Id,
-                PasswordHash = credentialPayload.PasswordHash,
-                IsEnabled = credentialPayload.IsEnabled,
-                IsBreakGlass = credentialPayload.IsBreakGlass,
-                MustChangePassword = credentialPayload.MustChangePassword,
-                FieldHlcs = stamped.FieldHlcs(
-                    nameof(LocalCredentialRow.PasswordHash), nameof(LocalCredentialRow.IsEnabled),
-                    nameof(LocalCredentialRow.IsBreakGlass), nameof(LocalCredentialRow.MustChangePassword)),
-                UpdatedHlc = stamped.Hlc,
-                Origin = credentialOrigin,
-            });
+            var administrator = await CreatePrincipal(stamped, AdministratorName);
+            await stamped.Record(
+                new EntityRef(EntityKind.LocalCredential, administrator.Id),
+                OperationKind.Create,
+                PurgeScope.Empty,
+                new LocalCredentialPayload(string.Empty, IsEnabled: true, IsBreakGlass: false, MustChangePassword: true),
+                actor: null,
+                new ValueSet<EntityRef>([administrator]));
 
-            var roleId = RoleAssignmentId(PrincipalKind.User, administrator.Id, SystemRole.SystemAdministrator);
-            var rolePayload = new RoleAssignmentPayload(PrincipalKind.User, administrator.Id, SystemRole.SystemAdministrator, IsRevoked: false);
-            var roleOrigin = stamped.Log(new EntityRef(EntityKind.RoleAssignment, roleId), OperationKind.Create, PurgeScope.Empty, rolePayload, actor: null);
-            writer.Add(new RoleAssignmentRow
-            {
-                Id = roleId,
-                SubjectKind = rolePayload.SubjectKind,
-                SubjectId = rolePayload.SubjectId,
-                SystemRole = rolePayload.SystemRole,
-                IsRevoked = rolePayload.IsRevoked,
-                UpdatedHlc = stamped.Hlc,
-                Origin = roleOrigin,
-            });
+            var roleId = DerivedIds.RoleAssignment(PrincipalKind.User, administrator.Id, SystemRole.SystemAdministrator);
+            await stamped.Record(
+                new EntityRef(EntityKind.RoleAssignment, roleId),
+                OperationKind.SetMember,
+                PurgeScope.Empty,
+                new RoleAssignmentPayload(PrincipalKind.User, administrator.Id, SystemRole.SystemAdministrator, IsRevoked: false, Created: true),
+                actor: null,
+                new ValueSet<EntityRef>([administrator]));
 
-            var jobs = CreatePrincipal(stamped, JobsName);
-            stamped.Audit(
+            var jobs = await CreatePrincipal(stamped, JobsName);
+            await stamped.Audit(
                 AuditClass.Administrative,
                 AuditActions.SiteInitialised,
                 null,

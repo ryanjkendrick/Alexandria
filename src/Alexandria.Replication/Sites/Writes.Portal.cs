@@ -1,0 +1,437 @@
+using System.Security.Cryptography;
+using System.Text;
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Changes;
+
+namespace Alexandria.Replication.Sites;
+
+// The local writes of content: projects, pages and their revisions, documents and their versions,
+// attachments, moves and labels. Each validates under the exclusion and records its changes, whose
+// rows the changes' own rules write (StampedWriter.Record). Deletes and restores arrive with P0-12.
+
+/// <summary>The fields of a project an update writes; null leaves a field.</summary>
+public sealed record ProjectEdit(FieldValue<string>? RequestedKey, FieldValue<string>? Name, FieldValue<ProjectVisibility>? Visibility, FieldValue<bool>? IsArchived);
+
+/// <summary>The fields of a page an update writes: title, position, and requested parent within the project.</summary>
+public sealed record PageEdit(FieldValue<string>? Title, FieldValue<string>? Position, FieldValue<EntityId?>? RequestedParent);
+
+/// <summary>Checks a local write's inputs make, read under the exclusion.</summary>
+internal static class Valid
+{
+    /// <summary>
+    /// A project key (P-3): ASCII letters, digits and hyphens, not empty. Keys are compared and stored
+    /// in their normalised form, their lower-case form.
+    /// </summary>
+    public static string? Key(string? key) =>
+        !string.IsNullOrEmpty(key) && key.All(c => c is (>= 'a' and <= 'z') or (>= 'A' and <= 'Z') or (>= '0' and <= '9') or '-')
+            ? key.ToLowerInvariant()
+            : null;
+
+    /// <summary>
+    /// The hash and size of a file's bytes, computed when the write is made and before its
+    /// transaction takes the exclusion, so that the lock is not held for the hash. No content
+    /// measures nothing: the write's validation refuses it.
+    /// </summary>
+    public static FileBytes Measure(string? content)
+    {
+        if (content is null)
+        {
+            return default;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(content);
+        return new FileBytes(ContentHash.FromBytes(SHA256.HashData(bytes)), bytes.Length);
+    }
+
+    public static string MediaTypeOf(string fileName) =>
+        Path.GetExtension(fileName).ToLowerInvariant() switch
+        {
+            ".txt" => "text/plain",
+            ".md" => "text/markdown",
+            ".pdf" => "application/pdf",
+            ".html" or ".htm" => "text/html",
+            _ => "application/octet-stream",
+        };
+}
+
+/// <summary>Creates a project (P-3: the requested key is a register, the key a projection); its key a UUID v7 (N-1).</summary>
+public sealed class CreateProjectWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, string requestedKey, string name)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    protected override Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        Task.FromResult(Valid.Key(requestedKey) is null || name is null ? WriteRefusal.Invalid : null);
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var project = new EntityRef(EntityKind.Project, Environment.NewId());
+        await writer.Record(
+            project,
+            OperationKind.Create,
+            new PurgeScope([project]),
+            new ProjectPayload(Valid.Key(requestedKey)!, name, string.Empty, ProjectVisibility.Private, IsArchived: false),
+            actor);
+        return project;
+    }
+}
+
+/// <summary>Writes project registers, each with its own HLC (R-2).</summary>
+public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, ProjectEdit edit)
+    : LocalWrite<bool>(environment, runTime)
+{
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        return edit.RequestedKey is { } key && Valid.Key(key.Value) is null ? WriteRefusal.Invalid : null;
+    }
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var entity = new EntityRef(EntityKind.Project, project);
+        await writer.Record(
+            entity,
+            OperationKind.Update,
+            new PurgeScope([entity]),
+            new ProjectUpdatePayload(
+                edit.RequestedKey is { } key ? new FieldValue<string>(Valid.Key(key.Value)!) : null,
+                edit.Name,
+                null,
+                edit.Visibility,
+                edit.IsArchived),
+            actor);
+        return true;
+    }
+}
+
+/// <summary>
+/// Creates a page with its first revision, two changes in one transaction so that no revision text
+/// travels in the page's own change (X-9). The page needs its project and its requested parent, a
+/// page of the same project (D-1).
+/// </summary>
+public sealed class CreatePageWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string text, EntityId? parent, string? position)
+    : LocalWrite<(EntityRef Page, EntityRef Revision)>(environment, runTime)
+{
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || text is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        return parent is { } id && (await reader.Find<PageRow>(id, cancellationToken))?.ProjectId != project ? WriteRefusal.Invalid : null;
+    }
+
+    protected override async Task<(EntityRef Page, EntityRef Revision)> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var page = new EntityRef(EntityKind.Page, Environment.NewId());
+        var projectRef = new EntityRef(EntityKind.Project, project);
+        var dependencies = parent is { } id ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.Page, id)]) : new ValueSet<EntityRef>([projectRef]);
+        await writer.Record(page, OperationKind.Create, new PurgeScope([page]), new PagePayload(project, parent, title, position ?? string.Empty), actor, dependencies);
+        var revision = await PageWrites.AddRevision(writer, actor, page, null, ValueSet<EntityId>.Empty, text);
+        return (page, revision);
+    }
+}
+
+/// <summary>Writes page registers with their per-field HLCs (R-2); a requested parent is a page of the same project.</summary>
+public sealed class UpdatePageWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, PageEdit edit)
+    : LocalWrite<bool>(environment, runTime)
+{
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        var row = await reader.Find<PageRow>(page, cancellationToken);
+        if (row is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        return edit.RequestedParent is { Value: { } parent } && (await reader.Find<PageRow>(parent, cancellationToken))?.ProjectId != row.ProjectId
+            ? WriteRefusal.Invalid
+            : null;
+    }
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var entity = new EntityRef(EntityKind.Page, page);
+        var dependencies = edit.RequestedParent is { Value: { } parent } ? new ValueSet<EntityRef>([new EntityRef(EntityKind.Page, parent)]) : null;
+        await writer.Record(entity, OperationKind.Update, new PurgeScope([entity]), new PageUpdatePayload(edit.Title, edit.Position, edit.RequestedParent), actor, dependencies);
+        return true;
+    }
+}
+
+/// <summary>
+/// Moves a page or document into a project: its <c>ProjectId</c> register, whose write's coordinates
+/// become its membership coordinates (N-3), and for a page its requested parent. With descendants,
+/// every page that this site sees below it by the requested parents of the pages of its project is
+/// moved too, each by a change of its own in tree order and keeping its own parent register, all in
+/// the one transaction.
+/// </summary>
+public sealed class MoveWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityRef target, EntityId project, EntityId? parent, bool withDescendants)
+    : LocalWrite<bool>(environment, runTime)
+{
+    private readonly List<EntityId> _descendants = [];
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (await reader.Find<ProjectRow>(project, cancellationToken) is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        if (target.Kind == EntityKind.Document)
+        {
+            return await reader.Find<DocumentRow>(target.Id, cancellationToken) is null || parent is not null ? WriteRefusal.Invalid : null;
+        }
+
+        var page = target.Kind == EntityKind.Page ? await reader.Find<PageRow>(target.Id, cancellationToken) : null;
+        if (page is null || (parent is { } id && (id == target.Id || (await reader.Find<PageRow>(id, cancellationToken))?.ProjectId != project)))
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        if (withDescendants)
+        {
+            var pages = (await reader.All<PageRow>(cancellationToken)).Where(p => p.ProjectId == page.ProjectId).ToList();
+            var seen = new HashSet<EntityId> { target.Id };
+            var level = new List<EntityId> { target.Id };
+            while (level.Count != 0)
+            {
+                var next = pages.Where(p => p.RequestedParentId is { } up && level.Contains(up) && seen.Add(p.Id)).Select(p => p.Id).OrderBy(i => i).ToList();
+                _descendants.AddRange(next);
+                level = next;
+            }
+        }
+
+        return null;
+    }
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var projectRef = new EntityRef(EntityKind.Project, project);
+        var dependencies = parent is { } id ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.Page, id)]) : new ValueSet<EntityRef>([projectRef]);
+        var payload = new MovePayload(project, target.Kind == EntityKind.Page ? new FieldValue<EntityId?>(parent) : null);
+        await writer.Record(target, OperationKind.Move, new PurgeScope([target]), payload, actor, dependencies);
+        foreach (var descendant in _descendants)
+        {
+            var entity = new EntityRef(EntityKind.Page, descendant);
+            await writer.Record(entity, OperationKind.Move, new PurgeScope([entity]), new MovePayload(project, null), actor, new ValueSet<EntityRef>([projectRef]));
+        }
+
+        return true;
+    }
+}
+
+/// <summary>
+/// Adds a revision to a page or a version to a document (<c>AddRevision</c>): its parent and the
+/// revisions it merges from are revisions of the same page or document (P-4), and are dependencies
+/// of the change with its owner (D-1, D-3). A version's file name is its parent's when none is given.
+/// </summary>
+public sealed class AddRevisionWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityRef target, EntityId parent, ValueSet<EntityId> mergedFrom, string content, string? fileName)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    private readonly FileBytes _bytes = target.Kind == EntityKind.Document ? Valid.Measure(content) : default;
+    private string _fileName = string.Empty;
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (content is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        if (target.Kind == EntityKind.Page)
+        {
+            if (await reader.Find<PageRow>(target.Id, cancellationToken) is null)
+            {
+                return WriteRefusal.Invalid;
+            }
+
+            foreach (var revision in mergedFrom.Add(parent))
+            {
+                if ((await reader.Find<PageRevisionRow>(revision, cancellationToken))?.PageId != target.Id)
+                {
+                    return WriteRefusal.Invalid;
+                }
+            }
+
+            return null;
+        }
+
+        if (target.Kind != EntityKind.Document || await reader.Find<DocumentRow>(target.Id, cancellationToken) is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        foreach (var version in mergedFrom.Add(parent))
+        {
+            var row = await reader.Find<DocumentVersionRow>(version, cancellationToken);
+            if (row?.DocumentId != target.Id)
+            {
+                return WriteRefusal.Invalid;
+            }
+
+            if (version == parent)
+            {
+                _fileName = fileName ?? row.FileName;
+            }
+        }
+
+        return null;
+    }
+
+    protected override Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken) =>
+        target.Kind == EntityKind.Page
+            ? PageWrites.AddRevision(writer, actor, target, parent, mergedFrom, content)
+            : PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, _bytes);
+}
+
+/// <summary>Creates a document with its first version, two changes in one transaction (X-9).</summary>
+public sealed class CreateDocumentWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string fileName, string content, string folderPath)
+    : LocalWrite<(EntityRef Document, EntityRef Version)>(environment, runTime)
+{
+    private readonly FileBytes _bytes = Valid.Measure(content);
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || fileName is null || content is null || folderPath is null
+            ? WriteRefusal.Invalid
+            : null;
+
+    protected override async Task<(EntityRef Document, EntityRef Version)> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var document = new EntityRef(EntityKind.Document, Environment.NewId());
+        await writer.Record(
+            document,
+            OperationKind.Create,
+            new PurgeScope([document]),
+            new DocumentPayload(project, folderPath, title),
+            actor,
+            new ValueSet<EntityRef>([new EntityRef(EntityKind.Project, project)]));
+        var version = await PageWrites.AddVersion(writer, actor, document, null, ValueSet<EntityId>.Empty, fileName, _bytes);
+        return (document, version);
+    }
+}
+
+/// <summary>Writes document metadata registers (R-2).</summary>
+public sealed class UpdateDocumentWrite(
+    SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId document, FieldValue<string>? title, FieldValue<string>? folderPath)
+    : LocalWrite<bool>(environment, runTime)
+{
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        await reader.Find<DocumentRow>(document, cancellationToken) is null ? WriteRefusal.Invalid : null;
+
+    protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var entity = new EntityRef(EntityKind.Document, document);
+        await writer.Record(entity, OperationKind.Update, new PurgeScope([entity]), new DocumentUpdatePayload(folderPath, title), actor);
+        return true;
+    }
+}
+
+/// <summary>Attaches a file to a page; its bytes are named by their hash, which the change lists among its blobs (K-5).</summary>
+public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, string fileName, string content)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    private readonly FileBytes _bytes = Valid.Measure(content);
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        await reader.Find<PageRow>(page, cancellationToken) is null || fileName is null || content is null ? WriteRefusal.Invalid : null;
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        var attachment = new EntityRef(EntityKind.Attachment, Environment.NewId());
+        var pageRef = new EntityRef(EntityKind.Page, page);
+        var hash = _bytes.Hash;
+        await writer.Record(
+            attachment,
+            OperationKind.Create,
+            new PurgeScope([attachment, pageRef]),
+            new AttachmentPayload(page, hash, fileName, Valid.MediaTypeOf(fileName)),
+            actor,
+            new ValueSet<EntityRef>([pageRef]),
+            blobHashes: new ValueSet<ContentHash>([hash]));
+        return attachment;
+    }
+}
+
+/// <summary>
+/// Creates a label, its identifier derived from its normalised name (N-2). A label this site holds
+/// already is not created again: the write returns it and logs nothing.
+/// </summary>
+public sealed class CreateLabelWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, string name)
+    : LocalWrite<EntityRef>(environment, runTime)
+{
+    private bool _exists;
+
+    private EntityRef Label => new(EntityKind.Label, DerivedIds.Label(name));
+
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (name is null || DerivedIds.NormalisedLabel(name).Length == 0)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        _exists = await reader.Find<LabelRow>(Label.Id, cancellationToken) is not null;
+        return null;
+    }
+
+    protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
+    {
+        if (!_exists)
+        {
+            await writer.Record(Label, OperationKind.Create, PurgeScope.Empty, new LabelPayload(DerivedIds.NormalisedLabel(name)), actor);
+        }
+
+        return Label;
+    }
+
+    protected override bool ShouldCommit(StampedWriter writer) => !_exists;
+}
+
+/// <summary>The revision and version changes the content writes share.</summary>
+internal static class PageWrites
+{
+    public static async Task<EntityRef> AddRevision(StampedWriter writer, EntityId actor, EntityRef page, EntityId? parent, ValueSet<EntityId> mergedFrom, string text)
+    {
+        var revision = new EntityRef(EntityKind.PageRevision, writer.Environment.NewId());
+        await writer.Record(
+            revision,
+            OperationKind.AddRevision,
+            new PurgeScope([revision, page]),
+            new RevisionPayload(text),
+            actor,
+            GraphDependencies(page, EntityKind.PageRevision, parent, mergedFrom),
+            new RevisionGraphFields(page, parent, mergedFrom));
+        return revision;
+    }
+
+    public static async Task<EntityRef> AddVersion(
+        StampedWriter writer, EntityId actor, EntityRef document, EntityId? parent, ValueSet<EntityId> mergedFrom, string fileName, FileBytes bytes)
+    {
+        var version = new EntityRef(EntityKind.DocumentVersion, writer.Environment.NewId());
+        await writer.Record(
+            version,
+            OperationKind.AddRevision,
+            new PurgeScope([version, document]),
+            new VersionPayload(bytes.Hash, fileName, Valid.MediaTypeOf(fileName), bytes.Size),
+            actor,
+            GraphDependencies(document, EntityKind.DocumentVersion, parent, mergedFrom),
+            new RevisionGraphFields(document, parent, mergedFrom),
+            new ValueSet<ContentHash>([bytes.Hash]));
+        return version;
+    }
+
+    /// <summary>The owner, the parent and the merged-from revisions: the graph a revision needs whole (D-3).</summary>
+    private static ValueSet<EntityRef> GraphDependencies(EntityRef owner, EntityKind kind, EntityId? parent, ValueSet<EntityId> mergedFrom) =>
+        new([owner, .. (parent is { } p ? mergedFrom.Add(p) : mergedFrom).Select(r => new EntityRef(kind, r))]);
+}
+
+/// <summary>The hash and size of a file's bytes, measured before the write's transaction.</summary>
+internal readonly record struct FileBytes(ContentHash Hash, long Size);

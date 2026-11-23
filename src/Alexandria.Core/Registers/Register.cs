@@ -10,3 +10,9 @@ namespace Alexandria.Core;
 /// write a register keeps is R-1, not a property of this type.
 /// </summary>
 public readonly record struct Register<T>(T Value, Hlc Hlc);
+
+/// <summary>
+/// A field an update writes, with the value it writes, which may be a removed or empty value; a
+/// field the update leaves alone is written as null, not as a value.
+/// </summary>
+public readonly record struct FieldValue<T>(T Value);

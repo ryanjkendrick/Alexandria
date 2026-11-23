@@ -3,7 +3,8 @@ namespace Alexandria.Core;
 /// <summary>
 /// A reading of a site's running-time counter (K-2, <c>SiteCounter.RunTime</c>,
 /// <c>Change.StoredRunTime</c>): the time the service has run, persisted, advanced only from the
-/// suspend-counting monotonic clock while the service runs, never set from the wall clock. An age
+/// monotonic clock of awake time, which does not count suspend, while the service runs, and never
+/// set from the wall clock: time switched off or suspended is not counted (K-2). An age
 /// on this clock is the difference of two readings at the same site; readings from two sites are
 /// never compared.
 /// </summary>

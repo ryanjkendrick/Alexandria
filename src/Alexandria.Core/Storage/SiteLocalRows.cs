@@ -26,10 +26,19 @@ public sealed record SiteCounter
     /// <summary>The site's HLC: the last it stamped or observed (T-3).</summary>
     public Hlc? LastHlc { get; init; }
 
-    /// <summary>The boot during which <see cref="LastHlc"/> was stamped or moved.</summary>
+    /// <summary>
+    /// The HLC this site itself stamped last, the guard's first reference within the boot of
+    /// <see cref="LastHlcBoot"/> (T-5). A received change raises <see cref="LastHlc"/> and never
+    /// this: another site's HLC is no evidence about this site's own clock. Null on an instance
+    /// that loaded a seed or a backup and has stamped nothing since, which T-5 judges against the
+    /// last HLC its rows hold.
+    /// </summary>
+    public Hlc? LastStampedHlc { get; init; }
+
+    /// <summary>The boot during which <see cref="LastStampedHlc"/> was stamped.</summary>
     public BootId? LastHlcBoot { get; init; }
 
-    /// <summary>The suspend-counting monotonic reading at that moment.</summary>
+    /// <summary>The suspend-counting monotonic reading at that stamp.</summary>
     public TimeSpan? LastHlcBootClock { get; init; }
 
     /// <summary>The wall clock at the last corroboration.</summary>
@@ -77,7 +86,12 @@ public sealed record SiteCounter
             ? new Corroboration(wall, new MonotonicReading(boot, clock))
             : null;
 
-    public ClockEvidence Evidence => new(LastHlc, LastHlcAt, AcceptedWhenBootBegan);
+    /// <summary>
+    /// What the guard judges from (T-5): the HLC this site stamped last with the reading at that
+    /// stamp, or the site's HLC where it has stamped nothing since its rows were loaded; and the
+    /// time accepted when the boot began.
+    /// </summary>
+    public ClockEvidence Evidence => new(LastStampedHlc ?? LastHlc, LastHlcAt, AcceptedWhenBootBegan);
 
     /// <summary>
     /// The counter after the time a boot begins with is accepted now (T-5): it is the guard's
@@ -112,29 +126,22 @@ public sealed record SiteCounter
     }
 
     /// <summary>
-    /// The counter after its clock observed an HLC (T-3, I-6). The clock moves only when the observed
-    /// HLC is higher; the monotonic reading is then taken as the evidence beside it, unless
-    /// <paramref name="now"/> is null, which leaves the evidence as it is.
+    /// The counter after its clock observed an HLC, received or reported (T-3, I-6): the clock moves
+    /// when the observed HLC is higher, and nothing else does. Another site's HLC is no evidence
+    /// about this site's own clock, so the guard's references and readings stay as they are (T-5),
+    /// whether or not a time awaits corroboration.
     /// </summary>
-    public SiteCounter Observed(Hlc observed, MonotonicReading? now)
-    {
-        if (LastHlc is { } last && observed <= last)
-        {
-            return this;
-        }
-
-        return now is { } reading
-            ? this with { LastHlc = observed, LastHlcBoot = reading.Boot, LastHlcBootClock = reading.SinceBoot }
-            : this with { LastHlc = observed };
-    }
+    public SiteCounter Observed(Hlc observed) =>
+        LastHlc is { } last && observed <= last ? this : this with { LastHlc = observed };
 
     /// <summary>
-    /// The counter of a restored or seeded instance, which T-5 judges as after a reboot: the
-    /// elapsed-time evidence, the accepted time and the corroboration readings of the database it was
-    /// loaded from are set aside (T-5).
+    /// The counter of a restored or seeded instance, which T-5 judges as after a reboot against the
+    /// last HLC its rows hold: the elapsed-time evidence, the accepted time and the corroboration
+    /// readings of the database it was loaded from are set aside (T-5).
     /// </summary>
     public SiteCounter AsAfterReboot() => this with
     {
+        LastStampedHlc = null,
         LastHlcBoot = null,
         LastHlcBootClock = null,
         AcceptedWallClock = null,
@@ -203,7 +210,144 @@ public sealed record ReplicationPeerRow
     /// <summary>Set when the peer was deregistered; a deregistered site is no longer a peer (K-4).</summary>
     public DateTimeOffset? DeregisteredAt { get; init; }
 
+    /// <summary>When the last exchange with the peer as responder completed.</summary>
+    public DateTimeOffset? LastSuccessAt { get; init; }
+
+    /// <summary>Why the last exchange with the peer was refused, until one succeeds (K-4, P-9).</summary>
+    public PeerError? LastError { get; init; }
+
+    /// <summary>What the peer last acknowledged as applied, from its own pull requests (K-1, X-3).</summary>
+    public ValueMap<OriginStream, Sequence> LastReportedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
+
+    /// <summary>The head sequences the peer reported in the last completed pull from it (X-3, T-7).</summary>
+    public ValueMap<OriginStream, Sequence> LastReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
+
+    /// <summary>The rule version the peer reported in the last exchange with it (P-9, X-3).</summary>
+    public int? LastReportedRuleVersion { get; init; }
+
+    /// <summary>The minimum compatible rule version the peer reported with it (P-9).</summary>
+    public int? LastReportedMinimumRuleVersion { get; init; }
+
+    /// <summary>
+    /// The incarnations the peer last reported, as the exchange carried them (JSON): its current
+    /// incarnation with its adoption HLC and every retired one with its fence, as it knows them for
+    /// every site. Kept for the incarnation update of I-5 and the fences of I-3, which package P0-11
+    /// builds on it.
+    /// </summary>
+    public string? LastReportedIncarnations { get; init; }
+
     public bool IsPeer => DeregisteredAt is null;
+}
+
+/// <summary>Why the last exchange with a peer was refused.</summary>
+public enum PeerError
+{
+    /// <summary>The peer has not registered this site (K-4): an alert, and no fence.</summary>
+    NotRegistered,
+
+    /// <summary>The peer deregistered this site (K-4).</summary>
+    Deregistered,
+
+    /// <summary>A rule version below the other side's minimum compatible one (P-9).</summary>
+    RuleVersion,
+}
+
+/// <summary>
+/// <c>BufferedChange</c>: a received change held until it can be judged again (D-1, D-5, D-9, T-4),
+/// its row in the log beside it with no disposition. <see cref="ReceivedAt"/> and
+/// <see cref="BufferedRunTime"/> are when it was first buffered, and stay while its reason changes.
+/// </summary>
+public sealed record BufferedChangeRow
+{
+    public required ChangeId ChangeId { get; init; }
+
+    public required SiteId OriginSite { get; init; }
+
+    public required IncarnationId OriginIncarnation { get; init; }
+
+    public required Sequence Sequence { get; init; }
+
+    public required BufferReason Reason { get; init; }
+
+    /// <summary>For <see cref="BufferReason.MissingDependencies"/>: the entities still absent.</summary>
+    public required ValueSet<EntityRef> MissingDependencies { get; init; }
+
+    public required DateTimeOffset ReceivedAt { get; init; }
+
+    public required RunningTime BufferedRunTime { get; init; }
+
+    public OriginStream Stream => new(OriginSite, OriginIncarnation);
+
+    public Coordinates Coordinates => new(OriginSite, OriginIncarnation, Sequence);
+}
+
+/// <summary>
+/// One entity a buffered change waits for, so that the changes waiting for an entity are found by
+/// an index when it arrives instead of by reading the whole buffer (D-1).
+/// </summary>
+public sealed record BufferedDependencyRow
+{
+    public required ChangeId ChangeId { get; init; }
+
+    public required EntityRef Dependency { get; init; }
+}
+
+/// <summary>
+/// A change this site rejected, at admission or by its own rule, which the change-rejected alert
+/// reports (D-7): a rejection at admission leaves no log row of its own, so it is kept here.
+/// </summary>
+public sealed record RejectedChangeRow
+{
+    public required ChangeId ChangeId { get; init; }
+
+    public required SiteId OriginSite { get; init; }
+
+    public required IncarnationId OriginIncarnation { get; init; }
+
+    public required Sequence Sequence { get; init; }
+
+    public required Hlc Hlc { get; init; }
+
+    public required EntityKind EntityType { get; init; }
+
+    public required EntityId EntityId { get; init; }
+
+    public required OperationKind Operation { get; init; }
+
+    public required RejectionReason Reason { get; init; }
+
+    public required DateTimeOffset RejectedAt { get; init; }
+
+    public Coordinates Coordinates => new(OriginSite, OriginIncarnation, Sequence);
+}
+
+/// <summary>Which removal of K-3 took a replicated row away (C-060).</summary>
+public enum RemovalCause
+{
+    Purge,
+    ActivityAuditRetention,
+    DerivedRows,
+
+    /// <summary>A removal no handler declared a cause for: none of the three K-3 allows.</summary>
+    Other,
+}
+
+/// <summary>
+/// One removal of a replicated row at this site, written by the code that stores rows whenever a
+/// replicated row is deleted, with the cause its remover declared or <see cref="RemovalCause.Other"/>
+/// when none did, so that no handler removes a row unrecorded. Numbered in the order recorded.
+/// </summary>
+public sealed record RowRemovalRow
+{
+    public required long Number { get; init; }
+
+    public required string Table { get; init; }
+
+    public required EntityRef Row { get; init; }
+
+    public required RemovalCause Cause { get; init; }
+
+    public EntityRef? PurgedEntity { get; init; }
 }
 
 /// <summary>

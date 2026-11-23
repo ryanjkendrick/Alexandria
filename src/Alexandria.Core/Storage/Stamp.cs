@@ -61,6 +61,9 @@ public sealed class Stamp
         }
     }
 
+    /// <summary>The counter the stamp was decided from, as it stood under the exclusion.</summary>
+    public SiteCounter Counter => _counter;
+
     /// <summary>The wall clock when the stamp was taken: the <c>CreatedAt</c> of the transaction's changes.</summary>
     public DateTimeOffset WallClock => _now.WallClock;
 
@@ -130,6 +133,7 @@ public sealed class Stamp
         {
             NextSequence = new Sequence(_next),
             LastHlc = _hlc,
+            LastStampedHlc = _hlc,
             LastHlcBoot = _now.Monotonic.Boot,
             LastHlcBootClock = _now.Monotonic.SinceBoot,
             RunTime = runTime,
