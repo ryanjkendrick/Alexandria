@@ -13,8 +13,8 @@ internal static class PortalRules
 {
     public static IEnumerable<ChangeRule> All() =>
     [
-        new Rule(EntityKind.Project, OperationKind.Create, ScopeRow.Project, CreateProject),
-        new Rule(EntityKind.Project, OperationKind.Update, ScopeRow.Project, UpdateProject),
+        Of<ProjectPayload>(EntityKind.Project, OperationKind.Create, ScopeRow.Project, CreateProject),
+        Of<ProjectUpdatePayload>(EntityKind.Project, OperationKind.Update, ScopeRow.Project, UpdateProject),
         Relation<ProjectMembershipRow, ProjectMembershipPayload>(
             EntityKind.ProjectMembership,
             ScopeRow.ProjectMembershipOrPolicy,
@@ -32,16 +32,16 @@ internal static class PortalRules
             r => r.UpdatedHlc,
             (held, written) => held with { Role = written.Role, UpdatedHlc = written.UpdatedHlc },
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
-        new Rule(EntityKind.Page, OperationKind.Create, ScopeRow.PageOrDocument, CreatePage),
-        new Rule(EntityKind.Page, OperationKind.Update, ScopeRow.PageOrDocument, UpdatePage),
-        new Rule(EntityKind.Page, OperationKind.Move, ScopeRow.PageOrDocument, MovePage),
-        new Rule(EntityKind.PageRevision, OperationKind.AddRevision, ScopeRow.RevisionOrVersion, AddPageRevision),
-        new Rule(EntityKind.Document, OperationKind.Create, ScopeRow.PageOrDocument, CreateDocument),
-        new Rule(EntityKind.Document, OperationKind.Update, ScopeRow.PageOrDocument, UpdateDocument),
-        new Rule(EntityKind.Document, OperationKind.Move, ScopeRow.PageOrDocument, MoveDocument),
-        new Rule(EntityKind.DocumentVersion, OperationKind.AddRevision, ScopeRow.RevisionOrVersion, AddDocumentVersion),
-        new Rule(EntityKind.Attachment, OperationKind.Create, ScopeRow.Attachment, CreateAttachment),
-        new Rule(EntityKind.Label, OperationKind.Create, ScopeRow.Empty, CreateLabel),
+        Of<PagePayload>(EntityKind.Page, OperationKind.Create, ScopeRow.PageOrDocument, CreatePage),
+        Of<PageUpdatePayload>(EntityKind.Page, OperationKind.Update, ScopeRow.PageOrDocument, UpdatePage),
+        Of<MovePayload>(EntityKind.Page, OperationKind.Move, ScopeRow.PageOrDocument, MovePage),
+        Of<RevisionPayload>(EntityKind.PageRevision, OperationKind.AddRevision, ScopeRow.RevisionOrVersion, AddPageRevision),
+        Of<DocumentPayload>(EntityKind.Document, OperationKind.Create, ScopeRow.PageOrDocument, CreateDocument),
+        Of<DocumentUpdatePayload>(EntityKind.Document, OperationKind.Update, ScopeRow.PageOrDocument, UpdateDocument),
+        Of<MovePayload>(EntityKind.Document, OperationKind.Move, ScopeRow.PageOrDocument, MoveDocument),
+        Of<VersionPayload>(EntityKind.DocumentVersion, OperationKind.AddRevision, ScopeRow.RevisionOrVersion, AddDocumentVersion),
+        Of<AttachmentPayload>(EntityKind.Attachment, OperationKind.Create, ScopeRow.Attachment, CreateAttachment),
+        Of<LabelPayload>(EntityKind.Label, OperationKind.Create, ScopeRow.Empty, CreateLabel),
         Relation<LabelAssignmentRow, LabelAssignmentPayload>(
             EntityKind.LabelAssignment,
             ScopeRow.LabelAssignment,
@@ -63,7 +63,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> CreateProject(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ProjectPayload>(change);
+        var p = Payload<ProjectPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new ProjectRow
         {
             Id = change.EntityId,
@@ -86,7 +86,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> UpdateProject(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ProjectUpdatePayload>(change);
+        var p = Payload<ProjectUpdatePayload>(change);
         return RowRules.Update<ProjectRow>(context, change.EntityId, change, held =>
         {
             var m = new FieldMerge(held.FieldHlcs, change.Hlc);
@@ -105,7 +105,7 @@ internal static class PortalRules
     /// <summary>A page, with the coordinates of its creation as those of the write its project register holds (N-3).</summary>
     private static Task<ChangeDisposition> CreatePage(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<PagePayload>(change);
+        var p = Payload<PagePayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new PageRow
         {
             Id = change.EntityId,
@@ -123,7 +123,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> UpdatePage(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<PageUpdatePayload>(change);
+        var p = Payload<PageUpdatePayload>(change);
         return RowRules.Update<PageRow>(context, change.EntityId, change, held =>
         {
             var m = new FieldMerge(held.FieldHlcs, change.Hlc);
@@ -143,7 +143,7 @@ internal static class PortalRules
     /// </summary>
     private static Task<ChangeDisposition> MovePage(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<MovePayload>(change);
+        var p = Payload<MovePayload>(change);
         return RowRules.Update<PageRow>(context, change.EntityId, change, held =>
         {
             var m = new FieldMerge(held.FieldHlcs, change.Hlc);
@@ -161,7 +161,7 @@ internal static class PortalRules
     /// <summary>A page revision: immutable history (R-5), its page and edges from the envelope's graph fields (D-3).</summary>
     private static Task<ChangeDisposition> AddPageRevision(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<RevisionPayload>(change);
+        var p = Payload<RevisionPayload>(change);
         var graph = change.RevisionGraph!;
         return RowRules.CreateOnce(context, change.EntityId, change, () => new PageRevisionRow
         {
@@ -179,7 +179,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> CreateDocument(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<DocumentPayload>(change);
+        var p = Payload<DocumentPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new DocumentRow
         {
             Id = change.EntityId,
@@ -195,7 +195,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> UpdateDocument(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<DocumentUpdatePayload>(change);
+        var p = Payload<DocumentUpdatePayload>(change);
         return RowRules.Update<DocumentRow>(context, change.EntityId, change, held =>
         {
             var m = new FieldMerge(held.FieldHlcs, change.Hlc);
@@ -210,7 +210,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> MoveDocument(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<MovePayload>(change);
+        var p = Payload<MovePayload>(change);
         return RowRules.Update<DocumentRow>(context, change.EntityId, change, held =>
         {
             var m = new FieldMerge(held.FieldHlcs, change.Hlc);
@@ -226,7 +226,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> AddDocumentVersion(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<VersionPayload>(change);
+        var p = Payload<VersionPayload>(change);
         var graph = change.RevisionGraph!;
         return RowRules.CreateOnce(context, change.EntityId, change, () => new DocumentVersionRow
         {
@@ -247,7 +247,7 @@ internal static class PortalRules
 
     private static Task<ChangeDisposition> CreateAttachment(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<AttachmentPayload>(change);
+        var p = Payload<AttachmentPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new AttachmentRow
         {
             Id = change.EntityId,
@@ -262,7 +262,7 @@ internal static class PortalRules
     /// <summary>A label, derived from its normalised name (N-2): it has no register, only its coordinates to contest.</summary>
     private static Task<ChangeDisposition> CreateLabel(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<LabelPayload>(change);
+        var p = Payload<LabelPayload>(change);
         var row = new LabelRow { Id = change.EntityId, Name = p.Name, OriginHlc = change.Hlc, Origin = change.Coordinates };
         return RowRules.CreateContested(
             context,

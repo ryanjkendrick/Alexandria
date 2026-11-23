@@ -1,3 +1,4 @@
+using System.Text.Json.Nodes;
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
@@ -10,8 +11,9 @@ using Microsoft.Data.Sqlite;
 namespace Alexandria.Replication.Tests.Product;
 
 // The exchange of P0-9 driven directly on two site services, for what the specification tests cannot
-// reach: what a responder serves and refuses, a batch abandoned before it commits, and a received
-// change that is no evidence about a rebooted clock (the lead's ruling on T-5).
+// reach: what a responder serves and refuses, a batch abandoned before it commits, a received change
+// that is no evidence about a rebooted clock (the lead's ruling on T-5), and a change whose payload
+// this build cannot read.
 public sealed class ExchangeTests
 {
     private static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-00000000000a"));
@@ -158,6 +160,47 @@ public sealed class ExchangeTests
         Assert.True(accepted.Hlc > written.Hlc, "T-3: B stamps above every HLC it received.");
     }
 
+    [Fact]
+    public async Task A_change_whose_payload_this_build_cannot_read_waits_as_unknown_holds_the_applied_watermark_and_breaks_no_later_exchange()
+    {
+        await using var pair = await Pair.Create();
+        var before = (await pair.A.Site.CreateProject(pair.Administrator, "p0", "Project 0", Cancel)).Changes.Single();
+        var unreadable = (await pair.A.Site.CreateProject(pair.Administrator, "p1", "Project 1", Cancel)).Changes.Single();
+        var project = unreadable.Entity.Id;
+        var dependent = (await pair.A.Site.UpdateProject(pair.Administrator, project, new ProjectEdit(null, new FieldValue<string>("Renamed"), null, null), Cancel)).Changes.Single();
+        var after = (await pair.A.Site.CreateProject(pair.Administrator, "p3", "Project 3", Cancel)).Changes.Single();
+
+        // The link delivers the creation of p1 with a number where its name, text, is expected.
+        var link = new Tampering(pair.A.Site, SiteB, unreadable.Id);
+        var pulled = await pair.B.Site.Pull(SiteA, link, Cancel);
+
+        Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
+        var delivered = pulled.Delivered.ToDictionary(d => d.Id);
+        Assert.Equal(BufferReason.UnknownOperation, delivered[unreadable.Id].Buffered);
+        Assert.Equal(BufferReason.MissingDependencies, delivered[dependent.Id].Buffered);
+        Assert.Equal(ChangeDisposition.Applied, delivered[before.Id].Disposition);
+        Assert.Equal(ChangeDisposition.Applied, delivered[after.Id].Disposition);
+        var cursor = Assert.Single(await pair.B.Read(r => r.Cursors(default)), c => c.OriginSite == SiteA);
+        Assert.Equal(after.Coordinates.Sequence, cursor.ReceivedSequence);
+        Assert.Equal(unreadable.Coordinates.Sequence.Value - 1, cursor.AppliedWatermark.Value);
+        var alert = Assert.Single((await pair.B.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.BufferedUnknown);
+        Assert.Equal([unreadable.Id], alert.Changes.Select(c => c.Id));
+
+        // The handshake of every later exchange judges the whole buffer again, the unreadable change
+        // in it, which goes on waiting; nothing throws.
+        var handshake = await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel);
+        var again = await pair.B.Site.Pull(SiteA, pair.LinkFromBToA, Cancel);
+
+        Assert.Equal((ExchangeOutcome.Completed, ExchangeOutcome.Completed), (handshake.Outcome, again.Outcome));
+        Assert.Empty(handshake.FromBuffer);
+        Assert.Empty(again.FromBuffer);
+        var buffer = (await pair.B.Read(r => r.Buffer(default))).ToDictionary(b => b.ChangeId, b => b.Reason);
+        Assert.Equal(BufferReason.UnknownOperation, buffer[unreadable.Id]);
+        Assert.Equal(BufferReason.MissingDependencies, buffer[dependent.Id]);
+        Assert.Equal(unreadable.Coordinates.Sequence.Value - 1, Assert.Single(await pair.B.Read(r => r.Cursors(default)), c => c.OriginSite == SiteA).AppliedWatermark.Value);
+        Assert.Equal(["Project 0", "Project 3"], (await pair.B.Read(r => r.All<ProjectRow>(default))).Select(p => p.Name).Order());
+    }
+
     private static async Task<ChangesAnswer> Ask(SiteService responder, SiteId caller, ChangesRequest request) =>
         Assert.IsType<ChangesAnswer>(ReplicationMessage.FromBytes(await responder.Respond(caller, request.ToBytes(), Cancel)));
 
@@ -287,6 +330,29 @@ public sealed class ExchangeTests
     {
         public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
             await peer.Respond(caller, request, cancellationToken);
+    }
+
+    /// <summary>A link that delivers one change with a number where the text of its name is expected.</summary>
+    private sealed class Tampering(SiteService peer, SiteId caller, ChangeId target) : IPeerLink
+    {
+        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+        {
+            var answer = await peer.Respond(caller, request, cancellationToken);
+            if (ReplicationMessage.FromBytes(answer) is not ChangesAnswer changes)
+            {
+                return answer;
+            }
+
+            return (changes with { Changes = [.. changes.Changes.Select(c => c.Id == target ? c with { Payload = NumberForName(c.Payload!) } : c)] }).ToBytes();
+        }
+
+        private static string NumberForName(string payload)
+        {
+            var json = JsonNode.Parse(payload)!.AsObject();
+            Assert.True(json.ContainsKey("Name"), payload);
+            json["Name"] = 42;
+            return json.ToJsonString();
+        }
     }
 
     private sealed class AbandonAfter(int count) : IBatchObserver

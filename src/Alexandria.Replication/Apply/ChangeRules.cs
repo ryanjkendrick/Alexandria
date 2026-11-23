@@ -56,6 +56,9 @@ public static class ChangeRules
     /// <summary>A write to an existing row of user history that is not its creation: rejected and reported (R-5).</summary>
     private sealed class SecondWriteRule(ChangeType type) : ChangeRule(type.Entity, type.Operation, ScopeRow.Empty)
     {
+        /// <summary>A second write is rejected by what it is, whatever its payload holds.</summary>
+        public override bool CanRead(ChangeEnvelope change) => true;
+
         public override Task<ChangeDisposition> Apply(ApplyContext context, ChangeEnvelope change) =>
             Task.FromResult(ChangeDisposition.Rejected(RejectionReason.SecondWrite));
     }
@@ -66,13 +69,21 @@ internal sealed class Rule(
     EntityKind entity,
     OperationKind operation,
     ScopeRow scope,
+    Func<ChangeEnvelope, bool> canRead,
     Func<ApplyContext, ChangeEnvelope, Task<ChangeDisposition>> apply,
     Func<ChangeEnvelope, bool>? isCreation = null) : ChangeRule(entity, operation, scope)
 {
+    public override bool CanRead(ChangeEnvelope change) => canRead(change);
+
     public override bool IsCreation(ChangeEnvelope change) =>
         isCreation is { } creation ? creation(change) : Type.Operation == OperationKind.Create || Type.Operation == OperationKind.AddRevision;
 
     public override Task<ChangeDisposition> Apply(ApplyContext context, ChangeEnvelope change) => apply(context, change);
+
+    /// <summary>The rule of a change type whose payload is a <typeparamref name="TPayload"/>.</summary>
+    public static Rule Of<TPayload>(
+        EntityKind entity, OperationKind operation, ScopeRow scope, Func<ApplyContext, ChangeEnvelope, Task<ChangeDisposition>> apply) =>
+        new(entity, operation, scope, PayloadReader.CanRead<TPayload>, apply);
 
     /// <summary>
     /// The rule of a relation row (R-3), every write to which is a <c>SetMember</c> that says whether
@@ -100,17 +111,18 @@ internal sealed class Rule(
             entity,
             OperationKind.SetMember,
             scope,
+            PayloadReader.CanRead<TPayload>,
             async (context, change) =>
             {
-                var payload = CoreJsonPayload<TPayload>(change);
+                var payload = Payload<TPayload>(change);
                 var written = build(change, payload);
                 return created(payload)
                     ? await RowRules.CreateContested(context, change.EntityId, change, written, Merge, takeRest)
                     : await RowRules.Update<TRow>(context, change.EntityId, change, held => Merge(held, written));
             },
-            change => created(CoreJsonPayload<TPayload>(change)));
+            change => created(Payload<TPayload>(change)));
     }
 
-    public static T CoreJsonPayload<T>(ChangeEnvelope change) =>
-        CoreJson.Deserialize<T>(change.Payload ?? throw new InvalidOperationException($"{change.Type} at {change.Coordinates} has no payload."));
+    /// <summary>The payload as the rule reads it, which judgement has checked it can (D-9).</summary>
+    public static T Payload<T>(ChangeEnvelope change) => PayloadReader.Read<T>(change);
 }

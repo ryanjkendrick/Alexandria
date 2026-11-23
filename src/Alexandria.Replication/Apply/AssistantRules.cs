@@ -13,10 +13,10 @@ internal static class AssistantRules
 {
     public static IEnumerable<ChangeRule> All() =>
     [
-        new Rule(EntityKind.ModelProfile, OperationKind.Create, ScopeRow.Empty, CreateProfile),
-        new Rule(EntityKind.ModelProfile, OperationKind.Update, ScopeRow.Empty, UpdateProfile),
-        new Rule(EntityKind.ProjectModelPolicy, OperationKind.Create, ScopeRow.ProjectMembershipOrPolicy, CreateProjectPolicy),
-        new Rule(EntityKind.ProjectModelPolicy, OperationKind.Update, ScopeRow.ProjectMembershipOrPolicy, UpdateProjectPolicy),
+        Of<ModelProfilePayload>(EntityKind.ModelProfile, OperationKind.Create, ScopeRow.Empty, CreateProfile),
+        Of<ModelProfileUpdatePayload>(EntityKind.ModelProfile, OperationKind.Update, ScopeRow.Empty, UpdateProfile),
+        Of<ProjectModelPolicyPayload>(EntityKind.ProjectModelPolicy, OperationKind.Create, ScopeRow.ProjectMembershipOrPolicy, CreateProjectPolicy),
+        Of<ProjectModelPolicyUpdatePayload>(EntityKind.ProjectModelPolicy, OperationKind.Update, ScopeRow.ProjectMembershipOrPolicy, UpdateProjectPolicy),
         Relation<ProjectModelPolicyEntryRow, ProjectModelPolicyEntryPayload>(
             EntityKind.ProjectModelPolicyEntry,
             ScopeRow.ProjectMembershipOrPolicy,
@@ -34,8 +34,8 @@ internal static class AssistantRules
             r => r.UpdatedHlc,
             (held, written) => held with { IsAllowed = written.IsAllowed, UpdatedHlc = written.UpdatedHlc },
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
-        new Rule(EntityKind.ModelProfileAccess, OperationKind.Create, ScopeRow.Empty, WriteProfileAccess),
-        new Rule(EntityKind.ModelProfileAccess, OperationKind.Update, ScopeRow.Empty, WriteProfileAccess),
+        Of<ModelProfileAccessPayload>(EntityKind.ModelProfileAccess, OperationKind.Create, ScopeRow.Empty, WriteProfileAccess),
+        Of<ModelProfileAccessPayload>(EntityKind.ModelProfileAccess, OperationKind.Update, ScopeRow.Empty, WriteProfileAccess),
         Relation<ModelProfileAccessEntryRow, ModelProfileAccessEntryPayload>(
             EntityKind.ModelProfileAccessEntry,
             ScopeRow.Empty,
@@ -53,13 +53,13 @@ internal static class AssistantRules
             r => r.UpdatedHlc,
             (held, written) => held with { IsAllowed = written.IsAllowed, UpdatedHlc = written.UpdatedHlc },
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
-        new Rule(EntityKind.Conversation, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateConversation),
-        new Rule(EntityKind.Message, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateMessage),
+        Of<ConversationPayload>(EntityKind.Conversation, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateConversation),
+        Of<MessagePayload>(EntityKind.Message, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateMessage),
     ];
 
     private static Task<ChangeDisposition> CreateProfile(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ModelProfilePayload>(change);
+        var p = Payload<ModelProfilePayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new ModelProfileRow
         {
             Id = change.EntityId,
@@ -78,7 +78,7 @@ internal static class AssistantRules
 
     private static Task<ChangeDisposition> UpdateProfile(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ModelProfileUpdatePayload>(change);
+        var p = Payload<ModelProfileUpdatePayload>(change);
         return RowRules.Update<ModelProfileRow>(context, change.EntityId, change, held =>
         {
             var m = new FieldMerge(held.FieldHlcs, change.Hlc);
@@ -94,7 +94,7 @@ internal static class AssistantRules
     /// <summary>A project's model policy, keyed by its project so that two creations are one row (N-2).</summary>
     private static Task<ChangeDisposition> CreateProjectPolicy(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ProjectModelPolicyPayload>(change);
+        var p = Payload<ProjectModelPolicyPayload>(change);
         var row = new ProjectModelPolicyRow
         {
             ProjectId = change.EntityId,
@@ -116,7 +116,7 @@ internal static class AssistantRules
 
     private static Task<ChangeDisposition> UpdateProjectPolicy(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ProjectModelPolicyUpdatePayload>(change);
+        var p = Payload<ProjectModelPolicyUpdatePayload>(change);
         return RowRules.Update<ProjectModelPolicyRow>(context, change.EntityId, change, held => MergePolicy(held, change.Hlc, p));
     }
 
@@ -134,7 +134,7 @@ internal static class AssistantRules
     /// <summary>A profile's access restriction: one register, keyed by its profile (N-2).</summary>
     private static async Task<ChangeDisposition> WriteProfileAccess(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ModelProfileAccessPayload>(change);
+        var p = Payload<ModelProfileAccessPayload>(change);
         var written = new ModelProfileAccessRow
         {
             ProfileId = change.EntityId,
@@ -156,7 +156,7 @@ internal static class AssistantRules
 
     private static Task<ChangeDisposition> CreateConversation(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<ConversationPayload>(change);
+        var p = Payload<ConversationPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new ConversationRow
         {
             Id = change.EntityId,
@@ -175,7 +175,7 @@ internal static class AssistantRules
     /// <summary>A message: immutable history (R-5), with its citations, made at one site.</summary>
     private static Task<ChangeDisposition> CreateMessage(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<MessagePayload>(change);
+        var p = Payload<MessagePayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new MessageRow
         {
             Id = change.EntityId,

@@ -221,8 +221,10 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
         // 2. The skew check (T-4) arrives with package P0-10; until then every change passes it.
         context.Counter = context.Counter.Observed(change.Hlc);
 
-        // 3. An unknown type, operation or removal version (D-9).
-        if (build.RuleOf(change) is not { } rule)
+        // 3. An unknown type, operation or removal version (D-9); and a change of a known type whose
+        //    payload this build cannot read, which it does not know how to apply either. Nothing
+        //    reads the payload before this.
+        if (build.RuleOf(change) is not { } rule || !rule.CanRead(change))
         {
             return Waiting(change, BufferReason.UnknownOperation, ValueSet<EntityRef>.Empty);
         }
@@ -369,7 +371,6 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, DateTim
 
     private ReceivedChange Waiting(ChangeEnvelope change, BufferReason reason, ValueSet<EntityRef> missing)
     {
-
         return new ReceivedChange(change.Id, change.Coordinates, change.Hlc, change.Type) { Buffered = reason, MovedClock = true, MissingDependencies = missing };
     }
 

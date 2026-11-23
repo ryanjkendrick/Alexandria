@@ -23,17 +23,19 @@ public abstract class ChangeRule
     /// <summary>The row of the X-9 table from which the change type takes its purge scope.</summary>
     public ScopeRow Scope { get; }
 
+    /// <summary>
+    /// Whether this build can read the change's payload as its rule needs it. One it cannot read is a
+    /// change it does not know how to apply, which judgement buffers as unknown before anything else
+    /// reads the payload (D-9). Only after this is true are <see cref="IsCreation"/> and
+    /// <see cref="Apply"/> called.
+    /// </summary>
+    public abstract bool CanRead(ChangeEnvelope change);
+
     /// <summary>Whether the change creates its row at its origin; only a creation contests a row's coordinates (D-7).</summary>
     public virtual bool IsCreation(ChangeEnvelope change) => false;
 
     /// <summary>Alters the rows and says what is recorded: applied, replayed, superseded, or rejected with its reason.</summary>
     public abstract Task<ChangeDisposition> Apply(ApplyContext context, ChangeEnvelope change);
-
-    protected static T PayloadOf<T>(ChangeEnvelope change)
-    {
-        ArgumentNullException.ThrowIfNull(change);
-        return CoreJson.Deserialize<T>(change.Payload ?? throw new InvalidOperationException($"{change.Type} at {change.Coordinates} has no payload."));
-    }
 }
 
 /// <summary>The shapes a rule takes: creations of each kind of row, and writes to registers.</summary>

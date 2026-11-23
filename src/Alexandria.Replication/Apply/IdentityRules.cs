@@ -13,12 +13,12 @@ internal static class IdentityRules
 {
     public static IEnumerable<ChangeRule> All() =>
     [
-        new Rule(EntityKind.Site, OperationKind.Create, ScopeRow.Empty, ApplySite),
-        new Rule(EntityKind.Site, OperationKind.Update, ScopeRow.Empty, ApplySite),
-        new Rule(EntityKind.Principal, OperationKind.Create, ScopeRow.Empty, CreatePrincipal),
-        new Rule(EntityKind.Principal, OperationKind.Update, ScopeRow.Empty, UpdatePrincipal),
-        new Rule(EntityKind.LocalCredential, OperationKind.Create, ScopeRow.Empty, CreateCredential),
-        new Rule(EntityKind.LocalCredential, OperationKind.Update, ScopeRow.Empty, UpdateCredential),
+        Of<SitePayload>(EntityKind.Site, OperationKind.Create, ScopeRow.Empty, ApplySite),
+        Of<SitePayload>(EntityKind.Site, OperationKind.Update, ScopeRow.Empty, ApplySite),
+        Of<PrincipalPayload>(EntityKind.Principal, OperationKind.Create, ScopeRow.Empty, CreatePrincipal),
+        Of<PrincipalUpdatePayload>(EntityKind.Principal, OperationKind.Update, ScopeRow.Empty, UpdatePrincipal),
+        Of<LocalCredentialPayload>(EntityKind.LocalCredential, OperationKind.Create, ScopeRow.Empty, CreateCredential),
+        Of<LocalCredentialUpdatePayload>(EntityKind.LocalCredential, OperationKind.Update, ScopeRow.Empty, UpdateCredential),
         Relation<RoleAssignmentRow, RoleAssignmentPayload>(
             EntityKind.RoleAssignment,
             ScopeRow.Empty,
@@ -54,9 +54,9 @@ internal static class IdentityRules
             r => r.UpdatedHlc,
             (held, written) => held with { IsMember = written.IsMember, UpdatedHlc = written.UpdatedHlc },
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
-        new Rule(EntityKind.AuditEvent, OperationKind.Create, ScopeRow.Empty, CreateAuditEvent),
-        new Rule(EntityKind.Setting, OperationKind.Create, ScopeRow.Empty, WriteSetting),
-        new Rule(EntityKind.Setting, OperationKind.Update, ScopeRow.Empty, WriteSetting),
+        Of<AuditEventPayload>(EntityKind.AuditEvent, OperationKind.Create, ScopeRow.Empty, CreateAuditEvent),
+        Of<SettingPayload>(EntityKind.Setting, OperationKind.Create, ScopeRow.Empty, WriteSetting),
+        Of<SettingPayload>(EntityKind.Setting, OperationKind.Update, ScopeRow.Empty, WriteSetting),
     ];
 
     /// <summary>
@@ -67,7 +67,7 @@ internal static class IdentityRules
     /// </summary>
     private static async Task<ChangeDisposition> ApplySite(ApplyContext context, ChangeEnvelope change)
     {
-        var payload = CoreJsonPayload<SitePayload>(change);
+        var payload = Payload<SitePayload>(change);
         var site = new SiteId(change.EntityId.Value);
         var incoming = new IncarnationCandidate(payload.CurrentIncarnation, payload.CurrentIncarnationHlc);
         var existing = await context.Find<SiteRow>(change.EntityId);
@@ -138,7 +138,7 @@ internal static class IdentityRules
     /// </summary>
     private static Task<ChangeDisposition> CreatePrincipal(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<PrincipalPayload>(change);
+        var p = Payload<PrincipalPayload>(change);
         var row = new PrincipalRow
         {
             Id = change.EntityId,
@@ -177,7 +177,7 @@ internal static class IdentityRules
 
     private static Task<ChangeDisposition> UpdatePrincipal(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<PrincipalUpdatePayload>(change);
+        var p = Payload<PrincipalUpdatePayload>(change);
         return RowRules.Update<PrincipalRow>(context, change.EntityId, change, held => MergePrincipal(held, change.Hlc, p));
     }
 
@@ -195,7 +195,7 @@ internal static class IdentityRules
     /// <summary>A local credential, keyed by its principal so that two creations are one row (N-2); each field a register (R-2).</summary>
     private static Task<ChangeDisposition> CreateCredential(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<LocalCredentialPayload>(change);
+        var p = Payload<LocalCredentialPayload>(change);
         var row = new LocalCredentialRow
         {
             PrincipalId = change.EntityId,
@@ -227,7 +227,7 @@ internal static class IdentityRules
 
     private static Task<ChangeDisposition> UpdateCredential(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<LocalCredentialUpdatePayload>(change);
+        var p = Payload<LocalCredentialUpdatePayload>(change);
         return RowRules.Update<LocalCredentialRow>(context, change.EntityId, change, held => MergeCredential(held, change.Hlc, p));
     }
 
@@ -247,7 +247,7 @@ internal static class IdentityRules
     /// <summary>An audit event: immutable history (R-5), made at one site.</summary>
     private static Task<ChangeDisposition> CreateAuditEvent(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<AuditEventPayload>(change);
+        var p = Payload<AuditEventPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new AuditEventRow
         {
             Id = change.EntityId,
@@ -267,7 +267,7 @@ internal static class IdentityRules
     /// <summary>A global setting: one register, its row derived from its key (N-2).</summary>
     private static async Task<ChangeDisposition> WriteSetting(ApplyContext context, ChangeEnvelope change)
     {
-        var p = CoreJsonPayload<SettingPayload>(change);
+        var p = Payload<SettingPayload>(change);
         var written = new GlobalSettingRow
         {
             Id = change.EntityId,
