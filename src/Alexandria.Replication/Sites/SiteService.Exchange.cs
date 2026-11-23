@@ -341,44 +341,61 @@ public sealed partial class SiteService
     /// serves no one. A request that cannot be read, or that this build does not answer, is refused
     /// as malformed. The handshake is answered in a transaction under the exclusion, since it
     /// records the caller's acknowledgement and may corroborate this site's clock (T-5); a batch and
-    /// the incarnation call are read in one read transaction and record nothing.
+    /// the incarnation call are read in one read transaction and record nothing. Each of the three
+    /// decides again, in its own transaction, whether to answer at all: the first check is a plain
+    /// read, and a deregistration or a move into maintenance committed after it must not let one more
+    /// answer through.
     /// </summary>
     public async Task<byte[]> Respond(SiteId caller, byte[] request, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var (peer, state) = await _store.Read(
-            async reader => ((await reader.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller), await reader.State(cancellationToken)),
-            cancellationToken);
+        var refusal = await _store.Read(reader => RefusalOf(reader, caller, cancellationToken), cancellationToken);
         var now = _environment.WallClock.GetUtcNow();
-        ReplicationMessage answer;
-        if (peer is null)
-        {
-            answer = new RefusedAnswer(now, RefusalReason.NotRegistered);
-        }
-        else if (!peer.IsPeer)
-        {
-            answer = new RefusedAnswer(now, RefusalReason.Deregistered);
-        }
-        else if (state?.Mode is ServiceMode.Maintenance or ServiceMode.OpenIsolated)
-        {
-            answer = new RefusedAnswer(now, RefusalReason.NotServing);
-        }
-        else
-        {
-            answer = ReplicationMessage.TryFromBytes(request) switch
+        ReplicationMessage answer = refusal is { } refused
+            ? new RefusedAnswer(now, refused)
+            : ReplicationMessage.TryFromBytes(request) switch
             {
-                IncarnationsRequest => await _store.ReadConsistent<ReplicationMessage>(
-                    async reader => new IncarnationsAnswer(
-                        _environment.WallClock.GetUtcNow(),
-                        [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)]),
-                    cancellationToken),
+                IncarnationsRequest => await _store.ReadConsistent(reader => ServeIncarnations(reader, caller, cancellationToken), cancellationToken),
                 PullRequest pull => await _store.Transactions.Run(new ResponderHandshake(this, caller, pull), cancellationToken),
-                ChangesRequest batch => await _store.ReadConsistent(reader => Serve(reader, batch, cancellationToken), cancellationToken),
+                ChangesRequest batch => await _store.ReadConsistent(reader => Serve(reader, caller, batch, cancellationToken), cancellationToken),
                 _ => new RefusedAnswer(now, RefusalReason.Malformed),
             };
+        return answer.ToBytes();
+    }
+
+    /// <summary>
+    /// Why this site refuses <paramref name="caller"/>, read in the transaction given, or null when it
+    /// answers: never registered here, deregistered (K-4), or this site in maintenance or opened
+    /// isolated and serving no one.
+    /// </summary>
+    private static async Task<RefusalReason?> RefusalOf(ISiteReader reader, SiteId caller, CancellationToken cancellationToken)
+    {
+        var peer = (await reader.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller);
+        if (peer is null)
+        {
+            return RefusalReason.NotRegistered;
         }
 
-        return answer.ToBytes();
+        if (!peer.IsPeer)
+        {
+            return RefusalReason.Deregistered;
+        }
+
+        return (await reader.State(cancellationToken))?.Mode is ServiceMode.Maintenance or ServiceMode.OpenIsolated
+            ? RefusalReason.NotServing
+            : null;
+    }
+
+    private async Task<ReplicationMessage> ServeIncarnations(ISiteReader reader, SiteId caller, CancellationToken cancellationToken)
+    {
+        if (await RefusalOf(reader, caller, cancellationToken) is { } refused)
+        {
+            return new RefusedAnswer(_environment.WallClock.GetUtcNow(), refused);
+        }
+
+        return new IncarnationsAnswer(
+            _environment.WallClock.GetUtcNow(),
+            [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)]);
     }
 
     /// <summary>
@@ -387,8 +404,13 @@ public sealed partial class SiteService
     /// head for its own current incarnation, its received cursor for any other), so that nothing
     /// stored beyond a stream, such as a forged change, is served as part of it.
     /// </summary>
-    private async Task<ReplicationMessage> Serve(ISiteReader reader, ChangesRequest request, CancellationToken cancellationToken)
+    private async Task<ReplicationMessage> Serve(ISiteReader reader, SiteId caller, ChangesRequest request, CancellationToken cancellationToken)
     {
+        if (await RefusalOf(reader, caller, cancellationToken) is { } refused)
+        {
+            return new RefusedAnswer(_environment.WallClock.GetUtcNow(), refused);
+        }
+
         var counter = await reader.Counter(cancellationToken);
         var held = counter?.Stream == request.Stream
             ? counter.Head
@@ -415,6 +437,11 @@ public sealed partial class SiteService
         {
             var environment = site._environment;
             var now = environment.Now();
+            if (await RefusalOf(writer, caller, cancellationToken) is { } refused)
+            {
+                return TransactionEnd<ReplicationMessage>.RolledBack(new RefusedAnswer(now.WallClock, refused));
+            }
+
             var rules = RulesStated.Of(site._build.Rules);
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller);
             if (row is not null)

@@ -11,9 +11,10 @@ using Microsoft.Data.Sqlite;
 namespace Alexandria.Replication.Tests.Product;
 
 // The exchange of P0-9 driven directly on two site services, for what the specification tests cannot
-// reach: what a responder serves and refuses, a batch abandoned before it commits, a received change
-// that is no evidence about a rebooted clock (the lead's ruling on T-5), a change whose payload this
-// build cannot read, and a change above a fence, which the received cursor does not pass.
+// reach: what a responder serves and refuses, and that it decides again in the transaction of its
+// answer; a batch abandoned before it commits; a received change that is no evidence about a
+// rebooted clock (the lead's ruling on T-5); a change whose payload this build cannot read; and a
+// change above a fence, which the received cursor does not pass.
 public sealed class ExchangeTests
 {
     private static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-00000000000a"));
@@ -242,6 +243,48 @@ public sealed class ExchangeTests
         Assert.Equal(fence, (await pair.A.Read(r => r.Cursor(oldStream, default)))!.ReceivedSequence);
     }
 
+    [Fact]
+    public async Task A_responder_decides_again_in_the_transaction_of_its_answer_whether_to_answer_at_all()
+    {
+        foreach (var deregistered in new[] { true, false })
+        {
+            var expected = deregistered ? RefusalReason.Deregistered : RefusalReason.NotServing;
+            Func<ISiteStore, Task> between = deregistered
+                ? store => store.Transactions.Run(new Rewrite(async w => await w.Put((await w.Peers(default)).Single(p => p.Site == SiteA) with { DeregisteredAt = Start }, default)), default)
+                : store => store.Transactions.Run(new Rewrite(async w => await w.Put((await w.State(default))! with { Mode = ServiceMode.Maintenance }, default)), default);
+
+            // The incarnation call and a batch: each read transaction checks again.
+            await using (var pair = await Pair.Create())
+            {
+                pair.B.AfterNextRead(between);
+                Assert.Equal(expected, Refusal(await pair.B.Site.Respond(SiteA, new IncarnationsRequest(Start).ToBytes(), Cancel)));
+            }
+
+            await using (var pair = await Pair.Create())
+            {
+                var stream = (await pair.B.Read(r => r.Counter(default)))!.Stream!.Value;
+                pair.B.AfterNextRead(between);
+                var request = new ChangesRequest(Start, stream, Sequence.Zero, new Sequence(long.MaxValue), 10);
+                Assert.Equal(expected, Refusal(await pair.B.Site.Respond(SiteA, request.ToBytes(), Cancel)));
+            }
+
+            // The handshake: refused under the exclusion, recording nothing of the caller's report.
+            await using (var pair = await Pair.Create())
+            {
+                var before = Assert.Single(await pair.B.Read(r => r.Peers(default)), p => p.Site == SiteA);
+                var link = new Link(pair.B.Site, SiteA) { BeforeSend = () => pair.B.AfterNextRead(between) };
+                var handshake = await pair.A.Site.OpenPull(SiteB, link, Cancel);
+
+                Assert.Equal(deregistered ? ExchangeOutcome.RefusedDeregistered : ExchangeOutcome.Unreachable, handshake.Outcome);
+                var after = Assert.Single(await pair.B.Read(r => r.Peers(default)), p => p.Site == SiteA);
+                Assert.Equal(before.LastReportedIncarnations, after.LastReportedIncarnations);
+                Assert.Equal(before.LastReportedWatermarks, after.LastReportedWatermarks);
+            }
+        }
+
+        static RefusalReason Refusal(byte[] answer) => Assert.IsType<RefusedAnswer>(ReplicationMessage.FromBytes(answer)).Reason;
+    }
+
     private static async Task<ChangesAnswer> Ask(SiteService responder, SiteId caller, ChangesRequest request) =>
         Assert.IsType<ChangesAnswer>(ReplicationMessage.FromBytes(await responder.Respond(caller, request.ToBytes(), Cancel)));
 
@@ -286,10 +329,12 @@ public sealed class ExchangeTests
     private sealed class Instance : IAsyncDisposable
     {
         private readonly SqliteConnection _keepAlive;
+        private readonly Interleaving _interleaving;
 
-        private Instance(SqliteConnection keepAlive, EfSiteStore store, SiteService site, TestClock clock)
+        private Instance(SqliteConnection keepAlive, EfSiteStore store, Interleaving interleaving, SiteService site, TestClock clock)
         {
             _keepAlive = keepAlive;
+            _interleaving = interleaving;
             Store = store;
             Site = site;
             Clock = clock;
@@ -319,10 +364,14 @@ public sealed class ExchangeTests
             {
                 PasswordIterations = 1_000,
             };
-            return new Instance(keepAlive, store, new SiteService(environment, store), clock);
+            var interleaving = new Interleaving(store);
+            return new Instance(keepAlive, store, interleaving, new SiteService(environment, interleaving), clock);
         }
 
         public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, Cancel);
+
+        /// <summary>Runs <paramref name="step"/> against the store once the site's next plain read has returned.</summary>
+        public void AfterNextRead(Func<ISiteStore, Task> step) => _interleaving.Arm(step);
 
         public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
     }
@@ -369,8 +418,13 @@ public sealed class ExchangeTests
 
     private sealed class Link(SiteService peer, SiteId caller) : IPeerLink
     {
-        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
-            await peer.Respond(caller, request, cancellationToken);
+        public Action? BeforeSend { get; init; }
+
+        public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
+        {
+            BeforeSend?.Invoke();
+            return await peer.Respond(caller, request, cancellationToken);
+        }
     }
 
     /// <summary>A link that delivers one change with a number where the text of its name is expected.</summary>
@@ -393,6 +447,44 @@ public sealed class ExchangeTests
             Assert.True(json.ContainsKey("Name"), payload);
             json["Name"] = 42;
             return json.ToJsonString();
+        }
+    }
+
+    /// <summary>A store that runs one step of the test's between a plain read of the site and what follows it.</summary>
+    private sealed class Interleaving(ISiteStore inner) : ISiteStore
+    {
+        private Func<ISiteStore, Task>? _next;
+
+        public ISequenceAllocator Transactions => inner.Transactions;
+
+        public void Arm(Func<ISiteStore, Task> step) => _next = step;
+
+        public Task CreateSchema(CancellationToken cancellationToken) => inner.CreateSchema(cancellationToken);
+
+        public async Task<T> Read<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken)
+        {
+            var result = await inner.Read(read, cancellationToken);
+            if (Interlocked.Exchange(ref _next, null) is { } step)
+            {
+                await step(inner);
+            }
+
+            return result;
+        }
+
+        public Task<T> ReadConsistent<T>(Func<ISiteReader, Task<T>> read, CancellationToken cancellationToken) =>
+            inner.ReadConsistent(read, cancellationToken);
+    }
+
+    /// <summary>A write of the test's own, committed under the exclusion.</summary>
+    private sealed class Rewrite(Func<ISiteWriter, Task> write) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            await write(writer);
+            return TransactionEnd<bool>.Committed(true, null);
         }
     }
 
