@@ -178,6 +178,14 @@ internal sealed partial class SiteLogic
 
         var purged = set.Values.Select(p => p.Entity).ToHashSet();
         var expunged = set.Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
+        // K-3: before a change is replaced by its stub, the rows it made and the purge removes are recorded, with their cause.
+        if (Store.Records.Any(r => r.Envelope.Operation != OperationKind.Purge && !r.Envelope.IsStub && r.Envelope.PurgeScope.Entities.Any(purged.Contains)))
+        {
+            var removals = new List<RowRemoval>();
+            Recomputation.Registers(Recomputation.Counted(Store.Records, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals);
+            Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
+        }
+
         foreach (var record in Store.Records)
         {
             var change = record.Envelope;
