@@ -62,20 +62,29 @@ public class MergeTests
         Assert.True(replaced.ShownIsCurrent);
         Assert.Equal(new Sequence(7), replaced.Retired[IncarnationLow]);
 
-        // A retired key leaves the candidates before the highest is chosen, whatever its HLC (I-4).
+        // A retired key leaves the candidates before the highest is chosen, whatever its HLC (I-4);
+        // its fence is the higher of the one reported and this site's received sequence for it (I-3).
+        Sequence Received(IncarnationId incarnation, long low, long high) => new(incarnation == IncarnationLow ? low : high);
         var retiredHigher = new ValueMap<IncarnationId, Sequence>([KeyValuePair.Create(IncarnationHigh, new Sequence(3))]);
-        var kept = IncarnationUpdate.Evaluate(older, none, newer, retiredHigher, _ => new Sequence(99));
+        var kept = IncarnationUpdate.Evaluate(older, none, newer, retiredHigher, i => Received(i, 99, 1));
         Assert.Equal(older, kept.Shown);
         Assert.Equal(new Sequence(3), kept.Retired[IncarnationHigh]);
         Assert.False(kept.Retired.ContainsKey(IncarnationLow));
+        var raised = IncarnationUpdate.Evaluate(older, none, newer, retiredHigher, i => Received(i, 99, 8));
+        Assert.Equal(new Sequence(8), raised.Retired[IncarnationHigh]);
 
-        // Fences merge by maximum (I-3); with no candidate left none is current and the last shown stays.
+        // Fences merge by maximum with the received sequence (I-3); with no candidate left none is
+        // current and the last shown stays.
         var both = new ValueMap<IncarnationId, Sequence>([KeyValuePair.Create(IncarnationLow, new Sequence(5)), KeyValuePair.Create(IncarnationHigh, new Sequence(2))]);
         var lower = new ValueMap<IncarnationId, Sequence>([KeyValuePair.Create(IncarnationLow, new Sequence(4))]);
-        var empty = IncarnationUpdate.Evaluate(older, lower, newer, both, _ => new Sequence(99));
+        var empty = IncarnationUpdate.Evaluate(older, lower, newer, both, i => Received(i, 3, 6));
         Assert.Equal(older, empty.Shown);
         Assert.False(empty.ShownIsCurrent);
         Assert.Equal(new Sequence(5), empty.Retired[IncarnationLow]);
+        Assert.Equal(new Sequence(6), empty.Retired[IncarnationHigh]);
+        var received = IncarnationUpdate.Evaluate(older, lower, newer, both, i => Received(i, 12, 1));
+        Assert.Equal(new Sequence(12), received.Retired[IncarnationLow]);
+        Assert.Equal(new Sequence(2), received.Retired[IncarnationHigh]);
     }
 
     [Fact]

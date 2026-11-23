@@ -72,10 +72,16 @@ internal static class IdentityRules
         var incoming = new IncarnationCandidate(payload.CurrentIncarnation, payload.CurrentIncarnationHlc);
         var existing = await context.Find<SiteRow>(change.EntityId);
         var stored = existing is null ? (IncarnationCandidate?)null : new IncarnationCandidate(existing.CurrentIncarnation, existing.CurrentIncarnationHlc);
+        // I-3: every fence is at least this site's received sequence for its incarnation, so the
+        // received sequence of every incarnation the update names is read, not only the candidates'.
         var received = new Dictionary<IncarnationId, Sequence>();
-        foreach (var candidate in new[] { stored, incoming }.OfType<IncarnationCandidate>())
+        var named = new[] { stored, incoming }.OfType<IncarnationCandidate>().Select(c => c.Incarnation)
+            .Concat(existing?.RetiredIncarnations.Keys ?? [])
+            .Concat(payload.RetiredIncarnations.Keys)
+            .Distinct();
+        foreach (var incarnation in named)
         {
-            received[candidate.Incarnation] = await context.Received(new OriginStream(site, candidate.Incarnation));
+            received[incarnation] = await context.Received(new OriginStream(site, incarnation));
         }
 
         var outcome = IncarnationUpdate.Evaluate(

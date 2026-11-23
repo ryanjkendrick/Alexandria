@@ -12,11 +12,13 @@ public sealed record IncarnationOutcome(IncarnationCandidate Shown, bool ShownIs
 /// <summary>
 /// The incarnation update in its fixed order (I-5), as a function of what the site holds, what
 /// arrives and the site's received sequences, so that both sites reach the same outcome from the
-/// same inputs: (1) the incoming retired map is merged into the local one by per-key maximum (I-3);
-/// (2) every key of the merged map is removed from the candidates; (3) the highest remaining
+/// same inputs: (1) the incoming retired map is merged into the local one, each fence the maximum
+/// of the fences reported and held and of this site's own received sequence for that incarnation
+/// (I-3); (2) every key of the merged map is removed from the candidates; (3) the highest remaining
 /// candidate by adoption HLC, then identifier, is current, and every other remaining candidate is
 /// retired with a fence equal to the received sequence for it. When no candidate remains, none is
 /// current and the row goes on showing the incarnation it showed last, which the map holds.
+/// <paramref name="receivedSequence"/> is asked for every incarnation of the map and of the candidates.
 /// </summary>
 public static class IncarnationUpdate
 {
@@ -35,6 +37,15 @@ public static class IncarnationUpdate
         foreach (var (incarnation, fence) in storedRetired.Concat(incomingRetired))
         {
             retired[incarnation] = retired.TryGetValue(incarnation, out var known) && known > fence ? known : fence;
+        }
+
+        foreach (var incarnation in retired.Keys.ToList())
+        {
+            var received = receivedSequence(incarnation);
+            if (received > retired[incarnation])
+            {
+                retired[incarnation] = received;
+            }
         }
 
         var candidates = new List<IncarnationCandidate> { incoming };
