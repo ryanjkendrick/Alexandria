@@ -67,6 +67,7 @@ public sealed partial class SiteService
                 var counter = await reader.Counter(cancellationToken);
                 var state = await reader.State(cancellationToken);
                 var peers = await reader.Peers(cancellationToken);
+                var cursors = await reader.Cursors(cancellationToken);
                 var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
                 if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced)) is { } readOnly)
@@ -82,7 +83,7 @@ public sealed partial class SiteService
                 }));
                 alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
-                alerts.AddRange(await PrunedHistoryAlerts(reader, counter, state, peers, cancellationToken));
+                alerts.AddRange(PrunedHistoryAlerts(cursors, counter, state, peers));
                 var buffer = await BufferOf(reader, cancellationToken);
                 var unknown = buffer.Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
                 if (unknown.Count != 0)
@@ -119,7 +120,7 @@ public sealed partial class SiteService
 
                 var heads = peers.SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
                 var lag = new Dictionary<OriginStream, TimeSpan>();
-                foreach (var cursor in await reader.Cursors(cancellationToken))
+                foreach (var cursor in cursors)
                 {
                     if (cursor.AppliedWatermark == Sequence.Zero)
                     {
@@ -141,8 +142,8 @@ public sealed partial class SiteService
     /// it cannot serve from where this site holds it, naming the peer. Such a stream is never
     /// selected from that peer, so it cannot advance from it; the rest of the exchange goes on.
     /// </summary>
-    private static async Task<IEnumerable<SiteAlert>> PrunedHistoryAlerts(
-        ISiteReader reader, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, CancellationToken cancellationToken)
+    private static List<SiteAlert> PrunedHistoryAlerts(
+        IReadOnlyList<ReplicationCursorRow> cursors, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
     {
         var alerts = new List<SiteAlert>();
         if (state?.PrunedHistory == true)
@@ -150,7 +151,7 @@ public sealed partial class SiteService
             alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
         }
 
-        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        var held = cursors.ToDictionary(c => c.Stream, c => c.ReceivedSequence);
         foreach (var peer in peers.Where(p => p.IsPeer))
         {
             var unservable = peer.LastReportedIncarnations.Any(i =>
