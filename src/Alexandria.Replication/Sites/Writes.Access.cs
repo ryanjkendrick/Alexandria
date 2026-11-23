@@ -122,6 +122,9 @@ public sealed class UpdatePrincipalWrite(
 public sealed class SetCredentialWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId principal, CredentialEdit edit)
     : LocalWrite<bool>(environment, runTime)
 {
+    // The password is hashed when the write is made, before its transaction takes the exclusion,
+    // so that the lock is not held for the hash's time.
+    private readonly FieldValue<string>? _hash = edit.Password is { } password ? new(PasswordHashes.Hash(password.Value, environment)) : null;
     private bool _exists;
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
@@ -138,11 +141,10 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var entity = new EntityRef(EntityKind.LocalCredential, principal);
-        var hash = edit.Password is { } password ? new FieldValue<string>(PasswordHashes.Hash(password.Value, Environment)) : (FieldValue<string>?)null;
         if (_exists)
         {
             await writer.Record(
-                entity, OperationKind.Update, PurgeScope.Empty, new LocalCredentialUpdatePayload(hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword), actor);
+                entity, OperationKind.Update, PurgeScope.Empty, new LocalCredentialUpdatePayload(_hash, edit.IsEnabled, edit.IsBreakGlass, edit.MustChangePassword), actor);
         }
         else
         {
@@ -151,7 +153,7 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
                 OperationKind.Create,
                 PurgeScope.Empty,
                 new LocalCredentialPayload(
-                    hash?.Value ?? string.Empty,
+                    _hash?.Value ?? string.Empty,
                     edit.IsEnabled?.Value ?? true,
                     edit.IsBreakGlass?.Value ?? false,
                     edit.MustChangePassword?.Value ?? false),

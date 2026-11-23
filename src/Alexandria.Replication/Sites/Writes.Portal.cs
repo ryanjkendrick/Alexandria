@@ -28,7 +28,21 @@ internal static class Valid
             ? key.ToLowerInvariant()
             : null;
 
-    public static ContentHash HashOf(string content) => ContentHash.FromBytes(SHA256.HashData(Encoding.UTF8.GetBytes(content)));
+    /// <summary>
+    /// The hash and size of a file's bytes, computed when the write is made and before its
+    /// transaction takes the exclusion, so that the lock is not held for the hash. No content
+    /// measures nothing: the write's validation refuses it.
+    /// </summary>
+    public static FileBytes Measure(string? content)
+    {
+        if (content is null)
+        {
+            return default;
+        }
+
+        var bytes = Encoding.UTF8.GetBytes(content);
+        return new FileBytes(ContentHash.FromBytes(SHA256.HashData(bytes)), bytes.Length);
+    }
 
     public static string MediaTypeOf(string fileName) =>
         Path.GetExtension(fileName).ToLowerInvariant() switch
@@ -221,6 +235,7 @@ public sealed class AddRevisionWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityRef target, EntityId parent, ValueSet<EntityId> mergedFrom, string content, string? fileName)
     : LocalWrite<EntityRef>(environment, runTime)
 {
+    private readonly FileBytes _bytes = target.Kind == EntityKind.Document ? Valid.Measure(content) : default;
     private string _fileName = string.Empty;
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
@@ -273,7 +288,7 @@ public sealed class AddRevisionWrite(
     protected override Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken) =>
         target.Kind == EntityKind.Page
             ? PageWrites.AddRevision(writer, actor, target, parent, mergedFrom, content)
-            : PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, content);
+            : PageWrites.AddVersion(writer, actor, target, parent, mergedFrom, _fileName, _bytes);
 }
 
 /// <summary>Creates a document with its first version, two changes in one transaction (X-9).</summary>
@@ -281,6 +296,8 @@ public sealed class CreateDocumentWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId project, string title, string fileName, string content, string folderPath)
     : LocalWrite<(EntityRef Document, EntityRef Version)>(environment, runTime)
 {
+    private readonly FileBytes _bytes = Valid.Measure(content);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         await reader.Find<ProjectRow>(project, cancellationToken) is null || title is null || fileName is null || content is null || folderPath is null
             ? WriteRefusal.Invalid
@@ -296,7 +313,7 @@ public sealed class CreateDocumentWrite(
             new DocumentPayload(project, folderPath, title),
             actor,
             new ValueSet<EntityRef>([new EntityRef(EntityKind.Project, project)]));
-        var version = await PageWrites.AddVersion(writer, actor, document, null, ValueSet<EntityId>.Empty, fileName, content);
+        var version = await PageWrites.AddVersion(writer, actor, document, null, ValueSet<EntityId>.Empty, fileName, _bytes);
         return (document, version);
     }
 }
@@ -321,6 +338,8 @@ public sealed class UpdateDocumentWrite(
 public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, EntityId page, string fileName, string content)
     : LocalWrite<EntityRef>(environment, runTime)
 {
+    private readonly FileBytes _bytes = Valid.Measure(content);
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         await reader.Find<PageRow>(page, cancellationToken) is null || fileName is null || content is null ? WriteRefusal.Invalid : null;
 
@@ -328,7 +347,7 @@ public sealed class AddAttachmentWrite(SiteEnvironment environment, Func<Running
     {
         var attachment = new EntityRef(EntityKind.Attachment, Environment.NewId());
         var pageRef = new EntityRef(EntityKind.Page, page);
-        var hash = Valid.HashOf(content);
+        var hash = _bytes.Hash;
         await writer.Record(
             attachment,
             OperationKind.Create,
@@ -394,19 +413,18 @@ internal static class PageWrites
     }
 
     public static async Task<EntityRef> AddVersion(
-        StampedWriter writer, EntityId actor, EntityRef document, EntityId? parent, ValueSet<EntityId> mergedFrom, string fileName, string content)
+        StampedWriter writer, EntityId actor, EntityRef document, EntityId? parent, ValueSet<EntityId> mergedFrom, string fileName, FileBytes bytes)
     {
         var version = new EntityRef(EntityKind.DocumentVersion, writer.Environment.NewId());
-        var hash = Valid.HashOf(content);
         await writer.Record(
             version,
             OperationKind.AddRevision,
             new PurgeScope([version, document]),
-            new VersionPayload(hash, fileName, Valid.MediaTypeOf(fileName), Encoding.UTF8.GetByteCount(content)),
+            new VersionPayload(bytes.Hash, fileName, Valid.MediaTypeOf(fileName), bytes.Size),
             actor,
             GraphDependencies(document, EntityKind.DocumentVersion, parent, mergedFrom),
             new RevisionGraphFields(document, parent, mergedFrom),
-            new ValueSet<ContentHash>([hash]));
+            new ValueSet<ContentHash>([bytes.Hash]));
         return version;
     }
 
@@ -414,3 +432,6 @@ internal static class PageWrites
     private static ValueSet<EntityRef> GraphDependencies(EntityRef owner, EntityKind kind, EntityId? parent, ValueSet<EntityId> mergedFrom) =>
         new([owner, .. (parent is { } p ? mergedFrom.Add(p) : mergedFrom).Select(r => new EntityRef(kind, r))]);
 }
+
+/// <summary>The hash and size of a file's bytes, measured before the write's transaction.</summary>
+internal readonly record struct FileBytes(ContentHash Hash, long Size);
