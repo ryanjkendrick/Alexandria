@@ -10,8 +10,8 @@ namespace Alexandria.Replication.Changes;
 // FieldValue, and null for a field it leaves; every field it writes takes the change's HLC (T-2).
 // A write to a row with a derived identifier, or one keyed by what it belongs to, says whether it
 // created the row at its origin (D-7): by its operation (Create against Update), or for a relation
-// row, whose every write is a SetMember, by its Created flag. A reader ignores members it does not
-// know, so a later build may add some.
+// row, whose every write is a SetMember, by its Created flag. A payload with a member the reader
+// does not know is one this build cannot apply, and waits as unknown until the build changes (D-9).
 
 /// <summary><c>Site.Create</c> and <c>Site.Update</c>: the site row as its site writes it (R-7).</summary>
 public sealed record SitePayload(

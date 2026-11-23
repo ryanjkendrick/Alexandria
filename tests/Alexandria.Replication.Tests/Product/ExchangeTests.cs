@@ -173,7 +173,7 @@ public sealed class ExchangeTests
         var after = (await pair.A.Site.CreateProject(pair.Administrator, "p3", "Project 3", Cancel)).Changes.Single();
 
         // The link delivers the creation of p1 with a number where its name, text, is expected.
-        var link = new Tampering(pair.A.Site, SiteB, unreadable.Id);
+        var link = new Tampering(pair.A.Site, SiteB, unreadable.Id, json => json["Name"] = 42);
         var pulled = await pair.B.Site.Pull(SiteA, link, Cancel);
 
         Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
@@ -201,6 +201,43 @@ public sealed class ExchangeTests
         Assert.Equal(BufferReason.MissingDependencies, buffer[dependent.Id]);
         Assert.Equal(unreadable.Coordinates.Sequence.Value - 1, Assert.Single(await pair.B.Read(r => r.Cursors(default)), c => c.OriginSite == SiteA).AppliedWatermark.Value);
         Assert.Equal(["Project 0", "Project 3"], (await pair.B.Read(r => r.All<ProjectRow>(default))).Select(p => p.Name).Order());
+    }
+
+    // A member this build does not know, at the top of the payload or within a field, is one a
+    // later build added: applied without it, the change would leave that field different here for
+    // good. A null where the type allows none, or a constructor parameter left out, is a payload the
+    // type does not describe. Each makes the change one this build cannot apply (D-9).
+    [Theory]
+    [InlineData("a member this build does not know")]
+    [InlineData("a member this build does not know, within a field")]
+    [InlineData("a null where the type allows none")]
+    [InlineData("a constructor parameter left out")]
+    public async Task A_change_whose_payload_is_not_exactly_of_its_type_waits_as_unknown_and_its_stream_goes_on(string tampering)
+    {
+        await using var pair = await Pair.Create();
+        var created = (await pair.A.Site.CreateProject(pair.Administrator, "p1", "Project 1", Cancel)).Changes.Single();
+        var renamed = (await pair.A.Site.UpdateProject(pair.Administrator, created.Entity.Id, new ProjectEdit(null, new FieldValue<string>("Renamed"), null, null), Cancel)).Changes.Single();
+        var after = (await pair.A.Site.CreateProject(pair.Administrator, "p2", "Project 2", Cancel)).Changes.Single();
+        var (target, rewrite) = tampering switch
+        {
+            "a member this build does not know" => (created, (Action<JsonObject>)(json => json["Colour"] = "blue")),
+            "a member this build does not know, within a field" => (renamed, json => json["Name"]!.AsObject()["Colour"] = "blue"),
+            "a null where the type allows none" => (created, json => json["Name"] = null),
+            _ => (created, json => Assert.True(json.Remove("Description"))),
+        };
+
+        var pulled = await pair.B.Site.Pull(SiteA, new Tampering(pair.A.Site, SiteB, target.Id, rewrite), Cancel);
+
+        Assert.Equal(ExchangeOutcome.Completed, pulled.Outcome);
+        var delivered = pulled.Delivered.ToDictionary(d => d.Id);
+        Assert.Equal(BufferReason.UnknownOperation, delivered[target.Id].Buffered);
+        Assert.Equal(ChangeDisposition.Applied, delivered[after.Id].Disposition);
+        var cursor = Assert.Single(await pair.B.Read(r => r.Cursors(default)), c => c.OriginSite == SiteA);
+        Assert.Equal(after.Coordinates.Sequence, cursor.ReceivedSequence);
+        Assert.Equal(target.Coordinates.Sequence.Value - 1, cursor.AppliedWatermark.Value);
+        var alert = Assert.Single((await pair.B.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.BufferedUnknown);
+        Assert.Equal([target.Id], alert.Changes.Select(c => c.Id));
+        Assert.DoesNotContain(await pair.B.Read(r => r.All<ProjectRow>(default)), p => p.Name == "Renamed");
     }
 
     [Fact]
@@ -463,8 +500,8 @@ public sealed class ExchangeTests
         }
     }
 
-    /// <summary>A link that delivers one change with a number where the text of its name is expected.</summary>
-    private sealed class Tampering(SiteService peer, SiteId caller, ChangeId target) : IPeerLink
+    /// <summary>A link that delivers one change with its payload rewritten.</summary>
+    private sealed class Tampering(SiteService peer, SiteId caller, ChangeId target, Action<JsonObject> rewrite) : IPeerLink
     {
         public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken)
         {
@@ -474,14 +511,14 @@ public sealed class ExchangeTests
                 return answer;
             }
 
-            return (changes with { Changes = [.. changes.Changes.Select(c => c.Id == target ? c with { Payload = NumberForName(c.Payload!) } : c)] }).ToBytes();
+            return (changes with { Changes = [.. changes.Changes.Select(c => c.Id == target ? c with { Payload = Rewritten(c.Payload!) } : c)] }).ToBytes();
         }
 
-        private static string NumberForName(string payload)
+        private string Rewritten(string payload)
         {
             var json = JsonNode.Parse(payload)!.AsObject();
             Assert.True(json.ContainsKey("Name"), payload);
-            json["Name"] = 42;
+            rewrite(json);
             return json.ToJsonString();
         }
     }

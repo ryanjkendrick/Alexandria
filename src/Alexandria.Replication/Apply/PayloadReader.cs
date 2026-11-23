@@ -1,4 +1,5 @@
 using System.Text.Json;
+using System.Text.Json.Serialization;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 
@@ -6,10 +7,12 @@ namespace Alexandria.Replication.Apply;
 
 /// <summary>
 /// Reads the payload of a change for its rule, strictly: a member of the wrong JSON type, a value
-/// its converter refuses, a null where the payload's type allows none, or a constructor parameter
-/// left out, makes the payload unreadable. Members it does not know are ignored, as a later build
-/// may add some. A change of a known type whose payload this build cannot read is one it does not
-/// know how to apply: judgement buffers it as unknown (D-9), never drops it and never rejects it.
+/// its converter refuses, a null where the payload's type allows none, a constructor parameter left
+/// out, or a member this build does not know, at any depth, makes the payload unreadable. A member
+/// a later build added is one this build cannot apply: applied without it, the change would leave
+/// that field different here for good. A change of a known type whose payload this build cannot
+/// read is one it does not know how to apply: judgement buffers it as unknown (D-9), never drops
+/// it and never rejects it, and takes it up again after the build changes.
 /// </summary>
 public static class PayloadReader
 {
@@ -46,6 +49,7 @@ public static class PayloadReader
         {
             RespectNullableAnnotations = true,
             RespectRequiredConstructorParameters = true,
+            UnmappedMemberHandling = JsonUnmappedMemberHandling.Disallow,
         };
         options.MakeReadOnly(populateMissingResolver: true);
         return options;
