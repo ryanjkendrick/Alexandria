@@ -452,7 +452,7 @@ internal static class Recomputation
                         Enum.Parse<MessageRole>(Payload.Str(body, "Role")),
                         hlc,
                         change.Coordinates,
-                        false,
+                        body["Redacted"] is { } redacted && (bool)redacted, // X-7: a message stored in its redacted form is redacted.
                         new ValueList<PromptSource>(Payload.References(body, "PromptSources").Zip(Payload.References(body, "PromptRoots"), (s, r) => new PromptSource(s, r))),
                         new ValueList<CitationView>(ReadCitations(body)))
                     {

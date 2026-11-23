@@ -33,8 +33,7 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// X-2: a local write is refused as purged when an entity of its purge scope, or one of its purge references
-    /// (the project a page or document is created in or moved into; the page or document of a prompt source or
-    /// citation), is in the purge set, whether or not its rows remain. The refusal names the purged entity.
+    /// (the project a page or document is created in or moved into), is in the purge set, whether or not its rows remain. The refusal names the purged entity.
     /// </summary>
     private Refusal? PurgedRefusal(object write)
     {
@@ -84,9 +83,9 @@ internal sealed partial class SiteLogic
                 concerned.Add(r.Target);
                 break;
             case AddMessage w:
+                // The page or document of a prompt source or citation is a purge reference of the first kind: the
+                // message is stored with blank quoted text, or redacted after an expunge, never refused (X-2).
                 concerned.Add(w.Conversation);
-                concerned.AddRange(w.PromptSources.Select(p => p.Root));
-                concerned.AddRange(w.Citations.Select(c => c.Root));
                 break;
         }
 
@@ -145,6 +144,19 @@ internal sealed partial class SiteLogic
     public List<DeliveredChange> Scrub()
     {
         var left = new List<DeliveredChange>();
+        // A change that arrived already in its redacted or blanked form is stored as such (X-7).
+        foreach (var held in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Payload is not null))
+        {
+            if (held.Body["Redacted"] is { } already && (bool)already)
+            {
+                held.Form = StoredForm.Redacted;
+            }
+            else if (held.Body["Blanked"] is { } blanked && (bool)blanked && held.Form == StoredForm.Whole)
+            {
+                held.Form = StoredForm.QuotedTextBlanked;
+            }
+        }
+
         var purges = Counted().Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var set = Recomputation.PurgeSet(purges, Store.BaseRows);
         if (set.Count == 0)
@@ -178,6 +190,7 @@ internal sealed partial class SiteLogic
             if (change.EntityType == EntityKind.Message && change.Payload is not null)
             {
                 var body = record.Body;
+
                 var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
                 var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
                 var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
@@ -187,6 +200,7 @@ internal sealed partial class SiteLogic
                 {
                     var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
                     copy.Remove("Content");
+                    copy["Redacted"] = true;
                     foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
                     {
                         citation["QuotedText"] = string.Empty;
@@ -198,6 +212,7 @@ internal sealed partial class SiteLogic
                 else if (!redact && blank && record.Form == StoredForm.Whole)
                 {
                     var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                    copy["Blanked"] = true;
                     foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
                     {
                         if (purged.Contains(Payload.Reference(citation, "Source")) || purged.Contains(Payload.Reference(citation, "Root")))
