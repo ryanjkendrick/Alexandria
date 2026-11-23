@@ -94,12 +94,17 @@ public sealed class ClockSetBackTests
     }
 
     // The other side of "whichever puts the wall clock less far ahead": a clock that gains 50 s, a
-    // write, 50 s more, a write. No time passes on the monotonic clock (m = 0 throughout).
+    // write, ten minutes of running, 50 s more, a write.
     //
-    //   gain 1: wall T + 50   last HLC T: 50 s ahead     boot's T: 50 s ahead   -> accepted, stamps T + 50
-    //   gain 2: wall T + 100  last HLC T + 50: 50 s      boot's T: 100 s        -> accepted (refused alone
-    //                                                                               under the boot's time)
-    //   jump:   wall T + 161  last HLC T + 100: 61 s     boot's T: 161 s        -> refused under both
+    //   gain 1: wall T + 50, m = 0      last HLC T: 50 s ahead                boot's T: 50 s ahead
+    //           -> accepted, stamps T + 50 at m = 0
+    //   ten minutes: wall T + 650, m = 600
+    //   gain 2: wall T + 700, m = 600   last HLC carried forward T + 650: 50 s ahead -> accepted
+    //           (boot's time carried forward T + 600: 100 s ahead; the last HLC not carried
+    //           forward, T + 50: 650 s ahead; either alone would refuse)
+    //           -> stamps T + 700 at m = 600
+    //   jump:   wall T + 761, m = 600   last HLC T + 700: 61 s ahead          boot's T + 600: 161 s
+    //           -> refused under both
     //
     // A clock that gains a little at a time passes the guard while it writes; T-8 reports it.
     [CaseFact("C-129", "T-5")]
@@ -111,10 +116,11 @@ public sealed class ClockSetBackTests
         await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromSeconds(50)));
         var gained = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "gained", "Gained once"));
         Assert.Equal(first.Hlc!.Value.PhysicalMilliseconds + (long)TimeSpan.FromSeconds(50).TotalMilliseconds, gained.Hlc!.Value.PhysicalMilliseconds);
+        await w.Elapse(w.A, TimeSpan.FromMinutes(10));
 
         await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromSeconds(50)));
         (await w.Act(new CreateProject(w.A, w.Admin, "gained-again", "Gained twice")))
-            .AssertCommitted("a write 50 s ahead of the last HLC and 100 s ahead of the time accepted when the boot began");
+            .AssertCommitted("a write 50 s ahead of the last HLC carried forward, 100 s ahead of the time accepted when the boot began, and 650 s ahead of the last HLC not carried forward");
         (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockJumped);
 
         await w.Clock(w.A, new ClockStep.JumpWallClock(Bound + TimeSpan.FromSeconds(1)));

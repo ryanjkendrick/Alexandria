@@ -91,18 +91,30 @@ public sealed class SeedClockTests
         }
     }
 
-    // A seed loaded within the bound of its export needs no corroboration, even with the flag off
-    // and the exporter out of reach: 60 s after the export (the bound) it is accepted, 60.001 s
-    // after it is refused, which is what "more than the skew bound after its export" turns on.
+    // A seed is judged against the last HLC its loaded rows hold, which is A's last stamp, at T, and
+    // not against the moment of the export. With the flag off and the exporter out of reach nothing
+    // corroborates, so only the distance from that HLC decides:
+    //
+    //   exported at T, loaded 60 s later              60 s ahead of the seed's HLC (the bound)  accepted
+    //   exported at T, loaded 60.001 s later          60.001 s ahead                            refused
+    //   ten idle minutes, exported at T + 10 min,     630 s ahead of the seed's HLC, though     refused
+    //     loaded 30 s later                           only 30 s after the export
     [CaseTheory("C-125", "T-5")]
-    [InlineData(60_000, true)]
-    [InlineData(60_001, false)]
-    public async Task C125_a_seed_loaded_within_the_bound_of_its_export_is_accepted_without_corroboration_and_a_millisecond_beyond_it_is_not(int elapsedMilliseconds, bool accepted)
+    [InlineData(0, 60_000, true)]
+    [InlineData(0, 60_001, false)]
+    [InlineData(600_000, 30_000, false)]
+    public async Task C125_a_seed_loaded_within_the_bound_of_the_seeds_last_hlc_is_accepted_without_corroboration_and_beyond_it_is_not_however_recent_the_export(
+        int idleBeforeExportMilliseconds, int elapsedAfterExportMilliseconds, bool accepted)
     {
         await using var w = await SpecWorld.TwoSites(spec => WithFlagAtB(spec, synchronised: false));
         var siteB = (await w.Replication(w.B)).Site;
+        if (idleBeforeExportMilliseconds > 0)
+        {
+            await w.Elapse(TimeSpan.FromMilliseconds(idleBeforeExportMilliseconds));
+        }
+
         var export = await w.ExportSeed(w.A);
-        await w.Elapse(TimeSpan.FromMilliseconds(elapsedMilliseconds));
+        await w.Elapse(TimeSpan.FromMilliseconds(elapsedAfterExportMilliseconds));
         await w.Cut(w.A, w.B);
 
         var seeded = await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true });

@@ -96,14 +96,16 @@ public sealed class ReseedAndSecondCreationTests
 
     // ---- C-127 -------------------------------------------------------------------------------
 
-    // A is backed up; a minute later A creates the label "x" (l1, under its first incarnation),
+    // A is backed up; thirty seconds later A creates the label "x" (l1, under its first incarnation),
     // which B takes. A is restored isolated from the backup, whose rows lack the label, and creates
     // "x" again (l2, under the new incarnation): the same derived identifier, other coordinates.
     //
     //   the earlier creation wins: a minute more passes, the restore keeps A's machine and reaches
-    //     B, so l2 is stamped two minutes after T and l1 (one minute after T) has the lower HLC.
+    //     B, so l2 is stamped 90 s after T and l1 (30 s after T) has the lower HLC.
     //   the later creation wins: the restore runs out of reach on a machine an hour behind, so it
-    //     merges nothing and stamps on from the backup's last HLC, at T: l2 has the lower HLC.
+    //     merges nothing and stamps on from the backup's last HLC, at T: l2 has the lower HLC. When
+    //     l1 then reaches it, l1 is 30 s ahead of its reference time (its own HLC, T), within the
+    //     skew bound, so l1 is judged and not deferred.
     //
     // Replication is then enabled and the world settled. The restored instance meets l1 after l2,
     // and B meets l2 after l1, so in each row one site receives the winner first and the other
@@ -117,7 +119,7 @@ public sealed class ReseedAndSecondCreationTests
         await w.Settle();
         var original = await w.CurrentStream(w.A);
         var backup = await w.TakeBackup(w.A);
-        await w.Elapse(TimeSpan.FromMinutes(1));
+        await w.Elapse(TimeSpan.FromSeconds(30));
         var first = await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "x"));
         await w.Settle();
 
@@ -162,7 +164,10 @@ public sealed class ReseedAndSecondCreationTests
         }
 
         // Each creation arriving where the other is held: applied where it wins and changes the
-        // recorded coordinates, superseded where it loses and changes nothing; never rejected.
+        // recorded coordinates, superseded where it loses and changes nothing; never rejected. A
+        // label has no register, so its losing creation alters nothing and is superseded; the
+        // losing creation of a relation row could still win its register and be applied, so this
+        // row kind is not interchangeable with one.
         (await w.Disposition(restored.Instance, l1)).AssertDisposition(
             laterCreationIsLower ? ChangeDisposition.Superseded : ChangeDisposition.Applied,
             "the first incarnation's creation at the restored instance, which holds the second's");
