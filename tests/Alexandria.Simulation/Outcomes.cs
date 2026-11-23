@@ -25,8 +25,10 @@ public sealed record WriteOutcome<T>(T? Result, Refusal? Refusal, ValueList<Chan
 /// Why a write was refused: an outcome the rules require, not a failure. When several apply, the
 /// first in this order is given (finding H3): <see cref="RefusalKind.ReadOnly"/> or
 /// <see cref="RefusalKind.NotAdopted"/>; then <see cref="RefusalKind.Purged"/>, whenever an entity in
-/// the write's purge scope or among its purge references is in the purge set, whether or not its
-/// rows remain; then <see cref="RefusalKind.Forbidden"/>; then <see cref="RefusalKind.Invalid"/>.
+/// the write's purge scope, or the project a page or document is created in or moved into, is in
+/// the purge set, whether or not its rows remain; then <see cref="RefusalKind.Forbidden"/>; then
+/// <see cref="RefusalKind.Invalid"/>. The sources and citations of a message are purge references
+/// of the other kind (X-2): they change what the write stores and never refuse it.
 /// </summary>
 public sealed record Refusal(RefusalKind Kind)
 {
@@ -45,7 +47,10 @@ public enum RefusalKind
     /// <summary>A restored or seeded site has not yet adopted its new incarnation (I-9).</summary>
     NotAdopted,
 
-    /// <summary>An entity in the write's purge scope, or one of its purge references, is purged (X-2).</summary>
+    /// <summary>
+    /// An entity in the write's purge scope, or the project a page or document is created in or
+    /// moved into, is purged (X-2).
+    /// </summary>
     Purged,
 
     /// <summary>The actor may not do this, by the permissions checked at the origin (phase 1A).</summary>

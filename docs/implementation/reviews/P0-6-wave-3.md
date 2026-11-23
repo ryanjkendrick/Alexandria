@@ -1,0 +1,127 @@
+# P0-6, third wave of specification tests: review record
+
+**State: in progress.** The tests of the groups of P0-14 (redaction and conversations), P0-15
+(derived data) and P0-16 (retention), each written by its own author (Opus, high) from the
+documents and the frozen contract. This file is the lead's working record until the wave merges.
+
+## Group P0-14: redaction and conversations
+
+Commit `126834b` on `feature/p0-6-spec-p0-14`. Three files, 25 test methods, for the twelve cases
+of the group and the rules beyond them. From a clean state every check passes; 292 tests are
+skipped as pending and nothing else is skipped. Eight cases can pass at P0-14; C-080 and C-093
+need a citation (P0-15), and C-091 and C-105 need a retention purge (P0-16).
+
+Left to later phases, as the cases' phase cells say: the release of a seed-export pin (C-065),
+the condemnation of blobs (C-091), cancelling an answer that is being generated (C-082), and the
+assistant's own pipeline (C-105).
+
+Where the author left the coverage sketch: C-053 is tested as a message stored before the
+revision it drew on, with prompt sources and not a citation, so that it passes at P0-14 (the
+sketch's first half, a requested parent, is on C-032 already); the case's own test of C-093 is
+written, since the test an earlier group had attached to it is a clause of C-053; C-081's refused
+dismissal uses a conversation that is not flagged; C-091 runs both HLC orders.
+
+### Readings the author had to choose, and the lead's rulings
+
+| No. | Open point | Ruling |
+|-----|------------|--------|
+| 1 | A message written locally after its source was expunged. X-2 says it is stored as X-5 and X-7 require; the contract's summary of a refusal says a purged purge reference refuses the write. | It commits and is stored redacted. X-2 has two kinds of purge reference: the sources and citations of a message change what the write stores; only the project a page or document is created in or moved into refuses the write. The contract's summary of a refusal names neither kind and is to say "of the second kind". |
+| 2 | Whether a message depends on its prompt sources. | It does not: D-1 names only its conversation. |
+| 3 | A restored site that receives a message's redacted change before the purge. | It stores the message redacted, with no content: X-7 says a site sent the change stores the redacted message. |
+| 4 | What a redacted change keeps. | Everything but its payload: actor, dependencies, blob hashes, scope and identity. |
+| 5 | The actor of a retention purge. | The jobs principal. |
+| 6 | What the period of a request to purge a principal's conversations selects. | A conversation falls within the period when one of its messages was written in it. The tests separate conversations by ten days, so they hold under any reading; X-8 will say so. |
+| 7 | A delete or a restore that names a conversation. | Refused as invalid: a conversation has no deleted state. |
+| 8 | Whether a message's prompt sources include those of earlier messages in its conversation. | Not relied on: every message that must stay whole is in a conversation of its own. |
+| 9 | The order within a race whose two orders end in the same state. | Classified by HLC, the purging site's clock being set ahead; accepted. |
+| 10 | A retention run that finds its peer not current during a pull and purges nothing. | Accepted as an outcome; the end state is asserted after a last run. |
+
+Not written here: that retention never purges a conversation, which needs P0-16 and belongs on
+C-096 in that group.
+
+### Adversarial review
+
+Verdict: freeze as it stands. The reviewer was told of the two frozen tests the reference model
+had found wrong and looked for the same kind of fault, a setup whose premise the rules as they now
+stand undo: it compared the rules and the contract on develop with the branch's older copies and
+went through each change (a seed registers its exporter; a second registration is refused; the
+guard at an adoption; writes into a deleted project; forgeries) against every setup, and none
+bites. It walked the request to purge a principal's conversations with its flags, the restored
+site of C-079, the exact equalities of C-053 and C-065, and all six races, and found the
+classification of a race by HLC sound under T-2, T-3 and the skew bound.
+
+No finding in the tests. Three things for the documents, none of which changes a test:
+
+- The contract's summary of a refusal as purged says "among its purge references", which read
+  literally refuses a message that drew on a purged source. X-2 and the message action's own
+  comment say otherwise. The three places are to say "of the second kind".
+- X-7 calls a redaction a state each site derives from the message and the purge set. A restored
+  site can receive a change already in redacted form before the purge; X-7 is to add that case.
+- X-8 does not say what a request's period selects; ruling 6 above settles it.
+
+Merged as pull request 28.
+
+## Group P0-15: derived data
+
+Commit `9dca9e7` on `feature/p0-6-spec-p0-15`. Seven files (one of shared setup), 39 test methods,
+for the eighteen cases of the group and the rules beyond them; none thinned. From a clean state
+every check passes; 307 tests are skipped as pending and nothing else is skipped. Every test
+first passes at P0-15 but the test of C-036, which prunes a change log (P0-16).
+
+Left to later phases, as the phase cells say: the reconciler's real job and its backlog (C-063,
+C-073), the chunk-set procedure over the real protocol (C-072), vector search (C-074), that a
+vector blob is not kept (C-087), and that the router never sends a restricted project's text to a
+disallowed profile (C-107).
+
+Where the author left the coverage sketch: in C-063 the origin never embeds before it stops
+serving the space, or its peer would have nothing to wait for; C-036 uses two sources; the seed
+variant of C-106 makes the exporter collect the older generation's chunks before it exports, so
+that what the seed lacks is certain and not assumed; C-076 warms a second space, so that step 3
+is shown per space; C-107 asserts that no vector is left after the reconciler and not what a job
+reports removing; C-112's two arrival orders use a restored observer.
+
+### Readings the author had to choose, and the lead's rulings
+
+| No. | Open point | Ruling |
+|-----|------------|--------|
+| 1 | Which site raises the alert of G-3 when two generations differ. Asserted only at the site whose text lost. | As the author read it, subject to the review. |
+| 2 | Which site raises the alert of G-8 when no site holds chunks with the recorded hash. Asserted at both, after each derived a differing text and asked its peer. | As the author read it, subject to the review. |
+| 3 | Whether a peer queues a source at once when its origin stops serving the space (G-7). The tests let the grace period pass, exchange, then run the reconciler, and so cannot tell a reconciler that reads the site's row from one that only waits. | Accepted with that weakness noted. |
+| 4 | When a superseded generation stops being active (G-6). | From the moment its revision is superseded, as the data model says. |
+| 5 | Which job removes a generation's vectors once a newer one is embedded. | Not fixed; the tests assert after both jobs. |
+| 6 | Whether a seed carries chunks. | Not relied on: the outcome is read from the log. |
+| 7 | After C-073, the origin keeps its own vectors and its peer keeps those it computed itself for the same chunks: the origin's set was discarded at the peer and is never sent again, so G-4 never reconciles them. The contract says vectors both sites hold have one origin. | **Open.** The test asserts nothing across the sites there. To be ruled with the review's reading of G-4, G-7 and D-4. |
+
+The contract cannot name the generation or source of an embedding set in its view, and a test
+cannot compute an output hash; the tests tell sets apart by the hash a publication returns and
+by coordinates.
+
+### Adversarial review
+
+Pending.
+
+## The five cases added after the second wave
+
+Commit `72d5bcd` on `feature/p0-6-spec-new-cases`, by the author of the P0-11 group. Three new
+files, eleven test methods: C-125 and C-129 in the folder of P0-8, and C-126, C-127 and C-130 in
+that of P0-11.
+
+**Two of these cases run for real.** P0-8 is merged, so the tests of C-125 (the guard at a seed's
+adoption) and C-129 (a clock set back and put right) ran against the product: all thirteen rows
+pass, the two cases are not on the pending list, and no dispute arose. From a clean state 395
+tests ran and 252 are pending. C-126, C-127 and C-130 are pending until P0-11.
+
+| No. | Reading the author chose | Ruling |
+|-----|--------------------------|--------|
+| 1 | A seeded instance takes the operating system's flag from its site's spec, not from the machine it replaces. | Subject to the review. |
+| 2 | C-125's seeds stop before their replay, since a replay is an exchange, and open at once because the exporter wrote nothing since the export. | Subject to the review. |
+| 3 | A refused adoption is shown through the report, the open check, the log and a refused write; the step's name is not asserted, and the replication observation is not used, since the harness throws for an instance with no incarnation. | As instructed. |
+| 4 | The losing creation of C-127, arriving second, is recorded as superseded. | Subject to the review. |
+| 5 | That C-125's exporter appears as a peer is not asserted: it is K-4, which C-128 covers. | Accepted. |
+
+Left out: that a corroboration by an exchange later in the boot does not move the guard's second
+reference, and corroboration by a later pull, both of which need the exchange (P0-9) and belong
+on C-119; the variant of C-127 at a seeded site.
+
+**Adversarial review.** Pending, by the reviewer of P0-8, who is asked to say for each wrong
+engine these tests exist to catch whether they catch it.
