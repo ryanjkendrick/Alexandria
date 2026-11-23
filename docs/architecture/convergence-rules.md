@@ -573,14 +573,14 @@ then. A newer receiver applies a purge of a lower removal version by its own pro
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. The
 bound is measured in the site's running time (K-2) since the change was buffered, so a clock that
-jumps does not turn every buffered change into lost history. With purged entities settled by X-2
-and D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A
-change buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy,
-and never as lost history. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
-never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
-entity named by a purge that is buffered as unknown is reported with that purge, and not as lost
-history. Its buffer reason stays the missing dependency; that it waits on such a purge is worked
-out when it is reported, not stored.
+jumps does not turn every buffered change into lost history. With purged entities settled by X-2 and
+D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A change
+buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy, and
+never as lost history. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is never
+reported as lost history either: it ends under D-4's own re-judging. A change waiting for an entity
+named by a purge that is buffered as unknown is reported with that purge, after the same bound, and
+not as lost history. Its buffer reason stays the missing dependency; that it waits on such a purge
+is worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The
@@ -931,8 +931,14 @@ makes the read-only incarnation call, which would otherwise meet the refusal bel
 deregistering site answers the peer's replication requests with a distinct refusal, and a site that
 receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it
 wrote from then on would reach nobody: unlike a peer under I-8, the deregistering site pulls nothing
-more from it. A site with no peer has no acknowledgement to wait for, and only the age conditions
-apply.
+more from it. That fence is not the retirement of I-8: the site's incarnation is not retired and
+nothing it wrote is above a fence. It lifts when the peer has registered the site again and an
+exchange with that peer completes; the site then writes again under the same incarnation, and what
+it wrote before is pulled if the pruned-history check still passes. A seed load or a restore
+whose read-only incarnation call meets this refusal treats the peer, for the load, as one it
+cannot reach (I-6), and is fenced by the refusal from the moment it opens, until it is registered
+again and an exchange completes. Registering a peer makes it enabled. A site with no peer has no
+acknowledgement to wait for, and only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else

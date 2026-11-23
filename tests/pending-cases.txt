@@ -146,3 +146,19 @@ C-073 0
 C-074 0
 C-106 0
 C-107 0
+
+# Group P0-16 (Spec/P0-16: retention, pruning, deregistration and lost history). C-077 and C-123
+# are listed above, with the worked examples and with group P0-8; C-036 above first passes at P0-16.
+C-006 0
+C-049 0
+C-057 0
+C-060 0
+C-061 0
+C-070 0
+C-075 0
+C-083 0
+C-096 0
+C-101 0
+C-104 0
+C-116 0
+C-128 0
