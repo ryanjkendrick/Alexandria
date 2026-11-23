@@ -51,13 +51,15 @@ public abstract record MemberRequest
 
 /// <summary>
 /// Creates a principal. A directory principal this site holds already is not created again: the
-/// write returns it and logs nothing.
+/// write returns it and writes what differs and nothing else. Created again with another display
+/// name, it is an update of that register, logged as the update it is and, as any update of a
+/// principal, without an audit event; created again with the same name, it logs nothing.
 /// </summary>
 public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, PrincipalRequest request)
     : LocalWrite<EntityRef>(environment, runTime)
 {
     private EntityRef _principal;
-    private bool _exists;
+    private PrincipalRow? _existing;
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
@@ -69,7 +71,7 @@ public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<Runni
         if (request.IsDirectory)
         {
             _principal = new EntityRef(EntityKind.Principal, DerivedIds.DirectoryPrincipal(request.IdentityProvider!, request.Realm!, request.ExternalId!));
-            _exists = await reader.Find<PrincipalRow>(_principal.Id, cancellationToken) is not null;
+            _existing = await reader.Find<PrincipalRow>(_principal.Id, cancellationToken);
         }
 
         return null;
@@ -82,7 +84,7 @@ public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<Runni
             _principal = new EntityRef(EntityKind.Principal, Environment.NewId());
         }
 
-        if (!_exists)
+        if (_existing is null)
         {
             await writer.Record(
                 _principal,
@@ -91,11 +93,16 @@ public sealed class CreatePrincipalWrite(SiteEnvironment environment, Func<Runni
                 new PrincipalPayload(request.Kind, request.DisplayName, request.IdentityProvider, request.Realm, request.ExternalId, IsDisabled: false),
                 actor);
         }
+        else if (_existing.DisplayName != request.DisplayName)
+        {
+            await writer.Record(
+                _principal, OperationKind.Update, PurgeScope.Empty, new PrincipalUpdatePayload(new FieldValue<string>(request.DisplayName), null), actor);
+        }
 
         return _principal;
     }
 
-    protected override bool ShouldCommit(StampedWriter writer) => !_exists;
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>Writes principal registers; disabling writes <c>IsDisabled</c> and keeps the row (R-3).</summary>

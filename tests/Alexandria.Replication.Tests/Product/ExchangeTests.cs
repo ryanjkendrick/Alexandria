@@ -13,8 +13,9 @@ namespace Alexandria.Replication.Tests.Product;
 // The exchange of P0-9 driven directly on two site services, for what the specification tests cannot
 // reach: what a responder serves and refuses, and that it decides again in the transaction of its
 // answer; a batch abandoned before it commits; a received change that is no evidence about a
-// rebooted clock (the lead's ruling on T-5); a change whose payload this build cannot read; and a
-// change above a fence, which the received cursor does not pass.
+// rebooted clock (the lead's ruling on T-5); a change whose payload this build cannot read; a change
+// above a fence, which the received cursor does not pass; and a local creation of a derived row the
+// site holds already, which writes what differs and nothing else.
 public sealed class ExchangeTests
 {
     private static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-00000000000a"));
@@ -283,6 +284,41 @@ public sealed class ExchangeTests
         }
 
         static RefusalReason Refusal(byte[] answer) => Assert.IsType<RefusedAnswer>(ReplicationMessage.FromBytes(answer)).Reason;
+    }
+
+    [Fact]
+    public async Task A_local_creation_of_a_derived_row_the_site_holds_writes_what_differs_and_nothing_else_and_returns_the_row()
+    {
+        await using var pair = await Pair.Create();
+        var site = pair.A.Site;
+        var label = (await site.CreateLabel(pair.Administrator, "Release", Cancel)).Result;
+        var directory = new PrincipalRequest(PrincipalKind.User, "Ada") { IdentityProvider = "ad", Realm = "corp", ExternalId = "u1" };
+        var principal = (await site.CreatePrincipal(pair.Administrator, directory, Cancel)).Result;
+        var logged = (await pair.A.Read(r => r.Changes(default))).Count;
+
+        // A label holds nothing its identifier does not derive: created again, it writes nothing.
+        var labelAgain = await site.CreateLabel(pair.Administrator, "release", Cancel);
+        Assert.Equal((label, 0), (labelAgain.Result, labelAgain.Changes.Count));
+
+        // A directory principal created again with the same name writes nothing.
+        var same = await site.CreatePrincipal(pair.Administrator, directory, Cancel);
+        Assert.Equal((principal, 0), (same.Result, same.Changes.Count));
+        Assert.Equal(logged, (await pair.A.Read(r => r.Changes(default))).Count);
+
+        // Created again with another name, it is an update of that register, logged as the update
+        // it is, with no audit event.
+        var renamed = await site.CreatePrincipal(pair.Administrator, directory with { DisplayName = "Ada Lovelace" }, Cancel);
+        Assert.Equal(principal, renamed.Result);
+        var update = Assert.Single(renamed.Changes);
+        Assert.Equal((EntityKind.Principal, OperationKind.Update, principal.Id), (update.EntityType, update.Operation, update.EntityId));
+        Assert.Equal(logged + 1, (await pair.A.Read(r => r.Changes(default))).Count);
+        var row = Assert.Single(await pair.A.Read(r => r.All<PrincipalRow>(default)), p => p.Id == principal.Id);
+        Assert.Equal("Ada Lovelace", row.DisplayName);
+
+        // B applies the update as any other.
+        var pulled = await pair.B.Site.Pull(SiteA, pair.LinkFromBToA, Cancel);
+        Assert.Equal(ChangeDisposition.Applied, Assert.Single(pulled.Delivered, d => d.Id == update.Id).Disposition);
+        Assert.Equal("Ada Lovelace", Assert.Single(await pair.B.Read(r => r.All<PrincipalRow>(default)), p => p.Id == principal.Id).DisplayName);
     }
 
     private static async Task<ChangesAnswer> Ask(SiteService responder, SiteId caller, ChangesRequest request) =>
