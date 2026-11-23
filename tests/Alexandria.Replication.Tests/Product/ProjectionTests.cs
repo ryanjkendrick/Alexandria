@@ -57,6 +57,34 @@ public sealed class ProjectionTests
         await w.AssertFreshOk(w.A, restored.Instance);
     }
 
+    // P-1: no rule reads a projected value. Every projected column the model declares is absent from
+    // the row record of its table, which is all a rule reads; and the context a rule is given offers
+    // rows only, nothing through which a projection could be read.
+    [Fact]
+    public void No_row_record_a_rule_reads_has_a_projected_member_and_the_rule_context_offers_rows_only()
+    {
+        var tables = Alexandria.Infrastructure.Persistence.SiteModel.Describe().Where(t => t.IsReplicated).ToList();
+        var projected = tables.SelectMany(t => t.Columns.Where(c => c.Role == Alexandria.Core.Storage.ColumnRole.Projection).Select(c => (t.Name, c.Name))).ToList();
+        Assert.Contains(("Page", "IsDeleted"), projected);
+        Assert.Contains(("Project", "Key"), projected);
+        foreach (var (table, column) in projected)
+        {
+            var row = typeof(Alexandria.Core.Storage.ReplicatedRow).Assembly.GetType($"Alexandria.Core.Storage.{table}Row")
+                ?? throw new InvalidOperationException($"No row record for the table {table}.");
+            Assert.True(row.GetProperty(column) is null, $"P-1: {row.Name} has the projected column {column} as a member, which a rule could read.");
+        }
+
+        var offered = typeof(Alexandria.Replication.Apply.IRuleContext).GetMembers()
+            .Select(m => m switch
+            {
+                System.Reflection.PropertyInfo p => p.PropertyType,
+                System.Reflection.MethodInfo method => method.ReturnType,
+                _ => typeof(void),
+            })
+            .ToList();
+        Assert.DoesNotContain(offered, t => typeof(Alexandria.Core.Storage.ISiteReader).IsAssignableFrom(t));
+    }
+
     /// <summary>
     /// Pulls into <paramref name="puller"/> from <paramref name="responder"/> one change at a time,
     /// each time from a stream drawn at random among those with changes the puller has not received,
