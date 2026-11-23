@@ -426,7 +426,10 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
                 Cancel);
         }
 
-        if (verdict.Disposition is { Kind: DispositionKind.Rejected, Rejection: { } rejection })
+        // One record per rejected change, however often it is fetched and turned away again: the
+        // record keeps the first rejection, and a change refused again is not written again.
+        if (verdict.Disposition is { Kind: DispositionKind.Rejected, Rejection: { } rejection }
+            && await Data.Rejection(change.Id, Cancel) is null)
         {
             await Data.Put(
                 new RejectedChangeRow

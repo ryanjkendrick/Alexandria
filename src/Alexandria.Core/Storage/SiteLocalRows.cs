@@ -228,15 +228,31 @@ public enum RestorePhase
     /// <summary>A new incarnation is adopted and the high-water mark captured; the replay is next.</summary>
     Adopted,
 
-    /// <summary>The high-water mark is not reached yet, or something below it is buffered.</summary>
+    /// <summary>
+    /// The high-water mark is not reached yet, or something below it is buffered, or no mark could be
+    /// captured yet; or the instance learned during its replay that its incarnation is retired (I-8).
+    /// </summary>
     Replaying,
 
+    /// <summary>The restore or seed ended: the mode says whether open, opened isolated or opened degraded.</summary>
     Open,
 }
 
+/// <summary>What was loaded into the database a restore state machine runs on.</summary>
+public enum LoadKind
+{
+    /// <summary>A backup of this site's own database: its site-local rows and its change log came with it.</summary>
+    Backup,
+
+    /// <summary>A seed export taken at the peer: replicated rows and starting cursors only.</summary>
+    Seed,
+}
+
 /// <summary>
-/// The instance's own state: its mode, and while a restore or seed runs, its step and the
-/// high-water mark its replay drains to. One row.
+/// The instance's own state: its mode, and while a restore or seed runs, its step, what was loaded
+/// and how the operator asked for it to go on, and the high-water mark its replay drains to. One
+/// row. Everything an adoption needs besides the loaded rows themselves is kept here at the load,
+/// so that an adoption refused or interrupted can be attempted again from the database alone.
 /// </summary>
 public sealed record SiteStateRow
 {
@@ -245,6 +261,28 @@ public sealed record SiteStateRow
     public required ServiceMode Mode { get; init; }
 
     public RestorePhase? RestorePhase { get; init; }
+
+    /// <summary>What the running or last restore state machine loaded; null for a site that was initialised.</summary>
+    public LoadKind? Loaded { get; init; }
+
+    /// <summary>For a seed: the exporter, which the adoption registers as an enabled peer (K-4).</summary>
+    public SiteId? Exporter { get; init; }
+
+    /// <summary>
+    /// For a restore: whether it rejoins the peer (replays and opens) or opens isolated, which a
+    /// later <c>replication enable</c> turns into a rejoin. A seed always catches up.
+    /// </summary>
+    public bool Rejoin { get; init; }
+
+    /// <summary>For a restore that rejoins: the operator's acknowledgement to open degraded if the peer cannot be reached (I-6).</summary>
+    public bool OpenDegradedIfUnreachable { get; init; }
+
+    /// <summary>
+    /// For a restore that rejoins: its peer could not be reached at the adoption, so no high-water
+    /// mark could be captured; the restore opens degraded on the acknowledgement, or captures the
+    /// mark when completing it reaches the peer.
+    /// </summary>
+    public bool MarkPending { get; init; }
 
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
@@ -283,14 +321,29 @@ public sealed record ReplicationPeerRow
     public int? LastReportedMinimumRuleVersion { get; init; }
 
     /// <summary>
-    /// The incarnations the peer last reported, as the exchange carried them (JSON): its current
-    /// incarnation with its adoption HLC and every retired one with its fence, as it knows them for
-    /// every site. Kept for the incarnation update of I-5 and the fences of I-3, which package P0-11
-    /// builds on it.
+    /// The incarnations the peer last reported in an exchange, as it knows them for every site: each
+    /// current one with its adoption HLC, each retired one with its fence, and how far it holds each
+    /// stream. What a report brings is merged into the site rows in the exchange that carried it
+    /// (I-3, I-5); this keeps the last report for the dashboard and for diagnosis.
     /// </summary>
-    public string? LastReportedIncarnations { get; init; }
+    public ValueList<PeerIncarnation> LastReportedIncarnations { get; init; } = ValueList<PeerIncarnation>.Empty;
 
     public bool IsPeer => DeregisteredAt is null;
+}
+
+/// <summary>
+/// One incarnation as a peer reported it: current with its adoption HLC, or retired with its fence
+/// (I-3 to I-5), and the head of its stream as the peer holds it (I-7). A fence of zero is a fence:
+/// nothing of that incarnation was accepted (I-1).
+/// </summary>
+public sealed record PeerIncarnation(SiteId Site, IncarnationId Incarnation, bool IsCurrent, Sequence Head)
+{
+    public Hlc? AdoptionHlc { get; init; }
+
+    public Sequence? Fence { get; init; }
+
+    [System.Text.Json.Serialization.JsonIgnore]
+    public OriginStream Stream => new(Site, Incarnation);
 }
 
 /// <summary>Why the last exchange with a peer was refused.</summary>

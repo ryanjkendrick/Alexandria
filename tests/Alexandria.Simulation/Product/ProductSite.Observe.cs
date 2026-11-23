@@ -298,6 +298,7 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.SkewAccepted => AlertKind.SkewAccepted,
         SiteAlertKind.HlcAheadOfWallClock => AlertKind.HlcAheadOfWallClock,
         SiteAlertKind.WallClockParted => AlertKind.WallClockParted,
+        SiteAlertKind.SelfFenced => AlertKind.SelfFenced,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 

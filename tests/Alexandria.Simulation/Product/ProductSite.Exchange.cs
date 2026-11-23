@@ -22,6 +22,8 @@ public sealed partial class ProductSiteHost
         {
             Streams = new ValueList<StreamExtent>(handshake.Streams.Select(s => new StreamExtent(s.Stream, s.After, s.Through))),
             FromBuffer = Map(handshake.FromBuffer),
+            ResponderFenced = handshake.ResponderFenced,
+            PullerFenced = handshake.PullerFenced,
         };
     }
 
@@ -62,7 +64,12 @@ public sealed partial class ProductSiteHost
     {
         ArgumentNullException.ThrowIfNull(responder);
         var pull = await _site.Pull(PeerOf(responder), new ChannelLink(responder));
-        return new DeliveryReport(Context.Instance, responder.Peer, Map(pull.Outcome), Map(pull.Delivered)) { FromBuffer = Map(pull.FromBuffer) };
+        return new DeliveryReport(Context.Instance, responder.Peer, Map(pull.Outcome), Map(pull.Delivered))
+        {
+            FromBuffer = Map(pull.FromBuffer),
+            ResponderFenced = pull.ResponderFenced,
+            PullerFenced = pull.PullerFenced,
+        };
     }
 
     public async Task<ExchangeMessage> Respond(SiteId caller, ExchangeMessage request)

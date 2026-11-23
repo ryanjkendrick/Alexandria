@@ -21,7 +21,8 @@ public sealed partial class SiteService
                 var peers = await reader.Peers(cancellationToken);
                 var clock = _environment.Monotonic;
                 var now = _environment.Now();
-                var readOnly = ReadOnlyNow(counter, state, peers);
+                var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
+                var readOnly = ReadOnlyNow(counter, state, peers, fenced);
                 var clocks = new ClockObservation(
                     now.WallClock,
                     clock.CurrentBoot,
@@ -47,7 +48,8 @@ public sealed partial class SiteService
             cancellationToken);
 
     /// <summary>
-    /// The alerts and dashboard figures: those of the guard (T-5); one for every change rejected,
+    /// The alerts and dashboard figures: those of the guard (T-5), or the alert of an instance that
+    /// fenced itself, which stands for good (I-8); one for every change rejected,
     /// whichever rule turned it away (D-7); one for each peer that refused this site as not
     /// registered in the last exchange with it (K-4); one while changes are buffered as unknown
     /// (D-9); one per origin while changes of it are deferred for skew (T-4); one for each override
@@ -64,10 +66,11 @@ public sealed partial class SiteService
                 var counter = await reader.Counter(cancellationToken);
                 var state = await reader.State(cancellationToken);
                 var peers = await reader.Peers(cancellationToken);
+                var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
-                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers)) is { } clock)
+                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced)) is { } readOnly)
                 {
-                    alerts.Add(new SiteAlert(clock));
+                    alerts.Add(new SiteAlert(readOnly));
                 }
 
                 alerts.AddRange((await reader.Rejections(cancellationToken)).Select(r => new SiteAlert(SiteAlertKind.ChangeRejected)
@@ -172,9 +175,17 @@ public sealed partial class SiteService
         return buffered;
     }
 
-    /// <summary>Why a write now would be refused for the site as a whole, if it would.</summary>
-    private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
+    /// <summary>
+    /// Why a write now would be refused for the site as a whole, if it would: fenced for good (I-8),
+    /// in maintenance, or by the clock guard (T-5), in the order a write is refused.
+    /// </summary>
+    private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, bool fenced)
     {
+        if (fenced)
+        {
+            return ReadOnlyCause.IncarnationRetired;
+        }
+
         if (state?.Mode == ServiceMode.Maintenance)
         {
             return ReadOnlyCause.Maintenance;

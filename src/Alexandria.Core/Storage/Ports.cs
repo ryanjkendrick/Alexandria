@@ -60,6 +60,9 @@ public interface ISiteReader
     /// <summary>Every change this site rejected, in the order of their coordinates.</summary>
     Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken);
 
+    /// <summary>The record of the rejection of one change, if this site rejected it.</summary>
+    Task<RejectedChangeRow?> Rejection(ChangeId change, CancellationToken cancellationToken);
+
     /// <summary>Every removal of a replicated row recorded at this site, in the order recorded.</summary>
     Task<IReadOnlyList<RowRemovalRow>> Removals(CancellationToken cancellationToken);
 

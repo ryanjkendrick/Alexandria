@@ -124,6 +124,9 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Coordinates).ThenBy(r => r.ChangeId)];
     }
 
+    public Task<RejectedChangeRow?> Rejection(ChangeId change, CancellationToken cancellationToken) =>
+        context.Set<RejectedChangeRow>().AsNoTracking().SingleOrDefaultAsync(r => r.ChangeId == change, cancellationToken);
+
     public async Task<IReadOnlyList<RowRemovalRow>> Removals(CancellationToken cancellationToken) =>
         await context.Set<RowRemovalRow>().AsNoTracking().OrderBy(r => r.Number).ToListAsync(cancellationToken);
 
