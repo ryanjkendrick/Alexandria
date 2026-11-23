@@ -61,14 +61,16 @@ public interface ISimulation : IAsyncDisposable
 /// The world to create. Phase 0 worlds have exactly two sites (ruling Q2); restores and seeds make
 /// new instances of those two, never a third site. The first site is initialised empty with the
 /// bootstrap administrator; the second is then seeded from it, so it starts with the first site's
-/// replicated rows. It also holds changes the first has not pulled yet (those its adoption logged
-/// and its registration of the first), and the first knows its incarnation only once it pulls: a
-/// test that needs a converged start settles first. No break-glass account exists unless a test
-/// creates one. With
-/// <see cref="RegisterPeers"/> each site registers the other as an enabled peer; without it neither
-/// does, so each refuses the other's requests as not registered (K-4), the second site's load
-/// treats that refusal as a peer it cannot reach (I-6), and each is a site with no peer. With
-/// <see cref="Connected"/> the link is up.
+/// replicated rows, and its load registers the first as an enabled peer (K-4). It also holds
+/// changes the first has not pulled yet (those its adoption logged and its registration of the
+/// first), and the first knows its incarnation only once it pulls: a test that needs a converged
+/// start settles first. No break-glass account exists unless a test creates one. With
+/// <see cref="RegisterPeers"/> the first site registers the second as an enabled peer before the
+/// seed is loaded. Without it the first never does: it refuses the second's requests as not
+/// registered, the read-only incarnation call included (K-4), and the second site's load treats
+/// that refusal as a peer it cannot reach and opens, not degraded (I-6). The second answers the
+/// first's requests, since it has the first registered, and only the first is a site with no peer.
+/// With <see cref="Connected"/> the link is up.
 /// </summary>
 public sealed record WorldSpec(ValueList<SiteSpec> Sites)
 {

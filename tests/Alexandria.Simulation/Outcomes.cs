@@ -209,7 +209,12 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
     public Refusal? Refusal { get; init; }
 }
 
-/// <summary>The steps of the restore state machine as observed. Semantics.cs says which exist in phase 0.</summary>
+/// <summary>
+/// The steps of the restore state machine as observed. Semantics.cs says which exist in phase 0.
+/// No step is named for an adoption refused after a load: completing a restore or seed that is
+/// loaded and not adopted answers as the refused load did and does not throw, and which step
+/// reports a refused adoption is decided in P0-11.
+/// </summary>
 public enum RestoreStep
 {
     /// <summary>Adopted, stopped before the replay (<c>StopBeforeReplay</c>): the test drives the replay with pulls.</summary>
@@ -218,7 +223,11 @@ public enum RestoreStep
     /// <summary>Step 3 failed: the peer no longer holds history this site needs. Nothing was replayed.</summary>
     PrunedHistory,
 
-    /// <summary>Replaying: the high-water mark is not yet reached, or something below it is buffered.</summary>
+    /// <summary>
+    /// Replaying: the high-water mark is not yet reached, or something below it is buffered; or
+    /// the instance learned during its replay that its incarnation is retired, and the report
+    /// carries the refusal read-only, incarnation retired (I-8).
+    /// </summary>
     Replaying,
 
     /// <summary>Phase 1A: waiting for <c>account set-password</c> for each break-glass account.</summary>
