@@ -463,6 +463,9 @@ public sealed partial class ExchangeTests
         /// <summary>Runs <paramref name="step"/> against the store once the site's next plain read has returned.</summary>
         public void AfterNextRead(Func<ISiteStore, Task> step) => _interleaving.Arm(step);
 
+        /// <summary>Copies this instance's whole database into another's, as a backup restored there would be.</summary>
+        public void CopyDatabaseTo(Instance target) => _keepAlive.BackupDatabase(target._keepAlive);
+
         public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
     }
 

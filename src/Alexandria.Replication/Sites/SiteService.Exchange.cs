@@ -131,13 +131,15 @@ public sealed partial class SiteService
     /// (T-4); and the selection of every stream the responder holds beyond what this site holds,
     /// each to its head, and none beyond the fence this site now holds for it (I-7), so that no
     /// batch of the pull meets a fence the handshake could have known. An instance that has adopted
-    /// no incarnation yet takes part in no exchange (I-9).
+    /// no incarnation yet takes part in no exchange (I-9), and nor does one opened isolated, whose
+    /// replication stays off until it is enabled.
     /// </summary>
     public async Task<HandshakeResult> OpenPull(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(link);
         var request = await _store.Read(
             async reader => (await reader.Counter(cancellationToken))?.Incarnation is null
+                || (await reader.State(cancellationToken))?.Mode == ServiceMode.OpenIsolated
                 ? null
                 : new PullRequest(
                     _environment.WallClock.GetUtcNow(),
