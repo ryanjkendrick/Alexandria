@@ -49,7 +49,9 @@ internal sealed record SeedPayload(
     RegisterState Rows,
     ValueMap<OriginStream, Sequence> Cursors,
     IReadOnlyList<(SiteId Site, IncarnationId Incarnation, Hlc Hlc)> Current,
-    IReadOnlyList<(IncarnationId Incarnation, SiteId Site, Sequence Fence)> Retired)
+    IReadOnlyList<(IncarnationId Incarnation, SiteId Site, Sequence Fence)> Retired,
+    IReadOnlyDictionary<EntityId, HeldChunks> Chunks,
+    IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation)> Vectors)
 {
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
@@ -118,11 +120,11 @@ internal sealed partial class SiteLogic
         return new SiteBootstrap(administrator, jobs);
     }
 
-    private static JsonObject SiteBody(IncarnationId incarnation, IEnumerable<KeyValuePair<OriginStream, Sequence>> retired) => new()
+    private static JsonObject SiteBody(IncarnationId incarnation, IEnumerable<KeyValuePair<OriginStream, Sequence>> retired, IEnumerable<EntityRef>? served = null) => new()
     {
         ["Incarnation"] = incarnation.Value.ToString("D", CultureInfo.InvariantCulture),
         ["Retired"] = Payload.WriteMap(retired),
-        ["Served"] = new JsonArray(),
+        ["Served"] = Payload.RefArray(served ?? []),
     };
 
     // ---- Incarnations (I-3, I-4, I-5) --------------------------------------------------------------------
@@ -228,7 +230,7 @@ internal sealed partial class SiteLogic
 
         if (kind == "Chunks")
         {
-            return new JsonObject { ["Result"] = "Ok", ["Chunks"] = new JsonArray() };
+            return ServeChunks(request);
         }
 
         if (kind == "Pull")
@@ -293,7 +295,8 @@ internal sealed partial class SiteLogic
 
         if (result == "Deregistered")
         {
-            throw new SiteHostNotImplementedException("the deregistration refusal (K-4)", "stage 5 of P0-7 (deregistration)");
+            Store.DeregisteredByPeer = true; // K-4: it fences itself read-only and raises an alert; anything it wrote would reach nobody.
+            return new PullHandshake(ExchangeResult.RefusedDeregistered);
         }
 
         if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))
@@ -313,6 +316,7 @@ internal sealed partial class SiteLogic
         {
             peer.RefusedAsNotRegistered = false;
             peer.BelowMinimum = false;
+            Store.DeregisteredByPeer = false;
             peer.LastSuccessAt = Now;
             peer.ReportedRules = ReadRules(answer["Rules"]!);
             peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
@@ -365,6 +369,23 @@ internal sealed partial class SiteLogic
             Rows(),
             new ValueMap<OriginStream, Sequence>(cursors),
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
-            [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))]);
+            [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
+            SeedChunks(),
+            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)));
+    }
+
+    /// <summary>A seed carries the chunks of the lexically active generation of each current source (G-6).</summary>
+    private Dictionary<EntityId, HeldChunks> SeedChunks()
+    {
+        if (Store.Chunks.Count == 0)
+        {
+            return [];
+        }
+
+        var rows = Rows();
+        var sources = Projections.Of(rows).Sources;
+        return Store.Chunks
+            .Where(c => rows.Generations.TryGetValue(c.Key, out var g) && sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent && s.IsLive)
+            .ToDictionary(c => c.Key, c => c.Value);
     }
 }

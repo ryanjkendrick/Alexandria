@@ -38,7 +38,7 @@ internal sealed partial class SiteLogic
 
         var wall = WallMilliseconds;
         long? ahead = null;
-        if (Store.LastHlc is { } last && Store.GuardBoot == Monotonic.CurrentBoot)
+        if (Store.LastStamped is { } last && Store.GuardBoot == Monotonic.CurrentBoot)
         {
             ahead = wall - (last.PhysicalMilliseconds + ElapsedMilliseconds(Store.GuardMono));
         }
@@ -110,7 +110,7 @@ internal sealed partial class SiteLogic
             return;
         }
 
-        if (Store.LastHlc is not { } last
+        if (Store.LastStamped is not { } last
             || WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds
             || Context.Sources.Synchronisation.IsSynchronised)
         {
@@ -137,7 +137,7 @@ internal sealed partial class SiteLogic
     private void LookAgainAtTheTime()
     {
         if (Store.Awaiting
-            && ((Store.LastHlc is { } last && WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds)
+            && ((Store.LastStamped is { } last && WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds)
                 || Context.Sources.Synchronisation.IsSynchronised))
         {
             Accept();
@@ -155,6 +155,11 @@ internal sealed partial class SiteLogic
         if (IsFenced)
         {
             return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.IncarnationRetired };
+        }
+
+        if (Store.DeregisteredByPeer)
+        {
+            return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.DeregisteredByPeer };
         }
 
         if (Store.Mode == SiteMode.Maintenance)
@@ -202,6 +207,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.LastHlc = hlc;
+        Store.LastStamped = hlc;
         Store.GuardBoot = Monotonic.CurrentBoot;
         Store.GuardMono = Monotonic.SinceBootIncludingSuspend;
         return hlc;

@@ -1,0 +1,875 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
+using System.Text.Json.Nodes;
+using Alexandria.Simulation.Hosting;
+
+namespace Alexandria.Simulation.Reference;
+
+// Stage 5, derived data (G-1 to G-8, D-4, P-8). The rows (generations, configurations, spaces, profiles,
+// policies, settings) are functions of the set (Recomputation, Projections). What a site holds of them, the
+// chunks and the vectors, is its own predicate and is kept in the store (G-6): it is changed by events, not
+// recomputed.
+
+internal sealed partial class SiteLogic
+{
+    private static string Text(EntityId id) => id.Value.ToString("D", CultureInfo.InvariantCulture);
+
+    /// <summary>G-1: a generation's identifier is derived from everything that determines its output.</summary>
+    private static EntityId GenerationId(EntityRef source, int extractor, int chunker, EntityRef configuration) =>
+        RowIds.Derived(
+            "DerivationGeneration",
+            source.Kind.Name,
+            Text(source.Id),
+            extractor.ToString(CultureInfo.InvariantCulture),
+            chunker.ToString(CultureInfo.InvariantCulture),
+            Text(configuration.Id));
+
+    /// <summary>G-1: a chunk's identifier is derived from its generation and ordinal.</summary>
+    private static EntityId ChunkId(EntityId generation, int ordinal) =>
+        RowIds.Derived("Chunk", Text(generation), ordinal.ToString(CultureInfo.InvariantCulture));
+
+    /// <summary>G-5: a generation with no chunk has the hash of the empty output, a constant; any other output hashes its chunk texts.</summary>
+    private static ContentHash OutputHashOf(IReadOnlyList<string> chunks)
+    {
+        if (chunks.Count == 0)
+        {
+            return GenerationOutput.EmptyOutputHash;
+        }
+
+        using var stream = new MemoryStream();
+        for (var i = 0; i < chunks.Count; i++)
+        {
+            var bytes = Encoding.UTF8.GetBytes(chunks[i]);
+            stream.Write(BitConverter.GetBytes(i));
+            stream.Write(BitConverter.GetBytes(bytes.Length));
+            stream.Write(bytes);
+        }
+
+        return ContentHash.FromBytes(SHA256.HashData(stream.ToArray()));
+    }
+
+    private static ContentHash HashOf(params string[] parts) =>
+        ContentHash.FromBytes(SHA256.HashData(Encoding.UTF8.GetBytes(string.Join('\u001f', parts))));
+
+    // ---- Writes ------------------------------------------------------------------------------------------------
+
+    private WriteOutcome<EntityRef> CreateChunkingConfiguration(CreateChunkingConfiguration write)
+    {
+        var s = write.Settings;
+        var id = RowIds.Derived(
+            "ChunkingConfiguration",
+            s.Tokenizer,
+            s.TargetTokens.ToString(CultureInfo.InvariantCulture),
+            s.TokenCap.ToString(CultureInfo.InvariantCulture),
+            s.Overlap.ToString(CultureInfo.InvariantCulture));
+        var configuration = new EntityRef(EntityKind.ChunkingConfiguration, id);
+        if (Rows().ChunkingConfigurations.ContainsKey(id))
+        {
+            return new WriteOutcome<EntityRef>(configuration, null, ValueList<ChangeRef>.Empty); // N-2: idempotent.
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(
+            EntityKind.ChunkingConfiguration,
+            id,
+            OperationKind.Create,
+            new JsonObject { ["Tokenizer"] = s.Tokenizer, ["TargetTokens"] = s.TargetTokens, ["TokenCap"] = s.TokenCap, ["Overlap"] = s.Overlap });
+        return tx.Done(configuration);
+    }
+
+    private WriteOutcome<Done> SetGlobalSetting(SetGlobalSetting write)
+    {
+        var id = RowIds.Derived("Setting", write.Key);
+        var exists = Rows().Settings.ContainsKey(write.Key);
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.Setting, id, exists ? OperationKind.Update : OperationKind.Create, new JsonObject { ["Key"] = write.Key, ["Value"] = write.Value });
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<EntityRef> CreateEmbeddingSpace(CreateEmbeddingSpace write)
+    {
+        var spec = write.Space;
+        var id = RowIds.Derived(
+            "EmbeddingSpace",
+            spec.Backend.ToString(),
+            spec.ModelIdentity,
+            spec.Settings,
+            spec.Dimensions.ToString(CultureInfo.InvariantCulture));
+        var space = new EntityRef(EntityKind.EmbeddingSpace, id);
+        if (Rows().EmbeddingSpaces.ContainsKey(id))
+        {
+            return new WriteOutcome<EntityRef>(space, null, ValueList<ChangeRef>.Empty); // N-2: idempotent.
+        }
+
+        // N-2: the creating site computes probe vectors of its own, so that which site's were kept can be seen.
+        var tx = Begin(write.Actor);
+        tx.Add(
+            EntityKind.EmbeddingSpace,
+            id,
+            OperationKind.Create,
+            new JsonObject
+            {
+                ["Backend"] = spec.Backend.ToString(),
+                ["ModelIdentity"] = spec.ModelIdentity,
+                ["Settings"] = spec.Settings,
+                ["Dimensions"] = spec.Dimensions,
+                ["Probe"] = HashOf("probe", Site.Value.ToString("D", CultureInfo.InvariantCulture), Text(id)).ToString(),
+            });
+        return tx.Done(space);
+    }
+
+    private WriteOutcome<EntityRef> CreateModelProfile(CreateModelProfile write)
+    {
+        var spec = write.Profile;
+        if (spec.EmbeddingSpace is { } space && !Recomputation.ExistingInRows(Rows()).Contains(space))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var tx = Begin(write.Actor);
+        var id = NewId();
+        tx.Add(
+            EntityKind.ModelProfile,
+            id,
+            OperationKind.Create,
+            new JsonObject
+            {
+                ["Name"] = spec.Name,
+                ["Role"] = spec.Role.ToString(),
+                ["Backend"] = spec.Backend.ToString(),
+                ["ModelIdentity"] = spec.ModelIdentity,
+                ["EmbeddingSpace"] = Payload.RefOrNull(spec.EmbeddingSpace),
+                ["IdentityVerified"] = spec.IdentityVerified,
+            },
+            spec.EmbeddingSpace is { } s ? [s] : []);
+        return tx.Done(new EntityRef(EntityKind.ModelProfile, id));
+    }
+
+    private WriteOutcome<Done> UpdateModelProfile(UpdateModelProfile write)
+    {
+        if (!Rows().ModelProfiles.ContainsKey(write.Profile.Id))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var body = new JsonObject();
+        if (write.IsRetired.IsSet)
+        {
+            body["IsRetired"] = write.IsRetired.Value;
+        }
+
+        if (write.IdentityVerified.IsSet)
+        {
+            body["IdentityVerified"] = write.IdentityVerified.Value;
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(EntityKind.ModelProfile, write.Profile.Id, OperationKind.Update, body);
+        return tx.Done(default(Done));
+    }
+
+    private WriteOutcome<Done> SetPolicy(SetPolicy write)
+    {
+        var rows = Rows();
+        var existing = Recomputation.ExistingInRows(rows);
+        var tx0 = write.Policy;
+        if (tx0 is Policy.ProjectModelPolicy project)
+        {
+            var seen = See();
+            if (!rows.Projects.ContainsKey(project.Project.Id) || ProjectIsDeleted(seen, project.Project)
+                || (project.DefaultProfile is { IsSet: true, Value: { } profile } && !existing.Contains(profile)))
+            {
+                return Refused<Done>(RefusalKind.Invalid);
+            }
+
+            var body = new JsonObject { ["Project"] = Payload.Ref(project.Project) };
+            if (project.IsRestricted.IsSet)
+            {
+                body["IsRestricted"] = project.IsRestricted.Value;
+            }
+
+            if (project.DefaultProfile.IsSet)
+            {
+                body["DefaultProfile"] = Payload.RefOrNull(project.DefaultProfile.Value);
+            }
+
+            var tx = Begin(write.Actor);
+            tx.Add(
+                EntityKind.ProjectModelPolicy,
+                project.Project.Id,
+                rows.ProjectModelPolicies.ContainsKey(project.Project.Id) ? OperationKind.Update : OperationKind.Create,
+                body,
+                [project.Project, .. project.DefaultProfile is { IsSet: true, Value: { } p } ? [p] : Array.Empty<EntityRef>()],
+                [project.Project]);
+            AddAudit(tx, AuditClass.Administrative, AuditActions.PermissionChanged, project.Project);
+            return tx.Done(default(Done));
+        }
+
+        var access = (Policy.ModelProfileAccess)tx0;
+        if (!rows.ModelProfiles.ContainsKey(access.Profile.Id))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var accessTx = Begin(write.Actor);
+        accessTx.Add(
+            EntityKind.ModelProfileAccess,
+            access.Profile.Id,
+            rows.ModelProfileAccess.ContainsKey(access.Profile.Id) ? OperationKind.Update : OperationKind.Create,
+            new JsonObject { ["Profile"] = Payload.Ref(access.Profile), ["IsRestricted"] = access.IsRestricted },
+            [access.Profile]);
+        AddAudit(accessTx, AuditClass.Administrative, AuditActions.PermissionChanged, access.Profile);
+        return accessTx.Done(default(Done));
+    }
+
+    /// <summary>G-7, R-7: the role a space has here and the profile run for it are site-local; the site's own row says which spaces it serves.</summary>
+    private WriteOutcome<Done> SetEmbeddingRole(SetEmbeddingRole write)
+    {
+        var rows = Rows();
+        if (!rows.EmbeddingSpaces.ContainsKey(write.Space.Id)
+            || !rows.ModelProfiles.TryGetValue(write.Profile.Id, out var profile)
+            || profile.EmbeddingSpace != write.Space)
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        Store.Spaces[write.Space.Id] = new SpaceAtSite(write.Space, write.Profile, write.Role);
+        if (write.Role == EmbeddingSpaceRole.Active)
+        {
+            // A cut-over makes the warming space active and the old one retired: exactly one space is active.
+            foreach (var other in Store.Spaces.Where(e => e.Key != write.Space.Id && e.Value.Role == EmbeddingSpaceRole.Active).Select(e => e.Key).ToList())
+            {
+                Store.Spaces[other] = Store.Spaces[other] with { Role = EmbeddingSpaceRole.Retired };
+            }
+        }
+
+        var served = Store.Spaces.Values.Where(s => s.Role != EmbeddingSpaceRole.Retired).Select(s => s.Space).OrderBy(s => s);
+        var tx = Begin(write.Actor);
+        tx.Add(
+            EntityKind.Site,
+            new EntityId(Site.Value),
+            OperationKind.Update,
+            SiteBody(CurrentStream.Incarnation, Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence)), served));
+        if (write.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Retired)
+        {
+            AddAudit(tx, AuditClass.Administrative, AuditActions.EmbeddingRoleChanged, write.Space);
+        }
+
+        return tx.Done(default(Done));
+    }
+
+    private SiteId? OriginSiteOf(RegisterState rows, EntityRef source) =>
+        rows.Revisions.TryGetValue(source.Id, out var revision) ? revision.Origin.Origin
+        : rows.Attachments.TryGetValue(source.Id, out var attachment) ? attachment.Origin.Origin
+        : null;
+
+    /// <summary>
+    /// G-3, G-8: publishes a generation. Where its row exists: at the origin site of the source the derivation
+    /// publishes and replaces a row another site published; elsewhere it is a re-derivation, which stores its chunks
+    /// only under the recorded hash, and otherwise asks the peer for the recorded chunk set.
+    /// </summary>
+    private WriteOutcome<GenerationPublished> PublishGeneration(PublishGeneration write)
+    {
+        var rows = Rows();
+        if ((!rows.Revisions.ContainsKey(write.Source.Id) && !rows.Attachments.ContainsKey(write.Source.Id))
+            || !rows.ChunkingConfigurations.ContainsKey(write.Configuration.Id))
+        {
+            return Refused<GenerationPublished>(RefusalKind.Invalid);
+        }
+
+        var id = GenerationId(write.Source, write.ExtractorVersion, write.ChunkerVersion, write.Configuration);
+        var generation = new EntityRef(EntityKind.DerivationGeneration, id);
+        var hash = OutputHashOf(write.Chunks);
+        var isOrigin = OriginSiteOf(rows, write.Source) == Site;
+        rows.Generations.TryGetValue(id, out var held);
+        var publish = held is null || (isOrigin && held.PublishedBySiteId != Site); // G-1: a published generation is immutable; G-3: the origin replaces a row another site published.
+        if (!publish)
+        {
+            if (held!.OutputHash == hash)
+            {
+                Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
+                Store.Want.Remove(id);
+                RetryAwaiting();
+                return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, held.OutputHash, true), null, ValueList<ChangeRef>.Empty);
+            }
+
+            Store.Want.Add(id); // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set.
+            return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, held.OutputHash, false), null, ValueList<ChangeRef>.Empty);
+        }
+
+        var tx = Begin(write.Actor);
+        tx.Add(
+            EntityKind.DerivationGeneration,
+            id,
+            OperationKind.PublishGeneration,
+            new JsonObject
+            {
+                ["Source"] = Payload.Ref(write.Source),
+                ["Extractor"] = write.ExtractorVersion,
+                ["Chunker"] = write.ChunkerVersion,
+                ["Configuration"] = Payload.Ref(write.Configuration),
+                ["OutputHash"] = hash.ToString(),
+                ["Chunks"] = new JsonArray([.. write.Chunks.Select(c => (JsonNode?)c)]),
+            },
+            [write.Source],
+            [write.Source, write.Root]);
+        if (Store.Chunks.TryGetValue(id, out var old) && old.Hash != hash)
+        {
+            DropGeneration(id);
+        }
+
+        Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
+        Store.Want.Remove(id);
+        RetryAwaiting();
+        return tx.Done(new GenerationPublished(generation, hash, true));
+    }
+
+    private WriteOutcome<Done> PublishEmbeddings(PublishEmbeddings write)
+    {
+        var rows = Rows();
+        if ((!rows.Revisions.ContainsKey(write.Source.Id) && !rows.Attachments.ContainsKey(write.Source.Id))
+            || !rows.EmbeddingSpaces.ContainsKey(write.Space.Id)
+            || !Store.Chunks.TryGetValue(write.Generation.Id, out var chunks))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        var hash = write.EmbeddedOutputHash ?? chunks.Hash;
+        var vectors = Enumerable.Range(0, chunks.Texts.Count)
+            .Select(i => (Chunk: ChunkId(write.Generation.Id, i), Vector: HashOf("vector", write.VectorSeed.ToString(CultureInfo.InvariantCulture), Text(ChunkId(write.Generation.Id, i)), Text(write.Space.Id), Site.Value.ToString("D", CultureInfo.InvariantCulture))))
+            .ToList();
+        var tx = Begin(write.Actor);
+        var set = RowIds.Derived("EmbeddingSet", Text(write.Generation.Id), Text(write.Space.Id));
+        var change = tx.Add(
+            EntityKind.EmbeddingSet,
+            set,
+            OperationKind.PublishEmbeddings,
+            new JsonObject
+            {
+                ["Source"] = Payload.Ref(write.Source),
+                ["Root"] = Payload.Ref(write.Root),
+                ["Generation"] = Payload.Ref(write.Generation),
+                ["Space"] = Payload.Ref(write.Space),
+                ["OutputHash"] = hash.ToString(),
+                ["Vectors"] = new JsonArray([.. vectors.Select(v => (JsonNode?)new JsonObject { ["Chunk"] = Text(v.Chunk), ["Vector"] = v.Vector.ToString() })]),
+            },
+            [write.Source, write.Space],
+            [write.Source, write.Root]);
+        StoreVectors(rows, change.Coordinates, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
+        RetryAwaiting();
+        return tx.Done(default(Done));
+    }
+
+    // ---- What a site holds (G-4, G-6, G-8) --------------------------------------------------------------------------
+
+    private void DropGeneration(EntityId generation)
+    {
+        Store.Chunks.Remove(generation);
+        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).ToList())
+        {
+            Store.Vectors.Remove(key);
+            Store.VectorGeneration.Remove(key);
+        }
+    }
+
+    /// <summary>G-3, G-6: a generation row's output replaced a loser's: its chunks and the vectors computed from them go.</summary>
+    private IEnumerable<GenerationView> RankedGenerations(RegisterState rows, EntityRef source)
+    {
+        var active = Projections.ActiveConfiguration(rows);
+        return rows.Generations.Values
+            .Where(g => g.Source == source)
+            .OrderBy(g => g.Configuration.Id == active ? 1 : 0)
+            .ThenBy(g => g.ExtractorVersion)
+            .ThenBy(g => g.ChunkerVersion)
+            .ThenBy(g => g.Configuration.Id);
+    }
+
+    private bool FullyEmbedded(EntityId generation, EntityRef space) =>
+        Store.Chunks.TryGetValue(generation, out var held)
+        && held.Texts.Count != 0
+        && Enumerable.Range(0, held.Texts.Count).All(i => Store.Vectors.ContainsKey(new ChunkInSpace(ChunkId(generation, i), space)));
+
+    /// <summary>
+    /// G-4, D-4 step 6: stores a set. A stored set computed from another hash is replaced; of two vectors for one
+    /// chunk and space with the same text, the one from the origin site of the source wins, ties by lowest site id.
+    /// G-6: the vectors of a generation that is no longer semantically active in the space go.
+    /// </summary>
+    private ChangeDisposition StoreVectors(
+        RegisterState rows,
+        Coordinates origin,
+        SiteId publisher,
+        ContentHash hash,
+        EntityId generation,
+        EntityRef space,
+        EntityRef source,
+        IEnumerable<(EntityId Chunk, ContentHash Vector)> vectors)
+    {
+        var changed = false;
+        var replayed = true;
+        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation && e.Key.Space == space && Store.Vectors[e.Key].OutputHash != hash).Select(e => e.Key).ToList())
+        {
+            Store.Vectors.Remove(key);
+            Store.VectorGeneration.Remove(key);
+            changed = true;
+        }
+
+        var originSite = OriginSiteOf(rows, source);
+        foreach (var (chunk, vector) in vectors)
+        {
+            var key = new ChunkInSpace(chunk, space);
+            if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash
+                && (held.OriginSiteId == originSite ? 0 : 1, held.OriginSiteId).CompareTo((publisher == originSite ? 0 : 1, publisher)) <= 0)
+            {
+                replayed &= held.Origin == origin;
+                continue;
+            }
+
+            replayed = false;
+            changed = true;
+            Store.Vectors[key] = new EmbeddingView(chunk, space, publisher, hash, vector, origin);
+            Store.VectorGeneration[key] = generation;
+        }
+
+        var ranked = RankedGenerations(rows, source).Reverse().ToList();
+        if (ranked.FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space)) is { } newest)
+        {
+            foreach (var key in Store.VectorGeneration.Where(e => e.Key.Space == space && ranked.Any(g => g.Generation.Id == e.Value) && e.Value != newest.Generation.Id
+                && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).ToList())
+            {
+                Store.Vectors.Remove(key);
+                Store.VectorGeneration.Remove(key);
+            }
+        }
+
+        // D-7: applied when it altered anything; the same set arriving again is a replay; one that lost G-4 altered nothing and is superseded.
+        return changed ? ChangeDisposition.Applied : replayed ? ChangeDisposition.Replayed : ChangeDisposition.Superseded;
+    }
+
+    /// <summary>G-3, G-6, G-8: after a generation joined, the chunks held follow the row: a loser's go, the winner's payload is stored if the generation is lexically active here.</summary>
+    private void OnGenerationJoined(ChangeRecord record, RegisterState rows)
+    {
+        var id = record.Envelope.EntityId;
+        if (!rows.Generations.TryGetValue(id, out var row))
+        {
+            return;
+        }
+
+        if (Store.Chunks.TryGetValue(id, out var held) && held.Hash != row.OutputHash)
+        {
+            DropGeneration(id);
+        }
+
+        var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
+        if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash && Projections.Of(rows).Sources.TryGetValue(row.Source.Id, out var source)
+            && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent && source.IsLive)
+        {
+            var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
+            Store.Chunks[id] = new HeldChunks(payloadHash, texts);
+        }
+    }
+
+    // ---- D-4: an embedding set judged against rows ------------------------------------------------------------------
+
+    /// <summary>
+    /// D-4, steps 3 to 9 (steps 1 and 2 are the purge check and the dependency check of D-7): the disposition of a
+    /// set, or null while it waits for its generation.
+    /// </summary>
+    private ChangeDisposition? JudgeSet(ChangeRecord record, RegisterState rows)
+    {
+        var body = record.Body;
+        var change = record.Envelope;
+        var source = Payload.Reference(body, "Source");
+        var generation = Payload.Reference(body, "Generation");
+        var space = Payload.Reference(body, "Space");
+        var hash = ContentHash.Parse(Payload.Str(body, "OutputHash"));
+
+        if (!Store.Spaces.TryGetValue(space.Id, out var role) || role.Role == EmbeddingSpaceRole.Retired)
+        {
+            return ChangeDisposition.Discarded(3);
+        }
+
+        var projections = Projections.Of(rows);
+        if (!projections.Sources.TryGetValue(source.Id, out var sourceView))
+        {
+            return null;
+        }
+
+        var project = rows.Pages.TryGetValue(sourceView.Root.Id, out var page) ? page.ProjectId.Value
+            : rows.Documents.TryGetValue(sourceView.Root.Id, out var document) ? document.ProjectId.Value
+            : default;
+        if (!sourceView.IsCurrent || !sourceView.IsLive || !Projections.PolicyAllows(rows, project, space.Id))
+        {
+            return ChangeDisposition.Discarded(4);
+        }
+
+        rows.Generations.TryGetValue(generation.Id, out var row);
+        if (row is not null)
+        {
+            var ranked = RankedGenerations(rows, source).ToList();
+            var position = ranked.FindIndex(g => g.Generation == row.Generation);
+            if (ranked.Skip(position + 1).Any(g => FullyEmbedded(g.Generation.Id, space)))
+            {
+                return ChangeDisposition.Discarded(5);
+            }
+        }
+
+        if (row is not null && row.OutputHash == hash && Store.Chunks.TryGetValue(generation.Id, out var held) && held.Hash == hash)
+        {
+            var vectors = ((JsonArray)body["Vectors"]!).Select(n => (new EntityId(Guid.Parse((string)n!["Chunk"]!)), ContentHash.Parse((string)n["Vector"]!)));
+            return StoreVectors(rows, change.Coordinates, change.Coordinates.Origin, hash, generation.Id, space, source, vectors);
+        }
+
+        if (row is not null && row.OutputHash != hash && row.PublishedBySiteId == OriginSiteOf(rows, source))
+        {
+            return ChangeDisposition.Discarded(7);
+        }
+
+        if (row is not null && row.OutputHash == hash && !Store.Chunks.ContainsKey(generation.Id))
+        {
+            if (sourceView.LexicallyActiveGeneration != row.Generation)
+            {
+                return ChangeDisposition.Discarded(8);
+            }
+
+            Store.Want.Add(generation.Id); // G-8: a set waiting for the chunks of the lexically active generation makes the site fetch them.
+        }
+
+        return null;
+    }
+
+    /// <summary>D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here.</summary>
+    public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
+    {
+        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r.Arrival).ToList();
+        if (waiting.Count == 0)
+        {
+            return;
+        }
+
+        var rows = Rows();
+        foreach (var record in waiting)
+        {
+            var outcome = JudgeSet(record, rows);
+            if (outcome is not null)
+            {
+                record.Awaiting = false;
+                record.Disposition = outcome;
+                var change = record.Envelope;
+                fromBuffer?.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = outcome });
+            }
+        }
+    }
+
+    // ---- Site-local bookkeeping after each transaction (G-6, G-7) -----------------------------------------------------
+
+    /// <summary>
+    /// G-6: what a site holds follows its rows. A generation whose row is gone (its source purged) loses its chunks
+    /// and vectors; a held generation neither lexically nor semantically active is noted with the time it became
+    /// so, on both clocks (GenerationStore); an embeddable source lacking vectors is noted for the reconciler.
+    /// </summary>
+    public void SyncDerived()
+    {
+        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.Lacking.Count == 0)
+        {
+            return;
+        }
+
+        var rows = Rows();
+        foreach (var gone in Store.Chunks.Keys.Where(g => !rows.Generations.ContainsKey(g)).Concat(Store.VectorGeneration.Values.Where(g => !rows.Generations.ContainsKey(g))).Distinct().ToList())
+        {
+            DropGeneration(gone);
+            Store.Inactive.Remove(gone);
+        }
+
+        var projections = Projections.Of(rows);
+        foreach (var generation in Store.Chunks.Keys.ToList())
+        {
+            if (IsActive(rows, projections, generation))
+            {
+                Store.Inactive.Remove(generation);
+            }
+            else
+            {
+                Store.Inactive.TryAdd(generation, (Now, RunTime));
+            }
+        }
+
+        foreach (var generation in Store.Inactive.Keys.Where(g => !Store.Chunks.ContainsKey(g)).ToList())
+        {
+            Store.Inactive.Remove(generation);
+        }
+
+        var lacking = LackingNow(rows, projections);
+        foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
+        {
+            Store.Lacking.Remove(key);
+        }
+
+        foreach (var key in lacking)
+        {
+            Store.Lacking.TryAdd(key, (Now, RunTime));
+        }
+    }
+
+    /// <summary>G-6: a held generation is kept while it is the lexically active generation of a current and live source, the semantically active one in a space, or cited by a message held here.</summary>
+    private bool IsActive(RegisterState rows, ProjectionState projections, EntityId generation)
+    {
+        if (!rows.Generations.TryGetValue(generation, out var row))
+        {
+            return false;
+        }
+
+        if (projections.Sources.TryGetValue(row.Source.Id, out var source) && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent && source.IsLive)
+        {
+            return true;
+        }
+
+        if (Store.Spaces.Values.Any(s => SemanticallyActive(rows, row.Source, s.Space) == row.Generation))
+        {
+            return true;
+        }
+
+        return rows.Messages.Values.Any(m => m.Citations.Any(c => c.Generation == row.Generation));
+    }
+
+    /// <summary>P-8, G-6: the semantically active generation of a source in a space is the newest of its generations fully embedded here.</summary>
+    private EntityRef? SemanticallyActive(RegisterState rows, EntityRef source, EntityRef space) =>
+        RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation;
+
+    /// <summary>G-5, G-7: embeddable sources in spaces served here that lack vectors, whose chunks are held.</summary>
+    private HashSet<SourceInSpace> LackingNow(RegisterState rows, ProjectionState projections)
+    {
+        var lacking = new HashSet<SourceInSpace>();
+        foreach (var space in Store.Spaces.Values.Where(s => s.Role != EmbeddingSpaceRole.Retired))
+        {
+            foreach (var source in projections.Sources.Values.Where(s => s.EmbeddableIn.Contains(space.Space)))
+            {
+                if (source.LexicallyActiveGeneration is { } generation && Store.Chunks.ContainsKey(generation.Id) && !FullyEmbedded(generation.Id, space.Space))
+                {
+                    lacking.Add(new SourceInSpace(source.Source, space.Space));
+                }
+            }
+        }
+
+        return lacking;
+    }
+
+    // ---- Jobs: collection (G-6) and the reconciler (G-5, G-7) ------------------------------------------------------------
+
+    /// <summary>G-6, K-2: removes the chunks of generations neither active nor cited that have been so for the minimum age on both clocks.</summary>
+    public JobReport CollectChunks()
+    {
+        var rows = Rows();
+        var projections = Projections.Of(rows);
+        var collected = new List<EntityRef>();
+        var age = Context.Settings.MinimumAge;
+        foreach (var generation in Store.Chunks.Keys.OrderBy(k => k).ToList())
+        {
+            if (IsActive(rows, projections, generation))
+            {
+                Store.Inactive.Remove(generation);
+                continue;
+            }
+
+            if (!Store.Inactive.TryGetValue(generation, out var since))
+            {
+                Store.Inactive[generation] = (Now, RunTime);
+                continue;
+            }
+
+            if (Now - since.Wall >= age && RunTime - since.Run >= age)
+            {
+                Store.Chunks.Remove(generation);
+                Store.Inactive.Remove(generation);
+                collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation));
+            }
+        }
+
+        RetryAwaiting();
+        return new JobReport(SiteJob.ChunkCollection) { GenerationsCollected = new ValueList<EntityRef>(collected) };
+    }
+
+    /// <summary>
+    /// G-5, G-7: removes the vectors of sources that are no longer embeddable in their space, and queues for local
+    /// embedding the embeddable sources that still lack vectors once the origin's backlog has passed them and the
+    /// grace period has passed, or once an unreachable origin has been waited for long enough.
+    /// </summary>
+    public JobReport Reconcile()
+    {
+        var rows = Rows();
+        var projections = Projections.Of(rows);
+        var removed = new List<SourceInSpace>();
+        var held = Store.VectorGeneration
+            .Where(e => rows.Generations.ContainsKey(e.Value))
+            .Select(e => new SourceInSpace(rows.Generations[e.Value].Source, e.Key.Space))
+            .Distinct()
+            .OrderBy(k => k)
+            .ToList();
+        foreach (var key in held)
+        {
+            if (!projections.Sources.TryGetValue(key.Source.Id, out var source) || !source.EmbeddableIn.Contains(key.Space))
+            {
+                foreach (var vector in Store.VectorGeneration.Where(e => e.Key.Space == key.Space && rows.Generations.TryGetValue(e.Value, out var g) && g.Source == key.Source).Select(e => e.Key).ToList())
+                {
+                    Store.Vectors.Remove(vector);
+                    Store.VectorGeneration.Remove(vector);
+                }
+
+                removed.Add(key);
+            }
+        }
+
+        var lacking = LackingNow(rows, projections);
+        foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
+        {
+            Store.Lacking.Remove(key);
+        }
+
+        foreach (var key in lacking)
+        {
+            Store.Lacking.TryAdd(key, (Now, RunTime));
+        }
+
+        var buffered = Buffered();
+        var caughtUp = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered)
+            .All(p => p.LastSuccessAt is not null && p.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value));
+        Store.Due.Clear();
+        foreach (var key in lacking.OrderBy(k => k))
+        {
+            var since = Store.Lacking[key];
+            var origin = OriginSiteOf(rows, key.Source);
+            var profile = Store.Spaces[key.Space.Id].Profile;
+            var project = rows.Pages.TryGetValue(projections.Sources[key.Source.Id].Root.Id, out var page) ? page.ProjectId.Value
+                : rows.Documents.TryGetValue(projections.Sources[key.Source.Id].Root.Id, out var document) ? document.ProjectId.Value : default;
+            var mayCompute = rows.ModelProfiles.TryGetValue(profile.Id, out var runs) && !runs.IsRetired.Value
+                && (!(rows.ProjectModelPolicies.TryGetValue(project.Id, out var policy) && policy.IsRestricted.Value)
+                    || (runs.IdentityVerified.Value && rows.Relations.TryGetValue(RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(project), Payload.Ref(profile)), out var entry) && entry.Flag is { Value: true }));
+            if (!mayCompute)
+            {
+                continue;
+            }
+
+            var graced = Now - since.Wall >= Context.Settings.EmbeddingGracePeriod && RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod;
+            var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
+            var unreachable = peer is not null && Now - (peer.LastSuccessAt ?? since.Wall) >= Context.Settings.OriginUnreachableTimeout;
+            // G-7: a site waits for another site's vectors; a source it is the origin of has none to wait for.
+            if (origin == Site || (caughtUp && graced) || unreachable)
+            {
+                Store.Due.Add(key);
+            }
+        }
+
+        return new JobReport(SiteJob.EmbeddingReconciler)
+        {
+            VectorsRemoved = new ValueList<SourceInSpace>(removed),
+            QueuedForLocalEmbedding = new ValueList<SourceInSpace>(Store.Due.OrderBy(k => k)),
+        };
+    }
+
+    // ---- Observation ----------------------------------------------------------------------------------------------------
+
+    public DerivedDataState Derived()
+    {
+        var rows = Rows();
+        var projections = Projections.Of(rows);
+        var generations = rows.Generations.Values.ToDictionary(
+            g => g.Generation.Id,
+            g => new HeldGeneration(
+                g.Generation,
+                Store.Chunks.ContainsKey(g.Generation.Id),
+                Store.Chunks.ContainsKey(g.Generation.Id) && projections.Sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent && s.IsLive)
+            {
+                ChunksHash = Store.Chunks.TryGetValue(g.Generation.Id, out var held) ? held.Hash : null,
+            });
+        var active = new Dictionary<SourceInSpace, EntityRef>();
+        foreach (var space in Store.Spaces.Values)
+        {
+            foreach (var source in rows.Generations.Values.Select(g => g.Source).Distinct())
+            {
+                if (SemanticallyActive(rows, source, space.Space) is { } generation)
+                {
+                    active[new SourceInSpace(source, space.Space)] = generation;
+                }
+            }
+        }
+
+        return new DerivedDataState
+        {
+            Generations = new(generations),
+            Embeddings = new(Store.Vectors),
+            SemanticallyActive = new(active),
+            DueForLocalEmbedding = new ValueSet<SourceInSpace>(Store.Due),
+            Spaces = new(Store.Spaces),
+        };
+    }
+
+    /// <summary>G-3, G-8: alerts of derived data.</summary>
+    public IEnumerable<Alert> DerivedAlerts(RegisterState rows)
+    {
+        var counted = Counted();
+        foreach (var group in counted.Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
+        {
+            if (group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
+            {
+                yield return new Alert(AlertKind.GenerationOutputDiffers, true)
+                {
+                    Subjects = new ValueSet<EntityRef>([Payload.Reference(group.First().Body, "Source")]),
+                };
+            }
+        }
+
+        var unsupplied = Store.Unsupplied.Where(rows.Generations.ContainsKey).Select(g => rows.Generations[g].Source).ToList();
+        if (unsupplied.Count != 0)
+        {
+            yield return new Alert(AlertKind.NoChunksWithRecordedHash, true) { Subjects = new ValueSet<EntityRef>(unsupplied) };
+        }
+    }
+
+    // ---- G-8: chunk sets between sites ---------------------------------------------------------------------------------------
+
+    /// <summary>G-8: a responder serves a generation's chunk set only when it holds it under the hash the row records.</summary>
+    public JsonObject ServeChunks(JsonObject request)
+    {
+        var rows = Rows();
+        var sets = new JsonArray();
+        foreach (var node in (JsonArray)request["Want"]!)
+        {
+            var id = new EntityId(Guid.Parse((string)node!));
+            if (rows.Generations.TryGetValue(id, out var row) && Store.Chunks.TryGetValue(id, out var held) && held.Hash == row.OutputHash)
+            {
+                sets.Add(new JsonObject { ["Generation"] = Text(id), ["Chunks"] = new JsonArray([.. held.Texts.Select(t => (JsonNode?)t)]) });
+            }
+        }
+
+        return new JsonObject { ["Result"] = "Ok", ["Sets"] = sets };
+    }
+
+    /// <summary>G-8: stores the chunk sets obtained (verified against the recorded hash), and notes those no site could supply.</summary>
+    public ChunkSetOutcome ObtainChunks(JsonObject answer, IReadOnlyCollection<EntityId> wanted)
+    {
+        var rows = Rows();
+        var obtained = new List<EntityRef>();
+        foreach (var set in ((JsonArray?)answer["Sets"]) ?? [])
+        {
+            var id = new EntityId(Guid.Parse((string)set!["Generation"]!));
+            var texts = ((JsonArray)set["Chunks"]!).Select(n => (string)n!).ToList();
+            if (rows.Generations.TryGetValue(id, out var row) && OutputHashOf(texts) == row.OutputHash)
+            {
+                Store.Chunks[id] = new HeldChunks(row.OutputHash, texts);
+                Store.Want.Remove(id);
+                Store.Unsupplied.Remove(id);
+                obtained.Add(row.Generation);
+            }
+        }
+
+        foreach (var id in wanted.Where(w => !obtained.Any(o => o.Id == w)))
+        {
+            Store.Unsupplied.Add(id);
+        }
+
+        var fromBuffer = new List<DeliveredChange>();
+        RetryAwaiting(fromBuffer);
+        return new ChunkSetOutcome(new ValueList<EntityRef>(obtained)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+    }
+}

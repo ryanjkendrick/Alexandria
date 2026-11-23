@@ -1,0 +1,153 @@
+namespace Alexandria.Simulation.Reference;
+
+// Stage 5: the model's own statement of the replicated schema, written out from the data model document and
+// the convergence rules (N-1 to N-3, R-1 to R-8, X-9, K-3), for the schema checks to read. It is a second,
+// independent statement: it is not generated from the model's code.
+
+internal static class ReferenceModel
+{
+    private static ColumnDescription C(string name, ColumnRole role, bool grants = false) => new(name, role) { Grants = grants };
+
+    private static ValueList<ColumnDescription> Flatten(object[] parts) =>
+        new(parts.SelectMany(p => p is ColumnDescription one ? [one] : (IEnumerable<ColumnDescription>)p));
+
+    private static TableDescription Table(string name, bool replicated, IdentityKind identity, RelationDescription? relation, params object[] columns) =>
+        new(name, replicated, identity, Flatten(columns)) { Relation = relation };
+
+    private static TableDescription Rep(string name, IdentityKind identity, params object[] columns) => Table(name, true, identity, null, columns);
+
+    private static TableDescription Relation(string name, string[] derivedFrom, string removalColumn, string removed, params object[] columns) =>
+        Table(name, true, IdentityKind.Derived, new RelationDescription(new ValueList<string>(derivedFrom), removalColumn, removed), columns);
+
+    private static TableDescription Local(string name, params object[] columns) => Table(name, false, IdentityKind.KeyedByOwner, null, columns);
+
+    private static ColumnDescription[] Origin() =>
+        [C("OriginSiteId", ColumnRole.Coordinates), C("OriginIncarnation", ColumnRole.Coordinates), C("OriginSequence", ColumnRole.Coordinates)];
+
+    public static ReplicatedModelDescription Describe() => new(Tables(), ChangeTypes(), Removals());
+
+    private static ValueList<TableDescription> Tables() => new(
+    [
+        // ---- Replicated: identity ------------------------------------------------------------------------
+        Rep("Principal", IdentityKind.Random, [C("Id", ColumnRole.Key), C("Kind", ColumnRole.History), C("ExternalId", ColumnRole.History), C("IdentityProvider", ColumnRole.History), C("Realm", ColumnRole.History), C("DisplayName", ColumnRole.Register), C("IsDisabled", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Rep("LocalCredential", IdentityKind.KeyedByOwner, C("PrincipalId", ColumnRole.Key), C("PasswordHash", ColumnRole.Register), C("IsEnabled", ColumnRole.Register), C("IsBreakGlass", ColumnRole.Register), C("MustChangePassword", ColumnRole.Register), C("FieldHlcs", ColumnRole.FieldClocks), C("UpdatedHlc", ColumnRole.FieldClocks)),
+        Relation("LocalGroupMembership", ["GroupId", "MemberId"], "IsMember", "false", C("Id", ColumnRole.Key), C("GroupId", ColumnRole.Reference), C("MemberId", ColumnRole.Reference), C("IsMember", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), Origin()),
+        Relation("RoleAssignment", ["SubjectId", "SystemRole"], "IsRevoked", "true", C("Id", ColumnRole.Key), C("SubjectKind", ColumnRole.History), C("SubjectId", ColumnRole.Reference), C("SystemRole", ColumnRole.History), C("IsRevoked", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), Origin()),
+
+        // ---- Replicated: the portal ----------------------------------------------------------------------
+        Rep("Project", IdentityKind.Random, [C("Id", ColumnRole.Key), C("RequestedKey", ColumnRole.Register), C("Key", ColumnRole.Projection), C("Name", ColumnRole.Register), C("Description", ColumnRole.Register), C("Visibility", ColumnRole.Register), C("IsArchived", ColumnRole.Register), C("Deletes", ColumnRole.GrowOnlySet), C("RestoreHlc", ColumnRole.Register), C("IsDeleted", ColumnRole.Projection), C("HasUnseenContent", ColumnRole.Projection), C("FieldHlcs", ColumnRole.FieldClocks), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Relation("ProjectMembership", ["ProjectId", "PrincipalId"], "Role", "None", C("Id", ColumnRole.Key), C("ProjectId", ColumnRole.Reference), C("PrincipalId", ColumnRole.Reference), C("Role", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), Origin()),
+        Rep("Page", IdentityKind.Random, [C("Id", ColumnRole.Key), C("ProjectId", ColumnRole.Register), C("ProjectIdOrigin", ColumnRole.Coordinates), C("RequestedParentId", ColumnRole.Register), C("ParentPageId", ColumnRole.Projection), C("Slug", ColumnRole.Register), C("Title", ColumnRole.Register), C("Position", ColumnRole.Register), C("Deletes", ColumnRole.GrowOnlySet), C("RestoreHlc", ColumnRole.Register), C("IsDeleted", ColumnRole.Projection), C("IsDeleteConflicted", ColumnRole.Projection), C("IsDisplaced", ColumnRole.Projection), C("FieldHlcs", ColumnRole.FieldClocks), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Rep("PageRevision", IdentityKind.Random, [C("Id", ColumnRole.Key), C("PageId", ColumnRole.Reference), C("ParentRevisionId", ColumnRole.History), C("MergedFromRevisionIds", ColumnRole.History), C("AuthorId", ColumnRole.History), C("CreatedAt", ColumnRole.History), C("Hlc", ColumnRole.History), C("Markdown", ColumnRole.History), C("Summary", ColumnRole.History), .. Origin()]),
+        Rep("Attachment", IdentityKind.Random, [C("Id", ColumnRole.Key), C("PageId", ColumnRole.Reference), C("BlobHash", ColumnRole.History), C("FileName", ColumnRole.History), C("MediaType", ColumnRole.History), C("DeletedHlc", ColumnRole.Register), C("RestoreHlc", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Rep("Document", IdentityKind.Random, [C("Id", ColumnRole.Key), C("ProjectId", ColumnRole.Register), C("ProjectIdOrigin", ColumnRole.Coordinates), C("FolderPath", ColumnRole.Register), C("Title", ColumnRole.Register), C("Deletes", ColumnRole.GrowOnlySet), C("RestoreHlc", ColumnRole.Register), C("IsDeleted", ColumnRole.Projection), C("IsDeleteConflicted", ColumnRole.Projection), C("FieldHlcs", ColumnRole.FieldClocks), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Rep("DocumentVersion", IdentityKind.Random, [C("Id", ColumnRole.Key), C("DocumentId", ColumnRole.Reference), C("ParentVersionId", ColumnRole.History), C("MergedFromVersionIds", ColumnRole.History), C("BlobHash", ColumnRole.History), C("FileName", ColumnRole.History), C("MediaType", ColumnRole.History), C("SizeBytes", ColumnRole.History), C("UploaderId", ColumnRole.History), C("CreatedAt", ColumnRole.History), C("Hlc", ColumnRole.History), C("Comment", ColumnRole.History), .. Origin()]),
+        Rep("Label", IdentityKind.Derived, [C("Id", ColumnRole.Key), C("Name", ColumnRole.History), .. Origin()]),
+        Relation("LabelAssignment", ["LabelId", "TargetId"], "IsAssigned", "false", C("Id", ColumnRole.Key), C("LabelId", ColumnRole.Reference), C("TargetKind", ColumnRole.History), C("TargetId", ColumnRole.Reference), C("IsAssigned", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), Origin()),
+
+        // ---- Replicated: derived data ----------------------------------------------------------------------
+        Rep("ChunkingConfiguration", IdentityKind.Derived, [C("Id", ColumnRole.Key), C("Tokenizer", ColumnRole.History), C("TargetTokens", ColumnRole.History), C("TokenCap", ColumnRole.History), C("Overlap", ColumnRole.History), C("CreatedAt", ColumnRole.History), .. Origin()]),
+        Rep("DerivationGeneration", IdentityKind.Derived, [C("Id", ColumnRole.Key), C("SourceKind", ColumnRole.History), C("SourceId", ColumnRole.Reference), C("ExtractorVersion", ColumnRole.History), C("ChunkerVersion", ColumnRole.History), C("ConfigId", ColumnRole.Reference), C("OutputHash", ColumnRole.History), C("PublishedBySiteId", ColumnRole.History), C("CreatedAt", ColumnRole.History), C("Hlc", ColumnRole.History), .. Origin()]),
+        Rep("Chunk", IdentityKind.Derived, [C("Id", ColumnRole.Key), C("GenerationId", ColumnRole.Reference), C("Ordinal", ColumnRole.History), C("Text", ColumnRole.History), C("Heading", ColumnRole.History), C("Location", ColumnRole.History), C("TokenCount", ColumnRole.History), .. Origin()]),
+        Rep("EmbeddingSpace", IdentityKind.Derived, [C("Id", ColumnRole.Key), C("ModelName", ColumnRole.History), C("ModelFileHash", ColumnRole.History), C("Dimensions", ColumnRole.History), C("Settings", ColumnRole.History), C("ProbeVectors", ColumnRole.History), C("ProbeSiteId", ColumnRole.History), .. Origin()]),
+        Rep("Embedding", IdentityKind.Derived, [C("ChunkId", ColumnRole.Key), C("EmbeddingSpaceId", ColumnRole.Key), C("Vector", ColumnRole.Payload), C("Dimensions", ColumnRole.History), C("OriginSiteId", ColumnRole.Coordinates), C("OutputHash", ColumnRole.History), C("OriginIncarnation", ColumnRole.Coordinates), C("OriginSequence", ColumnRole.Coordinates)]),
+
+        // ---- Replicated: the assistant ----------------------------------------------------------------------
+        Rep("Conversation", IdentityKind.Random, [C("Id", ColumnRole.Key), C("OwnerId", ColumnRole.Reference), C("Title", ColumnRole.Register), C("Kind", ColumnRole.History), C("ProjectScope", ColumnRole.ListRegister), C("LastModelProfileId", ColumnRole.Register), C("ReviewOptIn", ColumnRole.Register), C("CreatedAt", ColumnRole.History), C("CreatedHlc", ColumnRole.History), C("FieldHlcs", ColumnRole.FieldClocks), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Rep("Message", IdentityKind.Random, [C("Id", ColumnRole.Key), C("ConversationId", ColumnRole.Reference), C("Role", ColumnRole.History), C("Content", ColumnRole.History), C("CreatedAt", ColumnRole.History), C("Hlc", ColumnRole.History), C("TokenUsage", ColumnRole.History), C("ModelProfileId", ColumnRole.History), C("InReplyToId", ColumnRole.History), C("Outcome", ColumnRole.History), C("Taint", ColumnRole.History), C("PromptSourceIds", ColumnRole.History), .. Origin()]),
+        Rep("Citation", IdentityKind.Random, [C("MessageId", ColumnRole.Key), C("Index", ColumnRole.Key), C("SourceKind", ColumnRole.History), C("SourceId", ColumnRole.Reference), C("SourceRootId", ColumnRole.Reference), C("GenerationId", ColumnRole.Reference), C("Ordinal", ColumnRole.History), C("Location", ColumnRole.History), C("QuotedText", ColumnRole.History), C("Score", ColumnRole.History)]),
+        Rep("ModelProfile", IdentityKind.Random, [C("Id", ColumnRole.Key), C("Name", ColumnRole.History), C("Role", ColumnRole.History), C("Backend", ColumnRole.History), C("ModelFileHash", ColumnRole.History), C("EndpointIdentity", ColumnRole.History), C("EmbeddingSpaceId", ColumnRole.Reference), C("ContextPerSlot", ColumnRole.History), C("KvCacheType", ColumnRole.History), C("Parameters", ColumnRole.History), C("HasSystemRole", ColumnRole.History), C("IsRetired", ColumnRole.Register), C("IdentityVerified", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), .. Origin()]),
+        Rep("ProjectModelPolicy", IdentityKind.KeyedByOwner, C("ProjectId", ColumnRole.Key), C("IsRestricted", ColumnRole.Register), C("DefaultProfileId", ColumnRole.Register), C("FieldHlcs", ColumnRole.FieldClocks), C("UpdatedHlc", ColumnRole.FieldClocks)),
+        Relation("ProjectModelPolicyEntry", ["ProjectId", "ProfileId"], "IsAllowed", "false", C("Id", ColumnRole.Key), C("ProjectId", ColumnRole.Reference), C("ProfileId", ColumnRole.Reference), C("IsAllowed", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), Origin()),
+        Rep("ModelProfileAccess", IdentityKind.KeyedByOwner, C("ProfileId", ColumnRole.Key), C("IsRestricted", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks)),
+        Relation("ModelProfileAccessEntry", ["ProfileId", "PrincipalId"], "IsAllowed", "false", C("Id", ColumnRole.Key), C("ProfileId", ColumnRole.Reference), C("PrincipalId", ColumnRole.Reference), C("IsAllowed", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks), Origin()),
+
+        // ---- Replicated: the platform -----------------------------------------------------------------------
+        Rep("Site", IdentityKind.KeyedByOwner, C("Id", ColumnRole.Key), C("Name", ColumnRole.Register), C("PublicAddress", ColumnRole.Register), C("CreatedAt", ColumnRole.History), C("CurrentIncarnation", ColumnRole.Register), C("CurrentIncarnationHlc", ColumnRole.Register), C("RetiredIncarnations", ColumnRole.GrowOnlySet), C("ServedEmbeddingSpaces", ColumnRole.SiteFact)),
+        Rep("AuditEvent", IdentityKind.Random, [C("Id", ColumnRole.Key), C("Hlc", ColumnRole.History), C("CreatedAt", ColumnRole.History), C("Class", ColumnRole.History), C("SiteId", ColumnRole.History), C("ActorId", ColumnRole.History), C("Action", ColumnRole.History), C("TargetType", ColumnRole.History), C("TargetId", ColumnRole.Reference), C("Details", ColumnRole.History), .. Origin()]),
+        Rep("PurgedEntity", IdentityKind.KeyedByOwner, [C("EntityId", ColumnRole.Key), C("EntityType", ColumnRole.History), C("Reason", ColumnRole.History), C("PurgedHlc", ColumnRole.History), C("ActorId", ColumnRole.History), C("Expunged", ColumnRole.GrowOnlySet), C("ExpungeReason", ColumnRole.History), C("ExpungeActorId", ColumnRole.History), C("ExpungeHlc", ColumnRole.History), C("Stub", ColumnRole.StubFlag), .. Origin()]),
+        Rep("GlobalSetting", IdentityKind.Derived, C("Id", ColumnRole.Key), C("Key", ColumnRole.History), C("Value", ColumnRole.Register), C("UpdatedHlc", ColumnRole.FieldClocks)),
+
+        // ---- The log: in neither column, stored at every site ------------------------------------------------
+        Table("Change", false, IdentityKind.Random, null, [C("Id", ColumnRole.Key), .. Origin(), C("Hlc", ColumnRole.History), C("CreatedAt", ColumnRole.History), C("EntityType", ColumnRole.History), C("EntityId", ColumnRole.Reference), C("PurgeScope", ColumnRole.Reference), C("Operation", ColumnRole.History), C("Payload", ColumnRole.Payload), C("Dependencies", ColumnRole.Reference), C("ActorId", ColumnRole.History), C("BlobHashes", ColumnRole.Reference), C("IsStub", ColumnRole.StubFlag), C("RemovalVersion", ColumnRole.History), C("PurgeRoot", ColumnRole.Reference)]),
+
+        // ---- Site-local ---------------------------------------------------------------------------------------
+        Local("GroupMembership", C("GroupId", ColumnRole.Key), C("MemberId", ColumnRole.Key), C("Source", ColumnRole.SiteFact), C("RefreshedAt", ColumnRole.SiteFact)),
+        Local("UserProfile", C("PrincipalId", ColumnRole.Key), C("Email", ColumnRole.SiteFact), C("Preferences", ColumnRole.SiteFact), C("LastSeenAt", ColumnRole.SiteFact)),
+        Local("LocalLoginState", C("PrincipalId", ColumnRole.Key), C("FailedCount", ColumnRole.Count), C("LockedUntil", ColumnRole.SiteFact), C("LastLoginAt", ColumnRole.SiteFact), C("RequireReset", ColumnRole.SiteFact)),
+        Local("Blob", C("Hash", ColumnRole.Key), C("SizeBytes", ColumnRole.SiteFact), C("MediaType", ColumnRole.SiteFact), C("StoredAt", ColumnRole.SiteFact), C("CondemnedAt", ColumnRole.SiteFact), C("SweepingAt", ColumnRole.SiteFact)),
+        Local("GenerationStore", C("GenerationId", ColumnRole.Key), C("ChunksPresent", ColumnRole.SiteFact), C("InactiveSince", ColumnRole.SiteFact), C("InactiveSinceRunTime", ColumnRole.SiteFact)),
+        Local("SiteEmbeddingSpaceState", C("EmbeddingSpaceId", ColumnRole.Key), C("EmbeddingProfileId", ColumnRole.SiteFact), C("Role", ColumnRole.SiteFact), C("UpdatedAt", ColumnRole.SiteFact)),
+        Local("SiteCounter", C("SiteId", ColumnRole.Key), C("Incarnation", ColumnRole.Key), C("NextSequence", ColumnRole.SiteFact), C("LastHlc", ColumnRole.SiteFact), C("RunTime", ColumnRole.SiteFact)),
+        Local("ReplicationPeer", C("SiteId", ColumnRole.Key), C("IsEnabled", ColumnRole.SiteFact), C("LastSuccessAt", ColumnRole.SiteFact), C("LastReportedWatermarks", ColumnRole.SiteFact), C("LastReportedHeads", ColumnRole.SiteFact), C("LastReportedRuleVersion", ColumnRole.SiteFact), C("DeregisteredAt", ColumnRole.SiteFact)),
+        Local("ReplicationCursor", C("OriginSiteId", ColumnRole.Key), C("OriginIncarnation", ColumnRole.Key), C("ReceivedSequence", ColumnRole.SiteFact), C("AppliedWatermark", ColumnRole.SiteFact), C("AppliedCreatedAt", ColumnRole.SiteFact)),
+        Local("BufferedChange", C("ChangeId", ColumnRole.Key), C("Reason", ColumnRole.SiteFact), C("MissingDependencies", ColumnRole.SiteFact), C("ReceivedAt", ColumnRole.SiteFact), C("BufferedRunTime", ColumnRole.SiteFact)),
+        Local("Receipt", C("RecordKind", ColumnRole.Key), C("RecordKey", ColumnRole.Key), C("StoredAt", ColumnRole.SiteFact), C("StoredRunTime", ColumnRole.SiteFact)),
+    ]);
+
+    /// <summary>X-9: the purge scope row of every change type this model writes.</summary>
+    private static ValueList<ChangeTypeDescription> ChangeTypes()
+    {
+        var types = new List<ChangeTypeDescription>();
+        void Add(EntityKind kind, PurgeScopeRow row, params OperationKind[] operations) =>
+            types.AddRange(operations.Select(o => new ChangeTypeDescription(new ChangeType(kind, o), row)));
+
+        Add(EntityKind.Project, PurgeScopeRow.Project, OperationKind.Create, OperationKind.Update, OperationKind.Delete, OperationKind.Restore);
+        Add(EntityKind.ProjectMembership, PurgeScopeRow.ProjectMembershipOrPolicy, OperationKind.SetMember);
+        Add(EntityKind.ProjectModelPolicy, PurgeScopeRow.ProjectMembershipOrPolicy, OperationKind.Create, OperationKind.Update);
+        Add(EntityKind.ProjectModelPolicyEntry, PurgeScopeRow.ProjectMembershipOrPolicy, OperationKind.SetMember);
+        Add(EntityKind.Page, PurgeScopeRow.PageOrDocument, OperationKind.Create, OperationKind.Update, OperationKind.Move, OperationKind.Delete, OperationKind.Restore);
+        Add(EntityKind.Document, PurgeScopeRow.PageOrDocument, OperationKind.Create, OperationKind.Update, OperationKind.Move, OperationKind.Delete, OperationKind.Restore);
+        Add(EntityKind.PageRevision, PurgeScopeRow.RevisionOrVersion, OperationKind.AddRevision);
+        Add(EntityKind.DocumentVersion, PurgeScopeRow.RevisionOrVersion, OperationKind.AddRevision);
+        Add(EntityKind.Attachment, PurgeScopeRow.Attachment, OperationKind.Create, OperationKind.Delete, OperationKind.Restore);
+        Add(EntityKind.DerivationGeneration, PurgeScopeRow.DerivedData, OperationKind.PublishGeneration);
+        Add(EntityKind.EmbeddingSet, PurgeScopeRow.DerivedData, OperationKind.PublishEmbeddings);
+        Add(EntityKind.LabelAssignment, PurgeScopeRow.LabelAssignment, OperationKind.SetMember);
+        Add(EntityKind.Conversation, PurgeScopeRow.ConversationOrMessage, OperationKind.Create);
+        Add(EntityKind.Message, PurgeScopeRow.ConversationOrMessage, OperationKind.Create);
+        foreach (var kind in EntityKind.Purgeable)
+        {
+            Add(kind, PurgeScopeRow.Purge, OperationKind.Purge);
+        }
+
+        Add(EntityKind.AuditEvent, PurgeScopeRow.Empty, OperationKind.Create);
+        Add(EntityKind.Principal, PurgeScopeRow.Empty, OperationKind.Create, OperationKind.Update);
+        Add(EntityKind.LocalCredential, PurgeScopeRow.Empty, OperationKind.Create, OperationKind.Update);
+        Add(EntityKind.LocalGroupMembership, PurgeScopeRow.Empty, OperationKind.SetMember);
+        Add(EntityKind.RoleAssignment, PurgeScopeRow.Empty, OperationKind.SetMember);
+        Add(EntityKind.Label, PurgeScopeRow.Empty, OperationKind.Create);
+        Add(EntityKind.ModelProfile, PurgeScopeRow.Empty, OperationKind.Create, OperationKind.Update);
+        Add(EntityKind.ModelProfileAccess, PurgeScopeRow.Empty, OperationKind.Create, OperationKind.Update);
+        Add(EntityKind.ModelProfileAccessEntry, PurgeScopeRow.Empty, OperationKind.SetMember);
+        Add(EntityKind.ChunkingConfiguration, PurgeScopeRow.Empty, OperationKind.Create);
+        Add(EntityKind.EmbeddingSpace, PurgeScopeRow.Empty, OperationKind.Create);
+        Add(EntityKind.Site, PurgeScopeRow.Empty, OperationKind.Create, OperationKind.Update);
+        Add(EntityKind.Setting, PurgeScopeRow.Empty, OperationKind.Create, OperationKind.Update);
+        return new ValueList<ChangeTypeDescription>(types);
+    }
+
+    /// <summary>K-3: the ways this model removes a replicated row: a purge, and derived rows (G-3, G-5, G-6, D-4). No handler deletes a replicated row otherwise.</summary>
+    private static ValueList<RowRemovalDescription> Removals() => new(
+    [
+        new("Purge", "Project", RemovalKind.Purge),
+        new("Purge", "Page", RemovalKind.Purge),
+        new("Purge", "Document", RemovalKind.Purge),
+        new("Purge", "PageRevision", RemovalKind.Purge),
+        new("Purge", "DocumentVersion", RemovalKind.Purge),
+        new("Purge", "Attachment", RemovalKind.Purge),
+        new("Purge", "ProjectMembership", RemovalKind.Purge),
+        new("Purge", "ProjectModelPolicy", RemovalKind.Purge),
+        new("Purge", "ProjectModelPolicyEntry", RemovalKind.Purge),
+        new("Purge", "LabelAssignment", RemovalKind.Purge),
+        new("Purge", "Conversation", RemovalKind.Purge),
+        new("Purge", "Message", RemovalKind.Purge),
+        new("Purge", "DerivationGeneration", RemovalKind.Purge),
+        new("Purge", "Chunk", RemovalKind.Purge),
+        new("Purge", "Embedding", RemovalKind.Purge),
+        new("Reconciler", "Embedding", RemovalKind.DerivedRows),
+        new("ChunkCollection", "Chunk", RemovalKind.DerivedRows),
+        new("EmbeddingSetApplication", "Embedding", RemovalKind.DerivedRows),
+        new("GenerationPublication", "Chunk", RemovalKind.DerivedRows),
+    ]);
+}

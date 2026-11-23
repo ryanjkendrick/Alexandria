@@ -16,8 +16,7 @@ public sealed class ReferenceProduct : ISiteProduct
         return new ReferenceHost(context);
     }
 
-    public Task<ReplicatedModelDescription> Model() =>
-        throw new SiteHostNotImplementedException("Model", "stage 5 of P0-7 (the replicated model description)");
+    public Task<ReplicatedModelDescription> Model() => Task.FromResult(ReferenceModel.Describe());
 
     public Task<SeedContents> DescribeSeed(SeedFile seed)
     {
@@ -47,6 +46,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var logic = new SiteLogic(context, copy);
         var result = work(logic);
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
+        logic.SyncDerived(); // G-6: what the site holds follows its rows.
         _store.CopyFrom(copy);
         return result;
     }
@@ -112,8 +112,31 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         return await Transact(l => l.Write(write));
     }
 
-    public Task<JobReport> RunJob(SiteJob job) =>
-        throw new SiteHostNotImplementedException($"RunJob {job}", "stage 5 of P0-7 (retention, pruning, derived data)");
+    public async Task<JobReport> RunJob(SiteJob job)
+    {
+        switch (job)
+        {
+            case SiteJob.Retention:
+                {
+                    // X-4: each purge is a transaction of its own, so a race can interleave between them.
+                    var state = new RetentionState();
+                    JobReport? report;
+                    do
+                    {
+                        report = await Transact(l => l.RetentionStep(state));
+                    }
+                    while (report is null);
+                    return report;
+                }
+
+            case SiteJob.ChangeLogPruning:
+                return await Transact(l => l.PruneChangeLog());
+            case SiteJob.ChunkCollection:
+                return await Transact(l => l.CollectChunks());
+            default:
+                return await Transact(l => l.Reconcile());
+        }
+    }
 
     public Task SetBuild(SiteBuild build) => Transact(l =>
     {
@@ -125,6 +148,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<PullHandshake> OpenPull(IPeerChannel responder)
     {
+        if (Observe(l => l.Store.Peers.TryGetValue(PeerSite(responder.Peer), out var held) && held.Status == PeerStatus.Deregistered))
+        {
+            return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
+        }
+
         var request = Observe(l => l.Request("Pull"));
         var answer = await responder.Send(Wire.Message(request));
         if (answer is null)
@@ -165,8 +193,21 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
     {
-        await responder.Send(Wire.Message(Observe(l => l.Request("Chunks"))));
-        return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+        var wanted = Observe(l => l.Store.Want.OrderBy(w => w).ToList());
+        if (wanted.Count == 0)
+        {
+            return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+        }
+
+        var request = Observe(l => l.Request("Chunks"));
+        request["Want"] = new JsonArray([.. wanted.Select(w => (JsonNode?)w.Value.ToString("D"))]);
+        var answer = await responder.Send(Wire.Message(request));
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        {
+            return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
+        }
+
+        return await Transact(l => l.ObtainChunks(json, wanted));
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)
@@ -174,10 +215,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var handshake = await OpenPull(responder);
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>(handshake.FromBuffer);
+        var obtained = ValueList<EntityRef>.Empty;
         DeliveryReport Report(ExchangeResult result) =>
             new(context.Instance, responder.Peer, result, new ValueList<DeliveredChange>(delivered))
             {
                 FromBuffer = new ValueList<DeliveredChange>(fromBuffer),
+                ChunkSetsObtained = obtained,
                 ResponderFenced = handshake.ResponderFenced,
                 PullerFenced = handshake.PullerFenced,
             };
@@ -213,6 +256,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         var chunks = await PullChunkSets(responder);
         fromBuffer.AddRange(chunks.FromBuffer);
+        obtained = chunks.Obtained;
         return Report(ExchangeResult.Completed);
     }
 
@@ -282,7 +326,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public Task<ProjectionState> RecomputedProjections() => Task.FromResult(Observe(l => Projections.Of(l.Rows())));
 
-    public Task<DerivedDataState> Derived() => Task.FromResult(new DerivedDataState());
+    public Task<DerivedDataState> Derived() => Task.FromResult(Observe(l => l.Derived()));
 
     public Task<ReplicationState> Replication() => Task.FromResult(Observe(l => l.Replication(_store.Running)));
 
