@@ -108,6 +108,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             purge?.Root,
             purge?.Stub);
         Store.Records.Add(new ChangeRecord(envelope, true, Store.NextArrival++, Now, RunTime));
+        if (operation == OperationKind.Delete)
+        {
+            Store.Receipts[coordinates] = (Now, RunTime); // K-2: when this site stored the delete record, kept apart from the change row.
+        }
+
         return new ChangeRef(envelope.Id, coordinates, hlc);
     }
 
@@ -160,6 +165,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
         var record = new ChangeRecord(change, false, Store.NextArrival++, Now, RunTime) { JudgedUnder = Build };
         Store.Records.Add(record);
+        if (change.Operation == OperationKind.Delete && !change.IsStub)
+        {
+            Store.Receipts[change.Coordinates] = (Now, RunTime);
+        }
+
         if (moveCursor && stream != CurrentStream)
         {
             Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var held) ? held.AppliedCreatedAtOfSeed : null);
@@ -210,11 +220,31 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         foreach (var record in counted.Where(r => !r.Own && r.Disposition is null).ToList())
         {
             var (disposition, next) = Join(record, prefix, rows);
+            if (disposition is null)
+            {
+                record.Awaiting = true; // D-4 step 9.
+                if (ReferenceEquals(record, subject))
+                {
+                    result = new DeliveredChange(new ChangeRef(record.Envelope.Id, record.Envelope.Coordinates, record.Envelope.Hlc), record.Envelope.Type)
+                    {
+                        Buffered = BufferReason.AwaitingGeneration,
+                        MovedClock = true,
+                    };
+                }
+
+                continue;
+            }
+
             record.Disposition = disposition;
             if (!record.Excluded)
             {
                 prefix.Add(record);
                 rows = next;
+            }
+
+            if (record.Envelope.Operation == OperationKind.PublishGeneration && !record.Excluded)
+            {
+                OnGenerationJoined(record, rows);
             }
 
             var delivered = new DeliveredChange(new ChangeRef(record.Envelope.Id, record.Envelope.Coordinates, record.Envelope.Hlc), record.Envelope.Type)
@@ -232,6 +262,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
         }
 
+        RetryAwaiting(fromBuffer);
         fromBuffer.AddRange(Scrub()); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
         if (subject is not null && result is null)
         {
@@ -247,11 +278,17 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     }
 
     /// <summary>D-7: the change's own rule, and its disposition from the rows before and after.</summary>
-    private (ChangeDisposition Disposition, RegisterState Rows) Join(ChangeRecord record, List<ChangeRecord> prefix, RegisterState before)
+    private (ChangeDisposition? Disposition, RegisterState Rows) Join(ChangeRecord record, List<ChangeRecord> prefix, RegisterState before)
     {
         var change = record.Envelope;
         var kind = change.EntityType.Name;
         var operation = change.Operation.Name;
+
+        // D-4: an embedding set is judged against rows, in a fixed order; it may wait for its generation.
+        if (change.EntityType == EntityKind.EmbeddingSet)
+        {
+            return (JudgeSet(record, before), before);
+        }
 
         // X-1: a purge of an entity already in the set is merged; otherwise it is applied, even if it changes no row.
         if (change.Operation == OperationKind.Purge)
@@ -269,7 +306,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
-        if (isCreation || operation == "SetMember")
+        if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
             var held = RowOrigin(before, change.Entity);
             var derived = IsDerived(change, record.Body);
@@ -280,7 +317,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                     : (ChangeDisposition.Rejected(RejectionReason.Fault), before);
             }
 
-            if (held is { } known && derived && known == change.Coordinates && (isCreation || (Payload.Has(record.Body, "Created") && Payload.Flag(record.Body, "Created"))))
+            if (held is { } known && derived && known == change.Coordinates && (isCreation || operation == "PublishGeneration" || (Payload.Has(record.Body, "Created") && Payload.Flag(record.Body, "Created"))))
             {
                 return (ChangeDisposition.Replayed, before);
             }
@@ -299,7 +336,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch
     {
         "Label" or "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment"
-            or "LocalCredential" or "Site" => true,
+            or "LocalCredential" or "Site" or "DerivationGeneration" or "ChunkingConfiguration" or "EmbeddingSpace" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" or "Setting" => true,
         "Principal" => Payload.Has(body, "Provider"),
         _ => false,
     };
@@ -318,6 +355,9 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "Label" => rows.Labels.TryGetValue(id, out var l) ? l.Origin : null,
             "Principal" => rows.Principals.TryGetValue(id, out var u) ? u.Origin : null,
             "Conversation" => rows.Conversations.TryGetValue(id, out var c) ? c.Origin : null,
+            "DerivationGeneration" => rows.Generations.TryGetValue(id, out var gen) ? gen.Origin : null,
+            "ChunkingConfiguration" => rows.ChunkingConfigurations.TryGetValue(id, out var cfg) ? cfg.Origin : null,
+            "EmbeddingSpace" => rows.EmbeddingSpaces.TryGetValue(id, out var sp) ? sp.Origin : null,
             "Message" => rows.Messages.TryGetValue(id, out var m) ? m.Origin : null,
             "AuditEvent" => rows.AuditEvents.TryGetValue(id, out var e) ? e.Origin : null,
             "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>

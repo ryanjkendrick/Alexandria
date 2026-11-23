@@ -35,7 +35,7 @@ internal static class Recomputation
     public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current)
     {
         var existing = ExistingInRows(baseRows);
-        var waiting = records.Where(r => !r.Excluded && !r.Deferred && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
+        var waiting = records.Where(r => !r.Excluded && !r.Deferred && !r.Awaiting && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
 
         // X-1, X-2: the purge set is every purge that counts, and the seed's. A change with an entity of its
         // purge scope in it is a no-op and never counts. D-2: a purged entity satisfies a dependency.
@@ -132,7 +132,8 @@ internal static class Recomputation
 
     /// <summary>Whether an operation brings its row into existence (a creation, a revision, a relation write).</summary>
     public static bool CreatesRow(OperationKind operation) =>
-        operation == OperationKind.Create || operation == OperationKind.AddRevision || operation == OperationKind.SetMember;
+        operation == OperationKind.Create || operation == OperationKind.AddRevision || operation == OperationKind.SetMember
+        || operation == OperationKind.PublishGeneration || operation == OperationKind.PublishEmbeddings;
 
     public static HashSet<EntityRef> ExistingInRows(RegisterState? rows)
     {
@@ -153,6 +154,9 @@ internal static class Recomputation
         existing.UnionWith(rows.Conversations.Values.Select(v => v.Conversation));
         existing.UnionWith(rows.Messages.Values.Select(v => v.Message));
         existing.UnionWith(rows.AuditEvents.Values.Select(v => v.AuditEvent));
+        existing.UnionWith(rows.ModelProfiles.Values.Select(v => v.Profile));
+        existing.UnionWith(rows.ChunkingConfigurations.Values.Select(v => v.Configuration));
+        existing.UnionWith(rows.EmbeddingSpaces.Values.Select(v => v.Space));
         existing.UnionWith(rows.Credentials.Keys.Select(k => new EntityRef(EntityKind.LocalCredential, k)));
         existing.UnionWith(rows.SiteRows.Keys.Select(k => new EntityRef(EntityKind.Site, new EntityId(k.Value))));
         return existing;
@@ -212,6 +216,13 @@ internal static class Recomputation
         var auditEvents = Copy<AuditEventView>(baseRows?.AuditEvents);
         var sites = new SiteRows(baseRows);
         var originHlc = new Dictionary<EntityRef, Hlc>();
+        var settings = baseRows is null ? [] : new Dictionary<string, Register<string>>(baseRows.Settings);
+        var configurations = Copy<ChunkingConfigurationView>(baseRows?.ChunkingConfigurations);
+        var spaces = Copy<EmbeddingSpaceView>(baseRows?.EmbeddingSpaces);
+        var profiles = Copy<ModelProfileView>(baseRows?.ModelProfiles);
+        var policies = Copy<ProjectModelPolicyView>(baseRows?.ProjectModelPolicies);
+        var access = Copy<ModelProfileAccessView>(baseRows?.ModelProfileAccess);
+        var publications = new List<ChangeRecord>();
 
         foreach (var record in counted.OrderBy(r => r.Envelope.Hlc).ThenBy(r => r.Envelope.Coordinates))
         {
@@ -373,6 +384,8 @@ internal static class Recomputation
                     }
 
                     break;
+                case ("ProjectModelPolicyEntry", "SetMember"):
+                case ("ModelProfileAccessEntry", "SetMember"):
                 case ("ProjectMembership", "SetMember"):
                 case ("LocalGroupMembership", "SetMember"):
                 case ("LabelAssignment", "SetMember"):
@@ -392,6 +405,7 @@ internal static class Recomputation
                         {
                             Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
                             DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
+                            IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
                         }
                         : created;
                     if (!hadPrincipal)
@@ -464,6 +478,101 @@ internal static class Recomputation
                 case ("Site", "Update"):
                     sites.Join(new SiteId(id.Value), change, body);
                     break;
+                case ("Setting", "Create"):
+                case ("Setting", "Update"):
+                    {
+                        var key = Payload.Str(body, "Key");
+                        settings[key] = Put(settings.TryGetValue(key, out var heldSetting) ? heldSetting : default, Payload.Str(body, "Value"), hlc);
+                        break;
+                    }
+
+                case ("ChunkingConfiguration", "Create"):
+                    if (configurations.TryGetValue(id, out var heldConfiguration))
+                    {
+                        configurations[id] = heldConfiguration with { Origin = Contest(originHlc, change.Entity, heldConfiguration.Origin, change.Coordinates, hlc) };
+                    }
+                    else
+                    {
+                        configurations[id] = new ChunkingConfigurationView(
+                            change.Entity,
+                            new ChunkingSettings(Payload.Str(body, "Tokenizer"), (int)(long)body["TargetTokens"]!, (int)(long)body["TokenCap"]!, (int)(long)body["Overlap"]!),
+                            change.Coordinates);
+                        originHlc[change.Entity] = hlc;
+                    }
+
+                    break;
+                case ("EmbeddingSpace", "Create"):
+                    {
+                        // N-2: one row; the fields of the creation that wins, the lowest site id (then the lowest HLC), including the probe vectors.
+                        var createdSpace = new EmbeddingSpaceView(
+                            change.Entity,
+                            new EmbeddingSpaceSpec(Enum.Parse<ModelBackend>(Payload.Str(body, "Backend")), Payload.Str(body, "ModelIdentity"), Payload.Str(body, "Settings"), (int)(long)body["Dimensions"]!),
+                            change.Coordinates,
+                            change.Coordinates.Origin,
+                            ContentHash.Parse(Payload.Str(body, "Probe")));
+                        if (spaces.TryGetValue(id, out var heldSpace))
+                        {
+                            spaces[id] = Contest(originHlc, change.Entity, heldSpace.Origin, change.Coordinates, hlc) == change.Coordinates ? createdSpace : heldSpace;
+                        }
+                        else
+                        {
+                            spaces[id] = createdSpace;
+                            originHlc[change.Entity] = hlc;
+                        }
+
+                        break;
+                    }
+
+                case ("ModelProfile", "Create"):
+                    profiles[id] = profiles.TryGetValue(id, out var heldProfile)
+                        ? heldProfile
+                        : new ModelProfileView(
+                            change.Entity,
+                            Payload.Str(body, "Name"),
+                            Enum.Parse<ModelRole>(Payload.Str(body, "Role")),
+                            Enum.Parse<ModelBackend>(Payload.Str(body, "Backend")),
+                            Payload.ReferenceOrNull(body, "EmbeddingSpace"),
+                            new(false, hlc),
+                            new(Payload.Flag(body, "IdentityVerified"), hlc));
+                    break;
+                case ("ModelProfile", "Update"):
+                    {
+                        var profile = profiles[id];
+                        profiles[id] = profile with
+                        {
+                            IsRetired = Payload.Has(body, "IsRetired") ? Put(profile.IsRetired, Payload.Flag(body, "IsRetired"), hlc) : profile.IsRetired,
+                            IdentityVerified = Payload.Has(body, "IdentityVerified") ? Put(profile.IdentityVerified, Payload.Flag(body, "IdentityVerified"), hlc) : profile.IdentityVerified,
+                        };
+                        break;
+                    }
+
+                case ("ProjectModelPolicy", "Create"):
+                case ("ProjectModelPolicy", "Update"):
+                    {
+                        var blankPolicy = new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default));
+                        var policy = policies.TryGetValue(id, out var heldPolicy) ? heldPolicy : blankPolicy;
+                        policies[id] = policy with
+                        {
+                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : policy.IsRestricted,
+                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : policy.DefaultProfile,
+                        };
+                        break;
+                    }
+
+                case ("ModelProfileAccess", "Create"):
+                case ("ModelProfileAccess", "Update"):
+                    {
+                        var blankAccess = new ModelProfileAccessView(Payload.Reference(body, "Profile"), new(false, default));
+                        var heldRow = access.TryGetValue(id, out var heldAccess) ? heldAccess : blankAccess;
+                        access[id] = heldRow with { IsRestricted = Payload.Has(body, "IsRestricted") ? Put(heldRow.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : heldRow.IsRestricted };
+                        break;
+                    }
+
+                case ("DerivationGeneration", "PublishGeneration"):
+                    publications.Add(record);
+                    break;
+                case ("EmbeddingSet", "PublishEmbeddings"):
+                    break; // D-4: a set changes no register; it is judged against rows, and what it stores is site-local.
                 case (_, "Purge"):
                     break; // X-1: a purge adds to the purge set, built below; what it removes is RemovePurged.
                 default:
@@ -487,8 +596,71 @@ internal static class Recomputation
             Messages = new(messages),
             AuditEvents = new(auditEvents),
             SiteRows = sites.Rows(),
+            Settings = new(settings),
+            ChunkingConfigurations = new(configurations),
+            EmbeddingSpaces = new(spaces),
+            ModelProfiles = new(profiles),
+            ProjectModelPolicies = new(policies),
+            ModelProfileAccess = new(access),
+            Generations = ResolveGenerations(baseRows?.Generations, publications, revisions, attachments),
         };
         return RemovePurged(state, removals);
+    }
+
+    /// <summary>
+    /// G-1, G-3: the generation rows. A generation's identity holds everything that determines its output, so
+    /// publications of one row differ only by output; the publication of the origin site of the source wins, then
+    /// the lowest site id, and of two from one site (two incarnations) the lowest HLC. The row records the
+    /// winner's output, publisher and coordinates.
+    /// </summary>
+    private static ValueMap<EntityId, GenerationView> ResolveGenerations(
+        ValueMap<EntityId, GenerationView>? held,
+        List<ChangeRecord> publications,
+        Dictionary<EntityId, RevisionView> revisions,
+        Dictionary<EntityId, AttachmentView> attachments)
+    {
+        var candidates = new Dictionary<EntityId, List<(GenerationView View, Hlc? Hlc)>>();
+        foreach (var row in held?.Values ?? [])
+        {
+            candidates[row.Generation.Id] = [(row, null)];
+        }
+
+        foreach (var record in publications)
+        {
+            var change = record.Envelope;
+            var body = record.Body;
+            var view = new GenerationView(
+                change.Entity,
+                Payload.Reference(body, "Source"),
+                (int)(long)body["Extractor"]!,
+                (int)(long)body["Chunker"]!,
+                Payload.Reference(body, "Configuration"),
+                ContentHash.Parse(Payload.Str(body, "OutputHash")),
+                change.Coordinates.Origin,
+                change.Coordinates);
+            if (!candidates.TryGetValue(change.EntityId, out var list))
+            {
+                candidates[change.EntityId] = list = [];
+            }
+
+            list.Add((view, change.Hlc));
+        }
+
+        SiteId? OriginOf(EntityRef source) =>
+            revisions.TryGetValue(source.Id, out var revision) ? revision.Origin.Origin
+            : attachments.TryGetValue(source.Id, out var attachment) ? attachment.Origin.Origin
+            : null;
+
+        return new ValueMap<EntityId, GenerationView>(candidates.Select(entry =>
+        {
+            var origin = OriginOf(entry.Value[0].View.Source);
+            var winner = entry.Value
+                .OrderBy(c => c.View.PublishedBySiteId == origin ? 0 : 1)
+                .ThenBy(c => c.View.PublishedBySiteId)
+                .ThenBy(c => c.Hlc ?? default(Hlc))
+                .First();
+            return KeyValuePair.Create(entry.Key, winner.View);
+        }));
     }
 
     /// <summary>
@@ -528,6 +700,10 @@ internal static class Recomputation
         }
 
         EntityRef? If(bool gone, EntityRef entity) => gone ? entity : null;
+        bool SourceRowRemains(EntityRef source) =>
+            rows.Revisions.TryGetValue(source.Id, out var revision)
+                ? !Gone(revision.Owner)
+                : rows.Attachments.TryGetValue(source.Id, out var attachment) && !Gone(attachment.Attachment) && !Gone(attachment.Page);
         var revisions = Filter(rows.Revisions, "Revision", r => r.Revision, r => If(Gone(r.Owner), r.Owner));
         var revisionList = revisions.ToDictionary(e => e.Key, e => e.Value);
         foreach (var record in purged.Values.Where(p => p.Entity.Kind.IsRevisionKind && p.Stub is not null))
@@ -552,8 +728,10 @@ internal static class Recomputation
                 rows.Relations,
                 "Relation",
                 r => r.Row,
-                r => r.Row.Kind == EntityKind.ProjectMembership ? If(Gone(r.Subject), r.Subject)
+                r => r.Row.Kind == EntityKind.ProjectMembership || r.Row.Kind == EntityKind.ProjectModelPolicyEntry ? If(Gone(r.Subject), r.Subject)
                     : r.Row.Kind == EntityKind.LabelAssignment && r.Object is { } target ? If(Gone(target), target) : null),
+            ProjectModelPolicies = Filter(rows.ProjectModelPolicies, "ProjectModelPolicy", p => new EntityRef(EntityKind.ProjectModelPolicy, p.Project.Id), p => If(Gone(p.Project), p.Project)),
+            Generations = Filter(rows.Generations, "DerivationGeneration", g => g.Generation, g => If(Gone(g.Source) || !SourceRowRemains(g.Source), g.Source)),
             Conversations = Filter(rows.Conversations, "Conversation", c => c.Conversation, c => If(Gone(c.Conversation), c.Conversation)),
             Messages = new ValueMap<EntityId, MessageView>(messages),
         };
@@ -658,7 +836,16 @@ internal static class Recomputation
                 _served[site] = new(ValueSet<EntityRef>.Empty, default);
             }
 
-            candidates.Add((new IncarnationId(Guid.Parse(Payload.Str(body, "Incarnation"))), change.Hlc));
+            var incarnation = new IncarnationId(Guid.Parse(Payload.Str(body, "Incarnation")));
+            var known = candidates.FindIndex(c => c.Incarnation == incarnation);
+            if (known < 0)
+            {
+                candidates.Add((incarnation, change.Hlc));
+            }
+            else if (change.Hlc < candidates[known].Hlc)
+            {
+                candidates[known] = (incarnation, change.Hlc);
+            }
             foreach (var (stream, fence) in Payload.ReadMap(body["Retired"] as JsonObject))
             {
                 var map = _retired[site];

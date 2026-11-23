@@ -85,6 +85,15 @@ internal sealed partial class SiteLogic
             AddMessage w => AddMessage(w),
             ConfigurePeer w => ConfigurePeer(w),
             AcceptSkew w => AcceptSkew(w),
+            CreateChunkingConfiguration w => CreateChunkingConfiguration(w),
+            SetGlobalSetting w => SetGlobalSetting(w),
+            CreateEmbeddingSpace w => CreateEmbeddingSpace(w),
+            CreateModelProfile w => CreateModelProfile(w),
+            UpdateModelProfile w => UpdateModelProfile(w),
+            SetPolicy w => SetPolicy(w),
+            SetEmbeddingRole w => SetEmbeddingRole(w),
+            PublishGeneration w => PublishGeneration(w),
+            PublishEmbeddings w => PublishEmbeddings(w),
             DeleteConversation w => DeleteConversation(w),
             DismissConversationFlag w => DismissFlag(w),
             _ => throw new SiteHostNotImplementedException(write.GetType().Name, "stage 5 of P0-7 (derived data, deregistration)"),
@@ -635,8 +644,10 @@ internal sealed partial class SiteLogic
                 (EntityKind.LabelAssignment, RowIds.Relation("LabelAssignment", Payload.Ref(r.Label), Payload.Ref(r.Target)), r.Label, r.Target, "Flag", r.IsAssigned, [r.Target]),
             Relation.RoleAssignment r when Has(r.Subject) =>
                 (EntityKind.RoleAssignment, RowIds.Relation("RoleAssignment", Payload.Ref(r.Subject), r.Role.ToString()), r.Subject, null, "Flag", r.IsRevoked, []),
-            Relation.ProjectModelPolicyEntry or Relation.ModelProfileAccessEntry =>
-                throw new SiteHostNotImplementedException("a model policy entry", "stage 5 of P0-7 (derived data)"),
+            Relation.ProjectModelPolicyEntry r when Has(r.Project) && Has(r.Profile) =>
+                (EntityKind.ProjectModelPolicyEntry, RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(r.Project), Payload.Ref(r.Profile)), r.Project, r.Profile, "Flag", r.IsAllowed, [r.Project]),
+            Relation.ModelProfileAccessEntry r when Has(r.Profile) && Has(r.Principal) =>
+                (EntityKind.ModelProfileAccessEntry, RowIds.Relation("ModelProfileAccessEntry", Payload.Ref(r.Profile), Payload.Ref(r.Principal)), r.Profile, r.Principal, "Flag", r.IsAllowed, []),
             _ => null,
         };
         if (relation is not { } row)
@@ -760,8 +771,8 @@ internal sealed partial class SiteLogic
         switch (write.Action)
         {
             case PeerAction.Register:
-                // Registering a peer that is registered already is refused as invalid.
-                if (Store.Peers.ContainsKey(peer))
+                // Registering a peer that is registered already is refused as invalid; a deregistered peer is registered again (K-4).
+                if (Store.Peers.TryGetValue(peer, out var registered) && registered.Status != PeerStatus.Deregistered)
                 {
                     return Refused<PeerResult>(RefusalKind.Invalid);
                 }
@@ -777,7 +788,7 @@ internal sealed partial class SiteLogic
                 held.Status = write.Action == PeerAction.Enable ? PeerStatus.Enabled : PeerStatus.Disabled;
                 break;
             default:
-                throw new SiteHostNotImplementedException("deregistering a peer (K-4)", "stage 5 of P0-7 (retention and deregistration)");
+                return DeregisterPeer(write, peer);
         }
 
         var tx = Begin(write.Actor);

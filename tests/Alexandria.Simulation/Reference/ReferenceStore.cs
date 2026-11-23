@@ -127,7 +127,10 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>T-4: stored and not applied because its HLC was beyond the skew bound of the reference time. Cleared when it passes the check again, or by the override.</summary>
     public bool Deferred { get; set; }
 
-    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred };
+    /// <summary>D-4 step 9: an embedding set waiting for its generation, judged again when a generation of its source is published, embedded or collected.</summary>
+    public bool Awaiting { get; set; }
+
+    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting };
 }
 
 /// <summary>A registered peer (K-4): site-local.</summary>
@@ -163,6 +166,9 @@ internal sealed class PeerRecord
 /// <summary>The received cursor of one stream (D-5). The applied watermark is not stored: it is read from the set.</summary>
 internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCreatedAtOfSeed);
 
+/// <summary>The chunks a site holds of one generation, with the output hash they were stored under (G-6, G-8).</summary>
+internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<string> Texts);
+
 /// <summary>Everything one instance keeps. A restore or a backup copies exactly this and nothing derived.</summary>
 internal sealed class ReferenceStore
 {
@@ -187,6 +193,12 @@ internal sealed class ReferenceStore
 
     public Hlc? LastHlc { get; set; }
 
+    /// <summary>T-5: the last HLC this site itself stamped. A received change raises LastHlc and is no evidence for the guard, so the guard's first reference is this one.</summary>
+    public Hlc? LastStamped { get; set; }
+
+    /// <summary>I-9, T-5: a load whose adoption was refused as uncorroborated: completing it answers as the refused load did.</summary>
+    public bool AdoptionRefused { get; set; }
+
     public BootId? GuardBoot { get; set; }
 
     public TimeSpan GuardMono { get; set; }
@@ -210,6 +222,36 @@ internal sealed class ReferenceStore
 
     /// <summary>A rejoining restore that could not reach its peer: the high-water mark is not known yet.</summary>
     public bool HwmUnknown { get; set; }
+
+    /// <summary>Site-local (G-6): the chunks this site holds, by generation. Which it holds is its own predicate, not a function of the set.</summary>
+    public Dictionary<EntityId, HeldChunks> Chunks { get; private set; } = [];
+
+    /// <summary>Site-local (G-4, G-6): the vectors this site holds, and the generation each was computed for.</summary>
+    public Dictionary<ChunkInSpace, EmbeddingView> Vectors { get; private set; } = [];
+
+    public Dictionary<ChunkInSpace, EntityId> VectorGeneration { get; private set; } = [];
+
+    /// <summary>Site-local (SiteEmbeddingSpaceState): the role each space has here and the profile run for it.</summary>
+    public Dictionary<EntityId, SpaceAtSite> Spaces { get; private set; } = [];
+
+    /// <summary>Site-local (GenerationStore): since when, on both clocks of K-2, a held generation has been neither lexically nor semantically active.</summary>
+    public Dictionary<EntityId, (DateTimeOffset Wall, RunningTime Run)> Inactive { get; private set; } = [];
+
+    /// <summary>Site-local (G-7): since when an embeddable source has lacked vectors here, and what the reconciler queued.</summary>
+    public Dictionary<SourceInSpace, (DateTimeOffset Wall, RunningTime Run)> Lacking { get; private set; } = [];
+
+    public HashSet<SourceInSpace> Due { get; private set; } = [];
+
+    /// <summary>Site-local (G-8): generations whose chunk set this site asks its peer for, and those no site could supply.</summary>
+    public HashSet<EntityId> Want { get; private set; } = [];
+
+    public HashSet<EntityId> Unsupplied { get; private set; } = [];
+
+    /// <summary>Site-local (K-2, Receipt): when this site stored each delete record, on both clocks, kept apart from the change row.</summary>
+    public Dictionary<Coordinates, (DateTimeOffset Stored, RunningTime Run)> Receipts { get; private set; } = [];
+
+    /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
+    public bool DeregisteredByPeer { get; set; }
 
     public TimeSpan? CorroboratedSinceBoot { get; set; }
 
@@ -243,6 +285,8 @@ internal sealed class ReferenceStore
         Incarnation = Incarnation,
         OwnSequence = OwnSequence,
         LastHlc = LastHlc,
+        LastStamped = LastStamped,
+        AdoptionRefused = AdoptionRefused,
         GuardBoot = GuardBoot,
         GuardMono = GuardMono,
         CorroboratedWall = CorroboratedWall,
@@ -254,6 +298,17 @@ internal sealed class ReferenceStore
         Awaiting = Awaiting,
         ClockAheadOrigin = ClockAheadOrigin,
         HwmUnknown = HwmUnknown,
+        Chunks = new(Chunks),
+        Vectors = new(Vectors),
+        VectorGeneration = new(VectorGeneration),
+        Spaces = new(Spaces),
+        Inactive = new(Inactive),
+        Lacking = new(Lacking),
+        Due = new(Due),
+        Want = new(Want),
+        Unsupplied = new(Unsupplied),
+        Receipts = new(Receipts),
+        DeregisteredByPeer = DeregisteredByPeer,
         RunTimeBase = RunTimeBase,
         AwakeAtStart = AwakeAtStart,
         Running = Running,
@@ -278,6 +333,8 @@ internal sealed class ReferenceStore
         Incarnation = other.Incarnation;
         OwnSequence = other.OwnSequence;
         LastHlc = other.LastHlc;
+        LastStamped = other.LastStamped;
+        AdoptionRefused = other.AdoptionRefused;
         GuardBoot = other.GuardBoot;
         GuardMono = other.GuardMono;
         CorroboratedWall = other.CorroboratedWall;
@@ -289,6 +346,17 @@ internal sealed class ReferenceStore
         Awaiting = other.Awaiting;
         ClockAheadOrigin = other.ClockAheadOrigin;
         HwmUnknown = other.HwmUnknown;
+        Chunks = other.Chunks;
+        Vectors = other.Vectors;
+        VectorGeneration = other.VectorGeneration;
+        Spaces = other.Spaces;
+        Inactive = other.Inactive;
+        Lacking = other.Lacking;
+        Due = other.Due;
+        Want = other.Want;
+        Unsupplied = other.Unsupplied;
+        Receipts = other.Receipts;
+        DeregisteredByPeer = other.DeregisteredByPeer;
         RunTimeBase = other.RunTimeBase;
         AwakeAtStart = other.AwakeAtStart;
         Running = other.Running;

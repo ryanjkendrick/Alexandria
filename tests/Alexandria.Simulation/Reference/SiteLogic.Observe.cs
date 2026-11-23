@@ -170,7 +170,7 @@ internal sealed partial class SiteLogic
             Buffer = new ValueList<BufferEntry>(buffered.Select(r => new BufferEntry(
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,
-                r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
+                r.Awaiting ? BufferReason.AwaitingGeneration : r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
                 r.StoredAt,
                 r.StoredRunTime)
             {
@@ -212,7 +212,7 @@ internal sealed partial class SiteLogic
 
         var existing = Recomputation.ExistingInRows(Rows());
         var lost = buffered
-            .Where(r => !r.Deferred && !Recomputation.IsUnknown(r, Build) && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound)
+            .Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build) && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound)
             .Where(r => !Recomputation.MissingDependencies(r.Envelope, existing).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m))) // D-10: reported with the purge it waits for.
             .ToList();
         if (lost.Count != 0)
@@ -228,6 +228,11 @@ internal sealed partial class SiteLogic
         if (IsFenced)
         {
             alerts.Add(new Alert(AlertKind.SelfFenced, true));
+        }
+
+        if (Store.DeregisteredByPeer)
+        {
+            alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));
         }
 
         var rejected = Store.AdmissionRejections.Concat(Store.Records.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }).Select(Ref)).ToList();
@@ -268,9 +273,11 @@ internal sealed partial class SiteLogic
         }
 
         alerts.AddRange(PurgeAlerts(buffered));
+        alerts.AddRange(DerivedAlerts(Rows()));
         var projections = Projections.Of(Rows());
         return new SiteReport(new ValueList<Alert>(alerts))
         {
+            OldestHeldBackByPeer = OldestHeldBack(),
             Orphaned = new ValueSet<EntityRef>(projections.Content.Where(c => c.Value.IsOrphaned).Select(c => OwnerRef(Rows(), c.Key))),
             ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(FlaggedNow()),
             Lag = new ValueMap<OriginStream, TimeSpan>(lag),
