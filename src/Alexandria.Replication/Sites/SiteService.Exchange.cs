@@ -168,7 +168,7 @@ public sealed partial class SiteService
 
                 changes = [.. changes.Where(c => c.Coordinates.Stream == stream && c.Coordinates.Sequence <= through).Take(most)];
                 var applied = await _store.Transactions.Run(
-                    new ReceiveTransaction(changes, stream, _build, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, observer),
+                    new ReceiveTransaction(changes, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, observer),
                     cancellationToken);
                 return new PullResult(ExchangeOutcome.Completed, applied.Received, applied.FromBuffer);
             case RefusedAnswer refused:
@@ -188,7 +188,7 @@ public sealed partial class SiteService
     /// </summary>
     public Task<BatchResult> ReceiveOutOfStream(ChangeEnvelope change, CancellationToken cancellationToken = default) =>
         _store.Transactions.Run(
-            new ReceiveTransaction([change], null, _build, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, null),
+            new ReceiveTransaction([change], null, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, null),
             cancellationToken);
 
     /// <summary>Sends a request; null when no answer came or the answer cannot be read, as a transport's failure.</summary>
@@ -305,7 +305,7 @@ public sealed partial class SiteService
                 }
             }
 
-            var receiver = new Receiver(context, site._build, now.WallClock, site.CurrentRunTime());
+            var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
             await receiver.UpdateWatermarks();
             return TransactionEnd<HandshakeResult>.Committed(

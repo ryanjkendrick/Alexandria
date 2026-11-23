@@ -25,13 +25,14 @@ their rows of the X-9 table), extended by each package that adds a table or a ha
 | `Start`, `Stop` | restart after a stop; stop or crash. `Start` is never called on a new instance | P0-8 |
 | `Write` | `ConfigurePeer` (register), `CreateProject` | P0-8 |
 | | built in P0-9: `UpdateProject`, `CreatePage`, `UpdatePage`, `Move`, `AddRevision`, `CreateDocument`, `UpdateDocument`, `AddAttachment`, `CreateLabel`, `CreatePrincipal`, `UpdatePrincipal`, `SetCredential`, `SetMember` (every relation), `CreateModelProfile`, `UpdateModelProfile`, `SetPolicy` (both), `WriteAuditEvent`, `CreateConversation`, `AddMessage`, `SetGlobalSetting`, `ConfigurePeer` (enable, disable) | P0-9 |
-| | `AcceptSkew` P0-10; `Delete`, `Restore` P0-12; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
+| | built in P0-10: `AcceptSkew` (the override of T-6) | P0-10 |
+| | `Delete`, `Restore` P0-12; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
 | `SetBuild` | unknown types and removal versions P0-9; re-projection P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
 | `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); chunk sets answer nothing until P0-15 | P0-9 |
 | `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
-| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; extended for skew P0-10, fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
+| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); fences and self-fencing P0-11, chunk sets P0-15, K-4 P0-16 | P0-9 |
 | `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; above a fence P0-11 | P0-9 |
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark | P0-8 |
 | `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors | P0-8 |
@@ -41,7 +42,7 @@ their rows of the X-9 table), extended by each package that adds a table or a ha
 | `RecomputedProjections`, `Derived` | P0-12, P0-15 | |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
 | | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; forms P0-13 | P0-8 |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; forms P0-13 | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -79,6 +80,16 @@ ruling), so a second fetch of that stream is answered from the same place, which
 as a delivery that does not advance. The handshake's selection still asks an incarnation that
 reports itself current for its head; P0-11 bounds it by the fence the puller holds, after which no
 fetch asks for a change above a fence.
+
+**As built in P0-10.** `Write(AcceptSkew)` maps the origin's `SiteRef` to its identifier and
+calls `SiteService.AcceptSkew`, one transaction under the exclusion: the guard judged first, the
+origin's deferred changes passed through the skew check and judged on, the watermarks, then the
+audit event stamped from the clock they advanced. `Report` maps the new alert kinds, each alert's
+figure, and the dashboard's `HlcAheadOfWallClock`. `Replication` needed nothing new: the buffer
+already carries the reason `ClockSkew`. The skew check reads the wall clock once per transaction,
+as the receiver did already, so a batch is judged against one reference time. Before a batch of
+a stream is judged, that stream's changes held for skew are judged again in coordinate order, so
+that no later change of the stream overtakes one held for skew (lead's ruling after the review).
 
 ## What must exist before a test can run
 

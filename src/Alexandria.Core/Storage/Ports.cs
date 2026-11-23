@@ -62,6 +62,12 @@ public interface ISiteReader
 
     /// <summary>Every removal of a replicated row recorded at this site, in the order recorded.</summary>
     Task<IReadOnlyList<RowRemovalRow>> Removals(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The audit events with one action recorded by one site, read by a query on both, never by
+    /// loading the table: for the alerts an audited action raises where it was taken (T-6).
+    /// </summary>
+    Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, SiteId site, CancellationToken cancellationToken);
 }
 
 /// <summary>

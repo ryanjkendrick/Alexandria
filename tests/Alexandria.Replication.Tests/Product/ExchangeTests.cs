@@ -16,7 +16,7 @@ namespace Alexandria.Replication.Tests.Product;
 // rebooted clock (the lead's ruling on T-5); a change whose payload this build cannot read; a change
 // above a fence, which the received cursor does not pass; and a local creation of a derived row the
 // site holds already, which writes what differs and nothing else.
-public sealed class ExchangeTests
+public sealed partial class ExchangeTests
 {
     private static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-00000000000a"));
     private static readonly SiteId SiteB = new(Guid.Parse("0b000000-0000-0000-0000-00000000000b"));

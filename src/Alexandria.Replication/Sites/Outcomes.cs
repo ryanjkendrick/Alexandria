@@ -89,6 +89,22 @@ public enum SiteAlertKind
 
     /// <summary>Changes are buffered as unknown, awaiting an upgrade (D-9).</summary>
     BufferedUnknown,
+
+    /// <summary>An origin's changes are deferred for skew (T-4), one alert per origin, while any is.</summary>
+    ClockSkewDeferred,
+
+    /// <summary>
+    /// The override was run here for an origin (T-6): its consequence stands, this site's clock
+    /// carried to the accepted changes, until the wall clock catches up with the HLC of its audit
+    /// event, which was stamped above every change it accepted.
+    /// </summary>
+    SkewAccepted,
+
+    /// <summary>T-8, first condition: the site's HLC is ahead of its wall clock by more than the bound.</summary>
+    HlcAheadOfWallClock,
+
+    /// <summary>T-8, second condition: the wall clock has parted from the suspend-counting clock since the last corroboration.</summary>
+    WallClockParted,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -102,6 +118,9 @@ public sealed record SiteAlert(SiteAlertKind Kind)
     public IReadOnlyList<EntityRef> Subjects { get; init; } = [];
 
     public IReadOnlyList<ChangeKey> Changes { get; init; } = [];
+
+    /// <summary>The figure of the alert's own condition, for each condition of T-8.</summary>
+    public TimeSpan? Figure { get; init; }
 }
 
 /// <summary>A buffered change, with the HLC and type of its change.</summary>
@@ -112,6 +131,12 @@ public sealed record SiteReportObservation(IReadOnlyList<SiteAlert> Alerts)
 {
     /// <summary>Lag per stream of which something is applied (T-7).</summary>
     public ValueMap<OriginStream, TimeSpan> Lag { get; init; } = ValueMap<OriginStream, TimeSpan>.Empty;
+
+    /// <summary>
+    /// T-8: the site's HLC less its wall clock, the figure of the first condition, which the
+    /// dashboard always shows whatever its size; null before the site has an HLC.
+    /// </summary>
+    public TimeSpan? HlcAheadOfWallClock { get; init; }
 }
 
 /// <summary>An instance's clocks as it reads them now, with the readings of the last corroboration.</summary>

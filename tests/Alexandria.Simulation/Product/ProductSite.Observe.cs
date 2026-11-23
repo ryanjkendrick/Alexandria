@@ -84,9 +84,11 @@ public sealed partial class ProductSiteHost
             Origin = a.Origin,
             Subjects = new ValueSet<EntityRef>(a.Subjects),
             Changes = new ValueSet<ChangeRef>(a.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc))),
+            Figure = a.Figure,
         })))
         {
             Lag = seen.Lag,
+            HlcAheadOfWallClock = seen.HlcAheadOfWallClock,
         };
     }
 
@@ -292,6 +294,10 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.ChangeRejected => AlertKind.ChangeRejected,
         SiteAlertKind.PeerNotRegistered => AlertKind.PeerNotRegistered,
         SiteAlertKind.BufferedUnknown => AlertKind.BufferedUnknown,
+        SiteAlertKind.ClockSkewDeferred => AlertKind.ClockSkewDeferred,
+        SiteAlertKind.SkewAccepted => AlertKind.SkewAccepted,
+        SiteAlertKind.HlcAheadOfWallClock => AlertKind.HlcAheadOfWallClock,
+        SiteAlertKind.WallClockParted => AlertKind.WallClockParted,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 

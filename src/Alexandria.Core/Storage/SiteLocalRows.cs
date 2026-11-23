@@ -63,6 +63,16 @@ public sealed record SiteCounter
     /// <summary>The suspend-counting monotonic reading when that time was accepted.</summary>
     public TimeSpan? AcceptedBootClock { get; init; }
 
+    /// <summary>
+    /// The origin site of the received change that last carried the site's clock ahead of its wall
+    /// clock, or this site itself when its own stamping put the clock where it is, which the drift
+    /// alert names (T-8). It changes whenever the physical component of <see cref="LastHlc"/> does:
+    /// to the origin of a received HLC that set it ahead of the wall clock, and otherwise to this
+    /// site. A step of the logical counter alone leaves it, since it carries nothing further ahead.
+    /// Null until the clock first moves: this site.
+    /// </summary>
+    public SiteId? ClockAheadOrigin { get; init; }
+
     /// <summary>The persisted running-time counter of K-2, as at the last write or stop.</summary>
     public required RunningTime RunTime { get; init; }
 
@@ -126,13 +136,37 @@ public sealed record SiteCounter
     }
 
     /// <summary>
-    /// The counter after its clock observed an HLC, received or reported (T-3, I-6): the clock moves
-    /// when the observed HLC is higher, and nothing else does. Another site's HLC is no evidence
-    /// about this site's own clock, so the guard's references and readings stay as they are (T-5),
-    /// whether or not a time awaits corroboration.
+    /// The counter after its clock observed an HLC, received or reported (T-3, I-6), at the wall
+    /// clock <paramref name="wallClock"/>: the clock moves when the observed HLC is higher, and with
+    /// it the origin the drift alert names when the physical component moves (T-8). Nothing else
+    /// does: another site's HLC is no evidence about this site's own clock, so the guard's references
+    /// and readings stay as they are (T-5), whether or not a time awaits corroboration.
     /// </summary>
-    public SiteCounter Observed(Hlc observed) =>
-        LastHlc is { } last && observed <= last ? this : this with { LastHlc = observed };
+    public SiteCounter Observed(Hlc observed, DateTimeOffset wallClock)
+    {
+        if (LastHlc is { } last && observed <= last)
+        {
+            return this;
+        }
+
+        return this with { LastHlc = observed, ClockAheadOrigin = OriginAfter(observed, wallClock) };
+    }
+
+    /// <summary>
+    /// The origin the drift alert names once the clock has moved to <paramref name="moved"/> (T-8):
+    /// unchanged by a step of the logical counter; the HLC's own site when it puts the physical
+    /// component ahead of the wall clock; otherwise this site, whose clock alone then decides whether
+    /// the HLC is ahead.
+    /// </summary>
+    public SiteId? OriginAfter(Hlc moved, DateTimeOffset wallClock)
+    {
+        if (LastHlc is { } last && moved.PhysicalMilliseconds == last.PhysicalMilliseconds)
+        {
+            return ClockAheadOrigin;
+        }
+
+        return moved.PhysicalMilliseconds > HlcClock.PhysicalOf(wallClock) ? moved.Site : Site;
+    }
 
     /// <summary>
     /// The counter of a restored or seeded instance, which T-5 judges as after a reboot against the
@@ -151,6 +185,26 @@ public sealed record SiteCounter
         CorroboratedBoot = null,
         CorroboratedBootClock = null,
     };
+
+    /// <summary>
+    /// T-4's reference time, as Unix milliseconds: the later of the wall clock and the physical
+    /// component of the site's HLC, which received changes that passed the skew check raise too.
+    /// It is deliberately not <see cref="LastStampedHlc"/>, the guard's reference of T-5: a receiver
+    /// whose clock is already ahead, through an earlier override or its own history, loses nothing by
+    /// accepting a change that far ahead.
+    /// </summary>
+    public long SkewReference(DateTimeOffset wallClock)
+    {
+        var wall = HlcClock.PhysicalOf(wallClock);
+        return LastHlc is { } last && last.PhysicalMilliseconds > wall ? last.PhysicalMilliseconds : wall;
+    }
+
+    /// <summary>
+    /// Whether a received HLC is more than the skew bound ahead of the reference time (T-4); one
+    /// exactly the bound ahead is accepted.
+    /// </summary>
+    public bool IsBeyondSkewBound(Hlc received, DateTimeOffset wallClock, TimeSpan skewBound) =>
+        received.PhysicalMilliseconds - SkewReference(wallClock) > (long)skewBound.TotalMilliseconds;
 }
 
 /// <summary>What an instance is doing, as its own procedures set it.</summary>
@@ -255,7 +309,10 @@ public enum PeerError
 /// <summary>
 /// <c>BufferedChange</c>: a received change held until it can be judged again (D-1, D-5, D-9, T-4),
 /// its row in the log beside it with no disposition. <see cref="ReceivedAt"/> and
-/// <see cref="BufferedRunTime"/> are when it was first buffered, and stay while its reason changes.
+/// <see cref="BufferedRunTime"/> are when it was first buffered, and stay while its reason changes,
+/// except when it leaves a deferral for skew or unknown buffering to wait for another reason: they
+/// are then taken again, so that time buffered for skew or as unknown never counts towards lost
+/// history (D-10).
 /// </summary>
 public sealed record BufferedChangeRow
 {
