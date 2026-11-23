@@ -73,7 +73,12 @@ instance. `StopAfterApplying` is a batch observer the host gives `PullChanges`, 
 inside the batch's transaction after that many changes, so that it rolls back; the host then
 answers `PullerStopped`. A forged change takes the sequence 2^62 plus a count of the host's
 forgeries in its original's stream, a new identifier from the instance's source and the
-original's HLC; a second write is an `Update` of the original's row with other content.
+original's HLC; a second write is an `Update` of the original's row with other content. A batch
+ends at a change rejected as above a fence, and the received cursor stays below it (lead's
+ruling), so a second fetch of that stream is answered from the same place, which the engine fails
+as a delivery that does not advance. The handshake's selection still asks an incarnation that
+reports itself current for its head; P0-11 bounds it by the fence the puller holds, after which no
+fetch asks for a change above a fence.
 
 ## What must exist before a test can run
 
