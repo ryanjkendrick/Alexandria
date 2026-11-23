@@ -12,9 +12,10 @@ C-043 0
 C-077 0
 C-092 0
 
-# Group P0-9 (Spec/P0-9). C-013 and C-043 are listed above with the examples. C-010, C-024, C-027,
-# C-033, C-041, C-048, C-063, C-084, C-093 and C-097 belong to later groups and carry rule tests
-# written by group P0-9, each on a case of the package at which it can first pass.
+# Group P0-9 (Spec/P0-9). C-043 is listed above with the examples; the example C-013 passes at
+# P0-9, as do the group's own cases but C-032, whose test needs a restore (P0-11). C-010, C-024,
+# C-027, C-033, C-041, C-048, C-063, C-084, C-093 and C-097 belong to later groups and carry rule
+# tests written by group P0-9, each on a case of the package at which it can first pass.
 C-010 0
 C-024 0
 C-027 0
@@ -33,10 +34,10 @@ C-002 0
 C-071 0
 C-076 0
 
-# P0-8 (identity, commit order, the clock guard, lag, counters). C-003 is listed above with the
-# worked examples; C-001, C-005 and C-052 pass at P0-8. C-118 to C-121 are P0-8 cases placed at
-# P0-9. C-030, C-112, C-122, C-123 and C-124 carry P0-8 rule tests that can first pass in later
-# packages; the P0-8 tests on C-002, C-017, C-059, C-066 and C-097 rely on the lines above.
+# P0-8 (identity, commit order, the clock guard, lag, counters). The example C-003, and C-001, C-005
+# and C-052, pass at P0-8; C-118 to C-121, P0-8 cases placed at P0-9, pass at P0-9. C-030, C-112,
+# C-122, C-123 and C-124 carry P0-8 rule tests that can first pass in later packages; the P0-8 tests
+# on C-002 and C-097 rely on the lines above, and those on C-017, C-059 and C-066 pass at P0-9.
 C-030 0
 C-112 0
 C-122 0
