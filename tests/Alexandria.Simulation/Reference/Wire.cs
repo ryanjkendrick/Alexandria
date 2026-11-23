@@ -17,11 +17,6 @@ internal static class Wire
 
     public static JsonObject Write(ChangeEnvelope change)
     {
-        if (change.Operation == OperationKind.Purge)
-        {
-            throw new SiteHostNotImplementedException("a purge on the wire", "stage 3 of P0-7 (the purge)");
-        }
-
         return new JsonObject
         {
             ["Id"] = change.Id.Value.ToString("D", CultureInfo.InvariantCulture),
@@ -47,7 +42,37 @@ internal static class Wire
                     ["Merged"] = new JsonArray([.. graph.MergedFrom.Select(m => (JsonNode?)m.Value.ToString("D", CultureInfo.InvariantCulture))]),
                 }
                 : null,
+            ["RV"] = change.RemovalVersion?.Value,
+            ["Root"] = Payload.RefOrNull(change.PurgeRoot),
+            ["Purged"] = change.PurgedRevision is { } stub ? WriteStub(stub) : null,
         };
+    }
+
+    private static JsonObject WriteStub(RevisionStub stub) => new()
+    {
+        ["Rev"] = Payload.Ref(stub.Revision),
+        ["Owner"] = Payload.Ref(stub.Graph.Owner),
+        ["Parent"] = stub.Graph.Parent?.Value.ToString("D", CultureInfo.InvariantCulture),
+        ["Merged"] = new JsonArray([.. stub.Graph.MergedFrom.Select(m => (JsonNode?)m.Value.ToString("D", CultureInfo.InvariantCulture))]),
+        ["P"] = stub.Hlc.PhysicalMilliseconds,
+        ["L"] = (long)stub.Hlc.Logical,
+        ["Site"] = stub.Origin.Origin.Value.ToString("D", CultureInfo.InvariantCulture),
+        ["Inc"] = stub.Origin.Incarnation.Value.ToString("D", CultureInfo.InvariantCulture),
+        ["Seq"] = stub.Origin.Sequence.Value,
+    };
+
+    private static RevisionStub ReadStub(JsonNode node)
+    {
+        var site = new SiteId(Guid.Parse((string)node["Site"]!));
+        var incarnation = new IncarnationId(Guid.Parse((string)node["Inc"]!));
+        return new RevisionStub(
+            Payload.ParseRef((string)node["Rev"]!),
+            new RevisionGraphFields(
+                Payload.ParseRef((string)node["Owner"]!),
+                node["Parent"] is { } parent ? new EntityId(Guid.Parse((string)parent!)) : null,
+                new ValueSet<EntityId>(((JsonArray)node["Merged"]!).Select(m => new EntityId(Guid.Parse((string)m!))))),
+            new Hlc((long)node["P"]!, (uint)(long)node["L"]!, site, incarnation),
+            new Coordinates(site, incarnation, new Sequence((long)node["Seq"]!)));
     }
 
     public static ChangeEnvelope ReadChange(JsonNode node)
@@ -75,6 +100,9 @@ internal static class Wire
             node["Actor"] is { } actor ? new EntityId(Guid.Parse((string)actor!)) : null,
             ValueSet<ContentHash>.Empty,
             (bool)node["Stub"]!,
-            graph);
+            graph,
+            node["RV"] is { } removal ? new RemovalVersion((int)removal) : null,
+            node["Root"] is { } root ? Payload.ParseRef((string)root!) : null,
+            node["Purged"] is { } purged ? ReadStub(purged) : null);
     }
 }

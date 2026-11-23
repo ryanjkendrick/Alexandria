@@ -13,7 +13,12 @@ internal static class Recomputation
 
     /// <summary>D-9: a change of a type this build does not know is not applied; it waits.</summary>
     public static bool IsUnknown(ChangeEnvelope change, SiteBuild build) =>
-        !change.EntityType.IsKnown || !change.Operation.IsKnown || build.UnknownChangeTypes.Contains(change.Type);
+        !change.EntityType.IsKnown || !change.Operation.IsKnown || build.UnknownChangeTypes.Contains(change.Type)
+        || (change.RemovalVersion is { } removal && removal > RemovalVersionOf(build, change.EntityType));
+
+    /// <summary>D-9: the removal version a build implements for an entity type; 1 when the map does not name it.</summary>
+    public static RemovalVersion RemovalVersionOf(SiteBuild build, EntityKind kind) =>
+        build.RemovalVersions.TryGetValue(kind, out var version) ? version : new RemovalVersion(1);
 
     /// <summary>
     /// D-9: whether a change is held back as unknown. Judgement happens at arrival and in every exchange,
@@ -30,7 +35,13 @@ internal static class Recomputation
     public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current)
     {
         var existing = ExistingInRows(baseRows);
-        var remaining = records.Where(r => !r.Excluded && !r.Deferred && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
+        var waiting = records.Where(r => !r.Excluded && !r.Deferred && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
+
+        // X-1, X-2: the purge set is every purge that counts, and the seed's. A change with an entity of its
+        // purge scope in it is a no-op and never counts. D-2: a purged entity satisfies a dependency.
+        var purged = PurgedEntities(waiting.Where(r => r.Envelope.Operation == OperationKind.Purge), baseRows);
+        existing.UnionWith(purged);
+        var remaining = waiting.Where(r => r.Envelope.Operation == OperationKind.Purge || !r.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToList();
         var counted = new List<ChangeRecord>();
         bool progress;
         do
@@ -50,6 +61,66 @@ internal static class Recomputation
         }
         while (progress);
         return counted;
+    }
+
+    /// <summary>X-1: the entities in the purge set: the purges that count, and the rows a seed delivered.</summary>
+    public static HashSet<EntityRef> PurgedEntities(IEnumerable<ChangeRecord> purges, RegisterState? baseRows)
+    {
+        var set = new HashSet<EntityRef>(purges.Select(p => p.Envelope.Entity));
+        set.UnionWith(baseRows?.PurgeSet.Values.Select(v => v.Entity) ?? []);
+        return set;
+    }
+
+    /// <summary>
+    /// X-1: the purge set, keyed by entity. Whether an entity is purged is membership alone. The other
+    /// fields merge the same in any order: the lowest HLC among the purges seen, with its reason, actor,
+    /// coordinates and stub; and, once any purge was an expunge, the lowest-HLC expunge.
+    /// </summary>
+    public static ValueMap<EntityId, PurgeRecord> PurgeSet(IEnumerable<ChangeRecord> counted, RegisterState? baseRows)
+    {
+        var all = new Dictionary<EntityRef, List<(Hlc Hlc, PurgeReason Reason, EntityId? Actor, Coordinates Origin, RevisionStub? Stub, string? Text)>>();
+        void Add(EntityRef entity, (Hlc, PurgeReason, EntityId?, Coordinates, RevisionStub?, string?) item)
+        {
+            if (!all.TryGetValue(entity, out var list))
+            {
+                all[entity] = list = [];
+            }
+
+            list.Add(item);
+        }
+
+        foreach (var held in baseRows?.PurgeSet.Values ?? [])
+        {
+            Add(held.Entity, (held.PurgedHlc, held.Reason, held.ActorId, held.Origin, held.Stub, held.Expunge?.Reason));
+            if (held.Expunge is { } expunge)
+            {
+                Add(held.Entity, (expunge.Hlc, PurgeReason.Expunge, expunge.ActorId, held.Origin, held.Stub, expunge.Reason));
+            }
+        }
+
+        foreach (var record in counted.Where(r => r.Envelope.Operation == OperationKind.Purge))
+        {
+            var change = record.Envelope;
+            var body = record.Body;
+            var reason = Enum.Parse<PurgeReason>(Payload.Str(body, "Reason"));
+            Add(change.Entity, (change.Hlc, reason, change.ActorId, change.Coordinates, change.PurgedRevision, body["Text"] is { } text ? (string)text! : null));
+        }
+
+        return new ValueMap<EntityId, PurgeRecord>(all.Select(entry =>
+        {
+            var lowest = entry.Value.OrderBy(i => i.Hlc).ThenBy(i => i.Origin).First();
+            var expunges = entry.Value.Where(i => i.Reason == PurgeReason.Expunge).OrderBy(i => i.Hlc).ThenBy(i => i.Origin).ToList();
+            return KeyValuePair.Create(
+                entry.Key.Id,
+                new PurgeRecord(
+                    entry.Key,
+                    lowest.Reason,
+                    lowest.Hlc,
+                    lowest.Actor,
+                    lowest.Origin,
+                    entry.Key.Kind.IsRevisionKind ? lowest.Stub : null,
+                    expunges.Count != 0 ? new ExpungeDetails(string.IsNullOrWhiteSpace(expunges[0].Text) ? "expunge" : expunges[0].Text!, expunges[0].Actor ?? default, expunges[0].Hlc) : null));
+        }));
     }
 
     /// <summary>D-1: the entities a change requires that do not exist.</summary>
@@ -125,7 +196,7 @@ internal static class Recomputation
     /// order of their HLCs, which only makes the result easy to read: each register is the maximum
     /// over all of them, each set a union, and each creation contest the lowest site id.
     /// </summary>
-    public static RegisterState Registers(IReadOnlyList<ChangeRecord> counted, RegisterState? baseRows)
+    public static RegisterState Registers(IReadOnlyList<ChangeRecord> counted, RegisterState? baseRows, List<RowRemoval>? removals = null)
     {
         var projects = Copy<ProjectView>(baseRows?.Projects);
         var pages = Copy<PageView>(baseRows?.Pages);
@@ -381,11 +452,11 @@ internal static class Recomputation
                         Enum.Parse<MessageRole>(Payload.Str(body, "Role")),
                         hlc,
                         change.Coordinates,
-                        false,
+                        body["Redacted"] is { } redacted && (bool)redacted, // X-7: a message stored in its redacted form is redacted.
                         new ValueList<PromptSource>(Payload.References(body, "PromptSources").Zip(Payload.References(body, "PromptRoots"), (s, r) => new PromptSource(s, r))),
                         new ValueList<CitationView>(ReadCitations(body)))
                     {
-                        Content = Payload.Str(body, "Content"),
+                        Content = body["Content"] is { } text ? (string)text! : null,
                         InReplyTo = Payload.ReferenceOrNull(body, "InReplyTo"),
                     });
                     break;
@@ -393,13 +464,16 @@ internal static class Recomputation
                 case ("Site", "Update"):
                     sites.Join(new SiteId(id.Value), change, body);
                     break;
+                case (_, "Purge"):
+                    break; // X-1: a purge adds to the purge set, built below; what it removes is RemovePurged.
                 default:
-                    throw new SiteHostNotImplementedException($"the change {change.Type}", "a later stage of P0-7");
+                    throw new SiteHostNotImplementedException($"the change {change.Type}", "stage 5 of P0-7 (derived data)");
             }
         }
 
-        return new RegisterState
+        var state = new RegisterState
         {
+            PurgeSet = PurgeSet(counted, baseRows),
             Projects = new(projects),
             Pages = new(pages),
             Documents = new(documents),
@@ -413,6 +487,89 @@ internal static class Recomputation
             Messages = new(messages),
             AuditEvents = new(auditEvents),
             SiteRows = sites.Rows(),
+        };
+        return RemovePurged(state, removals);
+    }
+
+    /// <summary>
+    /// X-5, X-6, X-7: what the purge set removes from rows. The entity's rows, its revisions with their stubs,
+    /// attachments and label assignments, a project's memberships, a conversation's messages; a purged revision
+    /// is reduced to its stub while its owner is not purged; a citation keeps its row and loses its quoted text
+    /// when its source or root is purged; a message that drew on an expunged entity is redacted. Content whose
+    /// project is purged is not removed: it is orphaned.
+    /// </summary>
+    public static RegisterState RemovePurged(RegisterState rows, List<RowRemoval>? removals = null)
+    {
+        if (rows.PurgeSet.Count == 0)
+        {
+            return rows;
+        }
+
+        var purged = rows.PurgeSet.Values.ToDictionary(p => p.Entity);
+        bool Gone(EntityRef entity) => purged.ContainsKey(entity);
+        var expunged = purged.Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
+
+        ValueMap<EntityId, T> Filter<T>(ValueMap<EntityId, T> map, string table, Func<T, EntityRef> row, Func<T, EntityRef?> cause)
+        {
+            var kept = new List<KeyValuePair<EntityId, T>>();
+            foreach (var entry in map)
+            {
+                if (cause(entry.Value) is { } by)
+                {
+                    removals?.Add(new RowRemoval(table, RemovalKind.Purge) { Row = row(entry.Value), PurgedEntity = by });
+                }
+                else
+                {
+                    kept.Add(entry);
+                }
+            }
+
+            return new ValueMap<EntityId, T>(kept);
+        }
+
+        EntityRef? If(bool gone, EntityRef entity) => gone ? entity : null;
+        var revisions = Filter(rows.Revisions, "Revision", r => r.Revision, r => If(Gone(r.Owner), r.Owner));
+        var revisionList = revisions.ToDictionary(e => e.Key, e => e.Value);
+        foreach (var record in purged.Values.Where(p => p.Entity.Kind.IsRevisionKind && p.Stub is not null))
+        {
+            var stub = record.Stub!;
+            if (!Gone(stub.Graph.Owner))
+            {
+                revisionList[record.Entity.Id] = new RevisionView(record.Entity, stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom, stub.Hlc, stub.Origin, true);
+            }
+        }
+
+        var messages = Filter(rows.Messages, "Message", m => m.Message, m => If(Gone(m.Conversation), m.Conversation))
+            .Select(e => KeyValuePair.Create(e.Key, Redact(e.Value, expunged, Gone)));
+        return rows with
+        {
+            Projects = Filter(rows.Projects, "Project", p => p.Project, p => If(Gone(p.Project), p.Project)),
+            Pages = Filter(rows.Pages, "Page", p => p.Page, p => If(Gone(p.Page), p.Page)),
+            Documents = Filter(rows.Documents, "Document", d => d.Document, d => If(Gone(d.Document), d.Document)),
+            Revisions = new ValueMap<EntityId, RevisionView>(revisionList),
+            Attachments = Filter(rows.Attachments, "Attachment", a => a.Attachment, a => If(Gone(a.Attachment), a.Attachment) ?? If(Gone(a.Page), a.Page)),
+            Relations = Filter(
+                rows.Relations,
+                "Relation",
+                r => r.Row,
+                r => r.Row.Kind == EntityKind.ProjectMembership ? If(Gone(r.Subject), r.Subject)
+                    : r.Row.Kind == EntityKind.LabelAssignment && r.Object is { } target ? If(Gone(target), target) : null),
+            Conversations = Filter(rows.Conversations, "Conversation", c => c.Conversation, c => If(Gone(c.Conversation), c.Conversation)),
+            Messages = new ValueMap<EntityId, MessageView>(messages),
+        };
+    }
+
+    /// <summary>X-5, X-7: a message stored after, or before, the purge of what it cites: quoted text blank; redacted after an expunge of a source it drew on.</summary>
+    private static MessageView Redact(MessageView message, HashSet<EntityRef> expunged, Func<EntityRef, bool> gone)
+    {
+        var redacted = message.PromptSources.Any(p => expunged.Contains(p.Source) || expunged.Contains(p.Root))
+            || message.Citations.Any(c => expunged.Contains(c.Source) || expunged.Contains(c.Root));
+        var citations = message.Citations.Select(c => redacted || gone(c.Source) || gone(c.Root) ? c with { QuotedText = string.Empty } : c);
+        return message with
+        {
+            IsRedacted = message.IsRedacted || redacted,
+            Content = redacted ? null : message.Content,
+            Citations = new ValueList<CitationView>(citations),
         };
     }
 
