@@ -28,7 +28,7 @@ public sealed class DerivedIdentityTests
     [InlineData("A", false)]
     [InlineData("B", true)]
     [InlineData("B", false)]
-    public async Task D7_the_other_sites_creation_of_the_same_principal_configuration_and_space_is_applied_when_it_wins_anything_and_superseded_otherwise_and_never_rejected(
+    public async Task C124_the_other_sites_creation_of_the_same_principal_configuration_and_space_is_applied_when_it_wins_anything_and_superseded_otherwise_and_never_rejected(
         string lowerSite, bool firstAtLower)
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier(lowerSite);
@@ -38,9 +38,9 @@ public sealed class DerivedIdentityTests
 
         var first = firstAtLower ? lower : higher;
         var second = firstAtLower ? higher : lower;
-        var firstRows = await CreateRows(w, first);
+        var firstRows = await CreateRowsAssertCommitted(w, first);
         await w.Elapse(TimeSpan.FromSeconds(1));
-        var secondRows = await CreateRows(w, second);
+        var secondRows = await CreateRowsAssertCommitted(w, second);
         var atLower = firstAtLower ? firstRows : secondRows;
         var atHigher = firstAtLower ? secondRows : firstRows;
         await w.Heal(w.A, w.B);
@@ -64,7 +64,7 @@ public sealed class DerivedIdentityTests
 
     private sealed record Creations(ChangeRef Principal, ChangeRef Configuration, ChangeRef Space);
 
-    private static async Task<Creations> CreateRows(SpecWorld w, SiteRef site) =>
+    private static async Task<Creations> CreateRowsAssertCommitted(SpecWorld w, SiteRef site) =>
         new(
             (await w.ActAssertCommitted(new CreatePrincipal(site, w.Admin, new PrincipalSpec.DirectoryUser("ad", "corp", "g1", $"User at {site}")))).Last(),
             (await w.ActAssertCommitted(new CreateChunkingConfiguration(site, w.Admin, Settings))).Last(),

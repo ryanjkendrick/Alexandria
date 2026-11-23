@@ -81,7 +81,7 @@ public sealed class ChunkRecoveryTests
     [CaseTheory("C-072", "G-8", "G-3")]
     [InlineData("X")]
     [InlineData("Y")]
-    public async Task G8_a_site_that_is_not_the_origin_deriving_a_generation_the_origin_published_publishes_nothing_and_keeps_only_the_recorded_chunks(string text)
+    public async Task C072_a_site_that_is_not_the_origin_deriving_a_generation_the_origin_published_publishes_nothing_and_keeps_only_the_recorded_chunks(string text)
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
@@ -115,7 +115,7 @@ public sealed class ChunkRecoveryTests
     // another site and A is the origin, so A publishes over it (G-3, ruling R2) and stores its
     // chunks under the hash its publication records; B applies the origin's publication.
     [CaseFact("C-072", "G-8", "G-3")]
-    public async Task G8_the_origins_derivation_of_a_collected_generation_its_peer_published_publishes_over_the_peers_row_and_stores_the_chunks_under_its_own_hash()
+    public async Task C072_the_origins_derivation_of_a_collected_generation_its_peer_published_publishes_over_the_peers_row_and_stores_the_chunks_under_its_own_hash()
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
         var d = await CreateAssertCommitted(w);

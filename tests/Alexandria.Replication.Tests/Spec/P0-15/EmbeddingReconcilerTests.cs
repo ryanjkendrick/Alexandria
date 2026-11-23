@@ -40,7 +40,7 @@ public sealed class EmbeddingReconcilerTests
     [CaseTheory("C-038", "G-4")]
     [InlineData("A")]
     [InlineData("B")]
-    public async Task G4_a_site_that_is_not_the_origin_and_already_holds_the_origins_vectors_keeps_them_when_its_own_job_embeds_the_same_chunks(string lowerSite)
+    public async Task C038_a_site_that_is_not_the_origin_and_already_holds_the_origins_vectors_keeps_them_when_its_own_job_embeds_the_same_chunks(string lowerSite)
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier(lowerSite);
         var d = await CreateAssertCommitted(w, w.A, w.B);
@@ -138,8 +138,13 @@ public sealed class EmbeddingReconcilerTests
 
     // A, r's origin, embeds g (e). B deletes p just before e arrives: step 4 discards e. Within a
     // minute B restores p, so r is embeddable at B again with no vector there, and A will not
-    // publish the set again. Past the grace period, after an exchange, B's reconciler queues r,
-    // and B's own embedding fills it.
+    // publish the set again. Right after the restore B's reconciler must still wait: r did not
+    // originate at B, A serves the space, was reached half a minute ago and has embedded r (its
+    // backlog passed r only just now), so the grace period of G-7 has not run; the discarded set
+    // and the brief delete give no reason to stop waiting. Past the grace period, after an
+    // exchange, B's reconciler queues r, and B's own embedding fills it.
+    // G-4 decides between sets that meet at one site and is no claim across sites: afterwards A
+    // holds its own vectors and B those it computed, which is correct, so nothing is compared.
     [CaseFact("C-073", "D-4", "G-7")]
     public async Task C073_a_set_discarded_while_its_source_was_briefly_deleted_at_the_peer_is_replaced_by_the_peers_reconciler()
     {
@@ -156,12 +161,13 @@ public sealed class EmbeddingReconcilerTests
         await w.ActAssertCommitted(new Restore(w.B, w.Admin, d.Page));
         AssertSetup((await w.Projections(w.B)).Sources[d.Revision.Id].EmbeddableIn.Contains(d.Space), "r to be embeddable at B again");
         AssertSetup((await VectorsOf(w, w.B, d.Space, g.OutputHash)).Count == 0, "B to hold no vector of r");
+        var due = new SourceInSpace(d.Revision, d.Space);
+        await AssertNotQueued(w, w.B, due, "the origin serves the space and embedded r, and the grace period has not passed (G-7)");
 
         await w.Elapse(PastGracePeriod);
         await w.Handshake(w.B, w.A);
         var report = await w.RunJob(w.B, SiteJob.EmbeddingReconciler);
 
-        var due = new SourceInSpace(d.Revision, d.Space);
         Assert.Contains(due, report.QueuedForLocalEmbedding);
         Assert.Contains(due, (await w.Derived(w.B)).DueForLocalEmbedding);
         await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, g.Generation, d.Space, vectorSeed: 2);
@@ -205,10 +211,10 @@ public sealed class EmbeddingReconcilerTests
             Assert.Contains(space, (await w.Projections(site)).Sources[page.Revision.Id].EmbeddableIn);
         }
 
-        await AssertNotQueued(w, w.A, due, "A runs a profile the project does not allow");
+        await AssertNotQueued(w, w.A, due, "A runs a profile the project does not allow (G-5)");
         await w.Elapse(PastGracePeriod);
         await w.Handshake(w.B, w.A);
-        await AssertNotQueued(w, w.A, due, "A runs a profile the project does not allow, however long B has waited");
+        await AssertNotQueued(w, w.A, due, "A runs a profile the project does not allow, however long B has waited (G-5)");
         Assert.Contains(due, (await w.RunJob(w.B, SiteJob.EmbeddingReconciler)).QueuedForLocalEmbedding);
 
         var fromB = (await EmbedAssertCommitted(w, w.B, page.Revision, page.Page, g.Generation, space)).Last();
@@ -263,7 +269,7 @@ public sealed class EmbeddingReconcilerTests
     // embeddable in the space and those of P2 and P3 are not. Once the profile's identity is
     // verified, P2's is too; once the profile is retired, none is. At both sites.
     [CaseFact("C-107", "G-5")]
-    public async Task G5_an_eligible_profile_is_one_not_retired_and_for_a_restricted_project_verified_and_a_restricted_project_allowing_none_is_embeddable_nowhere()
+    public async Task C107_an_eligible_profile_is_one_not_retired_and_for_a_restricted_project_verified_and_a_restricted_project_allowing_none_is_embeddable_nowhere()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -309,7 +315,7 @@ public sealed class EmbeddingReconcilerTests
     // once it is restored; likewise until its project is deleted, and again once restored. An
     // attachment with chunks is its own current source while it is not deleted. At both sites.
     [CaseFact("C-107", "G-5")]
-    public async Task G5_a_source_is_embeddable_only_while_it_is_current_and_live_and_its_lexically_active_generation_has_a_chunk()
+    public async Task C107_a_source_is_embeddable_only_while_it_is_current_and_live_and_its_lexically_active_generation_has_a_chunk()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
@@ -353,7 +359,7 @@ public sealed class EmbeddingReconcilerTests
     private static async Task AssertNotQueued(SpecWorld w, SiteRef site, SourceInSpace due, string why)
     {
         var report = await w.RunJob(site, SiteJob.EmbeddingReconciler);
-        Assert.False(report.QueuedForLocalEmbedding.Contains(due), $"G-5: {site}'s reconciler queued {due.Source} for local embedding, but {why}.");
+        Assert.False(report.QueuedForLocalEmbedding.Contains(due), $"{site}'s reconciler queued {due.Source} for local embedding, but {why}.");
         Assert.DoesNotContain(due, (await w.Derived(site)).DueForLocalEmbedding);
     }
 

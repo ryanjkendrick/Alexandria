@@ -85,7 +85,7 @@ public sealed class LexicalSelectionTests
     // Then B makes c2 the active configuration: r1 now selects its c2 generation, and r4 its c2
     // generation, at both sites (P-1: the projection follows the register).
     [CaseFact("C-039", "P-8")]
-    public async Task P8_the_active_configuration_ranks_first_then_the_extractor_then_the_chunker_version_as_numbers_then_the_configuration_identifier()
+    public async Task C039_the_active_configuration_ranks_first_then_the_extractor_then_the_chunker_version_as_numbers_then_the_configuration_identifier()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
@@ -170,7 +170,7 @@ public sealed class LexicalSelectionTests
     // g1 stops being active when r2 is written. Thirty days on, collection keeps its chunks; sixty
     // one days later, past the minimum age, it removes them.
     [CaseFact("C-040", "G-6")]
-    public async Task G6_a_superseded_generations_chunks_are_kept_until_the_minimum_age_has_passed()
+    public async Task C040_a_superseded_generations_chunks_are_kept_until_the_minimum_age_has_passed()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
@@ -195,7 +195,7 @@ public sealed class LexicalSelectionTests
     // revisions are superseded, and the minimum age passes. Collection at each site removes q's
     // old chunks and keeps g1's, because a citation held there references g1.
     [CaseFact("C-040", "G-6")]
-    public async Task G6_the_chunks_of_a_generation_a_citation_held_at_the_site_references_are_kept_past_the_minimum_age()
+    public async Task C040_the_chunks_of_a_generation_a_citation_held_at_the_site_references_are_kept_past_the_minimum_age()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
@@ -277,7 +277,7 @@ public sealed class LexicalSelectionTests
     // active since g2 was published, but it is still semantically active at both sites, so neither
     // collection nor the reconciler removes its chunks or its vectors.
     [CaseFact("C-074", "G-6")]
-    public async Task G6_the_semantically_active_older_generation_keeps_its_chunks_and_vectors_past_the_minimum_age_while_the_newer_is_not_embedded()
+    public async Task C074_the_semantically_active_older_generation_keeps_its_chunks_and_vectors_past_the_minimum_age_while_the_newer_is_not_embedded()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w, w.A, w.B);

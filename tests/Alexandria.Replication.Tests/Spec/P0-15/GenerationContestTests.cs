@@ -55,9 +55,9 @@ public sealed class GenerationContestTests
         if (order == "partition")
         {
             await w.Cut(w.A, w.B);
-            gA = await Publish(w, w.A, d, "X");
+            gA = await PublishTextAssertCommitted(w, w.A, d, "X");
             await w.Elapse(TimeSpan.FromSeconds(1));
-            gB = await Publish(w, w.B, d, "Y");
+            gB = await PublishTextAssertCommitted(w, w.B, d, "Y");
             eB = (await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, gB.Value.Generation, d.Space, vectorSeed: 2)).Last();
             await w.Heal(w.A, w.B);
             await w.Settle();
@@ -69,14 +69,14 @@ public sealed class GenerationContestTests
         }
         else
         {
-            gB = await Publish(w, w.B, d, "Y");
+            gB = await PublishTextAssertCommitted(w, w.B, d, "Y");
             eB = (await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, gB.Value.Generation, d.Space, vectorSeed: 2)).Last();
             var atA = await w.Pull(w.A, w.B);
             atA.Got(gB.Last()).AssertDisposition(ChangeDisposition.Applied, "B's publication at A, where no row existed");
             atA.Got(eB).AssertDisposition(ChangeDisposition.Applied, "B's set at A, which holds B's row and chunks (D-4 step 6)");
             AssertSetup((await VectorsOf(w, w.A, d.Space, gB.Value.OutputHash)).Count > 0, "A to hold B's vectors before it derives the text itself");
 
-            gA = await Publish(w, w.A, d, "X");
+            gA = await PublishTextAssertCommitted(w, w.A, d, "X");
             await AssertLoggedPublication(w, w.A, gA, "A's derivation, though B's row existed (G-3, ruling R2)");
             Assert.True(gA.Value.ChunksStored, "G-8: the origin stores its chunks under the hash its own publication records.");
             (await w.Pull(w.B, w.A)).Got(gA.Last()).AssertDisposition(ChangeDisposition.Applied, "the origin's publication at B");
@@ -129,10 +129,10 @@ public sealed class GenerationContestTests
         if (order == "partition")
         {
             await w.Cut(w.A, w.B);
-            gA = await Publish(w, w.A, d, "X");
+            gA = await PublishTextAssertCommitted(w, w.A, d, "X");
             var rowAsAWroteIt = (await w.Registers(w.A)).Generations[gA.Value.Generation.Id];
             await w.Elapse(TimeSpan.FromSeconds(1));
-            gB = await Publish(w, w.B, d, "X");
+            gB = await PublishTextAssertCommitted(w, w.B, d, "X");
             rowAsBWroteIt = (await w.Registers(w.B)).Generations[gB.Value.Generation.Id];
             await w.Heal(w.A, w.B);
             await w.Settle();
@@ -143,12 +143,12 @@ public sealed class GenerationContestTests
         }
         else
         {
-            gB = await Publish(w, w.B, d, "X");
+            gB = await PublishTextAssertCommitted(w, w.B, d, "X");
             rowAsBWroteIt = (await w.Registers(w.B)).Generations[gB.Value.Generation.Id];
             (await w.Pull(w.A, w.B)).Got(gB.Last()).AssertDisposition(ChangeDisposition.Applied, "B's publication at A, where no row existed");
             Assert.Equal(rowAsBWroteIt, (await w.Registers(w.A)).Generations[gB.Value.Generation.Id]);
 
-            gA = await Publish(w, w.A, d, "X");
+            gA = await PublishTextAssertCommitted(w, w.A, d, "X");
             await AssertLoggedPublication(w, w.A, gA, "A's derivation, though B's row existed (G-3, ruling R2)");
             (await w.Pull(w.B, w.A)).Got(gA.Last()).AssertDisposition(ChangeDisposition.Applied, "A's identical publication at B, the winning creation");
         }
@@ -177,7 +177,7 @@ public sealed class GenerationContestTests
     // different. B, cut off, derives r with the first inputs and another text: it gets the same
     // identifier, because the output is not an input.
     [CaseFact("C-062", "G-1")]
-    public async Task G1_a_generations_identifier_is_derived_from_its_source_versions_and_configuration_alone_and_differs_whenever_one_of_them_does()
+    public async Task C062_a_generations_identifier_is_derived_from_its_source_versions_and_configuration_alone_and_differs_whenever_one_of_them_does()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
@@ -219,16 +219,16 @@ public sealed class GenerationContestTests
     // "Y". The row was A's own, so this is no new publication: nothing is logged, nothing is
     // stored under the generation, and the row and the chunks stay as published, at A and at B.
     [CaseFact("C-062", "G-1")]
-    public async Task G1_a_published_generation_is_immutable_and_a_second_derivation_at_its_origin_publishes_nothing_and_replaces_nothing()
+    public async Task C062_a_published_generation_is_immutable_and_a_second_derivation_at_its_origin_publishes_nothing_and_replaces_nothing()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
-        var first = await Publish(w, w.A, d, "X");
+        var first = await PublishTextAssertCommitted(w, w.A, d, "X");
         await w.Settle();
         var g = first.Value.Generation;
         var rowBefore = (await w.Registers(w.A)).Generations[g.Id];
 
-        var again = await Publish(w, w.A, d, "Y");
+        var again = await PublishTextAssertCommitted(w, w.A, d, "Y");
 
         Assert.Equal(g, again.Value.Generation);
         Assert.Empty(again.Changes);
@@ -251,15 +251,15 @@ public sealed class GenerationContestTests
     // chunks have other identifiers. It is embedded last because once it is, g stops being
     // semantically active and its vectors may go (G-6).
     [CaseFact("C-062", "G-1")]
-    public async Task G1_a_chunks_identifier_is_derived_from_its_generation_and_ordinal_and_not_from_its_text()
+    public async Task C062_a_chunks_identifier_is_derived_from_its_generation_and_ordinal_and_not_from_its_text()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w, w.A, w.B);
         await w.Cut(w.A, w.B);
 
-        var gA = await Publish(w, w.A, d, "X0", "X1");
+        var gA = await PublishTextAssertCommitted(w, w.A, d, "X0", "X1");
         var eA = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, gA.Value.Generation, d.Space, vectorSeed: 1)).Last();
-        var gB = await Publish(w, w.B, d, "Y0", "Y1");
+        var gB = await PublishTextAssertCommitted(w, w.B, d, "Y0", "Y1");
         var eB = (await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, gB.Value.Generation, d.Space, vectorSeed: 2)).Last();
         AssertSetup(gA.Value.Generation == gB.Value.Generation && gA.Value.OutputHash != gB.Value.OutputHash, "one generation with two texts");
 
@@ -307,9 +307,9 @@ public sealed class GenerationContestTests
         var siteA = (await w.Replication(w.A)).Site;
         var backup = await w.TakeBackup(w.A);
         await w.Cut(w.A, w.B);
-        var gA = await Publish(w, w.A, d, "X");
+        var gA = await PublishTextAssertCommitted(w, w.A, d, "X");
         await w.Elapse(TimeSpan.FromSeconds(1));
-        var gB = await Publish(w, w.B, d, output == "identical" ? "X" : "Y");
+        var gB = await PublishTextAssertCommitted(w, w.B, d, output == "identical" ? "X" : "Y");
         await w.Heal(w.A, w.B);
         await w.Settle();
         var g = gA.Value.Generation;
@@ -352,13 +352,13 @@ public sealed class GenerationContestTests
         var d = await CreateAssertCommitted(w);
         var siteA = (await w.Replication(w.A)).Site;
         var siteB = (await w.Replication(w.B)).Site;
-        var gB = await Publish(w, w.B, d, output == "identical" ? "X" : "Y");
+        var gB = await PublishTextAssertCommitted(w, w.B, d, output == "identical" ? "X" : "Y");
         await w.Settle();
         var g = gB.Value.Generation;
         AssertSetup((await w.Registers(w.A)).Generations[g.Id].PublishedBySiteId == siteB, "A to hold B's row before the seed");
         var seed = await w.ExportSeed(w.A);
 
-        var gA = await Publish(w, w.A, d, "X");
+        var gA = await PublishTextAssertCommitted(w, w.A, d, "X");
         await AssertLoggedPublication(w, w.A, gA, "A's derivation over B's row (ruling R2)");
         var seeded = await w.SeedFrom(seed, w.B);
         AssertSetup(seeded.Step == RestoreStep.Open, "the seeded instance to catch up and open");
@@ -384,13 +384,13 @@ public sealed class GenerationContestTests
     // the seed holds with g's own coordinates: D-7 case 1, skipped as replayed. A judged by content
     // or as a fault would apply or reject it.
     [CaseFact("C-112", "D-7")]
-    public async Task D7_a_seeded_sites_catch_up_skips_as_replayed_a_generation_whose_row_its_seed_holds_with_the_same_coordinates()
+    public async Task C112_a_seeded_sites_catch_up_skips_as_replayed_a_generation_whose_row_its_seed_holds_with_the_same_coordinates()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w);
         await w.SetBuild(w.A, Builds.Unknown(EntityKind.Label, OperationKind.Create));
         var label = (await w.ActAssertCommitted(new CreateLabel(w.B, w.Admin, "reviewed"))).Last();
-        var gB = await Publish(w, w.B, d, "Y");
+        var gB = await PublishTextAssertCommitted(w, w.B, d, "Y");
         var pulled = await w.Pull(w.A, w.B);
         pulled.Got(label).AssertBuffered(BufferReason.UnknownOperation, "B's label at A, whose build does not know it");
         pulled.Got(gB.Last()).AssertDisposition(ChangeDisposition.Applied, "B's publication at A");
@@ -412,7 +412,7 @@ public sealed class GenerationContestTests
 
     // ---- Helpers -------------------------------------------------------------------------------
 
-    private static Task<WriteOutcome<GenerationPublished>> Publish(SpecWorld w, SiteRef site, DerivedWorld d, params string[] chunks) =>
+    private static Task<WriteOutcome<GenerationPublished>> PublishTextAssertCommitted(SpecWorld w, SiteRef site, DerivedWorld d, params string[] chunks) =>
         PublishAssertCommitted(w, site, d.Revision, d.Page, d.Configuration, Chunks(chunks));
 
     /// <summary>The origin's publication won at the instance: its output hash, publisher and coordinates (G-3, N-3).</summary>

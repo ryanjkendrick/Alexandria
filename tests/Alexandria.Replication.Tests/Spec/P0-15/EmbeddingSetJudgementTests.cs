@@ -74,7 +74,7 @@ public sealed class EmbeddingSetJudgementTests
     // another hash that the origin did not publish: not step 7 but step 9, buffered. A's old
     // stream through gA follows: the origin's text replaces B's row and eB applies (step 6).
     [CaseFact("C-035", "D-4")]
-    public async Task D4_a_set_of_the_winning_text_meeting_a_row_of_another_text_published_by_a_site_that_is_not_the_origin_waits_for_the_origins_generation()
+    public async Task C035_a_set_of_the_winning_text_meeting_a_row_of_another_text_published_by_a_site_that_is_not_the_origin_waits_for_the_origins_generation()
     {
         await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
         var d = await CreateAssertCommitted(w, w.A, w.B);
@@ -105,9 +105,11 @@ public sealed class EmbeddingSetJudgementTests
 
     // B is rebuilt from a seed of A that holds g's row and no change for it, and told to serve the
     // space. A then embeds g: at B#2 the set is judged against the row from the seed and applied
-    // (step 6); no change of g's is held or awaited (N-4).
+    // (step 6); no change of g's is held or awaited (N-4). Step 6 is reached at once because a seed
+    // carries the chunks and vectors of current sources, the lexically active generation of each
+    // (the data model; lead's ruling on the P0-15 review), so B#2 holds g's chunks from the seed.
     [CaseFact("C-035", "D-4")]
-    public async Task D4_a_seeded_site_judges_a_set_against_the_generation_row_its_seed_carried_and_applies_it()
+    public async Task C035_a_seeded_site_judges_a_set_against_the_generation_row_its_seed_carried_and_applies_it()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w, w.A);
@@ -133,7 +135,9 @@ public sealed class EmbeddingSetJudgementTests
     // which carries their rows and no log. A embeds g1: B#2 serves no space yet, so step 3
     // discards it and nothing waits. Told to serve the space, B#2 receives A's set of g2 and
     // applies it against the row from the seed (step 6), with no change of g2's anywhere in its
-    // log and nothing buffered (N-4).
+    // log and nothing buffered (N-4). This rests on the seed carrying the chunks of current sources,
+    // the lexically active generation of each (the data model; lead's ruling on the P0-15 review),
+    // so B#2 holds g2's chunks and step 6 applies the set in the one pull.
     [CaseFact("C-036", "D-4", "N-4")]
     public async Task C036_after_the_generations_change_is_pruned_and_a_site_seeded_its_embedding_catch_up_completes_against_the_generation_row()
     {
@@ -302,7 +306,7 @@ public sealed class EmbeddingSetJudgementTests
     [InlineData(true, true)]
     [InlineData(false, false)]
     [InlineData(false, true)]
-    public async Task D4_steps_3_and_4_are_judged_before_whether_a_generation_row_exists_and_step_3_before_step_4(bool served, bool deleted)
+    public async Task C076_steps_3_and_4_are_judged_before_whether_a_generation_row_exists_and_step_3_before_step_4(bool served, bool deleted)
     {
         await using var w = await SpecWorld.TwoSites();
         var d = served ? await CreateAssertCommitted(w, w.A, w.B) : await CreateAssertCommitted(w, w.B);
@@ -350,7 +354,7 @@ public sealed class EmbeddingSetJudgementTests
     [InlineData("warming")]
     [InlineData("retired")]
     [InlineData("not served")]
-    public async Task D4_a_set_for_a_space_warming_at_the_site_passes_step_3_and_one_for_a_space_retired_there_is_discarded(string roleAtA)
+    public async Task C076_a_set_for_a_space_warming_at_the_site_passes_step_3_and_one_for_a_space_retired_there_is_discarded(string roleAtA)
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w, w.A);
@@ -442,7 +446,7 @@ public sealed class EmbeddingSetJudgementTests
     // of p. The purge scope of each change is its source and the source's page or document, at
     // the origin and at the peer.
     [CaseFact("C-087", "X-9")]
-    public async Task X9_a_generation_or_an_embedding_set_has_the_scope_of_its_source_and_the_sources_page_or_document()
+    public async Task C087_a_generation_or_an_embedding_set_has_the_scope_of_its_source_and_the_sources_page_or_document()
     {
         await using var w = await SpecWorld.TwoSites();
         var d = await CreateAssertCommitted(w, w.A, w.B);
