@@ -815,7 +815,10 @@ coordinates follow it, and change only when the later publication is the winner 
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
-site id.
+site id. The rule decides between sets that meet at one site and is no claim across sites: a
+site's vectors are what it indexed (R-7), and a site that discarded the origin's set under D-4 and
+then embedded for itself (G-7) keeps its own vectors, since a discarded set is not sent again. What
+converges is which generation is selected (P-8), not the vector rows.
 
 **G-5. Embeddable is a predicate, never an event.** A source is *embeddable* in a space when it is
 current (P-4) and live (P-5, P-6, P-7), its lexically active generation (P-8) has at least one

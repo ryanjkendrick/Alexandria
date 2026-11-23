@@ -89,8 +89,8 @@ reports removing; C-112's two arrival orders use a restored observer.
 | 3 | Whether a peer queues a source at once when its origin stops serving the space (G-7). The tests let the grace period pass, exchange, then run the reconciler, and so cannot tell a reconciler that reads the site's row from one that only waits. | Accepted with that weakness noted. |
 | 4 | When a superseded generation stops being active (G-6). | From the moment its revision is superseded, as the data model says. |
 | 5 | Which job removes a generation's vectors once a newer one is embedded. | Not fixed; the tests assert after both jobs. |
-| 6 | Whether a seed carries chunks. | Not relied on: the outcome is read from the log. |
-| 7 | After C-073, the origin keeps its own vectors and its peer keeps those it computed itself for the same chunks: the origin's set was discarded at the peer and is never sent again, so G-4 never reconciles them. The contract says vectors both sites hold have one origin. | **Open.** The test asserts nothing across the sites there. To be ruled with the review's reading of G-4, G-7 and D-4. |
+| 6 | Whether a seed carries chunks. | It does: the chunks and vectors of current sources, the lexically active generation of each, as the data model says. Two tests rest on it (see the review). |
+| 7 | After C-073, the origin keeps its own vectors and its peer keeps those it computed itself for the same chunks: the origin's set was discarded at the peer and is never sent again, so G-4 never reconciles them. The contract says vectors both sites hold have one origin. | G-4 decides between sets that meet at one site; it is not a claim across sites. A site's vectors are what it indexed (R-7), and what converges is selection. After that history the two sites hold different vectors for the same chunks, and that is correct. The contract's comment that says otherwise, and G-4, are to be corrected. Making vectors converge would need the peer to fetch the origin's set before it embeds, as G-8 does for chunks: a mechanism, not a ruling. |
 
 The contract cannot name the generation or source of an embedding set in its view, and a test
 cannot compute an output hash; the tests tell sets apart by the hash a publication returns and
@@ -98,7 +98,29 @@ by coordinates.
 
 ### Adversarial review
 
-Pending.
+Verdict: freeze after two small changes. No test would fail on a correct engine. Every "which
+publication wins" test separates the origin of the source from first arrival, lowest identifier
+and latest HLC, in both orders of the site identifiers and both arrival orders; for every
+discarded set the step asserted is right against D-4's order and no earlier step could have
+discarded it in that setup; the shared setup file is correct. The reviewer checked each setup
+against the rule changes made since the branch was cut, and none bites.
+
+| Finding | Ruling or fix |
+|---------|---------------|
+| **M1.** Two tests assert a set applied after one pull at a seeded site, which holds only if the seed carried the chunks; ruling 6 had said that was not relied on. | The ruling is replaced: a seed carries them, as the data model says. The tests stand and say so. |
+| **M2.** A reconciler that never waits for the origin passes every test: each asserts that the peer queues the source after the grace period, none that it does not before. | One assertion added to the test of C-073. |
+| **Low.** Two helpers that assert without saying so; rule tests named without their case. | Renamed. |
+
+Reading 3 stays a weakness: G-7 calls the site's row a hint and never says what reading it
+changes, so no test can tell a reconciler that reads it from one that waits out the period.
+Not caught by any test: a waiting set judged again when a generation of its source is collected
+(only publication is tested); G-4's tie by lowest site identifier, which two sites cannot build.
+
+**Second pass.** Commit `98731e3`: the assertion that the peer's reconciler does not queue the
+source before the grace period, with the reasons nothing else could queue it then; the renames;
+the comments that state the two rulings. Read by the lead; names and one assertion only. Merged
+as pull request 31, with G-4 and the contract's comment on derived state corrected to the ruling
+on reading 7.
 
 ## The five cases added after the second wave
 
