@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Projections;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
 
@@ -87,6 +88,11 @@ public sealed partial class SiteService
                 writer.Add(row);
             }
 
+            // A seed carries registers, sets and graphs and no projection: the seeded site projects
+            // what it loaded, from scratch, as a re-projection does (P-1).
+            await writer.Flush(cancellationToken);
+            await Reprojection.Store(writer, cancellationToken);
+
             foreach (var cursor in seed.StartingCursors)
             {
                 await writer.Put(
@@ -111,6 +117,7 @@ public sealed partial class SiteService
                     Loaded = LoadKind.Seed,
                     Exporter = seed.Exporter,
                     Rejoin = true,
+                    ProjectionRuleVersion = site._build.Rules.Current.Value,
                 },
                 cancellationToken);
 

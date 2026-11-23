@@ -74,6 +74,61 @@ public interface ISiteReader
     /// loading the table: for the alerts an audited action raises where it was taken (T-6).
     /// </summary>
     Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, SiteId site, CancellationToken cancellationToken);
+
+    /// <summary>The pages whose <c>ProjectId</c> register holds the project, read by a query, in key order.</summary>
+    Task<IReadOnlyList<PageRow>> PagesIn(EntityId project, CancellationToken cancellationToken);
+
+    /// <summary>The documents whose <c>ProjectId</c> register holds the project, in key order.</summary>
+    Task<IReadOnlyList<DocumentRow>> DocumentsIn(EntityId project, CancellationToken cancellationToken);
+
+    /// <summary>The revisions of one page, stubs included once they exist (P0-13), in key order.</summary>
+    Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page, CancellationToken cancellationToken);
+
+    /// <summary>The versions of one document, in key order.</summary>
+    Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document, CancellationToken cancellationToken);
+
+    /// <summary>The attachments of one page, in key order.</summary>
+    Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The projected values stored for pages (P-2, P-5): of the pages named, or of every page when
+    /// none are named. A projection is read by the projections themselves, by the handlers that
+    /// record what the site can see, and by observations; never by a change's rule (P-1).
+    /// </summary>
+    Task<IReadOnlyDictionary<EntityId, PageProjected>> PagesProjected(IReadOnlyCollection<EntityId>? pages, CancellationToken cancellationToken);
+
+    /// <summary>The projected values stored for documents (P-5), as <see cref="PagesProjected"/>.</summary>
+    Task<IReadOnlyDictionary<EntityId, DocumentProjected>> DocumentsProjected(IReadOnlyCollection<EntityId>? documents, CancellationToken cancellationToken);
+
+    /// <summary>The projected values stored for projects (P-3, P-6), as <see cref="PagesProjected"/>.</summary>
+    Task<IReadOnlyDictionary<EntityId, ProjectProjected>> ProjectsProjected(IReadOnlyCollection<EntityId>? projects, CancellationToken cancellationToken);
+}
+
+/// <summary>
+/// The projected columns of a page as stored (P-2, P-5): its effective parent (null is its
+/// project's root), whether it is displaced, deleted or delete-conflicted. Computed, never written
+/// by a rule, and read by no rule (P-1).
+/// </summary>
+public sealed record PageProjected(EntityId? ParentPageId, bool IsDisplaced, bool IsDeleted, bool IsDeleteConflicted)
+{
+    /// <summary>What a page holds before its first projection, within the transaction that creates it.</summary>
+    public static PageProjected None { get; } = new(null, false, false, false);
+}
+
+/// <summary>The projected columns of a document as stored (P-5).</summary>
+public sealed record DocumentProjected(bool IsDeleted, bool IsDeleteConflicted)
+{
+    public static DocumentProjected None { get; } = new(false, false);
+}
+
+/// <summary>
+/// The projected columns of a project as stored (P-3, P-6): its key in normalised form (null only
+/// inside the transaction that creates it, before its projection), whether it is deleted, and
+/// whether it has unseen content.
+/// </summary>
+public sealed record ProjectProjected(string? Key, bool IsDeleted, bool HasUnseenContent)
+{
+    public static ProjectProjected None { get; } = new(null, false, false);
 }
 
 /// <summary>
@@ -114,6 +169,18 @@ public interface ISiteWriter : ISiteReader
 
     /// <summary>Records a rejection, or replaces the record of the same change.</summary>
     Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Stores the projected columns of a page the site holds, through the tracked row and nothing
+    /// else of it. Only the projections write these (P-1).
+    /// </summary>
+    Task Store(EntityId page, PageProjected projected, CancellationToken cancellationToken);
+
+    /// <summary>Stores the projected columns of a document, as <see cref="Store(EntityId, PageProjected, CancellationToken)"/>.</summary>
+    Task Store(EntityId document, DocumentProjected projected, CancellationToken cancellationToken);
+
+    /// <summary>Stores the projected columns of a project, as <see cref="Store(EntityId, PageProjected, CancellationToken)"/>.</summary>
+    Task Store(EntityId project, ProjectProjected projected, CancellationToken cancellationToken);
 
     /// <summary>Removes the record of the rejection of a change, if there is one.</summary>
     Task RemoveRejection(ChangeId change, CancellationToken cancellationToken);

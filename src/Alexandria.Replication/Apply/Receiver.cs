@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Projections;
 
 namespace Alexandria.Replication.Apply;
 
@@ -312,8 +313,12 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             return Waiting(change, BufferReason.MissingDependencies, missing, moved: true);
         }
 
-        // 5. Its own rule.
-        return Outcome(change, await rule.Apply(context, change), moved: true);
+        // 5. Its own rule, and then the projections of what it wrote, in the same transaction (P-1).
+        context.TakeWritten();
+        var disposition = await rule.Apply(context, change);
+        await Data.Flush(Cancel);
+        await IncrementalProjection.Update(Data, context.TakeWritten(), Cancel);
+        return Outcome(change, disposition, moved: true);
     }
 
     private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry, bool skewAccepted = false)

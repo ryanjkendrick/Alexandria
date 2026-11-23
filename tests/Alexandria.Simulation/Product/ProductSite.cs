@@ -149,13 +149,16 @@ public sealed partial class ProductSiteHost : ISiteHost
     public Task<JobReport> RunJob(SiteJob job) =>
         throw Missing($"{nameof(RunJob)}({job})", job is SiteJob.ChunkCollection or SiteJob.EmbeddingReconciler ? "P0-15" : "P0-16");
 
-    /// <summary>The build this instance runs from now on: the change types it does not know and its removal versions (D-9).</summary>
-    public Task SetBuild(SiteBuild build)
+    /// <summary>
+    /// The build this instance runs from now on: its rule versions, the change types it does not
+    /// know and its removal versions (D-9); a build that raises the rule version runs the
+    /// re-projection step as it is set (P-9).
+    /// </summary>
+    public async Task SetBuild(SiteBuild build)
     {
         ArgumentNullException.ThrowIfNull(build);
-        _site.SetBuild(BuildOf(build));
+        await _site.Upgrade(BuildOf(build));
         _build = build;
-        return Task.CompletedTask;
     }
 
     // ---- Restore and seed -------------------------------------------------------------------

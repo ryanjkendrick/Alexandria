@@ -27,7 +27,31 @@ public sealed partial class SiteService
 
     public Task<LocalWriteOutcome<EntityRef>> AddRevision(
         EntityRef actor, EntityRef target, EntityId parent, ValueSet<EntityId> mergedFrom, string content, string? fileName, CancellationToken cancellationToken = default) =>
-        Run(new AddRevisionWrite(_environment, CurrentRunTime, actor.Id, target, parent, mergedFrom, content, fileName), cancellationToken);
+        AddRevision(actor, target, parent, mergedFrom, content, fileName, throughEditor: true, cancellationToken);
+
+    /// <summary>
+    /// Adds a revision or version; a save <paramref name="throughEditor"/> on an entity this site sees
+    /// as deleted or delete-conflicted also restores it in the same transaction, a save through the
+    /// API never does (P-5).
+    /// </summary>
+    public Task<LocalWriteOutcome<EntityRef>> AddRevision(
+        EntityRef actor,
+        EntityRef target,
+        EntityId parent,
+        ValueSet<EntityId> mergedFrom,
+        string content,
+        string? fileName,
+        bool throughEditor,
+        CancellationToken cancellationToken = default) =>
+        Run(new AddRevisionWrite(_environment, CurrentRunTime, actor.Id, target, parent, mergedFrom, content, fileName, throughEditor), cancellationToken);
+
+    /// <summary>Deletes a project, page, document or attachment (<c>Delete</c>), recording what this site sees (P-5, P-6, P-7).</summary>
+    public Task<LocalWriteOutcome<bool>> Delete(EntityRef actor, EntityRef target, CancellationToken cancellationToken = default) =>
+        Run(new DeleteWrite(_environment, CurrentRunTime, actor.Id, target), cancellationToken);
+
+    /// <summary>Restores a project, page, document or attachment (<c>Restore</c>), the banner's keep action included (P-5, P-6, P-7).</summary>
+    public Task<LocalWriteOutcome<bool>> Restore(EntityRef actor, EntityRef target, CancellationToken cancellationToken = default) =>
+        Run(new RestoreWrite(_environment, CurrentRunTime, actor.Id, target), cancellationToken);
 
     public Task<LocalWriteOutcome<(EntityRef Document, EntityRef Version)>> CreateDocument(
         EntityRef actor, EntityId project, string title, string fileName, string content, string folderPath, CancellationToken cancellationToken = default) =>

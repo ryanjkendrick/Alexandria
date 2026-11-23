@@ -418,6 +418,9 @@ public sealed partial class SiteService
                     cancellationToken);
             }
 
+            // The projections the backup holds were computed under the rule version its state
+            // records, which the load keeps so that a release that runs another re-projects (P-9).
+            var loaded = await writer.State(cancellationToken);
             await writer.Put(
                 new SiteStateRow
                 {
@@ -427,6 +430,7 @@ public sealed partial class SiteService
                     Loaded = LoadKind.Backup,
                     Rejoin = options.Rejoin,
                     OpenDegradedIfUnreachable = options.OpenDegradedIfUnreachable,
+                    ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
                 },
                 cancellationToken);
             return TransactionEnd<bool>.Committed(true, counter.AsAfterReboot() with { Incarnation = null, NextSequence = new Sequence(1) });

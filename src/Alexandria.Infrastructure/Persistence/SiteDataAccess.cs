@@ -127,6 +127,123 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(a => a.Id)];
     }
 
+    public async Task<IReadOnlyList<PageRow>> PagesIn(EntityId project, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<PageRow>().AsNoTracking().Where(p => p.ProjectId == project).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<DocumentRow>> DocumentsIn(EntityId project, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<DocumentRow>().AsNoTracking().Where(d => d.ProjectId == project).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<PageRevisionRow>().AsNoTracking().Where(r => r.PageId == page).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<DocumentVersionRow>().AsNoTracking().Where(v => v.DocumentId == document).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<AttachmentRow>().AsNoTracking().Where(a => a.PageId == page).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyDictionary<EntityId, PageProjected>> PagesProjected(IReadOnlyCollection<EntityId>? pages, CancellationToken cancellationToken)
+    {
+        var found = new Dictionary<EntityId, PageProjected>();
+        foreach (var batch in Named(pages))
+        {
+            var query = context.Set<PageRow>().AsNoTracking();
+            if (batch is { } id)
+            {
+                query = query.Where(p => p.Id == id);
+            }
+
+            var rows = await query
+                .Select(p => new
+                {
+                    p.Id,
+                    Parent = EF.Property<EntityId?>(p, ProjectedColumns.ParentPageId),
+                    Displaced = EF.Property<bool>(p, ProjectedColumns.IsDisplaced),
+                    Deleted = EF.Property<bool>(p, ProjectedColumns.IsDeleted),
+                    Conflicted = EF.Property<bool>(p, ProjectedColumns.IsDeleteConflicted),
+                })
+                .ToListAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                found[row.Id] = new PageProjected(row.Parent, row.Displaced, row.Deleted, row.Conflicted);
+            }
+        }
+
+        return found;
+    }
+
+    public async Task<IReadOnlyDictionary<EntityId, DocumentProjected>> DocumentsProjected(IReadOnlyCollection<EntityId>? documents, CancellationToken cancellationToken)
+    {
+        var found = new Dictionary<EntityId, DocumentProjected>();
+        foreach (var batch in Named(documents))
+        {
+            var query = context.Set<DocumentRow>().AsNoTracking();
+            if (batch is { } id)
+            {
+                query = query.Where(d => d.Id == id);
+            }
+
+            var rows = await query
+                .Select(d => new
+                {
+                    d.Id,
+                    Deleted = EF.Property<bool>(d, ProjectedColumns.IsDeleted),
+                    Conflicted = EF.Property<bool>(d, ProjectedColumns.IsDeleteConflicted),
+                })
+                .ToListAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                found[row.Id] = new DocumentProjected(row.Deleted, row.Conflicted);
+            }
+        }
+
+        return found;
+    }
+
+    public async Task<IReadOnlyDictionary<EntityId, ProjectProjected>> ProjectsProjected(IReadOnlyCollection<EntityId>? projects, CancellationToken cancellationToken)
+    {
+        var found = new Dictionary<EntityId, ProjectProjected>();
+        foreach (var batch in Named(projects))
+        {
+            var query = context.Set<ProjectRow>().AsNoTracking();
+            if (batch is { } id)
+            {
+                query = query.Where(p => p.Id == id);
+            }
+
+            var rows = await query
+                .Select(p => new
+                {
+                    p.Id,
+                    Key = EF.Property<string?>(p, ProjectedColumns.Key),
+                    Deleted = EF.Property<bool>(p, ProjectedColumns.IsDeleted),
+                    Unseen = EF.Property<bool>(p, ProjectedColumns.HasUnseenContent),
+                })
+                .ToListAsync(cancellationToken);
+            foreach (var row in rows)
+            {
+                found[row.Id] = new ProjectProjected(row.Key, row.Deleted, row.Unseen);
+            }
+        }
+
+        return found;
+    }
+
     public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
     {
         var rows = await context.Set<RejectedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);
@@ -150,11 +267,42 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
     public void Add(ReplicatedRow row) => context.Add((object)row);
 
+    /// <summary>
+    /// Replaces a row's registers, sets and history with the record's, and nothing else: the
+    /// projected columns, which the record does not hold, keep what the projections stored (P-1).
+    /// A row this context already tracks takes the record's values in place, so that what it has
+    /// not saved yet is kept: an insert stays an insert, and projected values stored on it stay.
+    /// A row removed in the same unsaved work cannot be replaced.
+    /// </summary>
     public void Replace(ReplicatedRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
-        Detach(row);
-        context.Update((object)row);
+        if (Tracked(row) is { } tracked)
+        {
+            if (tracked.State == EntityState.Deleted)
+            {
+                throw new InvalidOperationException($"{row.Entity} is removed in this transaction's unsaved work and cannot be replaced.");
+            }
+
+            foreach (var property in tracked.Properties)
+            {
+                if (!property.Metadata.IsShadowProperty() && !property.Metadata.IsPrimaryKey())
+                {
+                    property.CurrentValue = property.Metadata.PropertyInfo!.GetValue(row);
+                }
+            }
+
+            return;
+        }
+
+        var entry = context.Attach((object)row);
+        foreach (var property in entry.Properties)
+        {
+            if (!property.Metadata.IsShadowProperty() && !property.Metadata.IsPrimaryKey())
+            {
+                property.IsModified = true;
+            }
+        }
     }
 
     public void Remove(ReplicatedRow row, RemovalCause cause, EntityRef? purgedEntity)
@@ -214,6 +362,42 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         await context.Set<RejectedChangeRow>().Where(r => r.ChangeId == change).ExecuteDeleteAsync(cancellationToken);
     }
 
+    public Task Store(EntityId page, PageProjected projected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projected);
+        return StoreProjected<PageRow>(
+            page,
+            [
+                (ProjectedColumns.ParentPageId, projected.ParentPageId),
+                (ProjectedColumns.IsDisplaced, projected.IsDisplaced),
+                (ProjectedColumns.IsDeleted, projected.IsDeleted),
+                (ProjectedColumns.IsDeleteConflicted, projected.IsDeleteConflicted),
+            ],
+            cancellationToken);
+    }
+
+    public Task Store(EntityId document, DocumentProjected projected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projected);
+        return StoreProjected<DocumentRow>(
+            document,
+            [(ProjectedColumns.IsDeleted, projected.IsDeleted), (ProjectedColumns.IsDeleteConflicted, projected.IsDeleteConflicted)],
+            cancellationToken);
+    }
+
+    public Task Store(EntityId project, ProjectProjected projected, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(projected);
+        return StoreProjected<ProjectRow>(
+            project,
+            [
+                (ProjectedColumns.Key, projected.Key),
+                (ProjectedColumns.IsDeleted, projected.IsDeleted),
+                (ProjectedColumns.HasUnseenContent, projected.HasUnseenContent),
+            ],
+            cancellationToken);
+    }
+
     public async Task Flush(CancellationToken cancellationToken)
     {
         await context.SaveChangesAsync(cancellationToken);
@@ -231,6 +415,36 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         else
         {
             context.Add(counter);
+        }
+    }
+
+    /// <summary>The keys to read projected values of, one at a time; or, when none are named, every row at once (null).</summary>
+    private static IEnumerable<EntityId?> Named(IReadOnlyCollection<EntityId>? keys) =>
+        keys is null ? [null] : keys.Distinct().Select(k => (EntityId?)k);
+
+    /// <summary>
+    /// Writes projected columns of one row through its tracked entity, the one already tracked in
+    /// this context or the row read now with tracking, so that the save writes those columns and no
+    /// other: never a bulk write (K-3), and never a register.
+    /// </summary>
+    private async Task StoreProjected<T>(EntityId key, IReadOnlyList<(string Column, object? Value)> values, CancellationToken cancellationToken)
+        where T : ReplicatedRow
+    {
+        var entry = context.ChangeTracker.Entries<T>().FirstOrDefault(e => e.Entity.Entity.Id == key && e.State != EntityState.Deleted);
+        if (entry is null)
+        {
+            var row = await context.Set<T>().SingleOrDefaultAsync(KeyIs<T>(key), cancellationToken)
+                ?? throw new InvalidOperationException($"There is no {typeof(T).Name} {key} to store projections on.");
+            entry = context.Entry(row);
+        }
+
+        foreach (var (column, value) in values)
+        {
+            var property = entry.Property(column);
+            if (!Equals(property.CurrentValue, value))
+            {
+                property.CurrentValue = value;
+            }
         }
     }
 
@@ -282,20 +496,25 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     /// <summary>Stops tracking another instance with the same key, and says in what state it was.</summary>
     private EntityState? Detach(object row)
     {
+        if (Tracked(row) is not { } entry)
+        {
+            return null;
+        }
+
+        var state = entry.State;
+        entry.State = EntityState.Detached;
+        return state;
+    }
+
+    /// <summary>The entry this context tracks for another instance with the same key, if any.</summary>
+    private Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry? Tracked(object row)
+    {
         var entityType = context.Model.FindEntityType(row.GetType())
             ?? throw new InvalidOperationException($"{row.GetType().Name} is not in the model.");
         var key = entityType.FindPrimaryKey()!;
         var values = key.Properties.Select(p => p.PropertyInfo!.GetValue(row)).ToArray();
-        foreach (var entry in context.ChangeTracker.Entries().Where(e => e.Metadata == entityType).ToList())
-        {
-            if (key.Properties.Select(p => entry.Property(p.Name).CurrentValue).SequenceEqual(values))
-            {
-                var state = entry.State;
-                entry.State = EntityState.Detached;
-                return state;
-            }
-        }
-
-        return null;
+        return context.ChangeTracker.Entries()
+            .Where(e => e.Metadata == entityType)
+            .FirstOrDefault(e => key.Properties.Select(p => e.Property(p.Name).CurrentValue).SequenceEqual(values));
     }
 }

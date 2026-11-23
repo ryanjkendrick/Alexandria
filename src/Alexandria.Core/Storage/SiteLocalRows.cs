@@ -295,6 +295,13 @@ public sealed record SiteStateRow
 
     /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>
     public StampRefusal? AdoptionRefusal { get; init; }
+
+    /// <summary>
+    /// The rule version under which the projections stored on the replicated rows were computed
+    /// (P-9); null when it is not known. A build that runs another version re-projects every
+    /// projection when it is installed or started, and records its own.
+    /// </summary>
+    public int? ProjectionRuleVersion { get; init; }
 }
 
 /// <summary><c>ReplicationPeer</c>: a site this one registered (K-4).</summary>

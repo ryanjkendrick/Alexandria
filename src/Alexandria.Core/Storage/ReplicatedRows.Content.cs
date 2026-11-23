@@ -3,14 +3,17 @@ using System.Text.Json.Serialization;
 namespace Alexandria.Core.Storage;
 
 // The replicated rows of content (data model, "Portal"): pages and their revisions, documents and
-// their versions, attachments, labels and their assignments. Delete records, restore registers and
-// the projections arrive with package P0-12; stubs with P0-13.
+// their versions, attachments, labels and their assignments, with the delete records and restore
+// registers the liveness projections read; stubs arrive with P0-13. The projected columns of a
+// page or a document (P-2, P-5) are stored on its table but are no member of these records: a rule
+// reads and writes rows, and so can read no projection (P-1).
 
 /// <summary>
 /// <c>Page</c>: the tree node. <see cref="ProjectId"/>, <see cref="RequestedParentId"/>,
 /// <see cref="Title"/> and <see cref="Position"/> are registers with their own HLCs (R-2), and
 /// <see cref="ProjectIdOrigin"/> is the coordinates of the write the <c>ProjectId</c> register holds,
-/// not of the write last applied (N-3).
+/// not of the write last applied (N-3). <see cref="Deletes"/> and <see cref="RestoreHlc"/> are the
+/// inputs of its liveness (P-5) beside its revision graph.
 /// </summary>
 public sealed record PageRow : ReplicatedRow
 {
@@ -48,6 +51,12 @@ public sealed record PageRow : ReplicatedRow
     public required ValueMap<string, Hlc> FieldHlcs { get; init; }
 
     public required Hlc UpdatedHlc { get; init; }
+
+    /// <summary>The grow-only set of delete records (R-4, P-5).</summary>
+    public ValueSet<ContentDeleteRecord> Deletes { get; init; } = ValueSet<ContentDeleteRecord>.Empty;
+
+    /// <summary>The register only a restore writes: the HLC of the restore it holds, the highest (P-5).</summary>
+    public Hlc? RestoreHlc { get; init; }
 
     public override EntityRef Entity => new(EntityKind.Page, Id);
 }
@@ -114,6 +123,12 @@ public sealed record DocumentRow : ReplicatedRow
 
     public required Hlc UpdatedHlc { get; init; }
 
+    /// <summary>The grow-only set of delete records, whose heads are versions (R-4, P-5).</summary>
+    public ValueSet<ContentDeleteRecord> Deletes { get; init; } = ValueSet<ContentDeleteRecord>.Empty;
+
+    /// <summary>The register only a restore writes (P-5).</summary>
+    public Hlc? RestoreHlc { get; init; }
+
     public override EntityRef Entity => new(EntityKind.Document, Id);
 }
 
@@ -147,7 +162,9 @@ public sealed record DocumentVersionRow : ReplicatedRow
 }
 
 /// <summary>
-/// <c>Attachment</c>: a file attached to a page. Its liveness registers arrive with P0-12 (P-7).
+/// <c>Attachment</c>: a file attached to a page. It has no revision graph, so its liveness is two
+/// registers that each keep their maximum (P-7): <see cref="DeletedHlc"/>, with the coordinates and
+/// the origin's creation time of the delete it holds, and <see cref="RestoreHlc"/>.
 /// </summary>
 public sealed record AttachmentRow : ReplicatedRow
 {
@@ -160,6 +177,36 @@ public sealed record AttachmentRow : ReplicatedRow
     public required string FileName { get; init; }
 
     public required string MediaType { get; init; }
+
+    /// <summary>The HLC of the delete the register holds, the highest; null while none.</summary>
+    public Hlc? DeletedHlc { get; init; }
+
+    public SiteId? DeletedOriginSite { get; init; }
+
+    public IncarnationId? DeletedOriginIncarnation { get; init; }
+
+    public Sequence? DeletedOriginSequence { get; init; }
+
+    /// <summary>The origin's wall-clock creation time of the delete the register holds (K-2).</summary>
+    public DateTimeOffset? DeletedCreatedAt { get; init; }
+
+    /// <summary>The coordinates of the delete the register holds, as three columns.</summary>
+    [JsonIgnore]
+    public Coordinates? DeletedOrigin
+    {
+        get => DeletedOriginSite is { } site && DeletedOriginIncarnation is { } incarnation && DeletedOriginSequence is { } sequence
+            ? new Coordinates(site, incarnation, sequence)
+            : null;
+        init
+        {
+            DeletedOriginSite = value?.Origin;
+            DeletedOriginIncarnation = value?.Incarnation;
+            DeletedOriginSequence = value?.Sequence;
+        }
+    }
+
+    /// <summary>The HLC of the restore the register holds, the highest; null while none.</summary>
+    public Hlc? RestoreHlc { get; init; }
 
     public override EntityRef Entity => new(EntityKind.Attachment, Id);
 }

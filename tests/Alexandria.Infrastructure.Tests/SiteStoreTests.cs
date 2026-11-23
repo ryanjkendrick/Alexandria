@@ -179,6 +179,92 @@ public sealed class SiteStoreTests
         Assert.Equal(RowIdentity.Derived, membership.Identity);
     }
 
+    // Replace on a row the transaction's unsaved work already tracks keeps that work: the insert of
+    // a row added and replaced before the save, and projected values stored on it before the save.
+    [Fact]
+    public async Task A_row_added_and_replaced_before_the_transaction_saves_is_inserted_with_the_replacing_values()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000011"));
+        var hlc = Hlc(1);
+
+        await store.Transactions.Run(
+            new Work(writer =>
+            {
+                writer.Add(ProjectRowOf(project, hlc));
+                writer.Replace(ProjectRowOf(project, hlc) with { Name = "Replaced" });
+                return Task.CompletedTask;
+            }),
+            TestContext.Current.CancellationToken);
+
+        var row = Assert.IsType<ProjectRow>(Assert.Single(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken)));
+        Assert.Equal("Replaced", row.Name);
+    }
+
+    [Fact]
+    public async Task Projected_values_stored_before_a_replace_in_the_same_unsaved_work_are_kept_and_a_replace_never_writes_them()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000012"));
+        var hlc = Hlc(1);
+        await store.Transactions.Run(new Work(writer => { writer.Add(ProjectRowOf(project, hlc)); return Task.CompletedTask; }), TestContext.Current.CancellationToken);
+
+        await store.Transactions.Run(
+            new Work(async writer =>
+            {
+                await writer.Store(project, new ProjectProjected("ops", IsDeleted: true, HasUnseenContent: true), default);
+                writer.Replace(ProjectRowOf(project, hlc) with { Name = "Replaced" });
+            }),
+            TestContext.Current.CancellationToken);
+        await store.Transactions.Run(
+            new Work(writer => { writer.Replace(ProjectRowOf(project, hlc) with { Name = "Again" }); return Task.CompletedTask; }),
+            TestContext.Current.CancellationToken);
+
+        var (rows, projected) = await store.Read(
+            async r => (await r.ReplicatedRows(default), await r.ProjectsProjected(null, default)),
+            TestContext.Current.CancellationToken);
+        Assert.Equal("Again", Assert.IsType<ProjectRow>(Assert.Single(rows)).Name);
+        Assert.Equal(new ProjectProjected("ops", true, true), projected[project]);
+    }
+
+    [Fact]
+    public async Task A_row_removed_in_the_unsaved_work_cannot_be_replaced()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000013"));
+        var hlc = Hlc(1);
+        await store.Transactions.Run(new Work(writer => { writer.Add(ProjectRowOf(project, hlc)); return Task.CompletedTask; }), TestContext.Current.CancellationToken);
+
+        await Assert.ThrowsAsync<InvalidOperationException>(() => store.Transactions.Run(
+            new Work(async writer =>
+            {
+                writer.Remove((await writer.Find<ProjectRow>(project, default))!, RemovalCause.Purge, null);
+                writer.Replace(ProjectRowOf(project, hlc) with { Name = "Replaced" });
+            }),
+            TestContext.Current.CancellationToken));
+        Assert.Single(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken));
+    }
+
+    private static Hlc Hlc(long physical) => new(physical, 0, Site, Incarnation);
+
+    /// <summary>Any writes, under the exclusion, committed with the counter as it was.</summary>
+    private sealed class Work(Func<ISiteWriter, Task> write) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            await write(writer);
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
+
     private static ClockNow Now(DateTimeOffset wall) => new(wall, new MonotonicReading(Boot, TimeSpan.FromTicks(77)));
 
     /// <summary>Removes projects, each with the cause its remover declares.</summary>

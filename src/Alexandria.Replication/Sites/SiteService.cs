@@ -52,13 +52,23 @@ public sealed partial class SiteService
     /// boot it stopped in, the elapsed-time evidence stands and nothing happens; after a reboot the
     /// guard accepts the time or leaves it awaiting corroboration. A site loaded by a restore or a
     /// seed and not adopted, its adoption refused or interrupted, attempts the adoption again,
-    /// asking <paramref name="peer"/> when there is one; it stays loaded if it is refused again.
+    /// asking <paramref name="peer"/> when there is one; it stays loaded if it is refused again. A
+    /// build whose rule version differs from the one the stored projections were computed under
+    /// re-projects first (P-9).
     /// </summary>
     public async Task Start(IPeerLink? peer, CancellationToken cancellationToken = default)
     {
         var (counter, state) = await _store.Read(
             async r => (await r.Counter(cancellationToken), await r.State(cancellationToken)), cancellationToken);
         StartRunning(counter?.RunTime ?? RunningTime.Zero);
+
+        // A release installed by a restart re-projects if its rule version is not the one the
+        // stored projections were computed under (P-9).
+        if (state is not null && state.ProjectionRuleVersion != _build.Rules.Current.Value)
+        {
+            await ReprojectIfNeeded(cancellationToken);
+        }
+
         if (counter is not null && state?.RestorePhase == RestorePhase.Loaded)
         {
             await Adopt(peer, cancellationToken);

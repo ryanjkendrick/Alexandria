@@ -80,6 +80,12 @@ public sealed class Stamp
     public Coordinates Take() => new(Stream.Site, Stream.Incarnation, new Sequence(_next++));
 
     /// <summary>
+    /// The coordinates the next change will take, without taking them: for a change whose payload
+    /// names its own sequence, as a project's delete record does for its site's own stream (P-6).
+    /// </summary>
+    public Coordinates Next => new(Stream.Site, Stream.Incarnation, new Sequence(_next));
+
+    /// <summary>
     /// Judges the guard and takes the HLC (T-5, T-3). The site's state other than its clock (a
     /// restore in progress, a fenced incarnation) is the caller's to judge first.
     /// </summary>

@@ -23,8 +23,10 @@ public sealed partial class ProductSiteHost
             UpdatePage u => Map(await _site.UpdatePage(actor, u.Page.Id, new PageEdit(F(u.Title), F(u.Position), Id(u.RequestedParent))), Nothing),
             Move m => Map(await _site.Move(actor, m.Target, m.Project.Id, m.RequestedParent?.Id, m.WithDescendants), Nothing),
             AddRevision a => Map(
-                await _site.AddRevision(actor, a.Target, a.Parent.Id, new ValueSet<EntityId>(a.MergedFrom.Select(m => m.Id)), a.Content, a.FileName),
+                await _site.AddRevision(actor, a.Target, a.Parent.Id, new ValueSet<EntityId>(a.MergedFrom.Select(m => m.Id)), a.Content, a.FileName, a.ThroughEditor),
                 r => r),
+            Delete d => Map(await _site.Delete(actor, d.Target), Nothing),
+            Restore r => Map(await _site.Restore(actor, r.Target), Nothing),
             CreateDocument c => Map(
                 await _site.CreateDocument(actor, c.Project.Id, c.Title, c.FileName, c.Content, c.FolderPath),
                 r => new DocumentCreated(r.Document, r.Version)),
@@ -164,7 +166,6 @@ public sealed partial class ProductSiteHost
     /// <summary>The package expected to provide a write's handler, as engine.md lists it.</summary>
     private static string PackageOf<T>(SiteWrite<T> write) => write switch
     {
-        Delete or Restore => "P0-12",
         Expunge => "P0-13",
         DeleteConversation or DismissConversationFlag => "P0-14",
         CreateChunkingConfiguration or CreateEmbeddingSpace or SetEmbeddingRole or PublishGeneration or PublishEmbeddings => "P0-15",

@@ -27,9 +27,10 @@ instance's, and every text value of every column); `FindText` in a database P0-1
 | `Write` | `ConfigurePeer` (register), `CreateProject` | P0-8 |
 | | built in P0-9: `UpdateProject`, `CreatePage`, `UpdatePage`, `Move`, `AddRevision`, `CreateDocument`, `UpdateDocument`, `AddAttachment`, `CreateLabel`, `CreatePrincipal`, `UpdatePrincipal`, `SetCredential`, `SetMember` (every relation), `CreateModelProfile`, `UpdateModelProfile`, `SetPolicy` (both), `WriteAuditEvent`, `CreateConversation`, `AddMessage`, `SetGlobalSetting`, `ConfigurePeer` (enable, disable) | P0-9 |
 | | built in P0-10: `AcceptSkew` (the override of T-6) | P0-10 |
-| | `Delete`, `Restore` P0-12; `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
+| | built in P0-12: `Delete`, `Restore`, and `AddRevision` through the editor or the API | P0-12 |
+| | `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
-| `SetBuild` | unknown types and removal versions P0-9; re-projection P0-12 | P0-9 |
+| `SetBuild` | unknown types and removal versions P0-9; the re-projection of a changed rule version P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
 | `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); chunk sets answer nothing until P0-15 | P0-9 |
 | `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
@@ -38,12 +39,12 @@ instance's, and every text value of every column); `FindText` in a database P0-1
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
 | `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
 | `RestoreBackup`, `EnableReplication` | the load and adoption of a restore, its isolated and degraded openings; enabling after isolation, with a fresh adoption where the peer holds a higher incarnation | P0-11 |
-| `State` | registers P0-9 (purge set P0-13, derived rows P0-15); projections P0-12, empty until then | P0-9 |
+| `State` | registers P0-9 (purge set P0-13, derived rows P0-15); projections P0-12 (per source P0-15, orphaning P0-13) | P0-9 |
 | `Removals` | the record of every removal of a replicated row, kept where rows are stored | P0-9 |
-| `RecomputedProjections`, `Derived` | P0-12, P0-15 | |
+| `RecomputedProjections`, `Derived` | P0-12; P0-15 | P0-12 |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
 | | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; forms P0-13 | P0-8 |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; forms P0-13 | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -139,6 +140,26 @@ incarnation of this site adopted above the isolated one, and otherwise keeps it;
 captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
 be asked leaves the site opened isolated, with no refusal; a site not opened isolated is refused
 as invalid.
+
+**As built in P0-12.** The projections of P-2 to P-7 are pure functions in
+`Alexandria.Core.Projections`. Their results are stored where the data model keeps them, as
+shadow columns of the replicated tables with the role `Projection` (the key, liveness and
+unseen-content flag of a project; the effective parent, displacement and liveness of a page; the
+liveness of a document), so that no row record a rule reads has a projected member; a change's rule
+is given `IRuleContext`, which reads and writes rows only. The revision graphs (P-4) and the
+liveness of attachments (P-7) are stored nowhere, as the data model says, and are computed where
+they are read. After each change a rule applies, at a local write (`StampedWriter.Record`) or at a
+receiver (step 5 of `Receiver.Judge`), `IncrementalProjection` recomputes, in the same transaction,
+what the rows the change wrote could have changed, reading the stored projections of everything
+else; `Reprojection` recomputes everything from rows alone, and is what `RecomputedProjections`
+observes, what a seed load stores and what `SetBuild` stores when the rule version the stored
+projections were computed under (kept in `SiteState`) is not the build's (`SiteService.Upgrade`;
+a start does the same). The two share the functions and the reading of rows as their inputs, and
+nothing else. `State` maps the stored projections, and the projections per source (P0-15) and
+orphaning (P0-13) stay empty until those packages. `Write(Delete)` and `Write(Restore)` call the
+handlers of `Writes.Liveness.cs`; `AddRevision` passes `ThroughEditor`. `Report` maps
+`ProjectionsMayDiffer`, from the rule versions the peers last reported, and the alert
+`PeerBelowMinimumRuleVersion`.
 
 ## What must exist before a test can run
 

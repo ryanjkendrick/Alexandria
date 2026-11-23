@@ -193,7 +193,8 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
         switch (request)
         {
             case MemberRequest.ProjectMember m:
-                if (await reader.Find<ProjectRow>(m.Project, cancellationToken) is null || await reader.Find<PrincipalRow>(m.Principal, cancellationToken) is null)
+                if (await reader.Find<ProjectRow>(m.Project, cancellationToken) is null || await reader.Find<PrincipalRow>(m.Principal, cancellationToken) is null
+                    || await SiteSees.ProjectDeleted(reader, m.Project, cancellationToken))
                 {
                     return WriteRefusal.Invalid;
                 }
@@ -221,7 +222,7 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
             case MemberRequest.LabelAssigned l:
                 var target = l.Target.Kind == EntityKind.Page ? await reader.Find<PageRow>(l.Target.Id, cancellationToken) is not null
                     : l.Target.Kind == EntityKind.Document && await reader.Find<DocumentRow>(l.Target.Id, cancellationToken) is not null;
-                if (!target || await reader.Find<LabelRow>(l.Label, cancellationToken) is null)
+                if (!target || await reader.Find<LabelRow>(l.Label, cancellationToken) is null || await SiteSees.InDeletedProject(reader, l.Target, cancellationToken))
                 {
                     return WriteRefusal.Invalid;
                 }
@@ -246,7 +247,8 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
                 break;
 
             case MemberRequest.ProjectProfile p:
-                if (await reader.Find<ProjectRow>(p.Project, cancellationToken) is null || await reader.Find<ModelProfileRow>(p.Profile, cancellationToken) is null)
+                if (await reader.Find<ProjectRow>(p.Project, cancellationToken) is null || await reader.Find<ModelProfileRow>(p.Profile, cancellationToken) is null
+                    || await SiteSees.ProjectDeleted(reader, p.Project, cancellationToken))
                 {
                     return WriteRefusal.Invalid;
                 }

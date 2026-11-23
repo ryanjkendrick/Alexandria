@@ -3,8 +3,8 @@
 # Remove the line when the implementation lands. Implementers edit this file; they may not edit
 # specification tests. A line that matches no test, or no case, fails the meta-test.
 
-# The worked examples of the specification-test support (Spec/Support/Examples), one per group.
-C-029 0
+# The worked examples of the specification-test support (Spec/Support/Examples), one per group;
+# the example C-029 passes at P0-12.
 C-038 0
 C-043 0
 C-077 0
@@ -12,11 +12,9 @@ C-092 0
 
 # Group P0-9 (Spec/P0-9). C-043 is listed above with the examples; the example C-013 passes at
 # P0-9, as do the group's own cases but C-032, whose test needs a restore and passes at P0-11.
-# C-024, C-027, C-041, C-048, C-063, C-084, C-093 and C-097 belong to later groups and carry rule
-# tests written by group P0-9, each on a case of the package at which it can first pass; C-010
-# and C-033 carried such tests too, and pass at P0-11.
-C-024 0
-C-027 0
+# C-041, C-048, C-063, C-084, C-093 and C-097 belong to later groups and carry rule tests written
+# by group P0-9, each on a case of the package at which it can first pass; C-010 and C-033
+# carried such tests too, and pass at P0-11, and C-024 and C-027 pass at P0-12.
 C-041 0
 C-048 0
 C-063 0
@@ -29,11 +27,10 @@ C-097 0
 C-076 0
 
 # P0-8 (identity, commit order, the clock guard, lag, counters). The example C-003, and C-001, C-005
-# and C-052, pass at P0-8; C-118 to C-121, P0-8 cases placed at P0-9, pass at P0-9. C-030, C-112,
-# C-123 and C-124 carry P0-8 rule tests that can first pass in later packages; the P0-8 tests on
-# C-002 pass at P0-10, those on C-122 at P0-11, those on C-097 rely on the lines above, and those
-# on C-017, C-059 and C-066 pass at P0-9.
-C-030 0
+# and C-052, pass at P0-8; C-118 to C-121, P0-8 cases placed at P0-9, pass at P0-9. C-112, C-123
+# and C-124 carry P0-8 rule tests that can first pass in later packages; the P0-8 tests on C-002
+# pass at P0-10, those on C-122 at P0-11, those on C-030 at P0-12, those on C-097 rely on the
+# lines above, and those on C-017, C-059 and C-066 pass at P0-9.
 C-112 0
 C-123 0
 C-124 0
@@ -59,18 +56,8 @@ C-115 0
 # P0-11 (I-1 to I-9; Spec/P0-11). Every case of the group passes at P0-11, as do C-010, C-012,
 # C-032, C-033 and C-122, whose tests other groups wrote.
 
-# Group P0-12 (Spec/P0-12): projections, deletes and restores of content. C-024, C-027, C-029 and
-# C-030 are listed above.
-C-019 0
-C-021 0
-C-022 0
-C-025 0
-C-026 0
-C-028 0
-C-031 0
-C-050 0
-C-051 0
-C-108 0
+# Group P0-12 (Spec/P0-12): projections, deletes and restores of content. Every case of the group
+# passes at P0-12, as do C-024, C-027, C-029 and C-030, whose tests other groups wrote too.
 
 # Group P0-13, second half (Spec/P0-13: what a purge removes, and the purge of a single revision,
 # version or attachment). C-048 and C-097 are listed above with group P0-9. C-064 and C-097 first
