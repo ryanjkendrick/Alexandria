@@ -728,8 +728,9 @@ An expunge sets `Expunged` on the entity's purge row (X-1). The following hold a
   whether the message was there when the flag was set or arrives afterwards. The payload of its
   change is replaced by the redacted form, with the content and the quoted text of its citations
   removed and everything else kept, so that a site sent the change stores the redacted message.
-  A redaction is a state each site derives from the message and the purge set, not a change of
-  its own;
+  A redaction is a state each site derives from the message and the purge set, or takes from a
+  change it received already in redacted form, as a restored site does when the message reaches
+  it before the purge; it is not a change of its own;
 - any seed-export pin on the entity's blobs is released;
 - those blobs, where nothing else references them, are condemned for sweeping without the grace
   period, once no pin holds them and no backup stands between taking its snapshot and publishing
@@ -760,7 +761,8 @@ that arrives afterwards was not named, and stays. An administrator's request is 
 audit event with an HLC, written **after** its purges, so that a conversation created at the
 issuing site while they ran is flagged and not missed. A conversation of that principal that is
 not purged, whose `CreatedHlc` is below the request's HLC and that falls within the request's
-limits, is flagged at every site until a further request purges it or a dismissal clears the
+limits (its kind, and a period, within which a conversation falls when one of its messages was
+written in it), is flagged at every site until a further request purges it or a dismissal clears the
 flag. A dismissal is an audit event naming the conversation and the request, and clears the flag
 for that request only. A conversation created shortly before the request at a site whose clock
 runs ahead, by less than the skew bound, can carry a `CreatedHlc` above the request's and so be
