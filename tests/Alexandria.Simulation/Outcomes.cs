@@ -216,9 +216,9 @@ public sealed record RestoreReport(SiteRef Instance, RestoreStep Step)
 
 /// <summary>
 /// The steps of the restore state machine as observed. Semantics.cs says which exist in phase 0.
-/// No step is named for an adoption refused after a load: completing a restore or seed that is
-/// loaded and not adopted answers as the refused load did and does not throw, and which step
-/// reports a refused adoption is decided in P0-11.
+/// No step of its own is named for an adoption refused after a load: the report is
+/// <see cref="Replaying"/> with the refusal, and completing the restore attempts the adoption
+/// again (ruled in P0-11).
 /// </summary>
 public enum RestoreStep
 {

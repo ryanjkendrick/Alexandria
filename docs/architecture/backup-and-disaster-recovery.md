@@ -266,10 +266,16 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    incarnation of its own that it has just retired, at the sequence the backup had reached, so that
    its own earlier changes count as applied (rule I-7). Without it, a project deleted later would
    report all of its older content as unseen.
-3. **Check for pruned history** (before any replay). If the peer reports that the snapshot's
-   watermark for any stream is older than its retained log, replay cannot make the site coherent.
-   The tool stops and says so; the operator runs `alexandria site seed --from <peer>` instead. This
-   check also runs whenever replication is re-enabled after an isolated restore.
+3. **Check for pruned history** (before any replay, and before the adoption writes anything). Each
+   side reports, for every stream it holds, the lowest sequence from which it can serve: its first
+   log row, or one past what it holds where it has no row of the stream, as a site seeded from its
+   peer has none below its seed point. If the snapshot's cursor for any stream is below that, replay
+   cannot make the site coherent. The tool stops and says so; the operator runs
+   `alexandria site seed --from <peer>` instead. This check also runs whenever replication is
+   re-enabled after an isolated restore, and when a restore whose peer was out of reach first
+   reaches it. A site that is already open when it meets the condition, having opened degraded,
+   does not take the stream across the gap: it raises an alert naming the peer, keeps working, and
+   stays apart on the missing changes until it is seeded.
 4. **Replay all required origin streams with dependency handling.** The peer holds this site's
    own changes from retired incarnations up to their fences, as well as its own changes. All
    streams are pulled from the snapshot's cursors with the normal protocol, including
@@ -299,6 +305,14 @@ mode** first and reopens it at step 5, as `--rejoin` does: step 4 is where the r
 disabled accounts, changed passwords and removals made at the peer since the backup arrive, and
 users admitted before it finishes would be using access the peer has since withdrawn. It is
 refused while step 3 fails.
+
+While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
+nothing: the site stays open isolated and the command says so. It is not a refusal, since the
+check of step 3 has not run. **A known limit:** an isolated site serves nothing, so two sites that
+are both open isolated cannot be enabled, each needing the other to answer; and two sites that
+are both rejoining wait on each other in the same way. The way out is to restore one of them
+with `--rejoin` and the acknowledgement that its peer is out of reach. A restore that waits for
+its peer should say why; the restore tool is to report it.
 
 A restore that could not reach its peer at step 2 adopted its incarnation without merging the
 peer's HLCs (rule I-6). Before step 3 the command therefore makes the read-only incarnation call.
