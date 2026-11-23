@@ -278,29 +278,29 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 
     /// <summary>I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach.</summary>
-    private async Task<PeerAnswer?> CallIncarnations(IPeerChannel peer)
+    private async Task<(PeerAnswer? Answer, bool Deregistered)> CallIncarnations(IPeerChannel peer)
     {
         var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
         {
-            return null;
+            return (null, answer is not null && Wire.Read(answer) is { } refusal && (string)refusal["Result"]! == "Deregistered");
         }
 
-        return new PeerAnswer(
+        return (new PeerAnswer(
             [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
-            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero));
+            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero)), false);
     }
 
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
     {
         StartService();
-        var answer = await CallIncarnations(peer);
-        return await Transact(l => l.Restore(restore, answer));
+        var (answer, deregistered) = await CallIncarnations(peer);
+        return await Transact(l => l.Restore(restore, answer, deregistered));
     }
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
-        var answer = await CallIncarnations(peer);
+        var (answer, _) = await CallIncarnations(peer);
         return await Transact(l => l.EnableReplication(answer));
     }
 
@@ -312,8 +312,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         StartService();
         var payload = SeedPayload.FromFile(seed);
-        var answer = await CallIncarnations(peer);
-        return await Transact(l => l.LoadSeed(payload, answer));
+        var (answer, deregistered) = await CallIncarnations(peer);
+        return await Transact(l => l.LoadSeed(payload, answer, deregistered));
     }
 
     // ---- Observations ----------------------------------------------------------------------------------------------

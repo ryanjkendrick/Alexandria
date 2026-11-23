@@ -59,6 +59,17 @@ jobs:
         if: success() || failure()
         shell: pwsh
         run: ./tools/ci/check-test-results.ps1
+      # The reference model is a second implementation of the rules, written from the documents
+      # without sight of the product. Every specification test runs against it here, the pending
+      # ones included, so that a new test and the model are compared before the product reaches
+      # the test, and so that the model cannot fall behind unnoticed. A failure means the test,
+      # the model or the rule is wrong, and each has happened. No results file is written, so the
+      # check of skipped tests above reads only the product's run.
+      - name: Specification tests against the reference model
+        env:
+          ALEXANDRIA_TEST_PROVIDER: reference
+          ALEXANDRIA_IGNORE_PENDING: "1"
+        run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec."
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

@@ -253,6 +253,9 @@ internal sealed class ReferenceStore
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
+    /// <summary>K-3: the record, made at run time, of removals whose rows pruning has folded away: what was removed and by what cause.</summary>
+    public List<RowRemoval> RemovalLog { get; private set; } = [];
+
     public TimeSpan? CorroboratedSinceBoot { get; set; }
 
     public TimeSpan RunTimeBase { get; set; }
@@ -309,6 +312,7 @@ internal sealed class ReferenceStore
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
         DeregisteredByPeer = DeregisteredByPeer,
+        RemovalLog = [.. RemovalLog],
         RunTimeBase = RunTimeBase,
         AwakeAtStart = AwakeAtStart,
         Running = Running,
@@ -357,6 +361,7 @@ internal sealed class ReferenceStore
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
         DeregisteredByPeer = other.DeregisteredByPeer;
+        RemovalLog = other.RemovalLog;
         RunTimeBase = other.RunTimeBase;
         AwakeAtStart = other.AwakeAtStart;
         Running = other.Running;
