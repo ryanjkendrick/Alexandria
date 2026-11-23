@@ -87,7 +87,9 @@ origin's deferred changes passed through the skew check and judged on, the water
 audit event stamped from the clock they advanced. `Report` maps the new alert kinds, each alert's
 figure, and the dashboard's `HlcAheadOfWallClock`. `Replication` needed nothing new: the buffer
 already carries the reason `ClockSkew`. The skew check reads the wall clock once per transaction,
-as the receiver did already, so a batch is judged against one reference time.
+as the receiver did already, so a batch is judged against one reference time. Before a batch of
+a stream is judged, that stream's changes held for skew are judged again in coordinate order, so
+that no later change of the stream overtakes one held for skew (lead's ruling after the review).
 
 ## What must exist before a test can run
 

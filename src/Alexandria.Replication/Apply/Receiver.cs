@@ -103,6 +103,33 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
     }
 
     /// <summary>
+    /// Judges again, in coordinate order, the changes of one stream held for skew, before a batch of
+    /// that stream is judged (T-4, D-7): a later change of a stream must not pass the skew check while
+    /// an earlier one is held by it, and the reference time may have moved since the earlier one was
+    /// deferred. Once per batch is enough: within a stream HLCs rise with sequences (T-2), and inside
+    /// a batch only a change that passes moves the reference, so once a change of the batch is
+    /// deferred nothing later in it can pass. Returns what left the buffer.
+    /// </summary>
+    public async Task<IReadOnlyList<ReceivedChange>> JudgeSkewAgain(OriginStream stream)
+    {
+        var left = new List<ReceivedChange>();
+        foreach (var entry in await Data.Buffer(Cancel))
+        {
+            if (entry.Stream != stream || entry.Reason != BufferReason.ClockSkew)
+            {
+                continue;
+            }
+
+            if (await JudgeAgain(entry) is { } outcome)
+            {
+                left.Add(outcome);
+            }
+        }
+
+        return left;
+    }
+
+    /// <summary>
     /// The <c>accept-skew</c> override (T-6): passes every change of <paramref name="origin"/> deferred
     /// for skew through the skew check as it is, in the order of streams and sequences, and does
     /// nothing else. Each one's judgement continues from the check after it (D-7), so one of an
@@ -292,11 +319,12 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             var missing = verdict.MissingDependencies;
             if (reason != entry.Reason || !missing.Equals(entry.MissingDependencies))
             {
-                // A change released from skew deferral that waits on for another reason has waited
-                // for that reason only from now: its time deferred for skew is never counted towards
-                // lost history (D-10). Otherwise the time it was first buffered stays.
+                // A change released from skew deferral or from unknown buffering that waits on for
+                // another reason has waited for that reason only from now: time buffered for skew or
+                // as unknown never counts towards lost history (D-10). Otherwise the time it was
+                // first buffered stays.
                 var updated = entry with { Reason = reason, MissingDependencies = missing };
-                if (entry.Reason == BufferReason.ClockSkew)
+                if (entry.Reason is BufferReason.ClockSkew or BufferReason.UnknownOperation)
                 {
                     updated = updated with { ReceivedAt = now, BufferedRunTime = runTime };
                 }

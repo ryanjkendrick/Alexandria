@@ -54,6 +54,10 @@ public sealed partial class SiteService
                 return Refuse(SiteRules.RefusalOf(refused));
             }
 
+            // P0-11 lifts this refusal for changes of a retired incarnation of this site (its own
+            // retired stream is an ordinary stream, I-7), and the refusal in maintenance above for an
+            // instance that has adopted and is replaying, whose catch-up may meet a change beyond the
+            // bound (lead's ruling on choice c of P0-10).
             if (origin == environment.Site)
             {
                 return Refuse(WriteRefusal.Invalid);

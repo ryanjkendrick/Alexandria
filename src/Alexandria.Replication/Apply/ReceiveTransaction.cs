@@ -19,7 +19,8 @@ public sealed record BatchResult(IReadOnlyList<ReceivedChange> Received, IReadOn
 }
 
 /// <summary>
-/// One batch applied as one transaction through the allocator's exclusion (D-7): each change
+/// One batch applied as one transaction through the allocator's exclusion (D-7): first the changes of
+/// the batch's stream held for skew, judged again in coordinate order (T-4); then each change
 /// admitted or turned away and judged, in the order given; the received cursor of the batch's
 /// stream moved over what it delivered, unless the changes came from no stream (a forgery); the
 /// buffer judged again for what the batch made exist; the applied watermarks; and the clock, which
@@ -45,6 +46,11 @@ internal sealed class ReceiveTransaction(
 
         var context = new ApplyContext(writer, counter, cancellationToken);
         var receiver = new Receiver(context, build, skewBound, wallClock(), runTime());
+
+        // The stream's changes held for skew go first, so that no later change of the stream passes
+        // the skew check while an earlier one is held by it (T-4, D-7).
+        var released = stream is { } ofStream ? await receiver.JudgeSkewAgain(ofStream) : [];
+
         // A change rejected as above a fence ends the batch: the received cursor does not pass it,
         // since a fence can rise later (I-3) and the change must then be admitted (D-5). A change
         // rejected at admission for another reason is recorded, and the cursor may pass it.
@@ -70,6 +76,6 @@ internal sealed class ReceiveTransaction(
 
         var fromBuffer = await receiver.JudgeWaitingAgain();
         await receiver.UpdateWatermarks();
-        return TransactionEnd<BatchResult>.Committed(new BatchResult(received, fromBuffer), context.Counter);
+        return TransactionEnd<BatchResult>.Committed(new BatchResult(received, [.. released, .. fromBuffer]), context.Counter);
     }
 }

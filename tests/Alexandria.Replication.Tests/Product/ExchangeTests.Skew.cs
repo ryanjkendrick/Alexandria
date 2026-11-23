@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
 using Alexandria.Replication.Sites;
 
 namespace Alexandria.Replication.Tests.Product;
@@ -88,6 +89,7 @@ public sealed partial class ExchangeTests
         var ahead = Ahead(template, deferredAt + Ninety, 1, absent);
         await pair.B.Site.ReceiveOutOfStream(ahead, Cancel);
         Assert.Equal((BufferReason.ClockSkew, deferredAt), Single(await pair.B.Read(r => r.Buffer(default))));
+        var deferredRunTime = Assert.Single(await pair.B.Read(r => r.Buffer(default))).BufferedRunTime;
 
         pair.B.Clock.Advance(TimeSpan.FromSeconds(31));
         var handshake = await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel);
@@ -95,6 +97,7 @@ public sealed partial class ExchangeTests
         Assert.Empty(handshake.FromBuffer);
         var entry = Assert.Single(await pair.B.Read(r => r.Buffer(default)));
         Assert.Equal((BufferReason.MissingDependencies, deferredAt + TimeSpan.FromSeconds(31)), (entry.Reason, entry.ReceivedAt));
+        Assert.Equal(deferredRunTime.Elapsed + TimeSpan.FromSeconds(31), entry.BufferedRunTime.Elapsed);
         Assert.Equal([absent], entry.MissingDependencies);
         Assert.Equal(ahead.Hlc, (await pair.B.Read(r => r.Counter(default)))!.LastHlc);
 
@@ -103,6 +106,97 @@ public sealed partial class ExchangeTests
             var only = Assert.Single(buffer);
             return (only.Reason, only.ReceivedAt);
         }
+    }
+
+    [Fact]
+    public async Task A_change_held_for_skew_is_judged_again_before_the_next_batch_of_its_stream_so_no_later_change_overtakes_it()
+    {
+        await using var pair = await Pair.Create();
+        var project = (await UpdateAtAAndPullToB(pair)).EntityId;
+
+        // A's clock alone runs 61 s on, so it is ahead without a jump its guard would refuse.
+        pair.A.Clock.Advance(TimeSpan.FromSeconds(61));
+        var first = (await pair.A.Site.UpdateProject(pair.Administrator, project, new ProjectEdit(null, new FieldValue<string>("1"), null, null), Cancel)).Changes[^1];
+        var second = (await pair.A.Site.UpdateProject(pair.Administrator, project, new ProjectEdit(null, new FieldValue<string>("2"), null, null), Cancel)).Changes[^1];
+        Assert.Equal(first.Hlc.PhysicalMilliseconds, second.Hlc.PhysicalMilliseconds);
+        var span = Assert.Single((await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel)).Streams, s => s.Stream.Site == SiteA);
+
+        var batch1 = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, Cancel);
+        Assert.Equal((first.Id, BufferReason.ClockSkew), (Assert.Single(batch1.Delivered).Id, batch1.Delivered[0].Buffered));
+
+        pair.B.Clock.Advance(TimeSpan.FromSeconds(1));
+        var batch2 = await pair.B.Site.PullChanges(SiteA, pair.LinkFromBToA, span.Stream, span.Through, 1, null, Cancel);
+
+        var released = Assert.Single(batch2.FromBuffer);
+        Assert.Equal((first.Id, ChangeDisposition.Applied), (released.Id, released.Disposition));
+        Assert.Equal((second.Id, ChangeDisposition.Applied), (Assert.Single(batch2.Delivered).Id, batch2.Delivered[0].Disposition));
+        Assert.Equal(ChangeDisposition.Applied, (await pair.B.Read(r => r.ChangeById(first.Id, default)))!.StoredDisposition);
+        Assert.Empty(await pair.B.Read(r => r.Buffer(default)));
+    }
+
+    [Fact]
+    public async Task The_override_passes_and_counts_only_changes_deferred_for_skew_so_an_origin_with_only_an_unknown_change_is_invalid()
+    {
+        await using var pair = await Pair.Create();
+        var template = await UpdateAtAAndPullToB(pair);
+        pair.B.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([template.Type]) });
+        var unknown = Assert.Single((await pair.B.Site.ReceiveOutOfStream(Ahead(template, pair.B.Clock.GetUtcNow(), 1), Cancel)).Received);
+        Assert.Equal(BufferReason.UnknownOperation, unknown.Buffered);
+
+        AssertInvalid(await pair.B.Site.AcceptSkew(pair.Administrator, SiteA, Cancel));
+
+        Assert.Equal(BufferReason.UnknownOperation, Assert.Single(await pair.B.Read(r => r.Buffer(default))).Reason);
+        Assert.Empty(await pair.B.Read(r => r.AuditEvents(AuditActions.SkewAccepted, SiteB, default)));
+    }
+
+    [Fact]
+    public async Task A_change_that_leaves_unknown_buffering_to_wait_for_a_dependency_waits_from_then()
+    {
+        await using var pair = await Pair.Create();
+        var template = await UpdateAtAAndPullToB(pair);
+        var absent = new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("01900000-0000-7000-8000-0000000d0002")));
+        pair.B.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([template.Type]) });
+        var bufferedAt = pair.B.Clock.GetUtcNow();
+        await pair.B.Site.ReceiveOutOfStream(Ahead(template, bufferedAt, 1, absent), Cancel);
+        var before = Assert.Single(await pair.B.Read(r => r.Buffer(default)));
+        Assert.Equal((BufferReason.UnknownOperation, bufferedAt), (before.Reason, before.ReceivedAt));
+
+        pair.B.Site.SetBuild(BuildProfile.Current);
+        pair.B.Clock.Advance(TimeSpan.FromSeconds(31));
+        await pair.B.Site.OpenPull(SiteA, pair.LinkFromBToA, Cancel);
+
+        var entry = Assert.Single(await pair.B.Read(r => r.Buffer(default)));
+        Assert.Equal((BufferReason.MissingDependencies, bufferedAt + TimeSpan.FromSeconds(31)), (entry.Reason, entry.ReceivedAt));
+        Assert.Equal(before.BufferedRunTime.Elapsed + TimeSpan.FromSeconds(31), entry.BufferedRunTime.Elapsed);
+    }
+
+    [Fact]
+    public async Task A_stub_stamped_beyond_the_bound_is_a_no_op_before_the_skew_check_and_neither_buffered_nor_moving_the_clock()
+    {
+        await using var pair = await Pair.Create();
+        var template = await UpdateAtAAndPullToB(pair);
+        var clockBefore = (await pair.B.Read(r => r.Counter(default)))!.LastHlc;
+        var at = pair.B.Clock.GetUtcNow() + Ninety;
+        var stub = new ChangeEnvelope(
+            new ChangeId(Guid.Parse("01900000-0000-7000-8000-00000005ab01")),
+            template.Coordinates with { Sequence = new Sequence((1L << 62) + 1) },
+            new Hlc(at.ToUnixTimeMilliseconds(), 0, template.Hlc.Site, template.Hlc.Incarnation),
+            at,
+            template.EntityType,
+            template.EntityId,
+            template.PurgeScope,
+            template.Operation,
+            payload: null,
+            ValueSet<EntityRef>.Empty,
+            actorId: null,
+            ValueSet<ContentHash>.Empty,
+            isStub: true);
+
+        var received = Assert.Single((await pair.B.Site.ReceiveOutOfStream(stub, Cancel)).Received);
+
+        Assert.Equal((ChangeDisposition.NoOpStub, (BufferReason?)null, false), (received.Disposition, received.Buffered, received.MovedClock));
+        Assert.Empty(await pair.B.Read(r => r.Buffer(default)));
+        Assert.Equal(clockBefore, (await pair.B.Read(r => r.Counter(default)))!.LastHlc);
     }
 
     /// <summary>A's project created and renamed, both pulled by B; returns the rename, the template of what is given to B ahead.</summary>
