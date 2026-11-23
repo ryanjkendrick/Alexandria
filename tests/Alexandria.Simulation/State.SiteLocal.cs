@@ -132,8 +132,9 @@ public enum PeerStatus
 
 /// <summary>
 /// Derived rows a site keeps by its own predicate (G-6) and the site-local decisions about them. Not
-/// claimed to converge, except that vectors two sites both hold for a chunk and space have the same
-/// origin (G-4).
+/// claimed to converge: where two embedding sets for one chunk and space meet at a site, the
+/// origin's wins there (G-4), but a site that never receives the origin's set, because it
+/// discarded it and embedded for itself, keeps its own vectors.
 /// </summary>
 public sealed record DerivedDataState
 {
