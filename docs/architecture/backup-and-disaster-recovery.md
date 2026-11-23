@@ -110,10 +110,10 @@ pins:
 The collector derives liveness (rule K-5) from the rows that reference blobs (`DocumentVersion`,
 `Attachment`), from the `BlobHashes` of every unpruned `Change` row, which is what keeps the
 transport blob of a `PublishEmbeddings` until its change is pruned, from pins, **and from the
-`BlobHashes` of every `BufferedChange`**: a change can wait in the buffer for a day or more, far longer than a prefetch
-pin lives, and its bytes must still be present when it finally applies. The applier re-checks
-presence at every apply, including retries from the buffer, and re-fetches under a pin if a blob
-is missing anyway. The **rendered-view cache** is a separate store under
+`BlobHashes` of every `BufferedChange`**: a change can wait in the buffer for a day or more, far
+longer than a prefetch pin lives, and its bytes must still be present when it finally applies. The
+applier re-checks presence at every apply, including retries from the buffer, and re-fetches under a
+pin if a blob is missing anyway. The **rendered-view cache** is a separate store under
 `<data-root>/cache/rendered/` with its own size- and age-based eviction and is never seen by the
 blob collector.
 
@@ -181,7 +181,8 @@ upload or applied change ever references missing bytes.
 
 A restored site has gone back in time relative to its peer and must not accept replicated writes
 until it is coherent again. `alexandria restore` runs these steps in order and records which step
-it is in (`BackupRecord.Step`), so an interrupted restore resumes rather than repeats. **Restore is
+it is in, with the site's mode and the high-water mark (`SiteState`), so an interrupted restore
+resumes rather than repeats. **Restore is
 isolated by default**: it rejoins the peer only with `--rejoin`, so a drill into a scratch
 environment cannot fence production by accident.
 
@@ -241,26 +242,30 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    replicated takes effect again even with the flag.
 2. **Allocate a fresh incarnation.** A new random incarnation identifier is generated. If the peer
    is reachable, the restore first calls its read-only `GET /replication/incarnations` (which
-   records nothing about the caller), merges every `CurrentIncarnationHlc` it reports into the
-   local HLC, and only then adopts the new incarnation with the current HLC
-   (`CurrentIncarnationHlc`), so a slow machine clock cannot produce an adoption HLC below one the
-   peer already holds. It merges every incarnation the peer knows for this site, except the new
-   one, into the grow-only retired map, each with the **maximum** of the backup's own counter and
-   the peer's received sequence for that incarnation. If the peer is unreachable, or refuses the
-   call because this site is not a registered peer there (rule K-4), only the backup's counter is
-   known; that is safe because fences only rise, and the peer raises the fence to cover
-   whatever it received when the link returns (see the replication document). The identifier is
-   random, not an increment of the snapshot's value, so restoring the same backup twice produces
-   two distinct incarnations; the later one supersedes the earlier by HLC among the non-retired
-   incarnations, and the peer retires the earlier automatically with a fence covering what it
-   received. Fencing is a high-water mark: changes under a retired incarnation at or below its fence
-   are still accepted, so the restored site's own unreplicated changes from the backup are not
-   lost; a stale instance that is still running self-fences when it learns of the retirement,
-   and what it wrote until then is under the fence it reports and reaches the peer (rule I-8).
-   The site also records a cursor for each incarnation of its own that it has just
-   retired, at the sequence the backup had reached, so that its own earlier changes count as
-   applied (rule I-7). Without it, a project deleted later would report all of its older content
-   as unseen.
+   records nothing about the caller), merges every `CurrentIncarnationHlc` it reports into the local
+   HLC, and only then adopts the new incarnation with the current HLC (`CurrentIncarnationHlc`), so
+   a slow machine clock cannot produce an adoption HLC below one the peer already holds. The
+   adoption is judged by the clock guard as after a reboot, against the last HLC the backup holds: a
+   time beyond the skew bound is accepted when the operating system reports its clock synchronised
+   or the peer's clock in the incarnation answer agrees, and otherwise the adoption is refused as
+   uncorroborated and nothing is written (rule T-5). It is the new incarnation's first write, and
+   logs an update of the site's own `Site` row, or its creation where the backup holds none (rule
+   I-9). It merges every incarnation the peer knows for this site, except the new one, into the
+   grow-only retired map, each with the **maximum** of the backup's own counter and the peer's
+   received sequence for that incarnation. If the peer is unreachable, or refuses the call because
+   this site is not a registered peer there (rule K-4), only the backup's counter is known; that is
+   safe because fences only rise, and the peer raises the fence to cover whatever it received when
+   the link returns (see the replication document). The identifier is random, not an increment of
+   the snapshot's value, so restoring the same backup twice produces two distinct incarnations; the
+   later one supersedes the earlier by HLC among the non-retired incarnations, and the peer retires
+   the earlier automatically with a fence covering what it received. Fencing is a high-water mark:
+   changes under a retired incarnation at or below its fence are still accepted, so the restored
+   site's own unreplicated changes from the backup are not lost; a stale instance that is still
+   running self-fences when it learns of the retirement, and what it wrote until then is under the
+   fence it reports and reaches the peer (rule I-8). The site also records a cursor for each
+   incarnation of its own that it has just retired, at the sequence the backup had reached, so that
+   its own earlier changes count as applied (rule I-7). Without it, a project deleted later would
+   report all of its older content as unseen.
 3. **Check for pruned history** (before any replay). If the peer reports that the snapshot's
    watermark for any stream is older than its retained log, replay cannot make the site coherent.
    The tool stops and says so; the operator runs `alexandria site seed --from <peer>` instead. This
@@ -273,11 +278,14 @@ the tool cannot rewrite, it prints the new name and waits until the operator has
    target. Changes with unmet dependencies are buffered as during ordinary replication.
 5. **Open.** Once the high-water mark is reached and the buffer holds nothing below it, the site
    opens for users and jobs resume; derived indexes rebuild in the background and the dashboard
-   shows the warming state. If the peer is **unreachable**, the operator may open the site in
-   **degraded** mode with replay pending: with a fresh incarnation and last-writer-wins this is
-   equivalent to an ordinary partition and converges when the link returns, with the retired
-   incarnation's fence rising at that point to cover what the peer had received; only the
-   pruned-history check (step 3) must still pass before replication resumes.
+   shows the warming state. If the peer is **unreachable**, or refuses the restore as not registered
+   (rule K-4), the operator may open the site in **degraded** mode with replay pending: with a fresh
+   incarnation and last-writer-wins this is equivalent to an ordinary partition and converges when
+   the link returns, with the retired incarnation's fence rising at that point to cover what the
+   peer had received; only the pruned-history check (step 3) must still pass before replication
+   resumes. A restore that learns during its replay that its new incarnation is already retired,
+   because a later restore of the same site superseded it, does not open: it is fenced (rule I-8),
+   stays at its replay step refused as read-only, and completing it again answers the same.
 
 Without `--rejoin`, the state machine runs steps 1 and 2 (with the peer's incarnation list fetched
 through the read-only call if reachable, otherwise the backup's own) and then **opens isolated**:
@@ -302,14 +310,25 @@ travel as a retired stream and are kept. While a site is isolated its retention 
 purge, because its registered peer is not current (rule X-3).
 
 A **seed** uses the same machine with a seed export in place of a backup: the export contains
-replicated tables only, so the new or rebuilt site starts with empty site-local tables and its own
-key ring and configuration (see the replication document). Its blobs are pinned at the exporter
-and transferred over the link or on removable media, resumably, and the site opens when they are
-all present and verified. A rebuilt site therefore loses its previous personal access tokens, user
+replicated tables only, so the new or rebuilt site starts with empty site-local tables, but for the
+registration of the exporter as an enabled peer that its adoption writes (rule K-4), and with its
+own key ring and configuration (see the replication document). Its adoption is judged by the clock
+guard as a restore's is, the exporter's clock in the incarnation answer being one corroborating
+source (rule T-5). A rebuilt site's cursor for an incarnation of its own that it retires starts at
+what the seed holds of that stream, and the fence and the high-water mark take the exporter's head
+where it is higher, so the replay pulls the gap before the site opens (rule I-7). If the exporter is
+out of reach, or refuses the incarnation call as not registered, the seed still opens, and not in
+degraded mode: degraded marks a restore that may lack its own site's later writes, whereas a seed
+adopts a fresh incarnation from the exporter's own state and lacks only what replication brings,
+which arrives once the exporter is reached (rule I-6). Its blobs are pinned at the exporter and
+transferred over the link or on removable media, resumably, and the site opens when they are all
+present and verified. A rebuilt site therefore loses its previous personal access tokens, user
 preferences, inference host registrations and rendered cache, and the tool reports this; local
-accounts and their passwords arrive with the export, since they replicate. After either a restore or a seed the site **re-asserts its own
-`Site` row** (served embedding spaces, address) from its local state with a fresh HLC, because the
-peer may hold a newer register value describing what the site served before it went back in time.
+accounts and their passwords arrive with the export, since they replicate. After either a restore or
+a seed the site **re-asserts its own `Site` row** (served embedding spaces, address) from its local
+state with a fresh HLC, because the peer may hold a newer register value describing what the site
+served before it went back in time; where the loaded rows hold no row for the site, as at the first
+seed of a new site, the adoption creates it (rule I-9).
 
 ## Restore scenarios
 
@@ -336,9 +355,9 @@ created after the last backup is lost.
 ### Accidental mass deletion or malicious edits
 
 Deletions are soft, revisions are immutable, and both replicate. Restore from history in the UI or
-with `alexandria content restore --project <key-or-id> --before <timestamp>`, which creates new revisions
-restoring state as of a time. Replication propagates the restoration like any edit. Only if
-tombstones have been purged by retention is a backup needed.
+with `alexandria content restore --project <key-or-id> --before <timestamp>`, which creates new
+revisions restoring state as of a time. Replication propagates the restoration like any edit. Only
+if tombstones have been purged by retention is a backup needed.
 
 ### Content that must be removed promptly
 
@@ -401,8 +420,8 @@ retired incarnation and in its own stream, re-enabling raises the fence to cover
 they descend linearly from the clean heads they are not conflicts at all; they would simply become
 current again, with malicious deletes and register writes winning by last-writer-wins.
 
-1. **Revert from history** (preferred when tombstones and revisions are intact): run
-   `alexandria content restore --project <key-or-id> --before <timestamp>` at either site. It creates new
+1. **Revert from history** (preferred when tombstones and revisions are intact): run `alexandria
+   content restore --project <key-or-id> --before <timestamp>` at either site. It creates new
    revisions and registers restoring the state as of the time, which replicate like any edit and
    keep every good change made since. Revoke the credentials used in the incident first.
 2. **Restore and reseed** (when history itself is damaged or purged): restore the earliest clean

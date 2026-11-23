@@ -1,7 +1,7 @@
 # Contract coverage
 
 Every case of the [case table](../architecture/convergence-rules.md#cases) whose phase cell lists
-`0` (119 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
+`0` (125 cases), written as calls on the simulation contract in `tests/Alexandria.Simulation`:
 how it is set up, the action, and the observations that assert what its rules require. Where a
 case also lists a later phase, the last line says what is left to it. The semantics the calls rely
 on (instances, links, delivery, admission and judgement, clocks, refusals, restore steps) are in
@@ -1566,6 +1566,88 @@ assert  both sites' creations returned equal identifiers; one row each at both (
 ```
 Group P0-15, the first with an embedding space. The case was the second clause of C-052.
 
+### C-125 A seed adopted beyond the skew bound: exporter's clock, flag, or refused (T-5)
+```
+setup   w = TwoSites; settle; sd = ExportSeed(A); clock * Elapse(2 h)  // the seed's HLC is 2 h old
+        clock B SetOperatingSystemSynchronised(false)  // B's machine, which the new instance keeps
+agree   B#2 = SeedSite(sd, Rebuild: B) -> Open         // A's clock in the incarnation answer agrees
+assert  R(B#2).Clocks.LastCorroboratedWallClock is the wall clock at the adoption; R(B#2).Peers
+        has A, enabled (K-4); CreateProject(B#2).ok
+flag    the same with cut A|B before the load and clock B SetOperatingSystemSynchronised(true):
+        B#2 Open (not OpenDegraded, C-130), corroborated by the flag
+refused cut A|B; the flag false: B#2 = SeedSite(sd, Rebuild: B) -> Refusal (ReadOnly,
+        ClockUncorroborated); no incarnation adopted; L(B#2) holds no change of its own;
+        CompleteRestore(B#2) answers the same; again with A reachable and
+        SeedSite(sd, Rebuild: B){WallClockOffset = +2 h}, so that A's clock disagrees
+```
+Each variant in a fresh world. Group P0-8, which builds the first form of seed load and adoption.
+Which `RestoreStep` a refused adoption reports is P0-11's to settle; the sketch asserts the
+refusal.
+
+### C-126 A re-seeded site whose peer holds more of its retired stream than the seed (I-7, I-3)
+```
+setup   w = TwoSites; settle; B writes 3 changes; settle      // A holds B's stream to its head h
+        sd = ExportSeed(A); B writes 2 more; pull A<-B        // A holds B's stream to h + 2
+act     B#2 = SeedSite(sd, Rebuild: B){stop}
+assert  R(B#2).Cursors[B's old stream].Received == h (what the seed holds); R(B#2).Incarnations
+        has B's old incarnation retired with Fence == h + 2; R(B#2).HighWaterMark[B's old stream]
+        == h + 2; CompleteRestore(B#2) -> Replaying
+act     pull B#2<-A -> the two changes Applied; CompleteRestore(B#2) -> Open
+assert  S(B#2).R holds the rows of the two changes; settle -> S(A).R == S(B#2).R
+```
+Group P0-11, the first with a re-seed that retires an incarnation of the site.
+
+### C-127 One derived row created by two incarnations of one site (N-2, N-3, D-7)
+```
+setup   w = TwoSites; settle; bk = TakeBackup(A); l1 = CreateLabel(A, "x"); settle
+        // A's incarnation a1 created the label after the backup; B holds it
+act     A#2 = Restore(bk)                 // isolated: A#2's rows lack the label
+        l2 = CreateLabel(A#2, "x")        // the same derived identifier, under a2, higher HLC
+        EnableReplication(A#2) -> Open; settle
+assert  at A#2 and B one row; its Origin is l1.ch[0]'s coordinates (the lower HLC); l2 and l1
+        are each Applied or Replayed where they arrived, never Rejected
+lower   again with A#2 = Restore(bk){WallClockOffset = -1 h} and A unreachable at the restore,
+        so that l2.hlc < l1.hlc: both sites record l2's coordinates
+```
+Group P0-11, placed by hand: it needs a restore. Under N-2, the lowest site id decides first; both
+creations being A's, the lower HLC decides.
+
+### C-128 A seeded site has its exporter as a peer: retention and the exporter's pulls (K-4, K-1)
+```
+setup   w = TwoSites { RegisterPeers = false }  // A never registered B; B's load registered A
+assert  R(B).Peers has A, enabled; R(A).Peers has no B
+act     x = CreateProject(B); clock * Elapse(91 d); job B ChangeLogPruning
+assert  x.ch[0] not in ChangesPruned: B waits for A's acknowledgement (K-1)
+act     ConfigurePeer(A, B, Register); pull A<-B -> Completed, got(x.ch[0]) Applied
+        job B ChangeLogPruning -> x.ch[0] in ChangesPruned
+```
+Group P0-16, the first that prunes. Until A registers B, B's own pulls from A are refused as not
+registered (K-4), which the sketch does not need.
+
+### C-129 A clock set back and then put right within one boot (T-5)
+```
+setup   w = TwoSites; CreateProject(A).ok
+act     clock A JumpWallClock(-90 s); clock A Elapse(60 s); CreateProject(A).ok
+        // stamped on the logical counter: the last HLC is still the first write's time
+        clock A Elapse(180 s); clock A JumpWallClock(+100 s); CreateProject(A).ok
+assert  committed: 70 s ahead of the last HLC plus the time elapsed, but 10 s ahead of the time
+        accepted when the boot began plus the time elapsed; Rep(A) no ClockJumped
+act     clock A JumpWallClock(+120 s); CreateProject(A).refused(ReadOnly, ClockJumped)
+```
+Group P0-8. That a corroboration by an exchange later in the boot does not move the second
+reference needs the exchange, and is a rule test on C-119.
+
+### C-130 A seed whose exporter is out of reach, or refuses it as not registered (I-6)
+```
+unreach w = TwoSites; settle; sd = ExportSeed(A); cut A|B
+        B#2 = SeedSite(sd, Rebuild: B) -> Open, not OpenDegraded
+        UpdatePage(A, p); heal A|B; settle -> S(A).R == S(B#2).R
+refused w = TwoSites { RegisterPeers = false }: B, seeded at the world's build, is Open and not
+        OpenDegraded; ConfigurePeer(A, B, Register); settle -> S(A).R == S(B).R
+```
+Each variant in a fresh world. Group P0-11. A restore in the same position opens only degraded,
+on the operator's acknowledgement, as C-008 and C-009 show.
+
 ## Rule questions
 
 The questions of the first pass, and R1 to R3 of the first rework, are ruled and the entries follow
@@ -1573,7 +1655,10 @@ the rulings: D-4 step 4 now reads currency, liveness and policy only (R1); the o
 source publishes its own derivation over another site's row (R2, exercised by C-034 and C-112); a
 seeded peer that had been deregistered is registered again before its first exchange (R3, D4).
 The first wave of specification tests raised the questions its record rules on, and the entries
-follow those rulings. Updating the entries for them raised no new question.
+follow those rulings. Updating the entries for them raised no new question. The entries also follow
+the rulings of the second wave ([its record](reviews/P0-6-wave-2.md)) and of the review of P0-8
+([its record](reviews/P0-8.md)): among them, loading a seed registers the exporter at the seeded
+site, so in a world built without registrations only the first site is a site with no peer.
 
 ## The phase column
 
@@ -1583,8 +1668,9 @@ reworded when ruling N3 was withdrawn (D1); C-116 joined phase 0 with it, and C-
 pass. C-086 stays `1A, 3`; C-091 is `0, 1A`. C-087 and C-111 assert rows only; serving a chunk set
 under a matching hash is shown in phase 0 by C-072. After the first wave of specification tests,
 C-118 to C-124 joined phase 0, so that each clause of a rule of P0-8 has a case at the package where
-it first becomes observable; C-052 kept its first clause, and its second became C-124. The entries
-above cover the 119 cases whose cell lists `0`.
+it first becomes observable; C-052 kept its first clause, and its second became C-124. After the
+second wave and the review of P0-8, C-125 to C-130 joined phase 0. The entries above cover the 125
+cases whose cell lists `0`.
 
 ## Not expressible in phase 0
 
@@ -1598,9 +1684,18 @@ above cover the 119 cases whose cell lists `0`.
   PostgreSQL run of P0-19. C-110 is honest on both.
 - **Honest only as far as the model is read, not declared.** C-059, C-060, C-068 and C-090 assert
   over `Model()`, read from the EF Core model and the handlers' registrations; an undeclared column
-  fails them. C-060 also reads the run-time record of removals.
+  of a replicated table fails them. C-060 also reads the run-time record of removals.
 - **Clauses no contract step reaches.** T-1's clause that a reader never sees a sequence before
   every lower one is visible needs two writers and a reader at once, where a race has two actions;
   it is left to the proofs of P0-19. T-3's tie-break between rows of one transaction needs a write
   that stamps two rows a rule compares, and none does. The overflow of the logical counter (T-5)
   needs more stamps in one millisecond than a test can make.
+- **Clauses of the incarnation rules no one test isolates.** The step order of I-5 on its own, since
+  any restore that knows of an incarnation has merged its HLC already; that nothing is written
+  before adoption, which a restore, being one action, shows only through the logs afterwards; and
+  that a cursor is never pruned, which needs the pruning of P0-16. A fence of zero read as no fence
+  is left to the fuzzer of P0-17.
+- **C-050's random runs.** At P0-12 the case runs a scripted history over several seeds; the
+  comparison after every random run is the generators' of P0-17.
+- **A revision's own change arriving whole after its purge.** With two sites every site that
+  applies the purge stubs its copy first, so the clause of X-6 is shown in its stub form.
