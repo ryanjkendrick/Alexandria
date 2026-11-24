@@ -372,7 +372,16 @@ scope is purged here, not a message's change redacted with no expunge here to ac
 reported cursor for it, as its current incarnation reported it, reaches the fence. The retention
 purge, the retention of activity audit events, the report of a hold and the dashboard's
 `OldestHeldBackByPeer` read acknowledgements the same way; the observation of a peer
-(`AcknowledgedWatermarks`) shows its last report as it was made. Pruning only a prefix keeps what a site holds of a stream
+(`AcknowledgedWatermarks`) shows its last report as it was made. A report is credited to the
+incarnation the reporting instance writes under, which the pull request names (`PullRequest.Reporter`,
+its counter's incarnation), so that an instance that has fenced itself acknowledges nothing for its
+site's current incarnation; and the responder keeps a report, with the rule versions and the
+incarnations it states, only once it has merged the request's incarnations and only if that
+incarnation is then the caller's current one (`CreditedToCurrent`): a stale instance's report, fenced
+or not, replaces nothing, and a request that names no incarnation is neither kept nor counted (the
+recheck of P0-16, R1). The puller treats an answer alike (`PullAnswer.Reporter`): a pull answered by
+anything but the peer's current incarnation records no completed pull, no heads, no versions and
+lifts no refusal. Pruning only a prefix keeps what a site holds of a stream
 without a gap from its first row to its head, so the lowest sequence of P0-11's report is where the
 site can serve it from, and the pruned-history check answers from what was pruned: a restore or
 enable below it reports pruned history at its adoption, a running site never selects the stream, a

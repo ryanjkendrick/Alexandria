@@ -160,6 +160,200 @@ public sealed class RestoredAcknowledgementTests
         Assert.True(held.TryGetValue(siteB, out var age) && age == TimeSpan.FromDays(10), $"K-4: B#2 holds back x, ten days old, but the figure is {age}.");
     }
 
+    // K-1 and X-3 (pins that a fenced instance acknowledges nothing for its site's current
+    // incarnation; the recheck's R1): B is restored from a backup older than A's delete of p without
+    // replacing B#1, which keeps running; B#2 opens degraded and renames p. A pulls from B#2 and takes
+    // its report. B#1 then pulls from A, learns of B#2 and fences itself (I-8); its next request names
+    // B#2 as its site's current incarnation but carries B#1's own watermarks, the delete among them.
+    // They are credited to B#1, which writes them, and count for nothing: A purges nothing.
+    [Fact]
+    public async Task A_fenced_stale_instance_acknowledges_nothing_for_its_sites_current_incarnation()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (page, backup) = await DeletedAfterABackupOfB(w);
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup, replace: false);
+        await w.ActAssertCommitted(new UpdatePage(b2, w.Admin, page) { Title = "work of B#2" });
+        await w.Heal(w.A, b2);
+        await w.Pull(w.A, b2);
+        await w.Handshake(b2, w.A);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+
+        await w.Heal(w.A, w.B);
+        await w.Handshake(w.B, w.A);
+        AssertSetup((await w.Replication(w.B)).ReadOnly is not null, "B#1 to have fenced itself on learning of B#2");
+        await w.Handshake(w.B, w.A);
+        await w.Pull(w.A, b2);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Pull(b2, w.A);
+        Assert.False((await w.Registers(b2)).PurgeSet.ContainsKey(page.Id));
+    }
+
+    // K-1 and X-3 (pins that alternating pulls of a stale instance and the current one never make the
+    // stale report count; the recheck's longer probe): as above, B#1 keeps running. A takes B#2's
+    // report; B#1, stale and then fenced, and B#2 pull from A in turn; A purges nothing at any point.
+    // Once B#2 has replayed the delete from A and reported it, A purges p, as X-3 allows.
+    [Fact]
+    public async Task Alternating_pulls_of_a_stale_instance_and_the_current_one_never_make_the_stale_report_count()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (page, backup) = await DeletedAfterABackupOfB(w);
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup, replace: false);
+        await w.Heal(w.A, b2);
+        await w.Handshake(w.A, b2);
+        await w.Handshake(b2, w.A);
+        await w.Pull(w.A, b2);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+
+        await w.Heal(w.A, w.B);
+        await w.Handshake(w.B, w.A);
+        await w.Pull(w.A, b2);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Handshake(w.B, w.A);
+        await w.Handshake(b2, w.A);
+        await w.Handshake(w.B, w.A);
+        await w.Pull(w.A, b2);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        Assert.False((await w.Registers(b2)).PurgeSet.ContainsKey(page.Id));
+
+        await w.Pull(b2, w.A);
+        await w.Handshake(b2, w.A);
+        await w.Handshake(w.B, w.A);
+        await w.Pull(w.A, b2);
+        Assert.Contains(page, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+    }
+
+    // K-1 and X-3 (pins that a stale instance's report replaces nothing, so that pruning and retention
+    // go on from the current incarnation's): B#2, restored beside a running B#1, has replayed the
+    // delete from A and reported it, and A has pulled from B#2. B#1, not yet fenced, then pulls from
+    // A, naming itself current with its own report; A knows it retired, keeps B#2's report, purges p
+    // and prunes what B#2 acknowledged.
+    [Fact]
+    public async Task A_stale_instances_report_replaces_nothing_and_retention_and_pruning_go_on()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (page, backup) = await DeletedAfterABackupOfB(w);
+        var streamA = await w.CurrentStream(w.A);
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup, replace: false);
+        await w.Heal(w.A, b2);
+        await w.Pull(b2, w.A);
+        await w.Handshake(b2, w.A);
+        await w.Pull(w.A, b2);
+        AssertSetup((await w.Replication(w.B)).ReadOnly is null, "B#1 not yet to have fenced itself");
+
+        await w.Heal(w.A, w.B);
+        await w.Handshake(w.B, w.A);
+        Assert.Contains(page, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        Assert.Contains((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Coordinates.Stream == streamA);
+    }
+
+    // K-1 (pins that a report from an incarnation this site learns of in the same request counts at
+    // once): A's early rows age; B is backed up and A writes x after it. B#2, restored from the
+    // backup and opened degraded, first reaches A with a handshake, whose request names it and
+    // reports what its backup holds of A's stream. A, which learns of B#2 from that request, prunes
+    // at once the rows B#2 holds, and keeps x.
+    [Fact]
+    public async Task A_report_from_an_incarnation_learned_in_the_same_request_counts_at_once()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var streamA = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.B);
+        var x = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "x", "X"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup);
+        await w.Heal(w.A, b2);
+        await w.Handshake(b2, w.A);
+
+        var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
+        Assert.Contains(pruned, c => c.Coordinates.Stream == streamA);
+        Assert.DoesNotContain(pruned, c => x.Changes.Any(l => l.Id == c.Id));
+    }
+
+    // X-3 and P-9 (pins that a stale instance's rule version neither stops nor allows a purge): as
+    // above, B#2 has replayed and reported the delete, and B#1 still runs, each on a build of its
+    // own. Only the rule version B#2 states decides: A, on version 1, purges p when B#2 runs version
+    // 1, whatever B#1 runs, and does not when B#2 runs version 2.
+    [Theory]
+    [InlineData(1, 2, true)]
+    [InlineData(2, 1, false)]
+    public async Task A_stale_instances_rule_version_neither_stops_nor_allows_a_purge(int currentRuns, int staleRuns, bool purges)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (page, backup) = await DeletedAfterABackupOfB(w);
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup, replace: false);
+        await w.SetBuild(b2, Builds.Rules(currentRuns, 1));
+        await w.SetBuild(w.B, Builds.Rules(staleRuns, 1));
+        await w.Heal(w.A, b2);
+        await w.Pull(b2, w.A);
+        await w.Handshake(b2, w.A);
+        await w.Pull(w.A, b2);
+
+        await w.Heal(w.A, w.B);
+        await w.Handshake(w.B, w.A);
+        Assert.Equal(purges, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued.Contains(page));
+    }
+
+    // X-3 (pins that a pull answered by a stale instance of the peer does not make the peer current):
+    // B#2, restored beside a running B#1 from a backup older than A's delete of p, replays the delete,
+    // reports it, and A pulls from B#2. B#2 then restores p, which A has not seen. A pulls from B#1,
+    // whose answer reports heads that know nothing of B#2's restore. A, whose last pull from the
+    // peer's current incarnation reported less than B#2 holds, purges nothing.
+    [Fact]
+    public async Task A_pull_answered_by_a_stale_instance_does_not_make_the_peer_current()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (page, backup) = await DeletedAfterABackupOfB(w);
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup, replace: false);
+        await w.Heal(w.A, b2);
+        await w.Pull(b2, w.A);
+        await w.Handshake(b2, w.A);
+        await w.Pull(w.A, b2);
+        await w.ActAssertCommitted(new Restore(b2, w.Admin, page));
+        await w.Handshake(w.A, b2);
+
+        await w.Heal(w.A, w.B);
+        await w.Pull(w.A, w.B);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Settle();
+        Assert.False((await w.Registers(b2)).PurgeSet.ContainsKey(page.Id));
+    }
+
+    // K-3 (pins activity audit retention after the peer's restore; the recheck's 3c): A writes an
+    // activity event and B#1 acknowledges it; B is restored from a backup taken before, opened
+    // degraded. Past the period A keeps the event while B#2 has not reported it, and removes it once
+    // B#2 has replayed it and reported.
+    [Fact]
+    public async Task Activity_audit_retention_waits_for_the_restored_peers_own_acknowledgement()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new WriteAuditEvent(w.A, w.Admin, AuditClass.Activity, "probe.activity"));
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromDays(731));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup);
+        await w.Heal(w.A, b2);
+        await w.Handshake(w.A, b2);
+        await w.Handshake(b2, w.A);
+        await w.RunJob(w.A, SiteJob.Retention);
+        Assert.Equal(1, (await w.Registers(w.A)).AuditEvents.Values.Count(a => a.Class == AuditClass.Activity));
+
+        await w.Pull(b2, w.A);
+        await w.Handshake(b2, w.A);
+        await w.RunJob(w.A, SiteJob.Retention);
+        Assert.Equal(0, (await w.Registers(w.A)).AuditEvents.Values.Count(a => a.Class == AuditClass.Activity));
+    }
+
     /// <summary>
     /// B backed up; then A deletes p, B acknowledges the delete, and 91 days pass at both sites with
     /// the world settled: B#1's last report acknowledges the delete.
@@ -177,9 +371,9 @@ public sealed class RestoredAcknowledgementTests
         return (page, backup);
     }
 
-    private static async Task<SiteRef> RestoredDegraded(SpecWorld w, BackupRef backup)
+    private static async Task<SiteRef> RestoredDegraded(SpecWorld w, BackupRef backup, bool replace = true)
     {
-        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true, ReplaceInstance = replace });
         AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"the restore to open degraded ({restored.Step})");
         return restored.Instance;
     }

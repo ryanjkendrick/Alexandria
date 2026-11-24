@@ -72,6 +72,28 @@ public sealed class RetentionDirectTests
         Assert.Equal(answer == RefusalReason.Deregistered ? ReadOnlyCause.DeregisteredByPeer : null, retention.StoppedBy?.ReadOnly);
     }
 
+    // K-1 (pins what a request credited to no incarnation is taken as, as a build from before the
+    // request named the incarnation its report is credited to would send): p deleted at A,
+    // acknowledged by B and aged. A request from B naming no incarnation, acknowledging nothing, is
+    // answered, but its report is neither kept nor counted: A keeps B's last report and purges p.
+    [Fact]
+    public async Task A_report_credited_to_no_incarnation_is_neither_kept_nor_counted()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var page = await DeletedPageAcknowledgedAndAged(a, b, admin);
+        var before = (await a.Read(r => r.Peers(default))).Single(p => p.Site == DirectSite.SiteB);
+
+        var request = new PullRequest(b.Clock.GetUtcNow(), ReplicationProtocol.Version, RulesStated.Of(BuildProfile.Current.Rules), [], []);
+        Assert.IsType<PullAnswer>(ReplicationMessage.FromBytes(await a.Site.Respond(DirectSite.SiteB, request.ToBytes(), Cancel)));
+
+        var after = (await a.Read(r => r.Peers(default))).Single(p => p.Site == DirectSite.SiteB);
+        Assert.Equal(before.LastReportedWatermarks, after.LastReportedWatermarks);
+        Assert.Equal(before.WatermarksReportedBy, after.WatermarksReportedBy);
+        Assert.Equal(new[] { page }, (await a.Site.RunRetention(Cancel)).Purged);
+    }
+
     // X-7 inherited (pins that a retention pass the site stops part way keeps what it committed):
     // two deleted pages are due; A's wall clock jumps ahead as the second purge begins, so the guard
     // of T-5 refuses it. The first purge stands and the pass says why it stopped; once the clock is
