@@ -99,4 +99,77 @@ public sealed class DerivedOrphanTests
         await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, s2, profile2, EmbeddingSpaceRole.Warming));
         await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, s2, profile2, EmbeddingSpaceRole.Active));
     }
+
+    // Decision 44 (G-5): every use of the predicate agrees for each kind of source, a page revision, a
+    // document version and an attachment: B's set is discarded at step 4, no site finds the orphan
+    // embeddable, queues it or keeps its vectors, and a local embedding is refused. Moved back into a
+    // project that stands, it is embeddable again, queued, and embedded.
+    [Theory]
+    [InlineData("revision")]
+    [InlineData("version")]
+    [InlineData("attachment")]
+    public async Task Every_use_of_the_predicate_agrees_on_an_orphan_of_each_kind_and_a_move_back_makes_it_embeddable(string kind)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var other = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "other", "Other"))).Value;
+        var (source, root) = await SourceOfKind(w, kind, d);
+        var g = (await PublishAssertCommitted(w, w.A, source, root, d.Configuration, Chunks("text of " + kind))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await EmbedAssertCommitted(w, w.A, source, root, g.Generation, d.Space);
+        AssertSetup((await VectorsOf(w, w.A, d.Space, g.OutputHash)).Count >= 1, "A to hold g's vectors before the orphaning");
+        await w.ActAssertCommitted(new Move(w.B, w.Admin, root, other));
+        var fromB = (await EmbedAssertCommitted(w, w.B, source, root, g.Generation, d.Space, vectorSeed: 1)).Last();
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(other), "removed"));
+        await w.Heal(w.A, w.B);
+        await w.Pull(w.A, w.B);
+        Assert.Equal(ChangeDisposition.Discarded(4), await w.Disposition(w.A, fromB));
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            AssertSetup((await w.Report(site)).Orphaned.Contains(root), $"the {kind}'s {root.Kind} orphaned at {site}");
+            Assert.Empty((await w.Projections(site)).Sources[source.Id].EmbeddableIn);
+            var reconciled = await w.RunJob(site, SiteJob.EmbeddingReconciler);
+            Assert.DoesNotContain(reconciled.QueuedForLocalEmbedding, q => q.Source == source);
+            Assert.Empty(await VectorsOf(w, site, d.Space, g.OutputHash));
+        }
+
+        (await w.Act(new PublishEmbeddings(w.A, w.Jobs, source, root, g.Generation, d.Space))).AssertRefused(RefusalKind.Invalid);
+
+        await w.ActAssertCommitted(new Move(w.A, w.Admin, root, d.Project));
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.False((await w.Report(site)).Orphaned.Contains(root), $"X-2: the {kind}'s {root.Kind} is no orphan at {site} once moved back.");
+            Assert.Contains(d.Space, (await w.Projections(site)).Sources[source.Id].EmbeddableIn);
+        }
+
+        Assert.Contains(new SourceInSpace(source, d.Space), (await w.RunJob(w.A, SiteJob.EmbeddingReconciler)).QueuedForLocalEmbedding);
+        await EmbedAssertCommitted(w, w.A, source, root, g.Generation, d.Space, vectorSeed: 2);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.NotEmpty(await VectorsOf(w, site, d.Space, g.OutputHash));
+        }
+    }
+
+    /// <summary>A source of the kind named, in the project of the world, with its page or document.</summary>
+    private static async Task<(EntityRef Source, EntityRef Root)> SourceOfKind(SpecWorld w, string kind, DerivedWorld d)
+    {
+        switch (kind)
+        {
+            case "revision":
+                return (d.Revision, d.Page);
+            case "version":
+                {
+                    var created = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, d.Project, "Doc", "doc.txt", "document text"))).Value;
+                    return (created.Version, created.Document);
+                }
+
+            default:
+                return ((await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, d.Page, "a.txt", "attached text"))).Value, d.Page);
+        }
+    }
 }

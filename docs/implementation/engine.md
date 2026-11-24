@@ -288,8 +288,13 @@ every change passes (its dependencies are its source and space); steps 3 to 9 ar
 its stream's applied watermark (decision 44): `Watermarks.HoldingTheWatermark` names the reasons that
 do, every one but step 9, and passes them to the port (`ISiteReader.LowestBuffered`), so the restore's
 open check, lag, the positions a pull acknowledges, a project delete's record and a seed's starting
-cursors, which all read the watermark, pass it too. A waiting set is judged again by every exchange's
-handshake, with the whole buffer (T-4), and in the transaction of
+cursors, which all read the watermark, pass it too. The watermark of a stream is recomputed in the
+transaction in which a change of it enters the buffer, leaves it or changes its reason there: the
+receiver adds the stream to those it recomputes whenever a change judged again waits on for another
+reason, whichever caller judged it (a handshake, a batch's judging of its stream's skew, the
+override, a release by an arrival, a local write or a job). It falls in one case only, when an older
+build judges a waiting set again as unknown, and then at once. A waiting set is judged again by every
+exchange's handshake, with the whole buffer (T-4), and in the transaction of
 any generation event of its source (`ApplyContext.GenerationEvents`): a publication or replacement,
 an embedding applied, a collection, a re-derivation that stores chunks, a chunk set obtained; a
 receiver does it in `Receiver.JudgeWaitingAgain`, a local write in `StampedWriter.Settle`, and the
@@ -374,7 +379,11 @@ unreachable.
 
 The engine moves each machine's wall clock, boot and two monotonic readings exactly as
 `Semantics.cs` says. Running time (K-2) is the product's to keep, derived from the awake reading
-between a start and the next stop. The engine guarantees the order: for `RestartService` and
+between a start and the next stop. Every transaction of the service ends through one wrapper of the
+exclusion (`SiteService.KeepingRunTime`): a committing transaction stores the counter at least at
+the running time it ended at, so no running-time reading a site stores (a change's storing, a
+buffering, a removal, a holding, an inactivity, a peer's last contact) exceeds the counter it
+stores, and a backup, a seed or a crash never holds a reading above its own counter (since P0-15). The engine guarantees the order: for `RestartService` and
 `Reboot` it calls `Stop`, then moves the clocks, then calls `Start`, so the product never sees the
 downtime while running. A step on every instance moves stopped instances' clocks too but starts
 only the instances that were running, so a replaced or stopped instance stays down; this departs

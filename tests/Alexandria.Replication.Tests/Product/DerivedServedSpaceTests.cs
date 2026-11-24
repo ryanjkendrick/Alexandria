@@ -145,6 +145,23 @@ public sealed class DerivedServedSpaceTests
         Assert.DoesNotContain(g2.Generation, collected.GenerationsCollected);
     }
 
+    // Decision 44 (G-6; pins a warming space as served): the vectors in a space warming here are kept
+    // by the reconciler, and make their generation semantically active there.
+    [Fact]
+    public async Task A_warming_spaces_vectors_are_kept_and_make_their_generation_semantically_active()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A);
+        var (s2, profile2) = await CreateSpaceAssertCommitted(w, w.A, OtherSpaceSpec, "Other embedding");
+        var g = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("text"))).Value;
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, s2, profile2, EmbeddingSpaceRole.Warming));
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g.Generation, s2);
+        var reconciled = await w.RunJob(w.A, SiteJob.EmbeddingReconciler);
+        Assert.DoesNotContain(new SourceInSpace(d.Revision, s2), reconciled.VectorsRemoved);
+        Assert.NotEmpty(await VectorsOf(w, w.A, s2, g.OutputHash));
+        Assert.Contains(new SourceInSpace(d.Revision, s2), (await w.Derived(w.A)).SemanticallyActive.Keys);
+    }
+
     /// <summary>B rebuilt from a seed of A, opened; it serves no space until told.</summary>
     private static async Task<SiteRef> SeededFromA(SpecWorld w)
     {
