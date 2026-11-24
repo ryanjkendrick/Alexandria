@@ -1080,6 +1080,10 @@ that is past the minimum age, in which such a set waits, is reported with the se
 until the set leaves the buffer. Purge changes, and stubs that a purge accounts for, are pruned as
 any other row is: what is never pruned is the purge set (X-1).
 
+A site in maintenance prunes nothing, as it purges nothing by retention (X-3) and removes no audit
+event (K-3): the jobs that remove wait until it has opened. A restoring site gains nothing by
+removing before it opens, and what it would decide on is what its loaded rows record.
+
 **K-2. Destructive ages must pass on two clocks.** For any decision that removes data (X-3, K-1,
 K-3, G-6), the minimum age must have passed on both of these:
 
