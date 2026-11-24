@@ -762,15 +762,17 @@ the freshness window can still lose to the purge, as one made a moment after the
 
 The freshness window is measured on both clocks of K-2, the wall clock and the running-time counter,
 and a pull stamped later than the deciding site's wall clock is not fresh: one clock alone must not
-make a stale pull look fresh. A pull counts only if the incarnation now current at this site
-completed it, which the site records with the pull: a restored site counts no pull its loaded rows
-record, and a seeded site has none, so each purges nothing by retention until an exchange of its own
-has completed, however it opened. A site opened isolated or in maintenance takes part in no exchange
-and treats no peer as current. The rule version is the peer's latest report: the one in the pull
-this site last completed from it, or the one in the peer's own pull request if that came later.
-While a site has one peer, everything in its buffer came through that peer, and any buffered change
-but the set named above stops the purge. Each retention purge is written with an administrative
-audit event that names the entity purged, in the purge's transaction.
+make a stale pull look fresh. A pull has completed when the peer has answered it and this site has
+applied up to the heads the peer reported in it: an answer alone, or a pull stopped part-way, makes
+no peer current. A pull counts only if the incarnation now current at this site completed it, which
+the site records with the pull: a restored site counts no pull its loaded rows record, and a seeded
+site has none, so each purges nothing by retention until an exchange of its own has completed,
+however it opened. A site opened isolated or in maintenance takes part in no exchange and treats no
+peer as current. The rule version is the peer's latest report: the one in the pull this site last
+completed from it, or the one in the peer's own pull request if that came later. While a site has
+one peer, everything in its buffer came through that peer, and any buffered change but the set named
+above stops the purge. Each retention purge is written with an administrative audit event that names
+the entity purged, in the purge's transaction.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
 purge per page and document it holds, then the project, each applied in its own transaction. When
@@ -1039,8 +1041,14 @@ A site holds its own current stream and keeps no cursor for it to report: a chan
 incarnation known as a peer's current one is acknowledged by that peer. Once that incarnation is
 known to be retired, only the cursor the peer reports counts, which after a restore may be lower
 than before: an acknowledgement can fall, what was pruned on the higher one stands, and nothing
-assumes that acknowledgements only rise. A backup older than the minimum age may therefore need
-history its peer has pruned; it is then refused by the pruned-history check and the site is seeded.
+assumes that acknowledgements only rise. An acknowledgement counts only while the incarnation of the
+peer that reported it is the peer's current one as this site knows it: once that incarnation is
+known to be retired, the peer has acknowledged nothing, for pruning or for X-3, until its current
+incarnation reports. The restored peer may never have seen what its earlier instance acknowledged.
+Until this site learns of the restore it reads the old report: what it prunes then is met by the
+pruned-history check, and what it purges then is the restore inside the freshness window that X-3
+accepts. A backup older than the minimum age may therefore need history its peer has pruned; it is
+then refused by the pruned-history check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is a message's
