@@ -136,6 +136,12 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting, WaitingSince = WaitingSince };
 }
 
+/// <summary>X-6, K-3: what a site recorded when it removed a revision, version or attachment row with its page or document: the entity it belonged to and, for a revision or version, the stub fields.</summary>
+internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? Stub);
+
+/// <summary>P0-11: an adoption refused as uncorroborated (T-5) is attempted again when the restore is completed, with what it was given the first time.</summary>
+internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
+
 /// <summary>What a pull's answer reported, held until the pull has completed (X-3).</summary>
 internal sealed record PendingPull(IncarnationId By, IReadOnlyDictionary<OriginStream, Sequence> Heads, RuleVersions Rules);
 
@@ -294,6 +300,11 @@ internal sealed class ReferenceStore
     /// <summary>Site-local (K-2): when, in running time, a seed was imported that holds each message in the redacted form; the age of a redaction there runs from the import.</summary>
     public Dictionary<EntityId, RunningTime> SeededRedacted { get; private set; } = [];
 
+    /// <summary>X-6: the rows removed with their page or document, with what an expunge of them still needs; kept apart from the change rows, which pruning folds away.</summary>
+    public Dictionary<EntityId, RemovedRow> RemovedRows { get; private set; } = [];
+
+    public PendingAdoption? PendingAdoption { get; set; }
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -355,6 +366,8 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        RemovedRows = new(RemovedRows),
+        PendingAdoption = PendingAdoption,
         SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
         RemovalLog = [.. RemovalLog],
@@ -405,6 +418,8 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        RemovedRows = other.RemovedRows;
+        PendingAdoption = other.PendingAdoption;
         SeededRedacted = other.SeededRedacted;
         DeregisteredByPeer = other.DeregisteredByPeer;
         RemovalLog = other.RemovalLog;

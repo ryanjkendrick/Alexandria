@@ -194,8 +194,10 @@ internal sealed partial class SiteLogic
         {
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.
             var removals = new List<RowRemoval>();
-            Recomputation.Registers(Counted(), Store.BaseRows, removals);
+            var gone = new List<RemovedRow>();
+            Recomputation.Registers(Counted(), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
+            Remember(gone);
             Store.BaseRows = Rows();
             foreach (var record in pruned)
             {

@@ -222,6 +222,11 @@ internal sealed partial class SiteLogic
 
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
+        if (refused is not null)
+        {
+            Store.PendingAdoption = new PendingAdoption(peer, MaxHlc(seed.Rows), true, seed.Exporter, null);
+        }
+
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
@@ -234,9 +239,11 @@ internal sealed partial class SiteLogic
     public RestoreReport Restore(RestoreBackup restore, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.Mode = SiteMode.Maintenance;
-        var refused = Adopt(peer, Store.LastHlc is { } held && Store.Incarnation is not null ? held : null, false, null);
+        var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
+        var refused = Adopt(peer, lastLoaded, false, null);
         if (refused is not null)
         {
+            Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore);
             return refused;
         }
 
@@ -328,8 +335,20 @@ internal sealed partial class SiteLogic
 
         if (Store.AdoptionRefused)
         {
-            // A load that was refused as uncorroborated and not adopted: completing it answers as the refused load did.
-            return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
+            // A load that was refused as uncorroborated and not adopted: completing it attempts the adoption again with what it was given,
+            // and answers as the refused load did while the time is still not corroborated (ruled in P0-11).
+            if (Store.PendingAdoption is not { } pending || Adopt(pending.Peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is not null)
+            {
+                return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
+            }
+
+            Store.PendingAdoption = null;
+            if (pending.Restore is { Rejoin: false })
+            {
+                Store.Mode = SiteMode.OpenIsolated;
+                Store.RestoreStep = RestoreStep.OpenIsolated;
+                return Report(RestoreStep.OpenIsolated);
+            }
         }
 
         if (IsFenced)
