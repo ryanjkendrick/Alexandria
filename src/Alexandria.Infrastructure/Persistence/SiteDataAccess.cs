@@ -307,6 +307,51 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return found;
     }
 
+    public async Task<IReadOnlyList<DerivationGenerationRow>> GenerationsOf(EntityRef source, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<DerivationGenerationRow>().AsNoTracking().Where(g => g.Source == source).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<DerivationGenerationRow>> GenerationsUnder(EntityRef root, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<DerivationGenerationRow>().AsNoTracking().Where(g => g.SourceRoot == root).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<ChunkRow>> ChunksOf(EntityId generation, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<ChunkRow>().AsNoTracking().Where(c => c.GenerationId == generation).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Ordinal)];
+    }
+
+    public async Task<IReadOnlyList<EmbeddingRow>> EmbeddingsOf(EntityId generation, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<EmbeddingRow>().AsNoTracking().Where(v => v.GenerationId == generation).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public Task<GenerationStoreRow?> GenerationStore(EntityId generation, CancellationToken cancellationToken) =>
+        context.Set<GenerationStoreRow>().AsNoTracking().SingleOrDefaultAsync(g => g.GenerationId == generation, cancellationToken);
+
+    public async Task<IReadOnlyList<GenerationStoreRow>> GenerationStores(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<GenerationStoreRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.GenerationId)];
+    }
+
+    public async Task<IReadOnlyList<EmbeddingSpaceStateRow>> SpaceRoles(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<EmbeddingSpaceStateRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.SpaceId)];
+    }
+
+    public async Task<IReadOnlyList<DueEmbeddingRow>> DueEmbeddings(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<DueEmbeddingRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Source).ThenBy(r => r.SpaceId)];
+    }
+
     public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
     {
         var rows = await context.Set<RejectedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);
@@ -445,6 +490,54 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         }
 
         await context.Set<RejectedChangeRow>().Where(r => r.ChangeId == change).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public Task Put(GenerationStoreRow store, CancellationToken cancellationToken) =>
+        Upsert(store, g => g.GenerationId == store.GenerationId, cancellationToken);
+
+    public async Task ForgetGeneration(EntityId generation, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<GenerationStoreRow>().Where(e => e.Entity.GenerationId == generation).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<GenerationStoreRow>().Where(g => g.GenerationId == generation).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public Task Put(EmbeddingSpaceStateRow role, CancellationToken cancellationToken) =>
+        Upsert(role, s => s.SpaceId == role.SpaceId, cancellationToken);
+
+    public async Task SetDueEmbeddings(IReadOnlyCollection<DueEmbeddingRow> due, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(due);
+        foreach (var entry in context.ChangeTracker.Entries<DueEmbeddingRow>().ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<DueEmbeddingRow>().ExecuteDeleteAsync(cancellationToken);
+        foreach (var row in due)
+        {
+            context.Add(row);
+        }
+    }
+
+    public async Task RemoveDueEmbedding(EntityRef source, EntityId? space, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<DueEmbeddingRow>()
+            .Where(e => e.Entity.Source == source && (space == null || e.Entity.SpaceId == space)).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        var rows = context.Set<DueEmbeddingRow>().Where(d => d.Source == source);
+        if (space is { } named)
+        {
+            rows = rows.Where(d => d.SpaceId == named);
+        }
+
+        await rows.ExecuteDeleteAsync(cancellationToken);
     }
 
     public Task Store(EntityId page, PageProjected projected, CancellationToken cancellationToken)

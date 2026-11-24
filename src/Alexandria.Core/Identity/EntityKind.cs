@@ -53,6 +53,12 @@ public readonly record struct EntityKind : IComparable<EntityKind>
     public static EntityKind Site { get; } = new("Site");
     public static EntityKind Setting { get; } = new("Setting");
 
+    // Kinds of rows that no change of their own creates: the chunks of a generation and the vectors
+    // of an embedding set, published with their set and sharing its coordinates (N-3). They name
+    // rows, and so a removal (K-3); a change of either kind is one this release does not know.
+    public static EntityKind Chunk { get; } = new("Chunk");
+    public static EntityKind Embedding { get; } = new("Embedding");
+
     /// <summary>Every kind this release knows, in the order of the X-9 table.</summary>
     public static IReadOnlyList<EntityKind> Known { get; } =
     [

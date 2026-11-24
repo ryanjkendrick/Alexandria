@@ -143,6 +143,32 @@ public interface ISiteReader
 
     /// <summary>The projected values stored for projects (P-3, P-6), as <see cref="PagesProjected"/>.</summary>
     Task<IReadOnlyDictionary<EntityId, ProjectProjected>> ProjectsProjected(IReadOnlyCollection<EntityId>? projects, CancellationToken cancellationToken);
+
+    // ---- Derived data (G-1 to G-8) --------------------------------------------------------------
+
+    /// <summary>The generation rows of one source, read by a query on it, in key order.</summary>
+    Task<IReadOnlyList<DerivationGenerationRow>> GenerationsOf(EntityRef source, CancellationToken cancellationToken);
+
+    /// <summary>The generation rows of the sources of one page or document, read by a query on it, in key order.</summary>
+    Task<IReadOnlyList<DerivationGenerationRow>> GenerationsUnder(EntityRef root, CancellationToken cancellationToken);
+
+    /// <summary>The chunks of one generation this site holds, in ordinal order.</summary>
+    Task<IReadOnlyList<ChunkRow>> ChunksOf(EntityId generation, CancellationToken cancellationToken);
+
+    /// <summary>The vectors this site holds on the chunks of one generation, in every space, in key order.</summary>
+    Task<IReadOnlyList<EmbeddingRow>> EmbeddingsOf(EntityId generation, CancellationToken cancellationToken);
+
+    /// <summary>What this site holds of one generation (site-local), if it holds its row.</summary>
+    Task<GenerationStoreRow?> GenerationStore(EntityId generation, CancellationToken cancellationToken);
+
+    /// <summary>What this site holds of every generation, in key order.</summary>
+    Task<IReadOnlyList<GenerationStoreRow>> GenerationStores(CancellationToken cancellationToken);
+
+    /// <summary>The role every embedding space has at this site, with the profile it runs for it (site-local).</summary>
+    Task<IReadOnlyList<EmbeddingSpaceStateRow>> SpaceRoles(CancellationToken cancellationToken);
+
+    /// <summary>What the reconciler has queued for local embedding (site-local).</summary>
+    Task<IReadOnlyList<DueEmbeddingRow>> DueEmbeddings(CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -225,6 +251,21 @@ public interface ISiteWriter : ISiteReader
 
     /// <summary>Removes the record of the rejection of a change, if there is one.</summary>
     Task RemoveRejection(ChangeId change, CancellationToken cancellationToken);
+
+    /// <summary>Records what this site holds of a generation, or replaces the record (site-local).</summary>
+    Task Put(GenerationStoreRow store, CancellationToken cancellationToken);
+
+    /// <summary>Forgets what this site held of a generation, as its row is purged (X-5; site-local).</summary>
+    Task ForgetGeneration(EntityId generation, CancellationToken cancellationToken);
+
+    /// <summary>Records the role an embedding space has at this site, or replaces it (site-local).</summary>
+    Task Put(EmbeddingSpaceStateRow role, CancellationToken cancellationToken);
+
+    /// <summary>Replaces what the reconciler has queued for local embedding with <paramref name="due"/> (site-local).</summary>
+    Task SetDueEmbeddings(IReadOnlyCollection<DueEmbeddingRow> due, CancellationToken cancellationToken);
+
+    /// <summary>Takes one source off the queue for local embedding, in one space or, with none named, in every space.</summary>
+    Task RemoveDueEmbedding(EntityRef source, EntityId? space, CancellationToken cancellationToken);
 
     /// <summary>Writes what the transaction has written so far, inside it, so that later reads see it.</summary>
     Task Flush(CancellationToken cancellationToken);
