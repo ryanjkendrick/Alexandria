@@ -970,11 +970,12 @@ current again (X-6) without chunks gets them back by G-8.
 A space that is neither active nor warming at a site is not served there. The site keeps no vectors
 in it: the reconciler removes any it holds, and such a space makes no generation semantically
 active, so the vectors of a space that was cut over from do not keep their chunks for ever. A site
-that serves no space at all, as a seeded site before it is told what it serves (R-7), removes
-nothing on this ground: the vectors its seed carried wait for the role, and go from every other
-space once it is given one. A site may keep more than this rule asks, as it keeps the chunks of a
-deleted page's current revision while it holds the page: what is kept beyond is never selected, and
-the claim is over selection.
+that has never been given a role for any space, as a seeded site before it is told what it serves
+(R-7), removes nothing on this ground: the vectors its seed carried wait for the role, and go from
+every other space once it is given one. A site that retires its only space has been told, and keeps
+no vectors. A site may keep more than this rule asks, as it keeps the chunks of a deleted page's
+current revision while it holds the page: what is kept beyond is never selected, and the claim is
+over selection.
 
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
 written by each site about itself (R-7). Whether a site waits for vectors from an origin or embeds
