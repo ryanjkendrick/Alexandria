@@ -242,8 +242,8 @@ and are excluded from every project's allow-list until a project Admin adds them
 Model files are not part of this repository and are governed by their own licences, which are
 separate from the MIT licence of Alexandria and **outside the project's dependency licence
 policy** (see [third-party-dependencies.md](third-party-dependencies.md#model-licences)). Some
-widely used models, including the Gemma family, are distributed under terms that include use
-restrictions. Operators must check that a model's terms permit their intended use before
+widely used models, earlier releases of the Gemma family among them, are distributed under terms
+that include use restrictions. Operators must check that a model's terms permit their intended use before
 deploying it; the admin UI shows the licence file shipped with each registered model.
 
 Model loading is not instant: a 16 GB GGUF takes tens of seconds from SSD and minutes from HDD.
