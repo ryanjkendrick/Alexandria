@@ -104,6 +104,29 @@ public sealed class ClockModelTests
         Assert.False((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent, "X-3: a pull stamped later than the wall clock is not fresh.");
     }
 
+    // ---- K-2 -------------------------------------------------------------------------------------
+
+    // The service has run for three hours when A writes, and A is backed up straight after: the
+    // counter a backup holds is at least every reading it stores, because a transaction that stores a
+    // reading stores the counter at that reading. Restored on the same machine, no row of the log
+    // carries a reading beyond the restored site's counter.
+    [RuleFact("K-2")]
+    public async Task K2_a_backup_never_holds_a_running_time_reading_beyond_the_counter_it_holds()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromHours(3));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "late", "Late"));
+        var backup = await w.TakeBackup(w.A);
+
+        var restored = await w.Restore(new RestoreBackup(backup));
+
+        var counter = (await w.Replication(restored.Instance)).Clocks.RunningTime;
+        var log = await w.Log(restored.Instance);
+        AssertSetup(log.Changes.Count > 0, "the restored log to hold rows");
+        Assert.All(log.Changes, row => Assert.True(counter - row.StoredRunTime >= TimeSpan.Zero, "K-2: no reading a site stores exceeds the counter it stores."));
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 }

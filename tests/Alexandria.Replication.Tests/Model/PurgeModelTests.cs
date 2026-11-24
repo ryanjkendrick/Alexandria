@@ -66,6 +66,31 @@ public sealed class PurgeModelTests
         Assert.Contains(report.AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes), c => c.Id == written.Message.Id);
     }
 
+    // The message is redacted in a seed taken at B, which holds no purge: a seeded site counts the
+    // bound from the import, and reports the message with its prompt source, and no change, since
+    // it holds no log.
+    [RuleFact("D-10", "K-2")]
+    public async Task D10_a_seeded_sites_redacted_message_is_reported_once_the_bound_has_passed_since_the_import()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var written = await WriteAndExpungeAssertCommitted(w);
+        await w.PullThrough(w.B, w.A, written.Message);
+        await w.Elapse(PastTheBound);
+        var seeded = await w.SeedFrom(w.B, w.A);
+        AssertSetup(seeded.Step == RestoreStep.Open, "the seeded site to open");
+        AssertSetup((await w.Registers(seeded.Instance)).Messages[written.Row.Id].IsRedacted, "the message to be redacted in the seed");
+        AssertSetup(!(await w.Registers(seeded.Instance)).PurgeSet.ContainsKey(written.Page.Id), "the seed not to hold the purge");
+
+        (await w.Report(seeded.Instance)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Elapse(BeforeTheBound);
+        (await w.Report(seeded.Instance)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Elapse(PastTheBound - BeforeTheBound);
+        var alerts = (await w.Report(seeded.Instance)).AssertAlertActive(AlertKind.RedactionWithoutExpunge);
+        Assert.Contains(alerts.SelectMany(a => a.Subjects), s => s == written.Source);
+    }
+
     // ---- K-1: a redaction that no expunge accounts for is kept -------------------------------------
 
     [RuleFact("K-1", "D-10")]
@@ -128,6 +153,67 @@ public sealed class PurgeModelTests
         (await w.Act(new Expunge(w.A, w.Admin, ExpungeTarget.Of(never), "never held"))).AssertRefused(RefusalKind.Invalid);
 
         Assert.Equal(before, (await w.Log(w.A)).Changes.Count);
+    }
+
+    // ---- X-7: an expunge that stops keeps what it committed ---------------------------------------
+
+    // A project and three pages are expunged at A while A's wall clock jumps ahead, which makes A
+    // refuse writes at some step. Whatever the order, an expunge that reports a refusal reports the
+    // purges that committed before it, and they are final: each is in A's purge set, expunged, and
+    // none of the others is.
+    [RuleFact("X-7", "T-5")]
+    public async Task X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them()
+    {
+        var jump = TimeSpan.FromHours(1);
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var prepared = new Dictionary<int, EntityRef[]>();
+        var partial = 0;
+
+        await w.Race<WriteOutcome<ExpungeResult>, Done>(
+            "an expunge of a project and its pages at A against a jump of A's wall clock",
+            async (world, repetition) =>
+            {
+                if (repetition > 0)
+                {
+                    await world.Clock(world.A, new ClockStep.JumpWallClock(-jump));
+                }
+
+                var project = (await world.ActAssertCommitted(new CreateProject(world.A, world.Admin, $"race{repetition}", "Race"))).Value;
+                var pages = new List<EntityRef>();
+                for (var i = 0; i < 3; i++)
+                {
+                    pages.Add((await world.ActAssertCommitted(new CreatePage(world.A, world.Admin, project, $"Page {i}", "text"))).Value.Page);
+                }
+
+                prepared[repetition] = [project, .. pages];
+                return new RacePair<WriteOutcome<ExpungeResult>, Done>(
+                    new Expunge(world.A, world.Admin, ExpungeTarget.Of(project), "removed"),
+                    new ChangeClock(world.A, new ClockStep.JumpWallClock(jump)));
+            },
+            async (world, run) =>
+            {
+                var set = (await world.Registers(world.A)).PurgeSet;
+                var held = prepared[run.Repetition];
+                var purgedHere = held.Where(e => set.TryGetValue(e.Id, out var row) && row.Expunge is not null).ToList();
+                if (run.First.IsCommitted)
+                {
+                    Assert.Equal(held.Length, purgedHere.Count);
+                    return;
+                }
+
+                Assert.Equal(RefusalKind.ReadOnly, run.First.Refusal!.Kind);
+                var reported = run.First.Result?.Purged ?? ValueList<EntityRef>.Empty;
+                Assert.Equal(purgedHere.OrderBy(e => e).ToList(), reported.OrderBy(e => e).ToList());
+                Assert.True(run.First.Changes.Count >= reported.Count, "the changes the write reports hold at least the purges it committed");
+                if (reported.Count > 0)
+                {
+                    partial++;
+                }
+            },
+            repetitions: 24);
+
+        Assert.True(partial > 0, "The race stopped no expunge part-way, so this run did not exercise the rule.");
     }
 
     // ---- helpers ---------------------------------------------------------------------------------
