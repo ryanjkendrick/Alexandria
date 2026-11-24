@@ -352,6 +352,62 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Source).ThenBy(r => r.SpaceId)];
     }
 
+    public Task<ReceiptRow?> Receipt(ReceiptKind kind, string key, CancellationToken cancellationToken) =>
+        context.Set<ReceiptRow>().AsNoTracking().SingleOrDefaultAsync(r => r.Kind == kind && r.Key == key, cancellationToken);
+
+    public async Task<IReadOnlyList<ChangeRow>> Stubs(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<ChangeRow>().AsNoTracking().Where(c => c.IsStub).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<MessageRow>> RedactedMessages(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<MessageRow>().AsNoTracking().Where(m => m.IsRedacted).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<AuditEventRow>> AuditEventsOf(AuditClass auditClass, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<AuditEventRow>().AsNoTracking().Where(a => a.Class == auditClass).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task Receive(ReceiptRow receipt, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(receipt);
+        var tracked = context.ChangeTracker.Entries<ReceiptRow>()
+            .Any(e => e.State != EntityState.Deleted && e.Entity.Kind == receipt.Kind && e.Entity.Key == receipt.Key);
+        if (!tracked && !await context.Set<ReceiptRow>().AsNoTracking().AnyAsync(r => r.Kind == receipt.Kind && r.Key == receipt.Key, cancellationToken))
+        {
+            context.Add(receipt);
+        }
+    }
+
+    public async Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<ReceiptRow>().Where(e => e.Entity.Kind == kind && e.Entity.Key == key).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<ReceiptRow>().Where(r => r.Kind == kind && r.Key == key).ExecuteDeleteAsync(cancellationToken);
+    }
+
+    public async Task PruneChanges(OriginStream stream, Sequence through, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<ChangeRow>()
+            .Where(e => e.Entity.OriginSite == stream.Site && e.Entity.OriginIncarnation == stream.Incarnation && e.Entity.Sequence <= through)
+            .ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<ChangeRow>()
+            .Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation && c.Sequence <= through)
+            .ExecuteDeleteAsync(cancellationToken);
+    }
+
     public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
     {
         var rows = await context.Set<RejectedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);

@@ -94,6 +94,7 @@ public sealed partial class ProductSiteHost
                     ReportedRules = p.LastReportedRuleVersion is { } current && p.LastReportedMinimumRuleVersion is { } minimum
                         ? new RuleVersions(new RuleVersion(current), new RuleVersion(minimum))
                         : null,
+                    IsCurrent = seen.CurrentPeers.Contains(p.Site),
                 })),
             RestoreStep = seen.RestorePhase is not { } phase ? null
                 : seen.PrunedHistory && phase != RestorePhase.Open ? Simulation.RestoreStep.PrunedHistory
@@ -112,11 +113,16 @@ public sealed partial class ProductSiteHost
             })));
     }
 
+    /// <summary>
+    /// The product's alerts and figures. The report of D-10 of a redaction no expunge accounts for has
+    /// no kind in the contract, whose alerts were fixed before decision 43 added it: the product
+    /// raises it (<see cref="SiteAlertKind.RedactionWithoutExpunge"/>) and the host leaves it out.
+    /// </summary>
     public async Task<SiteReport> Report()
     {
         var seen = await _site.ObserveReport();
         var orphans = await _site.ObserveOrphans();
-        return new SiteReport(new ValueList<Alert>(seen.Alerts.Select(a => new Alert(Map(a.Kind), IsActive: true)
+        return new SiteReport(new ValueList<Alert>(seen.Alerts.Where(a => a.Kind != SiteAlertKind.RedactionWithoutExpunge).Select(a => new Alert(Map(a.Kind), IsActive: true)
         {
             Origin = a.Origin,
             Subjects = new ValueSet<EntityRef>(a.Subjects),
@@ -130,6 +136,7 @@ public sealed partial class ProductSiteHost
             Orphaned = new ValueSet<EntityRef>(orphans),
             ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(
                 seen.ConversationFlags.Select(f => new FlaggedConversation(f.Conversation, f.Request))),
+            OldestHeldBackByPeer = seen.OldestHeldBackByPeer,
         };
     }
 
@@ -392,8 +399,12 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.PeerBelowMinimumRuleVersion => AlertKind.PeerBelowMinimumRuleVersion,
         SiteAlertKind.GenerationOutputDiffers => AlertKind.GenerationOutputDiffers,
         SiteAlertKind.NoChunksWithRecordedHash => AlertKind.NoChunksWithRecordedHash,
+        SiteAlertKind.DeregisteredByPeer => AlertKind.DeregisteredByPeer,
+        SiteAlertKind.LostHistory => AlertKind.LostHistory,
+        SiteAlertKind.WaitingForUnknownPurge => AlertKind.WaitingForUnknownPurge,
+        SiteAlertKind.StubWithoutPurge => AlertKind.StubWithoutPurge,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 
-    private static RemovalKind Map(Stored.RemovalCause cause) => To<RemovalKind>(cause);
+    internal static RemovalKind Map(Stored.RemovalCause cause) => To<RemovalKind>(cause);
 }

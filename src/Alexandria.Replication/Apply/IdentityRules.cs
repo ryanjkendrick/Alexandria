@@ -251,7 +251,23 @@ internal static class IdentityRules
     }
 
     /// <summary>An audit event: immutable history (R-5), made at one site.</summary>
-    private static Task<ChangeDisposition> CreateAuditEvent(IRuleContext context, ChangeEnvelope change)
+    /// <summary>
+    /// An audit event, created once (R-5). This site keeps when it first stored it, apart from the
+    /// change row, so that the retention of activity events measures its age on both clocks once that
+    /// row is pruned (K-2, K-3).
+    /// </summary>
+    private static async Task<ChangeDisposition> CreateAuditEvent(IRuleContext context, ChangeEnvelope change)
+    {
+        var disposition = await CreateAuditEventRow(context, change);
+        if (disposition.Kind is DispositionKind.Applied or DispositionKind.Replayed)
+        {
+            await context.Received(ReceiptKind.AuditEvent, ReceiptKeys.Audit(change.EntityId));
+        }
+
+        return disposition;
+    }
+
+    private static Task<ChangeDisposition> CreateAuditEventRow(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<AuditEventPayload>(change);
         return RowRules.CreateOnce(context, change.EntityId, change, () => new AuditEventRow

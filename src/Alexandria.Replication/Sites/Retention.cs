@@ -1,0 +1,368 @@
+using System.Text.Json;
+using Alexandria.Core;
+using Alexandria.Core.Retention;
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
+using Alexandria.Replication.Changes;
+
+namespace Alexandria.Replication.Sites;
+
+/// <summary>
+/// What retention reads (K-1 to K-4, X-3), read together in one transaction: the registered peers,
+/// with what each last acknowledged and reported; the site rows, for which incarnation of each site
+/// is current and which are retired with what fence; this site's applied watermarks and whether
+/// anything holding a watermark waits in its buffer; its mode; and its clocks. Read under the
+/// exclusion that allocates sequences by a job that removes or purges, and outside it by an
+/// observation, which decides nothing.
+/// </summary>
+internal sealed class RetentionFacts
+{
+    private readonly IReadOnlyDictionary<SiteId, SiteRow> _sites;
+    private readonly IReadOnlyDictionary<OriginStream, Sequence> _applied;
+
+    private RetentionFacts(
+        IReadOnlyList<ReplicationPeerRow> peers,
+        IReadOnlyDictionary<SiteId, SiteRow> sites,
+        IReadOnlyDictionary<OriginStream, Sequence> applied,
+        bool holdingBuffered,
+        ServiceMode? mode,
+        OriginStream? ownStream,
+        DateTimeOffset wallClock,
+        RunningTime runningTime)
+    {
+        Peers = peers;
+        _sites = sites;
+        _applied = applied;
+        HoldingBuffered = holdingBuffered;
+        Mode = mode;
+        OwnStream = ownStream;
+        WallClock = wallClock;
+        RunningTime = runningTime;
+    }
+
+    /// <summary>The peers that hold retention: every site registered here and not deregistered, enabled or not, reachable or not (K-4).</summary>
+    public IReadOnlyList<ReplicationPeerRow> Peers { get; }
+
+    /// <summary>Something waits in the buffer for a reason that holds its stream's applied watermark (D-5): every reason but step 9 of D-4.</summary>
+    public bool HoldingBuffered { get; }
+
+    public ServiceMode? Mode { get; }
+
+    public OriginStream? OwnStream { get; }
+
+    public DateTimeOffset WallClock { get; }
+
+    public RunningTime RunningTime { get; }
+
+    public static async Task<RetentionFacts> Read(ISiteReader reader, DateTimeOffset wallClock, RunningTime runningTime, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        var counter = await reader.Counter(cancellationToken);
+        var state = await reader.State(cancellationToken);
+        var peers = (await reader.Peers(cancellationToken)).Where(p => p.IsPeer).ToList();
+        var sites = (await reader.Sites(cancellationToken)).ToDictionary(s => s.Id);
+        var applied = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
+        var holding = (await reader.Buffer(cancellationToken)).Any(b => Watermarks.HoldingTheWatermark.Contains(b.Reason));
+        return new RetentionFacts(peers, sites, applied, holding, state?.Mode, counter?.Stream, wallClock, runningTime);
+    }
+
+    /// <summary>
+    /// Whether <paramref name="peer"/> has acknowledged the change at <paramref name="coordinates"/>:
+    /// its applied watermark for that stream, as it reported it in its last pull from this site, has
+    /// reached it (K-1, X-3). The origin of a stream holds its own current stream, of which it keeps
+    /// no cursor to report: a change of the incarnation this site knows as the peer's current one is
+    /// acknowledged by the peer. Once that incarnation is known to be retired, the peer's report of
+    /// its cursor for it is what counts, which after a restore of the peer may be lower: an
+    /// acknowledgement can fall, and nothing here assumes it only rises.
+    /// </summary>
+    public bool Acknowledged(ReplicationPeerRow peer, Coordinates coordinates)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        var stream = coordinates.Stream;
+        if (stream.Site == peer.Site && IsCurrentIncarnation(stream))
+        {
+            return true;
+        }
+
+        return peer.LastReportedWatermarks.TryGetValue(stream, out var acknowledged) && acknowledged >= coordinates.Sequence;
+    }
+
+    /// <summary>Every registered peer has acknowledged the change at <paramref name="coordinates"/>; true at a site with no peer (K-4).</summary>
+    public bool AcknowledgedByEveryPeer(Coordinates coordinates) => Peers.All(p => Acknowledged(p, coordinates));
+
+    /// <summary>
+    /// K-1: the fence of a retired incarnation of a registered peer, for a stream of it, which this
+    /// site's copies are kept up to until the peer's cursor for the stream reaches it, because the
+    /// peer replays its own retired streams from them. Null for any other stream.
+    /// </summary>
+    public (ReplicationPeerRow Peer, Sequence Fence)? RetiredStreamOfPeer(OriginStream stream)
+    {
+        var peer = Peers.FirstOrDefault(p => p.Site == stream.Site);
+        return peer is not null && _sites.TryGetValue(stream.Site, out var row) && row.RetiredIncarnations.TryGetValue(stream.Incarnation, out var fence)
+            ? (peer, fence)
+            : null;
+    }
+
+    /// <summary>
+    /// X-3: whether a registered peer is current: replication with it is enabled; this site takes
+    /// part in exchanges (not opened isolated, not in maintenance); a pull from it completed within
+    /// the freshness window, on both clocks of K-2, so that a wall clock set back or time spent
+    /// switched off makes no stale pull look fresh; this site's applied watermarks cover the head
+    /// sequences it reported in that pull; and nothing waits in this site's buffer for a reason that
+    /// holds a watermark, an embedding set waiting under step 9 of D-4 apart. In phase 0 every
+    /// buffered change came through this site's one peer.
+    /// </summary>
+    public bool IsCurrent(ReplicationPeerRow peer, TimeSpan freshnessWindow)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        if (!peer.IsPeer || !peer.IsEnabled || Mode is ServiceMode.OpenIsolated or ServiceMode.Maintenance or null || HoldingBuffered)
+        {
+            return false;
+        }
+
+        if (peer.LastSuccessAt is not { } at || peer.LastSuccessRunTime is not { } atRunTime)
+        {
+            return false;
+        }
+
+        var wallAge = WallClock - at;
+        if (wallAge < TimeSpan.Zero || wallAge > freshnessWindow || RunningTime - atRunTime > freshnessWindow)
+        {
+            return false;
+        }
+
+        return peer.LastReportedHeads.All(h => h.Key == OwnStream || _applied.GetValueOrDefault(h.Key, Sequence.Zero) >= h.Value);
+    }
+
+    /// <summary>
+    /// The conditions of X-3 that do not depend on the entity: every registered peer is current, and
+    /// reported in its last completed pull the rule version this site runs (P-9). At a site with no
+    /// peer only the age conditions apply (K-4), so these hold.
+    /// </summary>
+    public bool PeersAllowPurges(TimeSpan freshnessWindow, BuildProfile build)
+    {
+        ArgumentNullException.ThrowIfNull(build);
+        return Peers.All(p => IsCurrent(p, freshnessWindow) && p.LastReportedRuleVersion == build.Rules.Current.Value);
+    }
+
+    private bool IsCurrentIncarnation(OriginStream stream) =>
+        _sites.TryGetValue(stream.Site, out var row)
+        && row.CurrentIncarnation == stream.Incarnation
+        && !row.RetiredIncarnations.ContainsKey(stream.Incarnation);
+}
+
+/// <summary>
+/// What a change row is to pruning (K-1), and what still reads it once it is old. A row is pruned
+/// only when every registered peer has acknowledged it and the minimum age has passed on both clocks
+/// of K-2; a copy of a retired incarnation of a peer is kept besides until the peer's cursor for that
+/// stream has reached the fence. And a row is kept whatever its age while something still reads it:
+/// a change waiting in the buffer, which is judged again from its row (D-5, D-9, D-4, whether or not
+/// it holds the watermark); a stub of which no entity of its scope is in the purge set, which the
+/// report of D-10 reads; and a message's change in the redacted form that no expunge here accounts
+/// for, whose storing the same report measures from. Pruning takes a prefix of each stream and stops
+/// at the first row it keeps, so that what a site holds of a stream runs without a gap from its first
+/// row to its head, which is where the pruned-history check says it can serve it from (restore step 3).
+/// </summary>
+internal static class Pruning
+{
+    public static bool MayPrune(
+        ChangeRow row,
+        RetentionFacts facts,
+        TimeSpan minimumAge,
+        IReadOnlySet<ChangeId> buffered,
+        IReadOnlySet<EntityId> purged,
+        IReadOnlySet<EntityId> expunged)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        ArgumentNullException.ThrowIfNull(facts);
+        if (buffered.Contains(row.Id) || !facts.AcknowledgedByEveryPeer(row.Coordinates))
+        {
+            return false;
+        }
+
+        var times = new RecordTimes(row.StoredAt, row.StoredRunTime) { CreatedAt = row.CreatedAt, Hlc = row.Hlc };
+        if (!RemovalAge.HasPassed(minimumAge, times, facts.WallClock, facts.RunningTime))
+        {
+            return false;
+        }
+
+        var envelope = row.ToEnvelope();
+        return !LostHistory.UnaccountedStub(envelope, purged) && !LostHistory.UnaccountedRedaction(envelope, expunged);
+    }
+}
+
+/// <summary>
+/// The reports of D-10, all measured in this site's running time against the bound: a change waiting
+/// for a missing dependency since longer than the bound is lost history, with the identifiers it
+/// misses, unless what it waits for is named by a purge that waits as unknown (D-9), when it is
+/// reported with that purge; a delete waiting for a head it observed is one such change. A stub of
+/// which no entity of its purge scope is in the purge set, and a message held redacted of which no
+/// prompt source, nor the page or document one belongs to, has an expunged purge row, are reported
+/// once the bound has passed since they were stored; while a purge naming one of those entities waits
+/// in the buffer, as unknown or for skew, they are reported with that purge instead. A change waiting
+/// as unknown or for skew is reported as that, and an embedding set awaiting its generation not at
+/// all: neither is lost history.
+/// </summary>
+internal static class LostHistory
+{
+    /// <summary>A stub of which no entity of its scope is in the purge set here (X-2, D-10).</summary>
+    public static bool UnaccountedStub(ChangeEnvelope change, IReadOnlySet<EntityId> purged)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return change.IsStub && !change.PurgeScope.Entities.Any(e => purged.Contains(e.Id));
+    }
+
+    /// <summary>
+    /// A message's change in the redacted form of which no prompt source, nor the page or document one
+    /// belongs to, has a purge row with the expunged flag here (X-7, D-10).
+    /// </summary>
+    public static bool UnaccountedRedaction(ChangeEnvelope change, IReadOnlySet<EntityId> expunged)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        if (change.IsStub || change.EntityType != EntityKind.Message || change.Operation != OperationKind.Create
+            || !PayloadReader.CanRead<MessagePayload>(change))
+        {
+            return false;
+        }
+
+        var payload = PayloadReader.Read<MessagePayload>(change);
+        return payload.IsRedacted && !Redaction.DrawsOnAny(payload.PromptSources, e => expunged.Contains(e.Id));
+    }
+
+    /// <summary>The alerts of D-10, added to <paramref name="alerts"/>, whose alerts of buffered purges it may extend.</summary>
+    public static async Task Report(
+        ISiteReader reader, IReadOnlyList<BufferedObservation> buffer, RunningTime now, TimeSpan bound, List<SiteAlert> alerts, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentNullException.ThrowIfNull(alerts);
+        var purgeRows = await reader.All<PurgedEntityRow>(cancellationToken);
+        var purged = purgeRows.Select(p => p.EntityId).ToHashSet();
+        var expunged = purgeRows.Where(p => p.Expunged).Select(p => p.EntityId).ToHashSet();
+
+        // The purges that wait in the buffer, as unknown (D-9) or for skew (T-4), by the entity each names.
+        var waitingPurges = new List<(EntityId Entity, BufferedObservation Purge)>();
+        foreach (var entry in buffer.Where(b => b.Type.Operation == OperationKind.Purge && b.Entry.Reason is BufferReason.UnknownOperation or BufferReason.ClockSkew))
+        {
+            if (await reader.ChangeById(entry.Entry.ChangeId, cancellationToken) is { } purge)
+            {
+                waitingPurges.Add((purge.EntityId, entry));
+            }
+        }
+
+        bool Past(RunningTime since) => now - since > bound;
+        static ChangeKey Key(BufferedObservation b) => new(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc);
+
+        foreach (var waiting in buffer.Where(b => b.Entry.Reason == BufferReason.MissingDependencies && Past(b.Entry.BufferedRunTime)))
+        {
+            var missing = waiting.Entry.MissingDependencies;
+            var unknownPurges = waitingPurges
+                .Where(p => p.Purge.Entry.Reason == BufferReason.UnknownOperation && missing.Any(m => m.Id == p.Entity))
+                .Select(p => p.Purge)
+                .ToList();
+            alerts.Add(unknownPurges.Count != 0
+                ? new SiteAlert(SiteAlertKind.WaitingForUnknownPurge)
+                {
+                    Origin = waiting.Entry.OriginSite,
+                    Subjects = [.. missing],
+                    Changes = [Key(waiting), .. unknownPurges.Select(Key)],
+                }
+                : new SiteAlert(SiteAlertKind.LostHistory)
+                {
+                    Origin = waiting.Entry.OriginSite,
+                    Subjects = [.. missing],
+                    Changes = [Key(waiting)],
+                });
+        }
+
+        foreach (var stub in await reader.Stubs(cancellationToken))
+        {
+            var change = stub.ToEnvelope();
+            if (!UnaccountedStub(change, purged) || !Past(stub.StoredRunTime))
+            {
+                continue;
+            }
+
+            var scope = change.PurgeScope.Entities;
+            var key = new ChangeKey(stub.Id, stub.Coordinates, stub.Hlc);
+            if (!WithWaitingPurge(alerts, waitingPurges, scope.Select(e => e.Id), key))
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.StubWithoutPurge) { Origin = stub.OriginSite, Subjects = [.. scope], Changes = [key] });
+            }
+        }
+
+        foreach (var message in await reader.RedactedMessages(cancellationToken))
+        {
+            if (Redaction.DrawsOnAny(message.PromptSources, e => expunged.Contains(e.Id))
+                || await reader.ChangeAt(message.Origin, cancellationToken) is not { } row || !Past(row.StoredRunTime))
+            {
+                continue;
+            }
+
+            var sources = message.PromptSources.SelectMany(s => new[] { s.Source, s.Root }).Distinct().ToList();
+            var key = new ChangeKey(row.Id, row.Coordinates, row.Hlc);
+            if (!WithWaitingPurge(alerts, waitingPurges, sources.Select(e => e.Id), key))
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.RedactionWithoutExpunge) { Origin = row.OriginSite, Subjects = sources, Changes = [key] });
+            }
+        }
+    }
+
+    /// <summary>
+    /// Adds <paramref name="reported"/> to the alert of a purge waiting in the buffer that names one of
+    /// <paramref name="entities"/>, as unknown or for skew; false when no such purge waits.
+    /// </summary>
+    private static bool WithWaitingPurge(
+        List<SiteAlert> alerts, IReadOnlyList<(EntityId Entity, BufferedObservation Purge)> waitingPurges, IEnumerable<EntityId> entities, ChangeKey reported)
+    {
+        var named = entities.ToHashSet();
+        var purge = waitingPurges.FirstOrDefault(p => named.Contains(p.Entity)).Purge;
+        if (purge is null)
+        {
+            return false;
+        }
+
+        var kind = purge.Entry.Reason == BufferReason.UnknownOperation ? SiteAlertKind.BufferedUnknown : SiteAlertKind.ClockSkewDeferred;
+        var index = alerts.FindIndex(a => a.Kind == kind && (kind == SiteAlertKind.BufferedUnknown || a.Origin == purge.Entry.OriginSite));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        if (!alerts[index].Changes.Contains(reported))
+        {
+            alerts[index] = alerts[index] with { Changes = [.. alerts[index].Changes, reported] };
+        }
+
+        return true;
+    }
+}
+
+/// <summary>The principal background jobs act as: the one the first site's initialisation named in its audit event.</summary>
+internal static class JobsPrincipal
+{
+    public static async Task<EntityId?> Of(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        foreach (var initialised in await reader.AuditEvents(AuditActions.SiteInitialised, cancellationToken))
+        {
+            try
+            {
+                using var details = JsonDocument.Parse(initialised.Details);
+                if (details.RootElement.ValueKind == JsonValueKind.Object
+                    && details.RootElement.TryGetProperty("Jobs", out var jobs)
+                    && jobs.ValueKind == JsonValueKind.String
+                    && Guid.TryParse(jobs.GetString(), out var id))
+                {
+                    return new EntityId(id);
+                }
+            }
+            catch (JsonException)
+            {
+                // An initialisation that names no principal for the jobs names none.
+            }
+        }
+
+        return null;
+    }
+}

@@ -474,6 +474,13 @@ public enum RemovalCause
 /// One removal of a replicated row at this site, written by the code that stores rows whenever a
 /// replicated row is deleted, with the cause its remover declared or <see cref="RemovalCause.Other"/>
 /// when none did, so that no handler removes a row unrecorded. Numbered in the order recorded.
+/// <para>
+/// Of a revision, a version or an attachment it also keeps what a later purge of that entity needs
+/// once its row is gone with its page or document and the changes that wrote it are pruned (K-1,
+/// X-6, X-7): the page or document it belonged to (<see cref="Owner"/>), and for a revision or
+/// version the fields of its stub (<see cref="Stub"/>): identifiers, edges, HLC and coordinates,
+/// never content.
+/// </para>
 /// </summary>
 public sealed record RowRemovalRow
 {
@@ -486,6 +493,34 @@ public sealed record RowRemovalRow
     public required RemovalCause Cause { get; init; }
 
     public EntityRef? PurgedEntity { get; init; }
+
+    /// <summary>The page of a removed attachment or revision, the document of a removed version.</summary>
+    public EntityRef? Owner { get; init; }
+
+    /// <summary>JSON of the stub fields of a removed revision or version (X-6), as its row held them.</summary>
+    public string? Stub { get; init; }
+
+    /// <summary>The stub fields the record keeps, for a revision or version.</summary>
+    public RevisionStub? KeptStub => Stub is { } text ? CoreJson.Deserialize<StubForm>(text).ToStub() : null;
+
+    /// <summary>What a record of the removal of <paramref name="row"/> keeps beside it: its owner and, for a revision or version, its stub fields.</summary>
+    public static (EntityRef? Owner, string? Stub) KeptOf(ReplicatedRow row) => row switch
+    {
+        PageRevisionRow r => (new EntityRef(EntityKind.Page, r.PageId), StubJson(new RevisionStub(
+            r.Entity, new RevisionGraphFields(new EntityRef(EntityKind.Page, r.PageId), r.ParentRevisionId, r.MergedFromRevisionIds), r.Hlc, r.Origin))),
+        DocumentVersionRow v => (new EntityRef(EntityKind.Document, v.DocumentId), StubJson(new RevisionStub(
+            v.Entity, new RevisionGraphFields(new EntityRef(EntityKind.Document, v.DocumentId), v.ParentVersionId, v.MergedFromVersionIds), v.Hlc, v.Origin))),
+        AttachmentRow a => (new EntityRef(EntityKind.Page, a.PageId), null),
+        _ => (null, null),
+    };
+
+    private static string StubJson(RevisionStub stub) =>
+        CoreJson.Serialize(new StubForm(stub.Revision, stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom, stub.Hlc, stub.Origin));
+
+    private sealed record StubForm(EntityRef Revision, EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom, Hlc Hlc, Coordinates Origin)
+    {
+        public RevisionStub ToStub() => new(Revision, new RevisionGraphFields(Owner, Parent, MergedFrom), Hlc, Origin);
+    }
 }
 
 /// <summary>

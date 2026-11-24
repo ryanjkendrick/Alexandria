@@ -89,7 +89,8 @@ public sealed partial class ProductSiteHost
                 Map(await _site.RegisterPeer(actor, Context.Directory.IdOf(peer.Peer)), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Enable or PeerAction.Disable } peer =>
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
-            ConfigurePeer peer => throw Missing($"{nameof(Write)}({nameof(ConfigurePeer)} {peer.Action})", "P0-16"),
+            ConfigurePeer { Action: PeerAction.Deregister } peer =>
+                Map(await _site.DeregisterPeer(actor, Context.Directory.IdOf(peer.Peer)), unreceived => new PeerResult(unreceived)),
             AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
             Expunge { Target: ExpungeTarget.Entities e } x =>
                 Map(await _site.Expunge(actor, [.. e.Targets], x.Reason), purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
@@ -218,6 +219,7 @@ public sealed partial class ProductSiteHost
         ReadOnlyCause.LogicalCounterExhausted => ReadOnlyReason.LogicalCounterExhausted,
         ReadOnlyCause.Maintenance => ReadOnlyReason.Maintenance,
         ReadOnlyCause.IncarnationRetired => ReadOnlyReason.IncarnationRetired,
+        ReadOnlyCause.DeregisteredByPeer => ReadOnlyReason.DeregisteredByPeer,
         _ => throw new ArgumentOutOfRangeException(nameof(cause), cause, null),
     };
 

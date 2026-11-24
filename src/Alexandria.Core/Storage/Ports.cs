@@ -169,6 +169,20 @@ public interface ISiteReader
 
     /// <summary>What the reconciler has queued for local embedding (site-local).</summary>
     Task<IReadOnlyList<DueEmbeddingRow>> DueEmbeddings(CancellationToken cancellationToken);
+
+    // ---- Retention (K-1 to K-4, X-3, D-10) -------------------------------------------------------
+
+    /// <summary>When this site stored a delete record or an audit event (K-2), if it keeps a receipt of it.</summary>
+    Task<ReceiptRow?> Receipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
+
+    /// <summary>The stub change rows this site stores (X-2), by origin, incarnation and sequence: read by a query on the stub flag.</summary>
+    Task<IReadOnlyList<ChangeRow>> Stubs(CancellationToken cancellationToken);
+
+    /// <summary>The messages this site holds in the redacted form (X-7), read by a query on the flag, in key order.</summary>
+    Task<IReadOnlyList<MessageRow>> RedactedMessages(CancellationToken cancellationToken);
+
+    /// <summary>The audit events of one class, read by a query on it, in key order (K-3).</summary>
+    Task<IReadOnlyList<AuditEventRow>> AuditEventsOf(AuditClass auditClass, CancellationToken cancellationToken);
 }
 
 /// <summary>
@@ -266,6 +280,22 @@ public interface ISiteWriter : ISiteReader
 
     /// <summary>Takes one source off the queue for local embedding, in one space or, with none named, in every space.</summary>
     Task RemoveDueEmbedding(EntityRef source, EntityId? space, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records when this site stored a delete record or an audit event (K-2), unless it holds a
+    /// receipt of it already: the first storing is kept, never replaced.
+    /// </summary>
+    Task Receive(ReceiptRow receipt, CancellationToken cancellationToken);
+
+    /// <summary>Forgets the receipt of a record that is gone: an audit event removed, or the delete records of a purged entity.</summary>
+    Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Prunes the change rows of one stream at or below <paramref name="through"/> (K-1). The log is
+    /// neither replicated nor a set of replicated rows, so this records no removal of a replicated
+    /// row (K-3); the caller has judged every row it removes.
+    /// </summary>
+    Task PruneChanges(OriginStream stream, Sequence through, CancellationToken cancellationToken);
 
     /// <summary>Writes what the transaction has written so far, inside it, so that later reads see it.</summary>
     Task Flush(CancellationToken cancellationToken);

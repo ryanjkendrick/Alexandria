@@ -311,9 +311,13 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// What a refusal means for the puller, recorded on the peer row until an exchange succeeds:
-    /// "not registered" is a peer out of reach for this exchange, with an alert, and no fence (K-4).
-    /// The fence on "deregistered" arrives with package P0-16.
+    /// What a refusal means for the puller, recorded on the peer row under the exclusion until an
+    /// exchange with that peer completes: "not registered" is a peer out of reach for this exchange,
+    /// with an alert, and no fence; "deregistered" fences this site read-only from this commit on,
+    /// with its alert, since anything it wrote would reach nobody (K-4). That fence is not the
+    /// retirement of I-8: the next completed exchange with the peer, which the peer allows only once
+    /// it has registered this site again, clears the record and lifts it, and the site writes on
+    /// under the same incarnation.
     /// </summary>
     private async Task<ExchangeOutcome> Refused(SiteId peer, RefusedAnswer refused, CancellationToken cancellationToken)
     {
@@ -551,7 +555,12 @@ public sealed partial class SiteService
     /// A batch of one stream this site holds, whoever its origin (I-7): read from the database in
     /// sequence order and in the range asked for, never above what this site holds of the stream (its
     /// head for its own current incarnation, its received cursor for any other), so that nothing
-    /// stored beyond a stream, such as a forged change, is served as part of it.
+    /// stored beyond a stream, such as a forged change, is served as part of it. Nor is anything
+    /// served to a puller that holds the stream below where this site can serve it from, its pruned
+    /// prefix (K-1): the batch would start above a gap, and the puller would apply changes across it.
+    /// The handshake reported where it can serve from, so a puller does not ask; one that asks after
+    /// a pruning committed since its handshake gets nothing, and its next handshake reports the
+    /// pruned history (restore step 3).
     /// </summary>
     private async Task<ReplicationMessage> Serve(ISiteReader reader, SiteId caller, ChangesRequest request, CancellationToken cancellationToken)
     {
@@ -569,6 +578,11 @@ public sealed partial class SiteService
         var rows = through > request.After
             ? await reader.ChangesOfStream(request.Stream, request.After, through, limit, cancellationToken)
             : [];
+        if (rows.Count != 0 && rows[0].Sequence.Value != request.After.Value + 1)
+        {
+            rows = [];
+        }
+
         return new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, [.. rows.Select(r => WireChange.Of(r.ToEnvelope()))]);
     }
 

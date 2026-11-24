@@ -157,12 +157,14 @@ internal sealed record PurgeTarget(EntityRef Entity, EntityRef Root, RevisionStu
                 return new PurgeTarget(target, new EntityRef(EntityKind.Page, attachment.PageId), null);
             }
 
-            // Its row is gone, by its own purge or its page's: the scope of its changes names its page (X-9).
+            // Its row is gone, by its own purge or its page's: the scope of its changes names its page
+            // (X-9), and once they are pruned (K-1) the record of its row's removal does.
             var page = (await reader.ChangesInScope(target, cancellationToken))
                 .SelectMany(c => CoreJson.Deserialize<ValueSet<EntityRef>>(c.PurgeScope))
                 .Where(e => e.Kind == EntityKind.Page)
                 .Select(e => (EntityRef?)e)
                 .FirstOrDefault();
+            page ??= (await reader.RemovalsOf(target, cancellationToken)).Select(r => r.Owner).FirstOrDefault(o => o?.Kind == EntityKind.Page);
             return page is { } root ? new PurgeTarget(target, root, null) : null;
         }
 
@@ -193,6 +195,12 @@ internal sealed record PurgeTarget(EntityRef Entity, EntityRef Root, RevisionStu
     /// A revision or version whose row is gone: the stub its purge row keeps, or the one its creation
     /// keeps, whole or as a stub, with its owner, edges, HLC and coordinates (X-2, X-6). Its owner is
     /// then purged, or it has not been applied here; either way its purge carries the stub it leaves.
+    /// Once the changes that wrote it are pruned (K-1), the purge is built from its row as it was when
+    /// its owner's purge removed it, whose stub fields the record of that removal keeps: they are the
+    /// revision's own, equal to those any other site takes from its row or its changes, so two purges
+    /// of it carry the same stub and merge to one row (X-1). A site that never held the row, as one
+    /// seeded after its owner was purged, holds none of these, and the expunge is refused there as of
+    /// something never held.
     /// </summary>
     private static async Task<PurgeTarget?> WithoutRow(ISiteReader reader, EntityRef target, PurgedEntityRow? purged, CancellationToken cancellationToken)
     {
@@ -205,9 +213,13 @@ internal sealed record PurgeTarget(EntityRef Entity, EntityRef Root, RevisionStu
             .Where(c => c.EntityType == target.Kind && c.EntityId == target.Id && c.Operation == OperationKind.AddRevision)
             .Select(c => c.ToEnvelope())
             .FirstOrDefault(c => c.RevisionGraph is not null);
-        return creation is { RevisionGraph: { } graph }
-            ? new PurgeTarget(target, graph.Owner, new RevisionStub(target, graph, creation.Hlc, creation.Coordinates))
-            : null;
+        if (creation is { RevisionGraph: { } graph })
+        {
+            return new PurgeTarget(target, graph.Owner, new RevisionStub(target, graph, creation.Hlc, creation.Coordinates));
+        }
+
+        var removed = (await reader.RemovalsOf(target, cancellationToken)).Select(r => r.KeptStub).OfType<RevisionStub>().FirstOrDefault();
+        return removed is null ? null : new PurgeTarget(target, removed.Graph.Owner, removed);
     }
 
     private static PurgeTarget Revision(EntityRef target, EntityRef owner, EntityId? parent, ValueSet<EntityId> mergedFrom, Hlc hlc, Coordinates origin) =>

@@ -167,7 +167,10 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
             }
 
             await RemoveIfHeld<ProjectModelPolicyRow>(context, id, entity);
-            await RemoveIfHeld<ProjectRow>(context, id, entity);
+            if (await RemoveIfHeld<ProjectRow>(context, id, entity) is { } project)
+            {
+                await ForgetDeleteReceipts(context, entity, project.Deletes.Select(d => d.Origin));
+            }
         }
         else if (entity.Kind == EntityKind.Page)
         {
@@ -187,7 +190,10 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
                 context.Remove(assignment, entity);
             }
 
-            await RemoveIfHeld<PageRow>(context, id, entity);
+            if (await RemoveIfHeld<PageRow>(context, id, entity) is { } page)
+            {
+                await ForgetDeleteReceipts(context, entity, page.Deletes.Select(d => d.Origin));
+            }
         }
         else if (entity.Kind == EntityKind.Document)
         {
@@ -202,7 +208,10 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
                 context.Remove(assignment, entity);
             }
 
-            await RemoveIfHeld<DocumentRow>(context, id, entity);
+            if (await RemoveIfHeld<DocumentRow>(context, id, entity) is { } document)
+            {
+                await ForgetDeleteReceipts(context, entity, document.Deletes.Select(d => d.Origin));
+            }
         }
         else if (entity.Kind == EntityKind.Attachment)
         {
@@ -264,12 +273,24 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         }
     }
 
-    private static async Task RemoveIfHeld<T>(IRuleContext context, EntityId id, EntityRef purged)
+    private static async Task<T?> RemoveIfHeld<T>(IRuleContext context, EntityId id, EntityRef purged)
         where T : ReplicatedRow
     {
         if (await context.Find<T>(id) is { } row)
         {
             context.Remove(row, purged);
+            return row;
+        }
+
+        return null;
+    }
+
+    /// <summary>The site-local receipts of the delete records of a purged entity go with its row (X-5, K-2).</summary>
+    private static async Task ForgetDeleteReceipts(IRuleContext context, EntityRef entity, IEnumerable<Coordinates> records)
+    {
+        foreach (var origin in records)
+        {
+            await context.ForgetReceipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(entity, origin));
         }
     }
 

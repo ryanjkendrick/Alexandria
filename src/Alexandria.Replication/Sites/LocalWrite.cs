@@ -139,9 +139,10 @@ internal static class SiteRules
     /// <summary>
     /// The site's own refusals of a write, read under the exclusion before anything is stamped, in
     /// their order: an instance that fenced itself writes nothing of its own, for good (I-8); one
-    /// that has adopted no incarnation writes nothing before it does (I-9); and one between its
-    /// adoption and the open check is in maintenance. Null when none applies, and then the counter
-    /// has an incarnation.
+    /// that has adopted no incarnation writes nothing before it does (I-9); one between its
+    /// adoption and the open check is in maintenance; and one a peer refused as deregistered writes
+    /// nothing that would reach nobody, until the peer registers it again and an exchange with it
+    /// completes (K-4). Null when none applies, and then the counter has an incarnation.
     /// </summary>
     public static async Task<WriteRefusal?> RefusalBeforeStamp(ISiteReader reader, SiteCounter? counter, SiteId self, CancellationToken cancellationToken)
     {
@@ -155,10 +156,22 @@ internal static class SiteRules
             return WriteRefusal.NotAdopted;
         }
 
-        return (await reader.State(cancellationToken))?.Mode == ServiceMode.Maintenance
-            ? WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance)
-            : null;
+        if ((await reader.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+        {
+            return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance);
+        }
+
+        return IsDeregistered(await reader.Peers(cancellationToken)) ? WriteRefusal.ReadOnlyBecause(ReadOnlyCause.DeregisteredByPeer) : null;
     }
+
+    /// <summary>
+    /// K-4: whether a peer of this site answered it last with the deregistered refusal. The fence is
+    /// this record, written under the exclusion as the refusal arrives and cleared by the next
+    /// exchange with that peer that completes, which it can only once the peer has registered the
+    /// site again.
+    /// </summary>
+    public static bool IsDeregistered(IEnumerable<ReplicationPeerRow> peers) =>
+        peers.Any(p => p.IsPeer && p.LastError == PeerError.Deregistered);
 
     public static WriteRefusal RefusalOf(StampRefusal refusal) => refusal switch
     {
@@ -175,6 +188,7 @@ internal static class SiteRules
         ReadOnlyCause.ClockUncorroborated => SiteAlertKind.ClockUncorroborated,
         ReadOnlyCause.LogicalCounterExhausted => SiteAlertKind.LogicalCounterExhausted,
         ReadOnlyCause.IncarnationRetired => SiteAlertKind.SelfFenced,
+        ReadOnlyCause.DeregisteredByPeer => SiteAlertKind.DeregisteredByPeer,
         _ => null,
     };
 }

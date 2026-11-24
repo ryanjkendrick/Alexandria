@@ -248,7 +248,16 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.ToTable("RowRemoval");
             e.HasKey(r => r.Number);
             e.Property(r => r.Number).ValueGeneratedNever();
+            e.Ignore(r => r.KeptStub);
             e.HasIndex(r => r.Row);
+        });
+
+        // When this site stored each delete record and audit event, kept apart from the change row
+        // that carried it (K-2), so that ages are measured once that row is pruned (K-1).
+        modelBuilder.Entity<ReceiptRow>(e =>
+        {
+            e.ToTable("Receipt");
+            e.HasKey(r => new { r.Kind, r.Key });
         });
 
         // Derived data as one site keeps it (R-7, G-6, G-7).
@@ -618,6 +627,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         foreach (var entry in ChangeTracker.Entries<ReplicatedRow>().Where(e => e.State == EntityState.Deleted).ToList())
         {
             var (cause, purged) = _declaredRemovals.TryGetValue(entry.Entity, out var declared) ? declared : (RemovalCause.Other, null);
+            var (owner, stub) = RowRemovalRow.KeptOf(entry.Entity);
             Add(new RowRemovalRow
             {
                 Number = ++next,
@@ -625,6 +635,8 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
                 Row = entry.Entity.Entity,
                 Cause = cause,
                 PurgedEntity = purged,
+                Owner = owner,
+                Stub = stub,
             });
         }
 

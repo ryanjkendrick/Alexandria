@@ -146,6 +146,13 @@ public sealed partial class SiteService
 
             await DerivedActivity.Refresh(writer, activity, now, runTime, cancellationToken);
 
+            // K-2: the delete records and audit events the seed carried count as stored at the
+            // import, on both clocks, whatever their own times say.
+            foreach (var (kind, key) in SeedReceipts(seed))
+            {
+                await writer.Receive(new ReceiptRow { Kind = kind, Key = key, StoredAt = now, StoredRunTime = runTime }, cancellationToken);
+            }
+
             foreach (var cursor in seed.StartingCursors)
             {
                 await writer.Put(
@@ -182,6 +189,30 @@ public sealed partial class SiteService
                 LastHlc = seed.Clock,
                 RunTime = RunningTime.Zero,
             });
+        }
+
+        /// <summary>The receipts a seed's rows call for: one per delete record of a project, page or document, and one per audit event (K-2).</summary>
+        private static IEnumerable<(ReceiptKind Kind, string Key)> SeedReceipts(SeedDocument seed)
+        {
+            foreach (var row in seed.Rows.All())
+            {
+                IEnumerable<Coordinates> deletes = row switch
+                {
+                    ProjectRow project => project.Deletes.Select(d => d.Origin),
+                    PageRow page => page.Deletes.Select(d => d.Origin),
+                    DocumentRow document => document.Deletes.Select(d => d.Origin),
+                    _ => [],
+                };
+                foreach (var origin in deletes)
+                {
+                    yield return (ReceiptKind.DeleteRecord, ReceiptKeys.Delete(row.Entity, origin));
+                }
+
+                if (row is AuditEventRow audit)
+                {
+                    yield return (ReceiptKind.AuditEvent, ReceiptKeys.Audit(audit.Id));
+                }
+            }
         }
     }
 }
