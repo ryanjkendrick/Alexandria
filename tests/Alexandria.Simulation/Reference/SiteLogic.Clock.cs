@@ -316,6 +316,13 @@ internal sealed partial class SiteLogic
         return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains));
     }
 
+    /// <summary>D-10: the creations of messages held redacted, with a prompt source or its page or document named by one of these purges: reported with the purge that waits.</summary>
+    private IEnumerable<ChangeRecord> RedactedNaming(IEnumerable<ChangeRecord> purges)
+    {
+        var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
+        return RedactedMessages().Where(m => m.Creation is not null && m.Sources.Concat(m.Roots).Any(named.Contains)).Select(m => m.Creation!);
+    }
+
     // ---- Alerts and figures (T-4, T-5, T-8) -----------------------------------------------------------
 
     public IEnumerable<Alert> ClockAlerts(RegisterState rows)
@@ -340,6 +347,7 @@ internal sealed partial class SiteLogic
                 Origin = origin.Key,
                 Changes = new ValueSet<ChangeRef>(origin
                     .Concat(StubsNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)))
+                    .Concat(RedactedNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)))
                     .Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
             };
         }

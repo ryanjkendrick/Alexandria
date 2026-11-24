@@ -29,6 +29,38 @@ internal sealed partial class SiteLogic
     public HashSet<EntityRef> PurgedNow() =>
         Recomputation.PurgedEntities(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
 
+    /// <summary>X-1, X-7: the entities in the purge set whose row carries the expunged flag.</summary>
+    public HashSet<EntityRef> ExpungedNow() =>
+        Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows).Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
+
+    /// <summary>
+    /// X-7, D-10: a message held in the redacted form, with its prompt sources and the pages or documents they belong to,
+    /// the change that created it where the log holds one, and when this site stored it, in running time (a seeded site: the import).
+    /// </summary>
+    private sealed record RedactedMessage(EntityId Message, List<EntityRef> Sources, List<EntityRef> Roots, ChangeRecord? Creation, RunningTime Since);
+
+    private List<RedactedMessage> RedactedMessages()
+    {
+        var found = new List<RedactedMessage>();
+        var seen = new HashSet<EntityId>();
+        foreach (var record in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && r.Form == StoredForm.Redacted && r.Envelope.Payload is not null)
+            .OrderBy(r => r.Arrival))
+        {
+            if (seen.Add(record.Envelope.EntityId))
+            {
+                found.Add(new RedactedMessage(
+                    record.Envelope.EntityId, Payload.References(record.Body, "PromptSources").ToList(), Payload.References(record.Body, "PromptRoots").ToList(), record, record.StoredRunTime));
+            }
+        }
+
+        foreach (var message in Rows().Messages.Values.Where(m => m.IsRedacted && !seen.Contains(m.Message.Id) && Store.SeededRedacted.ContainsKey(m.Message.Id)))
+        {
+            found.Add(new RedactedMessage(message.Message.Id, message.PromptSources.Select(p => p.Source).ToList(), message.PromptSources.Select(p => p.Root).ToList(), null, Store.SeededRedacted[message.Message.Id]));
+        }
+
+        return found;
+    }
+
     // ---- Refusals of local writes (X-2) --------------------------------------------------------------------
 
     /// <summary>

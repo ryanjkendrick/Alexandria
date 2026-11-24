@@ -147,20 +147,49 @@ internal sealed partial class SiteLogic
         return null;
     }
 
+    /// <summary>K-1, K-2: every registered peer has acknowledged the change and the minimum age has passed on both clocks.</summary>
+    private bool AcknowledgedAndAged(ChangeRecord r, List<KeyValuePair<SiteId, PeerRecord>> peers) =>
+        peers.All(p => Acknowledged(p, r.Stream, r.Envelope.Coordinates.Sequence))
+        && AgedOnBothClocks(r.Envelope.CreatedAt, r.StoredAt, r.Envelope.Hlc, r.StoredRunTime);
+
+    /// <summary>K-1: the rows an embedding set waits in under step 9 of D-4 that pruning would take but for the set: acknowledged by every peer and past the minimum age.</summary>
+    private List<ChangeRecord> HeldForEmbeddingSets()
+    {
+        var peers = RegisteredPeers().ToList();
+        return [.. Store.Records.Where(r => r.Awaiting && !r.Deferred && !Recomputation.IsUnknown(r, Build) && AcknowledgedAndAged(r, peers)).OrderBy(r => r.Stream).ThenBy(r => r.Envelope.Coordinates.Sequence)];
+    }
+
     /// <summary>
-    /// K-1, K-2: prunes the change rows every peer has acknowledged once the minimum age has passed on both clocks.
-    /// What the pruned changes did is kept in the rows, so no register or projection changes (N-4); a change that
-    /// waits in the buffer is never pruned.
+    /// K-1, K-2: prunes the change rows every peer has acknowledged once the minimum age has passed on both clocks, taking each
+    /// stream from its start and stopping at the first row it keeps, so that a site holds each stream without a gap from its lowest
+    /// row to its head. A row is kept, whatever its age, while its change waits in the buffer, while it is a stub no purge accounts
+    /// for, and while it is a message's creation in the redacted form that no expunge accounts for (D-10). What the pruned changes did
+    /// is kept in the rows, so no register or projection changes (N-4).
     /// </summary>
     public JobReport PruneChangeLog()
     {
         var waiting = Buffered().ToHashSet();
         var peers = RegisteredPeers().ToList();
-        var pruned = Store.Records
-            .Where(r => !waiting.Contains(r) && !r.Deferred && !r.Awaiting)
-            .Where(r => peers.All(p => Acknowledged(p, r.Stream, r.Envelope.Coordinates.Sequence)))
-            .Where(r => AgedOnBothClocks(r.Envelope.CreatedAt, r.StoredAt, r.Envelope.Hlc, r.StoredRunTime))
-            .ToList();
+        var purged = PurgedNow();
+        var expunged = ExpungedNow();
+        var redacted = RedactedMessages().Where(m => m.Creation is not null && !m.Sources.Concat(m.Roots).Any(expunged.Contains)).Select(m => m.Creation!).ToHashSet();
+        var pruned = new List<ChangeRecord>();
+        foreach (var stream in Store.Records.Select(r => r.Stream).Distinct().OrderBy(s => s))
+        {
+            foreach (var record in Store.Records.Where(r => r.Stream == stream).OrderBy(r => r.Envelope.Coordinates.Sequence))
+            {
+                var kept = waiting.Contains(record) || record.Deferred || record.Awaiting
+                    || ((record.Form == StoredForm.Stub || record.Envelope.IsStub) && !record.Envelope.PurgeScope.Entities.Any(purged.Contains))
+                    || redacted.Contains(record);
+                if (kept || !AcknowledgedAndAged(record, peers))
+                {
+                    break;
+                }
+
+                pruned.Add(record);
+            }
+        }
+
         if (pruned.Count != 0)
         {
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.

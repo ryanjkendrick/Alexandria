@@ -174,6 +174,9 @@ internal sealed class PeerRecord
     /// <summary>An answer of the peer's current incarnation that this site has not yet applied up to: it becomes a completed pull when it has.</summary>
     public PendingPull? Pending { get; set; }
 
+    /// <summary>I-7: for each stream the peer's last handshake showed it serves only from above what this site holds, where it serves the stream from: this site is never sent changes across that gap.</summary>
+    public Dictionary<OriginStream, Sequence> Pruned { get; set; } = [];
+
     /// <summary>P-9: the peer's rule version is below this site's minimum compatible version; cleared when an exchange succeeds.</summary>
     public bool BelowMinimum { get; set; }
 
@@ -193,6 +196,7 @@ internal sealed class PeerRecord
         PullDoneBy = PullDoneBy,
         PullDoneHeads = new(PullDoneHeads),
         Pending = Pending,
+        Pruned = new(Pruned),
         BelowMinimum = BelowMinimum,
     };
 }
@@ -287,6 +291,9 @@ internal sealed class ReferenceStore
     /// <summary>Site-local (K-2, Receipt): when this site stored each delete record, on both clocks, kept apart from the change row.</summary>
     public Dictionary<Coordinates, (DateTimeOffset Stored, RunningTime Run)> Receipts { get; private set; } = [];
 
+    /// <summary>Site-local (K-2): when, in running time, a seed was imported that holds each message in the redacted form; the age of a redaction there runs from the import.</summary>
+    public Dictionary<EntityId, RunningTime> SeededRedacted { get; private set; } = [];
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -348,6 +355,7 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
         RemovalLog = [.. RemovalLog],
         RunTimeBase = RunTimeBase,
@@ -397,6 +405,7 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        SeededRedacted = other.SeededRedacted;
         DeregisteredByPeer = other.DeregisteredByPeer;
         RemovalLog = other.RemovalLog;
         RunTimeBase = other.RunTimeBase;

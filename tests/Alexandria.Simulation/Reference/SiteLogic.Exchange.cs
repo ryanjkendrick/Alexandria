@@ -10,6 +10,9 @@ namespace Alexandria.Simulation.Reference;
 /// <summary>One incarnation a site reports: current with its adoption HLC, or retired with its fence, and the head it holds.</summary>
 internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, bool IsCurrent, Hlc? Hlc, Sequence? Fence, Sequence Head)
 {
+    /// <summary>I-7, K-1: where the reporting site serves the stream from: its lowest row, or the sequence after its head when it holds no row.</summary>
+    public Sequence Low { get; init; } = new(1);
+
     public OriginStream Stream => new(Site, Incarnation);
 
     public JsonObject ToJson()
@@ -20,6 +23,7 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
             ["I"] = Incarnation.Value.ToString("D", CultureInfo.InvariantCulture),
             ["C"] = IsCurrent,
             ["Head"] = Head.Value,
+            ["Low"] = Low.Value,
         };
         if (Hlc is { } hlc)
         {
@@ -40,7 +44,10 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
         (bool)node["C"]!,
         node["Hlc"] is { } hlc ? Payload.ReadHlc(hlc) : null,
         node["Fence"] is { } fence ? new Sequence((long)fence) : null,
-        new Sequence((long)node["Head"]!));
+        new Sequence((long)node["Head"]!))
+    {
+        Low = node["Low"] is { } low ? new Sequence((long)low) : new Sequence(1),
+    };
 }
 
 /// <summary>What a seed export carries: replicated rows, the cursors to start from, and what the exporter knows of incarnations.</summary>
@@ -132,9 +139,16 @@ internal sealed partial class SiteLogic
     /// <summary>What this site knows of incarnations, with the heads it holds.</summary>
     public List<IncarnationEntry> Entries() =>
     [
-        .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation)))),
-        .. Store.Retired.OrderBy(e => e.Value.Site).ThenBy(e => e.Key).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key)))),
+        .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)) }),
+        .. Store.Retired.OrderBy(e => e.Value.Site).ThenBy(e => e.Key).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)) }),
     ];
+
+    /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
+    private Sequence ServedFrom(OriginStream stream)
+    {
+        var rows = Store.Records.Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected }).Select(r => r.Envelope.Coordinates.Sequence.Value).ToList();
+        return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
+    }
 
     /// <summary>
     /// I-5, in its fixed order: (1) merge the incoming retired map into the local one, each fence the
@@ -303,7 +317,11 @@ internal sealed partial class SiteLogic
         var after = (long)request["After"]!;
         var through = Math.Min((long)request["Through"]!, Received(stream).Value);
         var limit = (int)(long)request["Limit"]!;
+
+        // I-7, K-1: a request from below the lowest row is answered with nothing: no batch crosses a gap.
+        var gap = after + 1 < ServedFrom(stream).Value;
         var changes = Store.Records
+            .Where(r => !gap)
             .Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected })
             .Where(r => r.Envelope.Coordinates.Sequence.Value > after && r.Envelope.Coordinates.Sequence.Value <= through)
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
@@ -380,6 +398,7 @@ internal sealed partial class SiteLogic
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
+        peer?.Pruned.Clear();
         foreach (var entry in entries.OrderBy(e => e.Stream))
         {
             if (entry.Stream == CurrentStream)
@@ -391,6 +410,12 @@ internal sealed partial class SiteLogic
             var after = Received(entry.Stream);
             if (after < through)
             {
+                if (after.Value + 1 < entry.Low.Value)
+                {
+                    peer?.Pruned[entry.Stream] = entry.Low; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
+                    continue;
+                }
+
                 streams.Add(new StreamExtent(entry.Stream, after, through));
             }
         }

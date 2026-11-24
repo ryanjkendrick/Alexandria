@@ -288,6 +288,12 @@
 // - a stub that no purge accounts for: `Report(x)`, `StubWithoutPurge`; while the purge waits in
 //   the buffer the stub is in that purge's alert (`BufferedUnknown` or `ClockSkewDeferred`)
 //   instead;
+// - a message held in the redacted form that no expunge accounts for: `Report(x)`,
+//   `RedactionWithoutExpunge`; while a purge naming one of its prompt sources, or the page or
+//   document one belongs to, waits in the buffer, the message's creation is in that purge's alert
+//   instead; a row kept in the change log for an embedding set waiting under step 9 of D-4, once
+//   every peer has acknowledged it and the minimum age has passed: `Report(x)`,
+//   `RowKeptForEmbeddingSet`;
 // - the form a change row is stored in (whole, stub, redacted, quoted text blanked): `Log(x)`,
 //   `StoredChange.Form`; on a stub `Payload` is null, and a revision stub's payload of graph
 //   fields is `RevisionGraph`;

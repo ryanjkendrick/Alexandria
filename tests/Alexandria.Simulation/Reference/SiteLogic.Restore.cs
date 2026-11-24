@@ -215,6 +215,11 @@ internal sealed partial class SiteLogic
             Store.Receipts[delete] = (Now, RunTime);
         }
 
+        foreach (var message in seed.Rows.Messages.Values.Where(m => m.IsRedacted))
+        {
+            Store.SeededRedacted[message.Message.Id] = RunTime;
+        }
+
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
@@ -237,6 +242,15 @@ internal sealed partial class SiteLogic
 
         Store.DeregisteredByPeer |= refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         var incarnation = Store.Incarnation;
+
+        // Step 3, I-7: with a rejoin and the peer reachable, a peer that serves a stream only from above what this site holds, while it holds more than this site,
+        // no longer has the history the replay needs: the restore stops there, replays nothing, and the site is seeded.
+        if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Stream != CurrentStream && e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        {
+            Store.RestoreStep = RestoreStep.PrunedHistory;
+            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = incarnation };
+        }
+
         if (restore.StopBeforeReplay)
         {
             return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = incarnation };
@@ -338,9 +352,22 @@ internal sealed partial class SiteLogic
             Store.HwmUnknown = false;
         }
 
+        if (Store.RestoreStep == RestoreStep.PrunedHistory)
+        {
+            return Report(RestoreStep.PrunedHistory); // I-7: it does not replay for good.
+        }
+
         var buffered = Buffered();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
+            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
+            if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
+                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var low) && Received(mark.Key).Value + 1 < low.Value)))
+            {
+                Store.RestoreStep = RestoreStep.PrunedHistory;
+                return Report(RestoreStep.PrunedHistory);
+            }
+
             Store.RestoreStep = RestoreStep.Replaying;
             return Report(RestoreStep.Replaying);
         }
