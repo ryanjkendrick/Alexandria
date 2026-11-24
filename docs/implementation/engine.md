@@ -361,11 +361,18 @@ from; a conversation's purge forgets it.
 `RunJob(ChangeLogPruning)` (`SiteService.PruneChangeLog`) is one transaction per stream under the
 exclusion, which prunes the longest prefix of the stream's rows each of which every registered peer
 has acknowledged (`RetentionFacts.Acknowledged`: its last reported applied watermark, or, for the
-peer's own current incarnation as this site knows it, the peer itself, which holds its own stream),
+peer's own current incarnation as this site knows it, the peer itself, which holds its own stream;
+a report counts only while the incarnation of the peer that made it, which the responder's handshake
+records from the request (`ReplicationPeer.WatermarksReportedBy`), is the peer's current one as this
+site knows it, so that once it is known to be retired the peer has acknowledged nothing until its
+current incarnation reports, `RetentionFacts.ReportedApplied`; the second review of P0-16, N1),
 past the minimum age, and read by nothing any more: not buffered, not a stub of which no entity of its
 scope is purged here, not a message's change redacted with no expunge here to account for it
 (`Pruning.MayPrune`). A copy of a retired incarnation of a peer is kept whole until the peer's
-reported cursor for it reaches the fence. Pruning only a prefix keeps what a site holds of a stream
+reported cursor for it, as its current incarnation reported it, reaches the fence. The retention
+purge, the retention of activity audit events, the report of a hold and the dashboard's
+`OldestHeldBackByPeer` read acknowledgements the same way; the observation of a peer
+(`AcknowledgedWatermarks`) shows its last report as it was made. Pruning only a prefix keeps what a site holds of a stream
 without a gap from its first row to its head, so the lowest sequence of P0-11's report is where the
 site can serve it from, and the pruned-history check answers from what was pruned: a restore or
 enable below it reports pruned history at its adoption, a running site never selects the stream, a

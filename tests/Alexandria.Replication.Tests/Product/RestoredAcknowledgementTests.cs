@@ -134,6 +134,32 @@ public sealed class RestoredAcknowledgementTests
         await w.AssertFreshOk(w.A, b2);
     }
 
+    // K-4's dashboard figure (pins that it counts only the current incarnation's report): A's early
+    // rows are pruned; B is backed up; A writes x, which B#1 acknowledges, and ten days pass. B is
+    // restored from the backup, opens degraded, and A pulls from it. B#2 holds back x, ten days old,
+    // though B#1 had acknowledged it.
+    [Fact]
+    public async Task The_dashboard_shows_what_a_restored_peer_holds_back_by_its_current_incarnations_report()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "x", "X"));
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromDays(10));
+        await w.Cut(w.A, w.B);
+        var b2 = await RestoredDegraded(w, backup);
+        await w.Heal(w.A, b2);
+        await w.Pull(w.A, b2);
+
+        var siteB = (await w.Replication(b2)).Site;
+        var held = (await w.Report(w.A)).OldestHeldBackByPeer;
+        Assert.True(held.TryGetValue(siteB, out var age) && age == TimeSpan.FromDays(10), $"K-4: B#2 holds back x, ten days old, but the figure is {age}.");
+    }
+
     /// <summary>
     /// B backed up; then A deletes p, B acknowledges the delete, and 91 days pass at both sites with
     /// the world settled: B#1's last report acknowledges the delete.
