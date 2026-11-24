@@ -318,7 +318,8 @@ public sealed class SiteStoreTests
             TestContext.Current.CancellationToken);
 
         Assert.Empty(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken));
-        Assert.Equal(purged, Assert.Single(await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken)).Row);
+        var removal = Assert.Single(await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken));
+        Assert.Equal((purged, RemovalCause.Purge, (EntityRef?)purged), (removal.Row, removal.Cause, removal.PurgedEntity));
     }
 
     // FindText reads every column of every row of every table as the column stores it: a replicated
