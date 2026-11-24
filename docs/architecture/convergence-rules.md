@@ -523,21 +523,37 @@ Buffering under step 9 is never passive. A set that waits for the chunks of the 
 generation makes the site derive them or fetch them (G-8), and every set buffered for a source is
 judged again whenever a generation of that source is published, embedded or collected at the
 site. A set for a generation that a tool-chain upgrade, a seed or the remedy of G-8 has left
-behind therefore ends at step 5 or step 8, and does not hold the applied watermark (D-5).
+behind therefore ends at step 5 or step 8.
+
+A set buffered under step 9 does not hold the applied watermark (D-5), however long it waits. What
+it waits for is derived data, which converges by selection (G-6) and not by history. The set stays
+in the buffer, durably held, and is judged again as above; lag, acknowledgement (K-1), retention
+(X-3) and the replay of a restored site (I-7) go on as though it were not there. A seed's cursors
+and a pull's acknowledgement pass it too, so a seeded site may never receive the set and its origin
+may prune it; where it is missed, the reconciler supplies the vectors (G-7). Otherwise a set waiting
+for chunks that no site can supply (G-8) would keep a restored site from opening, since a site that
+has not opened derives nothing, until the tool chain was raised at its peer.
 
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
-pull. The *applied* watermark is the highest sequence below which nothing is buffered, and drives
-lag, acknowledgement and retention. A change rejected at admission as above a fence (I-2) is none of
-the three, and the received cursor does not pass it: a fence can rise later (I-3), and the change
-must then be pulled again. The batch that meets one stops there, and the record of that rejection is
-removed when the change is admitted under the raised fence, so that its alert stands only while a
-rejection stands. A change rejected because its coordinates are held under another identifier is
-recorded as rejected, and the cursor may pass it.
+pull. The *applied* watermark is the highest sequence below which nothing is buffered, an embedding
+set waiting under step 9 of D-4 apart, and drives lag, acknowledgement and retention. A change
+rejected at admission as above a fence (I-2) is none of the three, and the received cursor does not
+pass it: a fence can rise later (I-3), and the change must then be pulled again. The batch that
+meets one stops there, and the record of that rejection is removed when the change is admitted under
+the raised fence, so that its alert stands only while a rejection stands. A change rejected because
+its coordinates are held under another identifier is recorded as rejected, and the cursor may pass
+it.
 
 A change buffered for a missing dependency is judged again when what it waits for arrives, in the
 batch that brings it and not only at the next exchange, so that the applied watermark is held back
 no longer than the wait itself.
+
+The applied watermark of a stream is recomputed in the transaction in which a change of it enters
+the buffer, leaves it or changes its reason there, since the reason decides whether the change holds
+it (D-4). It falls in one case only: a build older than the one that buffered a set under step 9 of
+D-4 judges the set again as unknown (D-9), and the set holds the watermark from then. The set is
+derived data and still held, so what read the higher watermark was told nothing false about history.
 
 **D-6. A buffered change keeps its blobs.** Blobs named by a buffered change are live to the
 collector while it is buffered, and every apply, including a retry from the buffer, re-checks that
@@ -724,9 +740,10 @@ site issues a purge for such an entity when all of these hold:
   content (P-6);
 - every peer's applied watermark has passed its latest delete record (K-4);
 - the minimum age (default 90 days, measured on both clocks of K-2) has passed since that record;
-- **every registered peer is current**: replication with it is enabled, a pull from it has
-  completed within the freshness window (default five minutes), this site's applied watermarks
-  cover the head sequences the peer reported in that pull, and nothing from that peer is buffered;
+- **every registered peer is current**: replication with it is enabled, a pull from it has completed
+  within the freshness window (default five minutes), this site's applied watermarks cover the head
+  sequences the peer reported in that pull, and nothing from that peer is buffered (an embedding set
+  waiting under step 9 of D-4 apart);
 - every registered peer reported, in the last completed pull from it, the rule version this site
   runs (P-9).
 
@@ -928,6 +945,12 @@ never shares a space with a built-in one: its space is derived from its endpoint
 its file cannot be verified, so text allowed to a verified profile is never sent to an unverified
 one on the strength of a shared space.
 
+Orphaned content (X-2) is embeddable in no space. It has no project, and so no policy that could
+allow a profile, whatever the policy of the project it was last in: a received set for it is
+discarded at step 4 of D-4, the reconciler removes the vectors it had and embeds nothing, and it is
+found lexically only, by those who may see it, until it is moved into a project. Its generations are
+published and applied as any other source's.
+
 **G-6. Derived rows are a cache of a deterministic function.** Chunks, full-text entries and
 embeddings can be recomputed from a source, a tool chain and a configuration (G-1), so each site
 keeps them by a site-local predicate. For every current and live source a site keeps its lexically
@@ -944,25 +967,42 @@ hold as current, both select the same lexically active generation with the same 
 not claimed that both sites retain the same chunks of superseded revisions. A source that becomes
 current again (X-6) without chunks gets them back by G-8.
 
+A space that is neither active nor warming at a site is not served there. The site keeps no vectors
+in it: the reconciler removes any it holds, and such a space makes no generation semantically
+active, so the vectors of a space that was cut over from do not keep their chunks for ever. A site
+that has never been given a role for any space, as a seeded site before it is told what it serves
+(R-7), removes nothing on this ground: the vectors its seed carried wait for the role, and go from
+every other space once it is given one. A site that retires its only space has been told, and keeps
+no vectors. A site may keep more than this rule asks, as it keeps the chunks of a deleted page's
+current revision while it holds the page: what is kept beyond is never selected, and the claim is
+over selection.
+
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
 written by each site about itself (R-7). Whether a site waits for vectors from an origin or embeds
 locally is re-decided periodically by the reconciler, never once at arrival. In particular, an
 embeddable source that still has no vectors at a site once its origin's backlog has passed it is
-embedded locally after a grace period, so a set discarded under D-4 while its source was briefly
-not embeddable is always replaced.
+embedded locally after a grace period, so a set discarded under D-4 while its source was briefly not
+embeddable is always replaced. The grace period, and the time after which an origin that cannot be
+reached is no longer waited for, are measured on the site's running-time counter (K-2), from when
+the site first held the source's lexically active generation and from when it last reached the
+origin: a wall clock that steps neither lengthens nor shortens the wait. The counter does not
+advance while a site is stopped, so after a stop a site waits up to one more such time before it
+treats its origin as out of reach.
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
 revision current again) compares its output hash with the row's. If they are equal it stores the
 chunks. If they differ it stores nothing under that generation and asks its peer for the
 generation's chunk set, which the peer serves only if what it holds matches the row's hash. If no
-site can supply chunks with the recorded hash, the source has no active generation of that
-identity, an alert names it, and the remedy is the one G-3 already calls for: the extraction
-difference is fixed and the tool-chain version raised, which gives a new generation identifier that
-every site derives afresh. A site never holds chunks of one text under a row that records another,
-and never applies vectors to chunks it does not hold (D-4). None of this overrides G-3: the origin
-site of a source publishes its own derivation even when a row from another site is already there,
-its publication replaces that one, and it stores its chunks under the hash the row then records.
+site can supply chunks with the recorded hash, the source has no active generation of that identity,
+an alert names it, and the remedy is the one G-3 already calls for: the extraction difference is
+fixed and the tool-chain version raised, which gives a new generation identifier that every site
+derives afresh. Until then a cut-over waits for the source as for any embeddable one (G-5), and the
+alert is what tells an administrator why. A site never holds chunks of one text under a row that
+records another, and never applies vectors to chunks it does not hold (D-4). None of this overrides
+G-3: the origin site of a source publishes its own derivation even when a row from another site is
+already there, its publication replaces that one, and it stores its chunks under the hash the row
+then records.
 
 ## Retention and removal
 
@@ -979,9 +1019,11 @@ K-3, G-6), the minimum age must have passed on both of these:
   `CreatedAt`, the deciding site's own `StoredAt` for the record, and the physical component of the
   record's HLC.
 - **Running time:** the deciding site's *running-time counter* minus its reading when the site
-  stored the record. The counter is persisted, advances only while the service runs and the
-  machine is awake, from a monotonic clock that does not count suspend, and is never set from the
-  wall clock.
+  stored the record. The counter is persisted, advances only while the service runs and the machine
+  is awake, from a monotonic clock that does not count suspend, and is never set from the wall
+  clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
+  stores the counter at that reading, so a backup never holds a reading that its restored site has
+  yet to reach.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
