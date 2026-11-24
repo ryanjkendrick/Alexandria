@@ -275,8 +275,12 @@ mark: what lies between the peer's head and a fence was never reported before it
 (I-8), and a mark set there could never be reached. Fence and mark are kept apart from the cursor,
 so that a stream the peer holds further than the loaded rows is pulled from the cursor before the
 site opens. A responder serves every stream it holds, whoever its origin: that is what makes a
-site's own retired streams reachable. It is not forwarding between three live sites, which is out of
-scope.
+site's own retired streams reachable. It serves a stream only from where it holds it without a gap
+(K-1): a request from below its lowest row is answered with nothing, and the handshake reports where
+each stream is served from, so that a puller which needs what was pruned learns it from the
+pruned-history check and is never sent changes across a gap. A restore whose peer has pruned, since
+the check at its adoption, what its replay still needs stops at that check and is seeded; it does
+not replay for good. It is not forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -528,11 +532,13 @@ behind therefore ends at step 5 or step 8.
 A set buffered under step 9 does not hold the applied watermark (D-5), however long it waits. What
 it waits for is derived data, which converges by selection (G-6) and not by history. The set stays
 in the buffer, durably held, and is judged again as above; lag, acknowledgement (K-1), retention
-(X-3) and the replay of a restored site (I-7) go on as though it were not there. A seed's cursors
-and a pull's acknowledgement pass it too, so a seeded site may never receive the set and its origin
-may prune it; where it is missed, the reconciler supplies the vectors (G-7). Otherwise a set waiting
-for chunks that no site can supply (G-8) would keep a restored site from opening, since a site that
-has not opened derives nothing, until the tool chain was raised at its peer.
+(X-3) and the replay of a restored site (I-7) go on as though it were not there. The one thing it
+holds is the buffering site's own pruning of that stream, which stops at the set's row and is
+reported once the row would otherwise be pruned (K-1). A seed's cursors and a pull's acknowledgement
+pass it too, so a seeded site may never receive the set and its origin may prune it; where it is
+missed, the reconciler supplies the vectors (G-7). Otherwise a set waiting for chunks that no site
+can supply (G-8) would keep a restored site from opening, since a site that has not opened derives
+nothing, until the tool chain was raised at its peer.
 
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
@@ -647,10 +653,10 @@ buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its 
 never as lost history; and the time it spent so buffered does not count towards the bound if it then
 waits on for a missing dependency: the bound runs from when it began to wait for that. An embedding
 set buffered under step 9 of D-4 (`AwaitingGeneration`) is never reported as lost history either: it
-ends under D-4's own re-judging. A change waiting for an entity named by a purge that is buffered as
-unknown is reported with that purge, after the same bound, and not as lost history. Its buffer
-reason stays the missing dependency; that it waits on such a purge is worked out when it is
-reported, not stored.
+ends under D-4's own re-judging. A change waiting for an entity named by a purge that waits in the
+buffer, as unknown or deferred for skew, is reported with that purge, after the same bound, and not
+as lost history: the purge settles it once it applies (D-2). Its buffer reason stays the missing
+dependency; that it waits on such a purge is worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The
@@ -660,14 +666,14 @@ purge naming an entity of the scope waits in this site's buffer, as unknown or f
 is reported with that purge and not as unaccounted for. The remedy is an administrator's: expunge
 the entity here too, or reseed.
 
-The same bound covers a redaction taken from a received change (X-7). A message held in the
-redacted form is reported, with its prompt sources, once the bound has passed since it was stored
-and none of those sources, nor the page or document one belongs to, has a purge row with the
-expunged flag. The site was sent a redacted message and no expunge accounts for it, which happens
-when the site that expunged the source served the message and was lost before it served the
-purge. While a purge naming one of those entities waits in this site's buffer, the message is
-reported with that purge. The redaction stands, since it is never undone; the remedy is an
-administrator's: expunge the source here too, or accept the message as it is.
+The same bound covers a redaction taken from a received change (X-7). A message held in the redacted
+form is reported, with its prompt sources, once the bound has passed since it was stored (at a
+seeded site, since the import, K-2) and none of those sources, nor the page or document one belongs
+to, has a purge row with the expunged flag. The site was sent a redacted message and no expunge
+accounts for it, which happens when the site that expunged the source served the message and was
+lost before it served the purge. While a purge naming one of those entities waits in this site's
+buffer, the message is reported with that purge. The redaction stands, since it is never undone; the
+remedy is an administrator's: expunge the source here too, or accept the message as it is.
 
 ## Purge
 
@@ -747,12 +753,24 @@ site issues a purge for such an entity when all of these hold:
 - every registered peer reported, in the last completed pull from it, the rule version this site
   runs (P-9).
 
-The acknowledgement shows that the peer saw the delete. It does not show that the peer has left
-the entity deleted: during a partition the peer may have restored it and worked on it for months,
-and a purge issued here would destroy that work for good (X-1). The freshness condition is what
-closes this. A site that cannot reach a registered peer, or that was restored and opened isolated,
+The acknowledgement shows that the peer saw the delete. It does not show that the peer has left the
+entity deleted: during a partition the peer may have restored it and worked on it for months, and a
+purge issued here would destroy that work for good (X-1). The freshness condition is what closes
+this. A site that cannot reach a registered peer, or that was restored and opened isolated,
 therefore purges nothing by retention until it is current again. A restore made at the peer inside
 the freshness window can still lose to the purge, as one made a moment after the purge would.
+
+The freshness window is measured on both clocks of K-2, the wall clock and the running-time counter,
+and a pull stamped later than the deciding site's wall clock is not fresh: one clock alone must not
+make a stale pull look fresh. A pull counts only if the incarnation now current at this site
+completed it: a restored site counts no pull its loaded rows record, and a seeded site has none, so
+each purges nothing by retention until an exchange of its own has completed, however it opened. A
+site opened isolated or in maintenance takes part in no exchange and treats no peer as current. The
+rule version is the peer's latest report: the one in the pull this site last completed from it, or
+the one in the peer's own pull request if that came later. While a site has one peer, everything in
+its buffer came through that peer, and any buffered change but the set named above stops the purge.
+Each retention purge is written with an administrative audit event that names the entity purged, in
+the purge's transaction.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
 purge per page and document it holds, then the project, each applied in its own transaction. When
@@ -781,21 +799,26 @@ collector (K-5).
 
 **X-6. A single revision, version or attachment may be purged.** Only an expunge does this:
 retention purges whole pages, documents and projects (X-3), so a purge record of a revision, a
-version or an attachment is never a retention purge. A purged revision or version leaves a
-**stub**: its identifier, its owning entity, its parent and merged-from edges, its HLC and its
-origin coordinates. The `Purge` change **carries those fields itself**. Applying it reduces the
-revision to the stub if the revision is there and creates the stub if it is not, so a site that
-receives the purge before the revision (a restored site replaying streams in another order) ends
-with the same graph as one that received them the other way round; the revision's own
-`AddRevision`, arriving later, is the no-op of X-2. The revision's text, summary, author, file
-name, blob reference and derived data are removed as in X-5, and the stub that replaces its
-`AddRevision` payload keeps the same fields as the stub row. The stub keeps the graph connected,
-so P-4 treats the revision as transparent and P-5 still finds its ancestors. A stub row exists
-only while its page or document is not purged: the purge of a revision whose page is already
-purged adds the revision to the purge set (X-1) and creates no stub row, and is recorded as
-applied, since the revision was not yet in the set; the page's purge removes stub rows with the
-rest (X-5), so a page purge and the purge of one of its revisions leave the same rows in either
-order. A stub row is a replicated row, and travels in a seed as the purge set does.
+version or an attachment is never a retention purge. A purged revision or version leaves a **stub**:
+its identifier, its owning entity, its parent and merged-from edges, its HLC and its origin
+coordinates. The `Purge` change **carries those fields itself**. Applying it reduces the revision to
+the stub if the revision is there and creates the stub if it is not, so a site that receives the
+purge before the revision (a restored site replaying streams in another order) ends with the same
+graph as one that received them the other way round; the revision's own `AddRevision`, arriving
+later, is the no-op of X-2. The revision's text, summary, author, file name, blob reference and
+derived data are removed as in X-5, and the stub that replaces its `AddRevision` payload keeps the
+same fields as the stub row. The stub keeps the graph connected, so P-4 treats the revision as
+transparent and P-5 still finds its ancestors. A stub row exists only while its page or document is
+not purged: the purge of a revision whose page is already purged adds the revision to the purge set
+(X-1) and creates no stub row, and is recorded as applied, since the revision was not yet in the
+set; the page's purge removes stub rows with the rest (X-5), so a page purge and the purge of one of
+its revisions leave the same rows in either order. The purge of a revision, version or attachment
+whose row has gone with its page or document, and whose changes have since been pruned (K-1), is
+built from what the site recorded when it removed the row: the entity it belonged to and, for a
+revision or version, the stub fields, which are the revision's own and so equal at every site that
+kept them. A site that holds neither the row, nor its purge row, nor a change that wrote it, nor a
+record of its removal, refuses the expunge as of something it never held; the other site's purge
+reaches it. A stub row is a replicated row, and travels in a seed as the purge set does.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator, which is any principal holding
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
@@ -1011,6 +1034,24 @@ only when every peer has acknowledged it (its applied watermark, reported on eve
 minimum age has passed (default 90 days, by K-2). The same holds for a site's copies of its peer's
 changes; for a retired incarnation of the peer they are also kept until the peer's cursor for that
 stream has reached the fence, because the peer replays its own retired streams from them.
+
+A site holds its own current stream and keeps no cursor for it to report: a change of the
+incarnation known as a peer's current one is acknowledged by that peer. Once that incarnation is
+known to be retired, only the cursor the peer reports counts, which after a restore may be lower
+than before: an acknowledgement can fall, what was pruned on the higher one stands, and nothing
+assumes that acknowledgements only rise. A backup older than the minimum age may therefore need
+history its peer has pruned; it is then refused by the pruned-history check and the site is seeded.
+
+A row is kept, whatever its age, while something still reads it: while its change waits in the
+buffer, for any reason; while it is a stub that no purge accounts for; and while it is a message's
+creation in the redacted form that no expunge accounts for (D-10). Pruning takes each stream from
+its start and stops at the first row it keeps, so that a site holds each stream without a gap from
+its lowest row to its head, which is where the pruned-history check says it serves the stream from.
+Each of those holds but one has a report of its own (D-9, T-4, D-10). The one is an embedding set
+waiting under step 9 of D-4, which D-10 never reports: a row that would otherwise be pruned, kept
+because such a set waits in it, is reported with the set and its source. Purge changes, and stubs
+that a purge accounts for, are pruned as any other row is: what is never pruned is the purge set
+(X-1).
 
 **K-2. Destructive ages must pass on two clocks.** For any decision that removes data (X-3, K-1,
 K-3, G-6), the minimum age must have passed on both of these:
