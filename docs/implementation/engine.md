@@ -354,7 +354,9 @@ site-local event, whose two readings are the site's own. When this site stored e
 each audit event is kept apart from the change row, in the site-local table `Receipt` (kind, key,
 stored time, running-time reading): written by the rule that stores the record, never replaced, by a
 seed's load for every record it carries (counted as stored at the import), carried by a backup, and
-forgotten when a purge removes the record's entity or retention the event.
+forgotten when a purge removes the record's entity or retention the event. A seed's load writes one
+besides for every message it carries redacted, which came with no change row for D-10 to measure
+from; a conversation's purge forgets it.
 
 `RunJob(ChangeLogPruning)` (`SiteService.PruneChangeLog`) is one transaction per stream under the
 exclusion, which prunes the longest prefix of the stream's rows each of which every registered peer
@@ -370,14 +372,21 @@ enable below it reports pruned history at its adoption, a running site never sel
 restore whose peer prunes what its replay needs after its adoption (its read-only call told the peer
 nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedHistory`), and a
 responder asked for a batch that would start above the gap serves nothing. The lowest sequence
-reported is never beyond the stream's head.
+reported is never beyond the stream's head. An embedding set waiting under step 9 of D-4 holds no
+watermark, but its row is kept, and with it the rest of its stream; once the row is acknowledged by
+every peer and past the minimum age, `Report` raises the product's `PruningHeldByWaitingSet` with the
+set and its source until the set leaves the buffer (`Pruning.ReportHolds`; the review of P0-16, F2),
+which the contract has no kind for either, so the host leaves it out.
 
 `RunJob(Retention)` (`SiteService.RunRetention`) issues purges one transaction at a time
 (`RetentionPurgeWrite`, a local write: the site's own refusals and the guard first), each deciding
 under the exclusion: every registered peer current (`RetentionFacts.IsCurrent`: enabled; this site
 neither opened isolated nor in maintenance; a pull from it completed within the freshness window on
-both clocks; the heads it reported then covered by this site's applied watermarks; nothing buffered
-that holds a watermark) and reporting the rule version this site runs; then the first entity
+both clocks, by the incarnation now current here, which the peer row records
+(`ReplicationPeer.LastSuccessIncarnation`), so that a restored site counts no pull its backup
+records and a seeded site none (the review of P0-16, F1); the heads it reported then covered by this
+site's applied watermarks; nothing buffered that holds a watermark) and reporting the rule version
+this site runs; then the first entity
 `RetentionTargets.Next` allows: a deleted page, then document, neither delete-conflicted nor orphaned,
 then a deleted project without unseen content, whose latest delete record every peer has acknowledged
 and whose minimum age has passed on both clocks from its receipt; of a project, its pages and documents
@@ -387,8 +396,8 @@ names), with an administrative `RetentionPurge` audit event in the same transact
 stops part way keeps what it committed. Then one transaction removes the activity audit events past the
 configured period (`SiteEnvironment.ActivityAuditPeriod`, two years) that every peer has acknowledged,
 each recorded as `ActivityAuditRetention`; administrative events, the requests and dismissals of X-8
-among them, are kept. The harness has no setting for the period, so only the product's own tests make
-that removal happen.
+among them, are kept. The harness has no setting for the period; its tests write the events with
+`WriteAuditEvent` and let 731 days pass.
 
 `Write(ConfigurePeer Deregister)` calls `SiteService.DeregisterPeer`: the row is kept, marked
 deregistered and disabled, with an administrative audit event; its result counts, from the heads the
@@ -402,11 +411,14 @@ the refusal treats the peer as out of reach for the load and is fenced from the 
 `Report` raises the alerts of D-10 (`LostHistory.Report`), each measured in running time against the
 bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
 bound is `LostHistory` with what it misses, or `WaitingForUnknownPurge` with the purge where a purge
-buffered as unknown names what it misses; a stub of which no entity of its scope is purged here, past
-the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming one of
-those entities that waits as unknown or for skew. A message held redacted that no expunge here accounts
-for is the product's `RedactionWithoutExpunge`; the contract has no alert kind for it (decision 43 came
-after the contract's alerts), so the host leaves it out. `Report` also fills `OldestHeldBackByPeer`,
+buffered as unknown names what it misses, or joins the `ClockSkewDeferred` alert of a purge deferred
+for skew that names it (the review of P0-16, F4); a stub of which no entity of its scope is purged
+here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming
+one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
+accounts for is the product's `RedactionWithoutExpunge`, measured from its change's storing or, for
+one a seed carried, from the import, and joining a waiting purge's alert as a stub does; the contract
+has no alert kind for it (decision 43 came after the contract's alerts), so the host leaves it out.
+`Report` also fills `OldestHeldBackByPeer`,
 and `Replication` each peer's `IsCurrent`. An expunge of a revision, version or attachment whose row
 went with its owner's purge and whose changes were pruned is built from the record of that row's
 removal, which now keeps the owner and, of a revision or version, its stub fields (`RowRemovalRow`).
