@@ -269,8 +269,8 @@ action, each with an index.
 **As built in P0-15.** Derived data are five replicated tables, `ChunkingConfiguration`,
 `EmbeddingSpace`, `DerivationGeneration`, `Chunk` and `Embedding`, and three site-local ones:
 `GenerationStore` (per generation row held: whether its chunks are, the hash a re-derivation found
-when it differed, whether the peer lacked the chunks, since when the row is held, and since when the
-generation has been inactive on both clocks of K-2), `SiteEmbeddingSpaceState` (the role and profile
+when it differed, whether the peer lacked the chunks, since when the row is held on the running-time
+counter, and since when the generation has been inactive on both clocks of K-2), `SiteEmbeddingSpaceState` (the role and profile
 of each space here) and `DueEmbedding` (the reconciler's queue). Every identifier is derived
 (`DerivedIds`, N-2, G-1): a configuration from its settings, a space from its backend, model identity
 and settings, a generation from its source and tool-chain versions and configuration, a chunk from
@@ -284,8 +284,12 @@ and removes the vectors of another hash (removals recorded `DerivedRows`), the l
 key and the hash of the text embedded. Steps 1 and 2 of D-4 are the purge and dependency checks
 every change passes (its dependencies are its source and space); steps 3 to 9 are
 `EmbeddingSetJudgement.Decide` over the facts `EmbeddingSets.Judge` reads; step 9 is
-`ChangeRule.Waits`, buffered `AwaitingGeneration` and indexed on the source. A waiting set is
-judged again by every exchange's handshake, with the whole buffer (T-4), and in the transaction of
+`ChangeRule.Waits`, buffered `AwaitingGeneration` and indexed on the source. Such a set does not hold
+its stream's applied watermark (decision 44): `Watermarks.HoldingTheWatermark` names the reasons that
+do, every one but step 9, and passes them to the port (`ISiteReader.LowestBuffered`), so the restore's
+open check, lag, the positions a pull acknowledges, a project delete's record and a seed's starting
+cursors, which all read the watermark, pass it too. A waiting set is judged again by every exchange's
+handshake, with the whole buffer (T-4), and in the transaction of
 any generation event of its source (`ApplyContext.GenerationEvents`): a publication or replacement,
 an embedding applied, a collection, a re-derivation that stores chunks, a chunk set obtained; a
 receiver does it in `Receiver.JudgeWaitingAgain`, a local write in `StampedWriter.Settle`, and the
@@ -293,19 +297,26 @@ jobs and the chunk-set exchange in `SiteService.SettleDerived`. G-4 is decided p
 
 P-8 (the lexically active generation) and G-5 (embeddability) are computed where they are read, as
 the data model stores no column for them (`SourceProjections`, used by `Reprojection` and by the
-stored projections' reading alike); the semantically active generation of a source in a space is
-computed from the vectors held (`DerivedFacts`). G-6's record of inactivity is kept by triggers: the
-rows a transaction writes note what they could change (`ActivityNotes`: a page row, a revision, an
-attachment, a version, the active configuration's setting, and every generation event), and the
+stored projections' reading alike). An orphan (X-2), decided as the content projection decides it
+(`ProjectionInputs.IsOrphaned`), is embeddable in no space (decision 44): the policy G-5 reads for it
+(`PolicyFacts.Orphan`, through `DerivedFacts.Policy` and `SourceProjections`) allows no profile, so
+step 4, the reconciler, a local embedding and a cut-over agree. The semantically active generation of
+a source in a space is computed from the vectors held (`DerivedFacts`), and only in a space active or
+warming here: one this site no longer serves makes no generation semantically active (decision 44).
+G-6's record of inactivity is kept by triggers: the rows a transaction writes note what they could
+change (`ActivityNotes`: a page row, a revision, an attachment, a version, the active configuration's
+setting, every generation event, and a change of a space's role here, which notes every source), and the
 records of the noted sources' generations are brought up to date as the transaction ends
 (`DerivedActivity.Refresh`). `RunJob(ChunkCollection)` (`SiteService.CollectChunks`) refreshes every
 record first, then removes the chunks and vectors of every generation inactive past the minimum age
 on both clocks and cited by no message held. `RunJob(EmbeddingReconciler)`
 (`SiteService.ReconcileEmbeddings`) removes the vectors of generations not embeddable in their space
-or not semantically active there, and queues each source whose lexically active generation is not
-fully embedded in a space served here that its project's policy lets this site's profile compute,
-unless the origin serves the space, is reachable and the grace period since the row was held has not
-passed. The other jobs stay not implemented until P0-16. `PullChunkSets` asks the responder for the
+or not semantically active there, among them every vector in a space not served here, and queues
+each source whose lexically active generation is not fully embedded in a space served here that its
+project's policy lets this site's profile compute, unless the origin serves the space, was reached
+within the timeout and the grace period since the row was held has not passed, both measured on the
+running-time counter (`GenerationStore.HeldSinceRunTime`, `ReplicationPeer.LastSuccessRunTime`;
+decision 44). The other jobs stay not implemented until P0-16. `PullChunkSets` asks the responder for the
 chunk sets this site wants (a recorded hash its own derivation did not reproduce, where it lacks the
 chunks; and the lexically active generation a buffered set waits for); the responder serves only
 under the hash its row records, and a refusal is recorded, from which `Report` raises the alert of
