@@ -22,14 +22,28 @@ internal sealed class DirectSite : IAsyncDisposable
     public static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     private readonly SqliteConnection _keepAlive;
+    private readonly string _name;
+    private readonly int _randomSeed;
+    private readonly Func<SiteEnvironment, SiteEnvironment>? _configure;
 
-    private DirectSite(SqliteConnection keepAlive, EfSiteStore store, SiteService site, TestClock clock, TransactionHook transactions)
+    private DirectSite(
+        SqliteConnection keepAlive,
+        EfSiteStore store,
+        SiteService site,
+        TestClock clock,
+        TransactionHook transactions,
+        string name,
+        int randomSeed,
+        Func<SiteEnvironment, SiteEnvironment>? configure)
     {
         _keepAlive = keepAlive;
         Store = store;
         Site = site;
         Clock = clock;
         Transactions = transactions;
+        _name = name;
+        _randomSeed = randomSeed;
+        _configure = configure;
     }
 
     public EfSiteStore Store { get; }
@@ -63,7 +77,23 @@ internal sealed class DirectSite : IAsyncDisposable
     public Task<PullResult> PullFrom(DirectSite from) =>
         Site.Pull(from.Site.Environment.Site, new DirectLink(from.Site, Site.Environment.Site), TestContext.Current.CancellationToken);
 
-    private static async Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure)
+    /// <summary>
+    /// A backup of this site as it is now: a copy of its database, with a service for the instance
+    /// that will run on it on the same machine, which nothing starts until the test restores it
+    /// (<see cref="SiteService.RestoreBackup"/>). Its identifiers and incarnations are drawn from a
+    /// source of its own, so that they repeat none of the instance it was taken from.
+    /// </summary>
+    public async Task<DirectSite> Backup()
+    {
+        var copy = await Open(Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure);
+        _keepAlive.BackupDatabase(copy._keepAlive);
+        return copy;
+    }
+
+    private static Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure) =>
+        Open(site, name, new TestClock(machine), 6 + machine, configure);
+
+    private static async Task<DirectSite> Open(SiteId site, string name, TestClock clock, int randomSeed, Func<SiteEnvironment, SiteEnvironment>? configure)
     {
         var connection = new SqliteConnectionStringBuilder
         {
@@ -76,14 +106,13 @@ internal sealed class DirectSite : IAsyncDisposable
         await keepAlive.OpenAsync();
         var hook = new TransactionHook();
         var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection) { Interceptors = [hook] });
-        var clock = new TestClock(machine);
-        var random = new TestRandom(6 + machine);
+        var random = new TestRandom(randomSeed);
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {
             PasswordIterations = 1_000,
         };
         environment = configure?.Invoke(environment) ?? environment;
-        return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook);
+        return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure);
     }
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);

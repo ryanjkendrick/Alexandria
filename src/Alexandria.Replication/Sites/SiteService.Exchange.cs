@@ -389,6 +389,7 @@ public sealed partial class SiteService
                     {
                         LastSuccessAt = now.WallClock,
                         LastSuccessRunTime = site.CurrentRunTime(),
+                        LastSuccessIncarnation = counter.Incarnation,
                         LastError = null,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,

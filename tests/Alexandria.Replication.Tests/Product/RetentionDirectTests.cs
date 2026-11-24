@@ -42,6 +42,35 @@ public sealed class RetentionDirectTests
         Assert.Equal(expected, retention.Purged);
     }
 
+    // X-3 (pins that a restore counts no pull its backup records, whichever way its call fails): B is
+    // backed up a moment after a fresh pull from A, with p deleted, acknowledged and aged, and is
+    // restored at once to rejoin. Its call to A is not answered, or is refused as not registered,
+    // which the restore treats as a peer out of reach (I-6), or as deregistered (K-4). It opens
+    // degraded, A is not current at it, and it purges nothing; the deregistered one is fenced besides.
+    [Theory]
+    [InlineData(null)]
+    [InlineData(RefusalReason.NotRegistered)]
+    [InlineData(RefusalReason.Deregistered)]
+    public async Task A_restore_whose_call_reaches_no_peer_counts_no_pull_its_backup_records(RefusalReason? answer)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await DeletedPageAcknowledgedAndAged(a, b, admin);
+        AssertSetup((await b.Site.ObserveReplication(Cancel)).CurrentPeers.Contains(DirectSite.SiteA), "A to be current at B, its last pull fresh");
+
+        await using var restored = await b.Backup();
+        var link = new Answering(b.Clock, answer);
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: true, StopBeforeReplay: false), link, Cancel);
+        var opened = await restored.Site.CompleteRestore(link, Cancel);
+        AssertSetup(opened.Mode == ServiceMode.OpenDegraded, $"the restore to open degraded ({opened.Phase}, {opened.Mode})");
+
+        Assert.DoesNotContain(DirectSite.SiteA, (await restored.Site.ObserveReplication(Cancel)).CurrentPeers);
+        var retention = await restored.Site.RunRetention(Cancel);
+        Assert.Empty(retention.Purged);
+        Assert.Equal(answer == RefusalReason.Deregistered ? ReadOnlyCause.DeregisteredByPeer : null, retention.StoppedBy?.ReadOnly);
+    }
+
     // X-7 inherited (pins that a retention pass the site stops part way keeps what it committed):
     // two deleted pages are due; A's wall clock jumps ahead as the second purge begins, so the guard
     // of T-5 refuses it. The first purge stands and the pass says why it stopped; once the clock is
@@ -259,6 +288,13 @@ public sealed class RetentionDirectTests
     };
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
+
+    /// <summary>A peer that answers every call with one refusal, or not at all.</summary>
+    private sealed class Answering(TestClock clock, RefusalReason? refusal) : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
+            Task.FromResult(refusal is { } reason ? new RefusedAnswer(clock.GetUtcNow(), reason).ToBytes() : null);
+    }
 
     /// <summary>A write of the test's own, committed under the exclusion.</summary>
     private sealed class Rewrite(Func<ISiteWriter, Task> write) : ISiteTransaction<bool>

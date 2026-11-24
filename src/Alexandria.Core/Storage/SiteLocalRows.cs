@@ -325,6 +325,13 @@ public sealed record ReplicationPeerRow
     /// </summary>
     public RunningTime? LastSuccessRunTime { get; init; }
 
+    /// <summary>
+    /// The incarnation of this site that completed that exchange. X-3 counts a pull towards the
+    /// freshness window only if the incarnation now current here completed it: a restored site counts
+    /// no pull its loaded rows record, and a seeded site, whose site-local rows start empty, none.
+    /// </summary>
+    public IncarnationId? LastSuccessIncarnation { get; init; }
+
     /// <summary>Why the last exchange with the peer was refused, until one succeeds (K-4, P-9).</summary>
     public PeerError? LastError { get; init; }
 

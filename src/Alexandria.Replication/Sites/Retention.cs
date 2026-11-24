@@ -107,10 +107,12 @@ internal sealed class RetentionFacts
     /// X-3: whether a registered peer is current: replication with it is enabled; this site takes
     /// part in exchanges (not opened isolated, not in maintenance); a pull from it completed within
     /// the freshness window, on both clocks of K-2, so that a wall clock set back or time spent
-    /// switched off makes no stale pull look fresh; this site's applied watermarks cover the head
-    /// sequences it reported in that pull; and nothing waits in this site's buffer for a reason that
-    /// holds a watermark, an embedding set waiting under step 9 of D-4 apart. In phase 0 every
-    /// buffered change came through this site's one peer.
+    /// switched off makes no stale pull look fresh, and by the incarnation now current here, so that
+    /// a restored site counts no pull its loaded rows record (they record its backup's, and its
+    /// running-time counter resumes at the backup's reading); this site's applied watermarks cover
+    /// the head sequences it reported in that pull; and nothing waits in this site's buffer for a
+    /// reason that holds a watermark, an embedding set waiting under step 9 of D-4 apart. In phase 0
+    /// every buffered change came through this site's one peer.
     /// </summary>
     public bool IsCurrent(ReplicationPeerRow peer, TimeSpan freshnessWindow)
     {
@@ -120,7 +122,8 @@ internal sealed class RetentionFacts
             return false;
         }
 
-        if (peer.LastSuccessAt is not { } at || peer.LastSuccessRunTime is not { } atRunTime)
+        if (peer.LastSuccessAt is not { } at || peer.LastSuccessRunTime is not { } atRunTime
+            || OwnStream is not { } own || peer.LastSuccessIncarnation != own.Incarnation)
         {
             return false;
         }
