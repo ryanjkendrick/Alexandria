@@ -82,11 +82,16 @@ public sealed record ProfileFacts(EntityId Profile, EntityId? Space, bool IsEmbe
 
 /// <summary>
 /// A project's model policy as G-5 reads it: whether it is restricted, and the profiles its allow-list
-/// admits. A source with no policy row, an orphan whose project is purged among them, is unrestricted.
+/// admits. A source whose project has no policy row is unrestricted. An orphan (X-2) has no project
+/// whose policy could allow a profile, and is embeddable in no space: its policy is
+/// <see cref="Orphan"/>, which allows none (decision 44).
 /// </summary>
 public sealed record PolicyFacts(bool IsRestricted, IReadOnlySet<EntityId> Allowed)
 {
     public static PolicyFacts Unrestricted { get; } = new(false, new HashSet<EntityId>());
+
+    /// <summary>The policy of an orphan's source: restricted, with nothing allowed.</summary>
+    public static PolicyFacts Orphan { get; } = new(true, new HashSet<EntityId>());
 
     public static PolicyFacts Of(ProjectModelPolicyRow? policy, IEnumerable<ProjectModelPolicyEntryRow> entries)
     {

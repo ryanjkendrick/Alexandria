@@ -408,7 +408,7 @@ public sealed partial class SiteService
                     if (!embeddable.Contains(role.SpaceId)
                         || await DerivedFacts.FullyEmbedded(context, lexical, role.SpaceId)
                         || !profiles.TryGetValue(role.ProfileId, out var running)
-                        || !Embeddability.MayCompute(await DerivedFacts.Policy(context, facts.Project), ProfileFacts.Of(running))
+                        || !Embeddability.MayCompute(await DerivedFacts.Policy(context, facts), ProfileFacts.Of(running))
                         || await WaitsForOrigin(writer, facts.Origin, role.SpaceId, lexical, sites, peers, context.Now, cancellationToken))
                     {
                         continue;

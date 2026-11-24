@@ -360,7 +360,7 @@ public sealed class PublishEmbeddingsWrite(
             || (await reader.SpaceRoles(cancellationToken)).FirstOrDefault(r => r.SpaceId == space && r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming) is not { } served
             || await reader.Find<ModelProfileRow>(served.ProfileId, cancellationToken) is not { } running
             || await DerivedFacts.Source(rows, source) is not { } facts
-            || !Embeddability.MayCompute(await DerivedFacts.Policy(rows, facts.Project), ProfileFacts.Of(running))
+            || !Embeddability.MayCompute(await DerivedFacts.Policy(rows, facts), ProfileFacts.Of(running))
             || await reader.GenerationStore(generation, cancellationToken) is not { ChunksPresent: true })
         {
             return WriteRefusal.Invalid;

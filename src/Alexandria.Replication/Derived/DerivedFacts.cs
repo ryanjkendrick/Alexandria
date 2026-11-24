@@ -16,10 +16,12 @@ public static class DerivedSettings
 /// <summary>
 /// One source as D-4, G-5, G-6 and G-7 read it: the page or document it belongs to, the site where it
 /// was created (the origin of G-3 and G-4), its project, whether it is current (P-4; an attachment is
-/// its own current source while it is not deleted, P-7) and whether it is live (P-5, P-6, P-7). An
-/// orphan, whose project is purged, is live by its own liveness alone.
+/// its own current source while it is not deleted, P-7), whether it is live (P-5, P-6, P-7) and
+/// whether its page or document is orphaned (X-2), as the projections decide it
+/// (<see cref="ProjectionInputs.IsOrphaned"/>). An orphan is live by its own liveness alone, and
+/// embeddable in no space (G-5; decision 44).
 /// </summary>
-public sealed record SourceFacts(EntityRef Source, EntityRef Root, SiteId Origin, EntityId? Project, bool IsCurrent, bool IsLive);
+public sealed record SourceFacts(EntityRef Source, EntityRef Root, SiteId Origin, EntityId? Project, bool IsCurrent, bool IsLive, bool IsOrphaned);
 
 /// <summary>
 /// The facts of derived data, computed from rows through the projection functions of
@@ -40,7 +42,8 @@ internal static class DerivedFacts
             }
 
             var (graph, deleted) = await PageState(rows, page);
-            return new SourceFacts(source, page.Entity, revision.OriginSite, page.ProjectId, graph.Current == revision.Id, !deleted && !await ProjectDeleted(rows, page.ProjectId));
+            return new SourceFacts(
+                source, page.Entity, revision.OriginSite, page.ProjectId, graph.Current == revision.Id, !deleted && !await ProjectDeleted(rows, page.ProjectId), await Orphaned(rows, page.ProjectId));
         }
 
         if (source.Kind == EntityKind.DocumentVersion)
@@ -55,7 +58,13 @@ internal static class DerivedFacts
             var graph = RevisionGraph.Project(nodes);
             var liveness = ContentLiveness.Of(document.Deletes, document.RestoreHlc, nodes, graph.EffectiveHeads);
             return new SourceFacts(
-                source, document.Entity, version.OriginSite, document.ProjectId, graph.Current == version.Id, !liveness.IsDeleted && !await ProjectDeleted(rows, document.ProjectId));
+                source,
+                document.Entity,
+                version.OriginSite,
+                document.ProjectId,
+                graph.Current == version.Id,
+                !liveness.IsDeleted && !await ProjectDeleted(rows, document.ProjectId),
+                await Orphaned(rows, document.ProjectId));
         }
 
         if (source.Kind == EntityKind.Attachment)
@@ -67,7 +76,8 @@ internal static class DerivedFacts
 
             var (_, pageDeleted) = await PageState(rows, page);
             var deleted = AttachmentLiveness.IsDeleted(attachment.DeletedHlc, attachment.RestoreHlc, pageDeleted);
-            return new SourceFacts(source, page.Entity, attachment.OriginSite, page.ProjectId, !deleted, !deleted && !await ProjectDeleted(rows, page.ProjectId));
+            return new SourceFacts(
+                source, page.Entity, attachment.OriginSite, page.ProjectId, !deleted, !deleted && !await ProjectDeleted(rows, page.ProjectId), await Orphaned(rows, page.ProjectId));
         }
 
         return null;
@@ -77,9 +87,18 @@ internal static class DerivedFacts
     public static async Task<EntityId?> ActiveConfiguration(IDerivedReads rows) =>
         LexicalSelection.ActiveConfiguration((await rows.Find<GlobalSettingRow>(DerivedIds.Setting(DerivedSettings.ActiveChunkingConfigurationId)))?.Value);
 
-    /// <summary>The policy of a project as G-5 reads it; a source with no project row held (an orphan) is unrestricted.</summary>
-    public static async Task<PolicyFacts> Policy(IDerivedReads rows, EntityId? project) =>
-        project is { } id ? PolicyFacts.Of(await rows.Find<ProjectModelPolicyRow>(id), await rows.PolicyEntriesOf(id)) : PolicyFacts.Unrestricted;
+    /// <summary>
+    /// The policy G-5 reads for a source: its project's; for an orphan, one that allows no profile
+    /// (decision 44). Every use of the predicate reads it here: step 4 of D-4, the reconciler, a
+    /// local embedding and a cut-over (through <see cref="EmbeddableIn"/>).
+    /// </summary>
+    public static async Task<PolicyFacts> Policy(IDerivedReads rows, SourceFacts source)
+    {
+        ArgumentNullException.ThrowIfNull(source);
+        return source.IsOrphaned ? PolicyFacts.Orphan
+            : source.Project is { } id ? PolicyFacts.Of(await rows.Find<ProjectModelPolicyRow>(id), await rows.PolicyEntriesOf(id))
+            : PolicyFacts.Unrestricted;
+    }
 
     /// <summary>The profiles G-5 reads, as its facts.</summary>
     public static async Task<IReadOnlyList<ProfileFacts>> Profiles(IDerivedReads rows) => [.. (await rows.Profiles()).Select(ProfileFacts.Of)];
@@ -112,7 +131,7 @@ internal static class DerivedFacts
             }
         }
 
-        return Embeddability.Spaces(true, true, lexicallyActive.OutputHash, await Policy(rows, source.Project), profiles, spaces);
+        return Embeddability.Spaces(true, true, lexicallyActive.OutputHash, await Policy(rows, source), profiles, spaces);
     }
 
     /// <summary>
@@ -177,6 +196,10 @@ internal static class DerivedFacts
         var graph = RevisionGraph.Project(nodes);
         return (graph, ContentLiveness.Of(page.Deletes, page.RestoreHlc, nodes, graph.EffectiveHeads).IsDeleted);
     }
+
+    /// <summary>Whether content of a project is orphaned (X-2): the projections' own test, on the project's purge row.</summary>
+    private static async Task<bool> Orphaned(IDerivedReads rows, EntityId project) =>
+        ProjectionInputs.IsOrphaned(project, await rows.Find<PurgedEntityRow>(project) is null ? new HashSet<EntityId>() : new HashSet<EntityId> { project });
 
     /// <summary>Whether a project is deleted (P-6), from its row; a project this site holds no row of (purged) is not.</summary>
     private static async Task<bool> ProjectDeleted(IDerivedReads rows, EntityId project) =>

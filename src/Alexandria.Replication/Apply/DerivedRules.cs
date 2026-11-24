@@ -267,7 +267,7 @@ internal static class EmbeddingSets
         var source = await DerivedFacts.Source(rows, set.Source);
         var served = (await rows.SpaceRoles()).Any(r => r.SpaceId == set.SpaceId && r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming);
         var allowed = source is { IsCurrent: true, IsLive: true }
-            && Embeddability.AllowsSpace(await DerivedFacts.Policy(rows, source.Project), await DerivedFacts.Profiles(rows), set.SpaceId);
+            && Embeddability.AllowsSpace(await DerivedFacts.Policy(rows, source), await DerivedFacts.Profiles(rows), set.SpaceId);
         var configuration = await DerivedFacts.ActiveConfiguration(rows);
         var generations = await rows.GenerationsOf(set.Source);
         var key = new GenerationKey(set.GenerationId, set.ConfigId, set.ExtractorVersion, set.ChunkerVersion);
