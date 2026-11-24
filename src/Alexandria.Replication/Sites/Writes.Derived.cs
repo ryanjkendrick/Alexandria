@@ -262,7 +262,7 @@ public sealed class PublishGenerationWrite(
         var held = _held!;
         var context = writer.Context;
         var record = await context.GenerationStore(held.Id)
-            ?? new GenerationStoreRow { GenerationId = held.Id, Source = held.Source, ChunksPresent = false, HeldSince = writer.Stamp.WallClock };
+            ?? new GenerationStoreRow { GenerationId = held.Id, Source = held.Source, ChunksPresent = false, HeldSinceRunTime = writer.RunTime };
         if (_hash != held.OutputHash)
         {
             // Recorded only where this site lacks the chunks: one that holds them under the row's

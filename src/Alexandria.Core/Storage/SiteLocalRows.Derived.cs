@@ -39,8 +39,12 @@ public sealed record GenerationStoreRow
 
     public RunningTime? InactiveSinceRunTime { get; init; }
 
-    /// <summary>When this site first held the generation row, on its wall clock; at a seed, the import.</summary>
-    public required DateTimeOffset HeldSince { get; init; }
+    /// <summary>
+    /// When this site first held the generation row, on its running-time counter (at a seed, the
+    /// import), from which the grace period of G-7 runs: a wall clock stepped back or forward moves
+    /// it not at all (decision 44).
+    /// </summary>
+    public required RunningTime HeldSinceRunTime { get; init; }
 
     /// <summary>The hash of this site's last derivation of the generation, where it differed from the row's (G-8).</summary>
     public ContentHash? DerivedHash { get; init; }

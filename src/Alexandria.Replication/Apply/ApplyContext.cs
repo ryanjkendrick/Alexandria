@@ -68,8 +68,11 @@ public interface IRuleContext : IDerivedReads
     /// </summary>
     HashSet<EntityRef> GenerationEvents { get; }
 
-    /// <summary>The wall clock of the transaction, at which this site holds what it writes (G-6, G-7).</summary>
-    DateTimeOffset Now { get; }
+    /// <summary>
+    /// The running time of the transaction (K-2), at which this site holds what it writes: G-7's grace
+    /// period runs from it (decision 44).
+    /// </summary>
+    RunningTime RunTime { get; }
 
     void Add(ReplicatedRow row);
 

@@ -319,6 +319,12 @@ public sealed record ReplicationPeerRow
     /// <summary>When the last exchange with the peer as responder completed.</summary>
     public DateTimeOffset? LastSuccessAt { get; init; }
 
+    /// <summary>
+    /// The same moment on this site's running-time counter, from which G-7 measures how long the
+    /// origin of a source has been out of reach (decision 44).
+    /// </summary>
+    public RunningTime? LastSuccessRunTime { get; init; }
+
     /// <summary>Why the last exchange with the peer was refused, until one succeeds (K-4, P-9).</summary>
     public PeerError? LastError { get; init; }
 

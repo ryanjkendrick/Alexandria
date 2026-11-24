@@ -384,6 +384,7 @@ public sealed partial class SiteService
                     row with
                     {
                         LastSuccessAt = now.WallClock,
+                        LastSuccessRunTime = site.CurrentRunTime(),
                         LastError = null,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,

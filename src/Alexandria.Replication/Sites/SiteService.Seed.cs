@@ -127,6 +127,7 @@ public sealed partial class SiteService
             // What the seeded site holds of each generation: the chunks the seed carried, counted as
             // held from the import (K-2); and since when each has not been active (G-6).
             var now = site._environment.WallClock.GetUtcNow();
+            var runTime = site.CurrentRunTime();
             var withChunks = seed.Rows.Chunks.Select(c => c.GenerationId).ToHashSet();
             var activity = new ActivityNotes();
             foreach (var generation in seed.Rows.Generations)
@@ -137,13 +138,13 @@ public sealed partial class SiteService
                         GenerationId = generation.Id,
                         Source = generation.Source,
                         ChunksPresent = withChunks.Contains(generation.Id) || !GenerationOutput.HasChunks(generation.OutputHash),
-                        HeldSince = now,
+                        HeldSinceRunTime = runTime,
                     },
                     cancellationToken);
                 activity.Note(generation.Source);
             }
 
-            await DerivedActivity.Refresh(writer, activity, now, site.CurrentRunTime(), cancellationToken);
+            await DerivedActivity.Refresh(writer, activity, now, runTime, cancellationToken);
 
             foreach (var cursor in seed.StartingCursors)
             {

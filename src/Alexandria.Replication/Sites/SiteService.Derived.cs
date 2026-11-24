@@ -409,7 +409,7 @@ public sealed partial class SiteService
                         || await DerivedFacts.FullyEmbedded(context, lexical, role.SpaceId)
                         || !profiles.TryGetValue(role.ProfileId, out var running)
                         || !Embeddability.MayCompute(await DerivedFacts.Policy(context, facts), ProfileFacts.Of(running))
-                        || await WaitsForOrigin(writer, facts.Origin, role.SpaceId, lexical, sites, peers, context.Now, cancellationToken))
+                        || await WaitsForOrigin(writer, facts.Origin, role.SpaceId, lexical, sites, peers, context.RunTime, cancellationToken))
                     {
                         continue;
                     }
@@ -431,7 +431,9 @@ public sealed partial class SiteService
         /// here; and for another site's only while that site serves the space by the hint its own row
         /// carries (R-7), has been reached within the timeout for an origin out of reach, and the grace
         /// period has not run since this site first held the source's lexically active generation, by
-        /// when the origin's backlog has passed the source.
+        /// when the origin's backlog has passed the source. Both the grace period and the timeout are
+        /// measured on the running-time counter, so a wall clock stepped back or forward lengthens or
+        /// shortens neither (decision 44).
         /// </summary>
         private async Task<bool> WaitsForOrigin(
             ISiteReader reader,
@@ -440,7 +442,7 @@ public sealed partial class SiteService
             DerivationGenerationRow lexical,
             IReadOnlyDictionary<SiteId, SiteRow> sites,
             IReadOnlyList<ReplicationPeerRow> peers,
-            DateTimeOffset now,
+            RunningTime now,
             CancellationToken cancellationToken)
         {
             var environment = site._environment;
@@ -449,13 +451,13 @@ public sealed partial class SiteService
                 return false;
             }
 
-            var heldSince = (await reader.GenerationStore(lexical.Id, cancellationToken))?.HeldSince ?? now;
+            var heldSince = (await reader.GenerationStore(lexical.Id, cancellationToken))?.HeldSinceRunTime ?? now;
             if (now - heldSince >= environment.EmbeddingGracePeriod)
             {
                 return false;
             }
 
-            return peers.FirstOrDefault(p => p.Site == origin && p.IsPeer)?.LastSuccessAt is { } reached && now - reached < environment.OriginUnreachableTimeout;
+            return peers.FirstOrDefault(p => p.Site == origin && p.IsPeer)?.LastSuccessRunTime is { } reached && now - reached < environment.OriginUnreachableTimeout;
         }
     }
 }

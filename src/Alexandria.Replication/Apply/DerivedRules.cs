@@ -106,7 +106,7 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
                 context.Add(chunk);
             }
 
-            await context.Hold(Holding(await context.GenerationStore(change.EntityId), change.EntityId, p.Source, context.Now));
+            await context.Hold(Holding(await context.GenerationStore(change.EntityId), change.EntityId, p.Source, context.RunTime));
             context.Arrived.Add(change.Entity);
             context.GenerationEvents.Add(p.Source);
             return ChangeDisposition.Applied;
@@ -124,7 +124,7 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
         {
             if (differs && record is not { OutputDiffered: true })
             {
-                var known = record ?? new GenerationStoreRow { GenerationId = held.Id, Source = held.Source, ChunksPresent = false, HeldSince = context.Now };
+                var known = record ?? new GenerationStoreRow { GenerationId = held.Id, Source = held.Source, ChunksPresent = false, HeldSinceRunTime = context.RunTime };
                 await context.Hold(known with { OutputDiffered = true });
             }
 
@@ -165,7 +165,7 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
             context.RemoveDerived(vector);
         }
 
-        var kept = Holding(record, held.Id, held.Source, context.Now) with { DerivedHash = null, PeerLacksChunks = false };
+        var kept = Holding(record, held.Id, held.Source, context.RunTime) with { DerivedHash = null, PeerLacksChunks = false };
         await context.Hold(differs ? kept with { OutputDiffered = true } : kept);
         context.GenerationEvents.Add(held.Source);
         return ChangeDisposition.Applied;
@@ -198,8 +198,8 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
         });
 
     /// <summary>The record of a generation whose chunks this site now holds: the one kept, or one made now.</summary>
-    private static GenerationStoreRow Holding(GenerationStoreRow? record, EntityId generation, EntityRef source, DateTimeOffset now) =>
-        (record ?? new GenerationStoreRow { GenerationId = generation, Source = source, ChunksPresent = true, HeldSince = now }) with { ChunksPresent = true };
+    private static GenerationStoreRow Holding(GenerationStoreRow? record, EntityId generation, EntityRef source, RunningTime runTime) =>
+        (record ?? new GenerationStoreRow { GenerationId = generation, Source = source, ChunksPresent = true, HeldSinceRunTime = runTime }) with { ChunksPresent = true };
 }
 
 /// <summary>
