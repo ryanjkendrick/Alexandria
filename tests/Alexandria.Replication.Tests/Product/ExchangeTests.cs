@@ -76,7 +76,13 @@ public sealed partial class ExchangeTests
         var received = Assert.Single((await pair.B.Site.ReceiveOutOfStream(forged, Cancel)).Received);
         Assert.Equal(ChangeDisposition.Rejected(RejectionReason.Fault), received.Disposition);
 
-        var answer = await Ask(pair.B.Site, SiteA, new ChangesRequest(Start, stream, Sequence.Zero, new Sequence(long.MaxValue), 1000));
+        // B was seeded, so it holds A's stream from its starting cursor and no row below it: asked
+        // from below, it serves nothing rather than a batch that starts above a gap (P0-16); asked
+        // from where it holds the stream, it serves it in order up to what it holds.
+        var lowest = (await pair.B.Read(r => r.LowestChanges(default)))[stream];
+        Assert.True(lowest.Value > 1, "Setup: the seeded site holds no row of the stream's start.");
+        Assert.Empty((await Ask(pair.B.Site, SiteA, new ChangesRequest(Start, stream, Sequence.Zero, new Sequence(long.MaxValue), 1000))).Changes);
+        var answer = await Ask(pair.B.Site, SiteA, new ChangesRequest(Start, stream, new Sequence(lowest.Value - 1), new Sequence(long.MaxValue), 1000));
         var held = (await pair.B.Read(r => r.Cursor(stream, default)))!.ReceivedSequence;
         Assert.Equal(held, answer.Changes[^1].Coordinates.Sequence);
         Assert.DoesNotContain(answer.Changes, c => c.Id == forged.Id);

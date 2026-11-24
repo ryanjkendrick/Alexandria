@@ -404,6 +404,7 @@ public sealed partial class SiteService
             var context = new ApplyContext(writer, site.Corroborate(counter, now, answer.WallClock), cancellationToken);
             var pullerFenced = await IncarnationMerge.Merge(context, environment.Site, answer.Incarnations);
             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
+            await StopReplayAtPrunedHistory(writer, counter, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
@@ -418,6 +419,31 @@ public sealed partial class SiteService
                     PullerFenced = pullerFenced,
                 },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// Restore step 3 during the replay: a restore whose peer, since the check at its adoption,
+        /// has pruned (K-1) what the replay still needs of a stream, below the high-water mark it
+        /// drains to and above what this site holds, can never reach that mark. It stops at the
+        /// pruned-history check rather than replaying for good, and is to be seeded instead. The peer
+        /// learns of a restored incarnation only from its first exchange, so a pruning between the
+        /// adoption's read-only call, which records nothing, and that exchange is what this catches.
+        /// </summary>
+        private static async Task StopReplayAtPrunedHistory(
+            ISiteWriter writer, SiteCounter counter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+        {
+            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
+            {
+                return;
+            }
+
+            var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+            var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
+                .Where(s => state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
+            if (needed.Any())
+            {
+                await writer.Put(state with { PrunedHistory = true }, cancellationToken);
+            }
         }
 
         /// <summary>

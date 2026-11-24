@@ -57,15 +57,20 @@ public class NotImplementedTests
     }
 
     [Fact]
-    public async Task The_entry_point_gives_the_engine_over_the_product_whose_missing_members_are_not_implemented()
+    public async Task The_entry_point_gives_the_engine_over_the_product_which_implements_every_job()
     {
         // From P0-8 the product builds a world, from P0-9 it exchanges and observes its registers,
-        // from P0-12 its projections and from P0-15 its derived rows; what a later package provides,
-        // such as the retention job of P0-16, is still missing.
+        // from P0-12 its projections, from P0-15 its derived rows and two of its jobs, and from P0-16
+        // retention and the pruning of the change log: every job runs, and on a new world does nothing.
         await using var world = await Simulations.For(null).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken);
-        var error = await Assert.ThrowsAsync<NotImplementedException>(() => world.Act(new RunJob(A, SiteJob.Retention)));
+        foreach (var job in Enum.GetValues<SiteJob>())
+        {
+            var report = await world.Act(new RunJob(A, job));
+            Assert.Equal(job, report.Job);
+            Assert.Empty(report.PurgesIssued);
+            Assert.Empty(report.ChangesPruned);
+        }
 
-        Assert.IsType<SiteHostNotImplementedException>(error.InnerException);
         Assert.Throws<NotSupportedException>(() => Simulations.For("postgres"));
         Assert.Throws<InvalidOperationException>(() => Simulations.For("oracle"));
         Assert.IsType<Alexandria.Simulation.Engine.SimulationEngine>(Simulations.For("SQLite"));

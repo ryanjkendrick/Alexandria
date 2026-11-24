@@ -1,0 +1,153 @@
+using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.Support;
+using Alexandria.Simulation;
+using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
+
+namespace Alexandria.Replication.Tests.Product;
+
+// The retention purge (X-3) beyond the specification tests: an instance opened isolated is never
+// current, whatever its backup's last pull; orphaned content is never purged by retention; the
+// conditions are read under the exclusion, so a local restore raced against the job either keeps
+// the page or is refused as purged; and the chunks of a deleted page's current revision, which
+// collection keeps while the page is held, go with the page's retention purge (decision 44, X-5).
+public sealed class RetentionPurgeTests
+{
+    private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
+
+    // X-3 (pins that a site opened isolated is never current): A is backed up right after a fresh
+    // settle, its delete acknowledged and aged, and restored isolated at once. The backup's pull
+    // from B is within the window on both clocks, its heads covered and nothing buffered; still B is
+    // not current at the isolated instance, which purges nothing.
+    [Fact]
+    public async Task An_instance_restored_isolated_purges_nothing_though_its_backups_last_pull_is_within_the_window()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, page));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        AssertSetup((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent, "B to be current at A when the backup is taken");
+        var backup = await w.TakeBackup(w.A);
+
+        var restored = await w.Restore(new RestoreBackup(backup));
+        AssertSetup(restored.Step == RestoreStep.OpenIsolated, "the restore to open isolated");
+        var a2 = restored.Instance;
+        Assert.False((await w.Replication(a2)).PeerOf(siteB)?.IsCurrent ?? false, "X-3: no peer is current at an instance opened isolated.");
+        Assert.Empty((await w.RunJob(a2, SiteJob.Retention)).PurgesIssued);
+        Assert.False((await w.Registers(a2)).PurgeSet.ContainsKey(page.Id));
+    }
+
+    // X-2 and X-3 (pins that orphaned content is never purged by retention): during a partition B
+    // creates q in P and deletes it, while A expunges P. Settled, q is orphaned and deleted at both;
+    // 91 days later, B current and the delete acknowledged, neither site's retention purges it.
+    [Fact]
+    public async Task Orphaned_content_is_never_purged_by_retention()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var q = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Late", "Text"))).Value.Page;
+        await w.ActAssertCommitted(new Delete(w.B, w.Admin, q));
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(project), "removed"));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            AssertSetup((await w.Report(site)).Orphaned.Contains(q), $"q to be orphaned at {site}");
+            AssertSetup((await w.Projections(site)).Content[q.Id].IsDeleted, $"q to be deleted at {site}");
+        }
+
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        Assert.Empty((await w.RunJob(w.B, SiteJob.Retention)).PurgesIssued);
+        Assert.False((await w.Registers(w.A)).PurgeSet.ContainsKey(q.Id));
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // X-3 and T-2 (pins that retention reads its conditions under the exclusion): a local restore of
+    // p raced against A's retention, p deleted, acknowledged and aged in each repetition. Either the
+    // restore commits first and nothing is purged, or the purge commits first and the restore is
+    // refused as purged; never both, never neither.
+    [Fact]
+    public async Task A_local_restore_raced_against_retention_either_keeps_the_page_or_is_refused_as_purged()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+        var pages = new Dictionary<int, EntityRef>();
+        var (kept, purged) = (0, 0);
+
+        await w.Race<WriteOutcome<Done>, JobReport>(
+            "a local restore of p against A's retention",
+            async (world, repetition) =>
+            {
+                var page = (await world.ActAssertCommitted(new CreatePage(world.A, world.Admin, project, $"Page {repetition}", "Text"))).Value.Page;
+                await world.ActAssertCommitted(new Delete(world.A, world.Admin, page));
+                await world.Settle();
+                await world.Elapse(PastTheAge);
+                await world.Settle();
+                pages[repetition] = page;
+                return new RacePair<WriteOutcome<Done>, JobReport>(new Restore(world.A, world.Admin, page), new RunJob(world.A, SiteJob.Retention));
+            },
+            async (world, run) =>
+            {
+                var page = pages[run.Repetition];
+                var registers = await world.Registers(world.A);
+                if (run.Second.PurgesIssued.Contains(page))
+                {
+                    run.First.AssertRefused(RefusalKind.Purged);
+                    Assert.True(registers.PurgeSet.ContainsKey(page.Id));
+                    purged++;
+                }
+                else
+                {
+                    run.First.AssertCommitted($"the restore, which committed before the purge (schedule {run.Schedule})");
+                    Assert.False(registers.PurgeSet.ContainsKey(page.Id));
+                    Assert.False((await world.Projections(world.A)).Content[page.Id].IsDeleted);
+                    kept++;
+                }
+            },
+            repetitions: 30);
+
+        Assert.True(kept > 0 && purged > 0, $"The race exercised one order only ({kept} restored, {purged} purged).");
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // Decision 44, G-6 and X-5 (pins that the chunks of a deleted page's current revision are kept
+    // while the page is held, and that the retention purge of the page is what removes them): past
+    // the minimum age collection keeps them at both sites; retention purges p, and its generation
+    // goes with it, each removal naming the purge.
+    [Fact]
+    public async Task The_chunks_of_a_deleted_pages_current_revision_are_kept_until_its_retention_purge_removes_them()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var g = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("current text"))).Value;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, d.Page));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.DoesNotContain(g.Generation, (await w.RunJob(site, SiteJob.ChunkCollection)).GenerationsCollected);
+            await AssertChunksHeld(w, site, g.Generation, g.OutputHash);
+        }
+
+        Assert.Equal(new[] { d.Page }, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.False((await w.Derived(site)).Generations.ContainsKey(g.Generation.Id), $"X-5: the generation goes with its page at {site}.");
+            Assert.Contains(await w.Removals(site), r => r.Table == "Chunk" && r.Cause == RemovalKind.Purge && r.PurgedEntity == d.Page);
+        }
+
+        await w.AssertFreshOk(w.A, w.B);
+    }
+}

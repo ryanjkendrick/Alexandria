@@ -1,0 +1,271 @@
+using Alexandria.Core;
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Protocol;
+using Alexandria.Replication.Sites;
+using Alexandria.Replication.Tests.Spec.Support;
+using StoredKind = Alexandria.Core.Storage.ConversationKind;
+using StoredRole = Alexandria.Core.Storage.MessageRole;
+
+namespace Alexandria.Replication.Tests.Product;
+
+// Retention between two sites driven directly, for what the contract cannot express: which buffered
+// changes hold a peer back from being current (X-3, decision 44); a retention pass stopped part way
+// (X-7); the retention of activity audit events, which has no job or setting in the contract (K-3);
+// the report of a redaction no expunge accounts for, which has no alert there (D-10, decision 43);
+// and a responder that will not serve across what it pruned (K-1, restore step 3).
+public sealed class RetentionDirectTests
+{
+    private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
+    private static readonly TimeSpan Tick = TimeSpan.FromTicks(1);
+
+    private static CancellationToken Cancel => TestContext.Current.CancellationToken;
+
+    // X-3 and decision 44 (pins that only a buffered change that holds a watermark keeps the peer
+    // from being current): p deleted at A, acknowledged and aged. A change of B's waiting at A as an
+    // embedding set awaiting its generation holds nothing back, and A purges p; one waiting for a
+    // missing dependency makes B not current, and A purges nothing.
+    [Theory]
+    [InlineData(BufferReason.AwaitingGeneration, true)]
+    [InlineData(BufferReason.MissingDependencies, false)]
+    public async Task Only_a_buffered_change_that_holds_a_watermark_keeps_the_peer_from_being_current(BufferReason reason, bool purges)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var page = await DeletedPageAcknowledgedAndAged(a, b, admin);
+        var ofB = (await a.Read(r => r.Changes(default))).First(c => c.OriginSite == DirectSite.SiteB);
+        await a.Store.Transactions.Run(new Rewrite(w => w.Put(BufferedAs(ofB, reason, a.Clock.GetUtcNow()), default)), Cancel);
+
+        Assert.Equal(purges, (await a.Site.ObserveReplication(Cancel)).CurrentPeers.Contains(DirectSite.SiteB));
+        var retention = await a.Site.RunRetention(Cancel);
+        var expected = purges ? new[] { page } : [];
+        Assert.Equal(expected, retention.Purged);
+    }
+
+    // X-7 inherited (pins that a retention pass the site stops part way keeps what it committed):
+    // two deleted pages are due; A's wall clock jumps ahead as the second purge begins, so the guard
+    // of T-5 refuses it. The first purge stands and the pass says why it stopped; once the clock is
+    // put right, the next pass purges the second.
+    [Fact]
+    public async Task A_retention_pass_stopped_part_way_keeps_its_purges_and_the_next_pass_purges_the_rest()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (first, _) = (await a.Site.CreatePage(admin, project.Id, "First", "Text", null, null, Cancel)).AssertCommitted();
+        var (second, _) = (await a.Site.CreatePage(admin, project.Id, "Second", "Text", null, null, Cancel)).AssertCommitted();
+        (await a.Site.Delete(admin, first, Cancel)).AssertCommitted();
+        (await a.Site.Delete(admin, second, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        Advance(PastTheAge, a, b);
+        await Settle(a, b);
+
+        a.Transactions.At(2, () => a.Clock.JumpWall(TimeSpan.FromHours(1)));
+        var stopped = await a.Site.RunRetention(Cancel);
+        Assert.Single(stopped.Purged);
+        Assert.Equal(WriteRefusalKind.ReadOnly, stopped.StoppedBy?.Kind);
+        Assert.Equal(ReadOnlyCause.ClockJumped, stopped.StoppedBy?.ReadOnly);
+        Assert.NotNull(await a.Read(r => r.Find<PurgedEntityRow>(stopped.Purged[0].Id, default)));
+
+        a.Clock.JumpWall(-TimeSpan.FromHours(1));
+        var rest = await a.Site.RunRetention(Cancel);
+        Assert.Equal(new[] { first, second }.Except(stopped.Purged), rest.Purged);
+        Assert.Null(rest.StoppedBy);
+    }
+
+    // K-3 (pins the retention of activity audit events): with a period of ten days, an activity
+    // event and an administrative one written at A and acknowledged by B. Eleven days on, A's pass
+    // removes the activity event, recorded as that removal, and keeps the administrative one; B, on
+    // its own schedule, still holds both until its own pass.
+    [Fact]
+    public async Task An_activity_audit_event_past_its_period_and_acknowledged_is_removed_at_each_site_on_its_own_schedule()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair(e => e with { ActivityAuditPeriod = TimeSpan.FromDays(10) });
+        await using var siteA = a;
+        await using var siteB = b;
+        var activity = (await a.Site.WriteAuditEvent(admin, AuditClass.Activity, "viewed", null, Cancel)).AssertCommitted();
+        var administrative = (await a.Site.WriteAuditEvent(admin, AuditClass.Administrative, "granted", null, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        Advance(TimeSpan.FromDays(9), a, b);
+        await Settle(a, b);
+        Assert.Equal(0, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+
+        Advance(TimeSpan.FromDays(2), a, b);
+        Assert.Equal(1, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+        Assert.Null(await a.Read(r => r.Find<AuditEventRow>(activity.Id, default)));
+        Assert.NotNull(await a.Read(r => r.Find<AuditEventRow>(administrative.Id, default)));
+        Assert.Contains(await a.Read(r => r.Removals(default)), r => r.Row == activity && r.Cause == RemovalCause.ActivityAuditRetention);
+        Assert.NotNull(await b.Read(r => r.Find<AuditEventRow>(activity.Id, default)));
+
+        Assert.Equal(1, (await b.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+        Assert.Null(await b.Read(r => r.Find<AuditEventRow>(activity.Id, default)));
+    }
+
+    // K-3 and K-2 (pins the peer's acknowledgement, and both clocks, for audit retention): an activity
+    // event B has not acknowledged is kept past its period; and with it acknowledged, a wall clock
+    // jumped past the period, or running time past it with the wall clock set back, removes nothing.
+    [Theory]
+    [InlineData("unacknowledged")]
+    [InlineData("wall clock alone")]
+    [InlineData("running time alone")]
+    public async Task An_activity_audit_event_is_kept_until_the_peer_acknowledges_it_and_its_period_has_passed_on_both_clocks(string missing)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair(e => e with { ActivityAuditPeriod = TimeSpan.FromDays(10) });
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        var activity = (await a.Site.WriteAuditEvent(admin, AuditClass.Activity, "viewed", null, Cancel)).AssertCommitted();
+        switch (missing)
+        {
+            case "unacknowledged":
+                Advance(TimeSpan.FromDays(11), a, b);
+                break;
+            case "wall clock alone":
+                await Settle(a, b);
+                a.Clock.JumpWall(TimeSpan.FromDays(11));
+                break;
+            default:
+                await Settle(a, b);
+                Advance(TimeSpan.FromDays(11), a, b);
+                a.Clock.JumpWall(-TimeSpan.FromDays(11));
+                break;
+        }
+
+        Assert.Equal(0, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+        Assert.NotNull(await a.Read(r => r.Find<AuditEventRow>(activity.Id, default)));
+    }
+
+    // D-10 and decision 43 (pins the report of a redaction no expunge accounts for, at the bound, and
+    // that pruning keeps its change while the report reads it): m drew on p; A expunges p, which
+    // redacts m's change; B takes m redacted and not the purge. One tick short of the bound nothing
+    // is reported; one tick past, the redaction is, with m's sources. 91 days on, pruning at B takes
+    // the stream's rows before m and keeps m; once the purge arrives the report clears and m goes.
+    [Fact]
+    public async Task A_redaction_no_expunge_accounts_for_is_reported_past_the_bound_and_its_change_is_kept_until_the_expunge_arrives()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var conversation = (await a.Site.CreateConversation(admin, StoredKind.Documents, "Conversation", null, Cancel)).AssertCommitted();
+        var written = await a.Site.AddMessage(
+            admin, new MessageRequest(conversation.Id, StoredRole.Assistant, "drew on p") { PromptSources = [new PromptSourceRecord(revision, page)] }, Cancel);
+        var message = written.AssertCommitted();
+        var m = written.Changes.Single();
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+        var streamA = m.Coordinates.Stream;
+        var link = new DirectLink(a.Site, DirectSite.SiteB);
+        await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, streamA, m.Coordinates.Sequence, null, null, Cancel);
+        AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
+        AssertSetup(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)) is null, "B not to hold p's purge");
+
+        b.Clock.Advance(TimeSpan.FromHours(24) - Tick);
+        Assert.DoesNotContain((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
+        b.Clock.Advance(Tick + Tick);
+        var alert = Assert.Single((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
+        Assert.Equal(m.Id, Assert.Single(alert.Changes).Id);
+        Assert.Contains(revision, alert.Subjects);
+        Assert.Contains(page, alert.Subjects);
+
+        b.Clock.Advance(PastTheAge);
+        var pruned = (await b.Site.PruneChangeLog(Cancel)).Pruned;
+        Assert.Contains(pruned, c => c.Coordinates.Stream == streamA && c.Coordinates.Sequence < m.Coordinates.Sequence);
+        Assert.DoesNotContain(pruned, c => c.Id == m.Id);
+        Assert.NotNull(await b.Read(r => r.ChangeById(m.Id, default)));
+
+        await b.PullFrom(a);
+        Assert.DoesNotContain((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
+        Assert.Contains((await b.Site.PruneChangeLog(Cancel)).Pruned, c => c.Id == m.Id);
+    }
+
+    // K-1 and restore step 3 (pins that a responder never serves across what it pruned): A prunes
+    // the start of its stream; a batch asked for from below where it now serves the stream is
+    // answered with nothing, and one from where it serves it with the rows there on.
+    [Fact]
+    public async Task A_responder_serves_nothing_across_the_prefix_of_a_stream_it_pruned()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "early", "Early", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        Advance(PastTheAge, a, b);
+        await Settle(a, b);
+        var pruned = (await a.Site.PruneChangeLog(Cancel)).Pruned;
+        var later = (await a.Site.CreateProject(admin, "late", "Late", Cancel)).Changes[^1];
+        var stream = later.Coordinates.Stream;
+        var lowest = (await a.Read(r => r.LowestChanges(default)))[stream];
+        AssertSetup(pruned.Any(c => c.Coordinates.Stream == stream) && lowest.Value > 1, "A to have pruned the start of its stream");
+
+        var fromBelow = await Ask(a, new ChangesRequest(a.Clock.GetUtcNow(), stream, Sequence.Zero, later.Coordinates.Sequence, 100));
+        Assert.Empty(fromBelow.Changes);
+        var fromLowest = await Ask(a, new ChangesRequest(a.Clock.GetUtcNow(), stream, new Sequence(lowest.Value - 1), later.Coordinates.Sequence, 100));
+        Assert.Equal(lowest, fromLowest.Changes[0].Coordinates.Sequence);
+        Assert.Equal(later.Id, fromLowest.Changes[^1].Id);
+    }
+
+    // ---- helpers -------------------------------------------------------------------------------
+
+    private static async Task<ChangesAnswer> Ask(DirectSite responder, ChangesRequest request) =>
+        Assert.IsType<ChangesAnswer>(ReplicationMessage.FromBytes(await responder.Site.Respond(DirectSite.SiteB, request.ToBytes(), Cancel)));
+
+    /// <summary>A page at A, deleted, acknowledged by B, 91 days old on both clocks at both sites, the last pull fresh.</summary>
+    private static async Task<EntityRef> DeletedPageAcknowledgedAndAged(DirectSite a, DirectSite b, EntityRef admin)
+    {
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, _) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        (await a.Site.Delete(admin, page, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        Advance(PastTheAge, a, b);
+        await Settle(a, b);
+        return page;
+    }
+
+    /// <summary>Exchanges until each side has received and acknowledged what the other holds.</summary>
+    private static async Task Settle(DirectSite a, DirectSite b)
+    {
+        for (var round = 0; round < 3; round++)
+        {
+            await a.PullFrom(b);
+            await b.PullFrom(a);
+        }
+    }
+
+    private static void Advance(TimeSpan duration, params DirectSite[] sites)
+    {
+        foreach (var site in sites)
+        {
+            site.Clock.Advance(duration);
+        }
+    }
+
+    private static BufferedChangeRow BufferedAs(ChangeRow change, BufferReason reason, DateTimeOffset now) => new()
+    {
+        ChangeId = change.Id,
+        OriginSite = change.OriginSite,
+        OriginIncarnation = change.OriginIncarnation,
+        Sequence = change.Sequence,
+        Reason = reason,
+        MissingDependencies = ValueSet<EntityRef>.Empty,
+        ReceivedAt = now,
+        BufferedRunTime = RunningTime.Zero,
+    };
+
+    private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
+
+    /// <summary>A write of the test's own, committed under the exclusion.</summary>
+    private sealed class Rewrite(Func<ISiteWriter, Task> write) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            await write(writer);
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
+}

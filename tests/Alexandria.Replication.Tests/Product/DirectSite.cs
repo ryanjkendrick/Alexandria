@@ -40,16 +40,17 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public TransactionHook Transactions { get; }
 
-    public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1);
+    public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1, configure: null);
 
     /// <summary>
     /// Two sites as a world starts: A initialised and registering B, B seeded from A and open, each
-    /// on a machine of its own whose clocks the test moves together.
+    /// on a machine of its own whose clocks the test moves together; <paramref name="configure"/>
+    /// sets the bounds both are given.
     /// </summary>
-    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair()
+    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(Func<SiteEnvironment, SiteEnvironment>? configure = null)
     {
-        var a = await Create(SiteA, "A", machine: 1);
-        var b = await Create(SiteB, "B", machine: 2);
+        var a = await Create(SiteA, "A", machine: 1, configure);
+        var b = await Create(SiteB, "B", machine: 2, configure);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, cancel)).AssertCommitted();
@@ -62,7 +63,7 @@ internal sealed class DirectSite : IAsyncDisposable
     public Task<PullResult> PullFrom(DirectSite from) =>
         Site.Pull(from.Site.Environment.Site, new DirectLink(from.Site, Site.Environment.Site), TestContext.Current.CancellationToken);
 
-    private static async Task<DirectSite> Create(SiteId site, string name, int machine)
+    private static async Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure)
     {
         var connection = new SqliteConnectionStringBuilder
         {
@@ -81,6 +82,7 @@ internal sealed class DirectSite : IAsyncDisposable
         {
             PasswordIterations = 1_000,
         };
+        environment = configure?.Invoke(environment) ?? environment;
         return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook);
     }
 
