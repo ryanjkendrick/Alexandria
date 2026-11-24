@@ -124,7 +124,7 @@ internal static class PurgeForms
         }
 
         var payload = PayloadReader.Read<MessagePayload>(change);
-        var rewritten = payload.IsRedacted || (expunged && Redaction.DrawsOn(payload.PromptSources, purged))
+        var rewritten = expunged && Redaction.DrawsOn(payload.PromptSources, purged)
             ? payload.AsRedacted()
             : payload with { Citations = Blank(payload.Citations, c => c.Source == purged || c.Root == purged) };
         return rewritten.Equals(payload) ? null : CoreJson.Serialize(rewritten);

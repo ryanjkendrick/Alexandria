@@ -1,12 +1,8 @@
-using System.Data.Common;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
-using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
-using Microsoft.Data.Sqlite;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -19,9 +15,6 @@ namespace Alexandria.Replication.Tests.Product;
 // buffer, and the liveness of the project whose content it removed (P-6).
 public sealed class ExpungeTests
 {
-    private static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-0000000000ea"));
-    private static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
-
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
     // ---- What a target the check accepted still is --------------------------------------------
@@ -96,7 +89,7 @@ public sealed class ExpungeTests
     [InlineData(false)]
     public async Task An_expunge_stopped_after_a_purge_committed_keeps_and_reports_it_audits_it_when_it_may_and_issued_again_completes(bool auditAllowed)
     {
-        await using var a = await Instance.Create();
+        await using var a = await DirectSite.Create();
         var admin = (await a.Site.Initialise(Cancel)).Administrator;
         var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
         var first = (await a.Site.CreatePage(admin, project.Id, "First", "Text", null, null, Cancel)).AssertCommitted().Page;
@@ -549,119 +542,9 @@ public sealed class ExpungeTests
         }
     }
 
-    private static async Task<List<AuditEventRow>> ExpungeAudits(Instance a) =>
+    private static async Task<List<AuditEventRow>> ExpungeAudits(DirectSite a) =>
         [.. (await a.Read(r => r.All<AuditEventRow>(default))).Where(e => e.Action == AuditActions.Expunge)];
 
     /// <summary>The details of an expunge's audit event.</summary>
     private sealed record AuditedExpunge(string Reason, IReadOnlyList<EntityRef> Targets, IReadOnlyList<EntityRef> Purged);
-
-    /// <summary>One site on an in-memory database, driven directly, with a clock the test moves and a hook on its transactions.</summary>
-    private sealed class Instance : IAsyncDisposable
-    {
-        private readonly SqliteConnection _keepAlive;
-
-        private Instance(SqliteConnection keepAlive, EfSiteStore store, SiteService site, TestClock clock, TransactionHook transactions)
-        {
-            _keepAlive = keepAlive;
-            Store = store;
-            Site = site;
-            Clock = clock;
-            Transactions = transactions;
-        }
-
-        public EfSiteStore Store { get; }
-
-        public SiteService Site { get; }
-
-        public TestClock Clock { get; }
-
-        public TransactionHook Transactions { get; }
-
-        public static async Task<Instance> Create()
-        {
-            var connection = new SqliteConnectionStringBuilder
-            {
-                DataSource = "expunge-test-" + Path.GetRandomFileName(),
-                Mode = SqliteOpenMode.Memory,
-                Cache = SqliteCacheMode.Shared,
-                Pooling = false,
-            }.ToString();
-            var keepAlive = new SqliteConnection(connection);
-            await keepAlive.OpenAsync();
-            var hook = new TransactionHook();
-            var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection) { Interceptors = [hook] });
-            var clock = new TestClock();
-            var random = new TestRandom(7);
-            var environment = new SiteEnvironment(SiteA, "A", clock, clock, clock, new Version7IdentifierSource(clock, random), random);
-            return new Instance(keepAlive, store, new SiteService(environment, store), clock, hook);
-        }
-
-        public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, Cancel);
-
-        public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
-    }
-
-    /// <summary>Runs an action as the n-th database transaction from now begins, before it takes the exclusion.</summary>
-    private sealed class TransactionHook : DbTransactionInterceptor
-    {
-        private readonly Dictionary<int, Action> _at = [];
-        private int _started;
-
-        public void At(int nth, Action action) => _at[_started + nth] = action;
-
-        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
-            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default)
-        {
-            Began();
-            return ValueTask.FromResult(result);
-        }
-
-        public override InterceptionResult<DbTransaction> TransactionStarting(
-            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result)
-        {
-            Began();
-            return result;
-        }
-
-        private void Began()
-        {
-            _started++;
-            if (_at.Remove(_started, out var action))
-            {
-                action();
-            }
-        }
-    }
-
-    /// <summary>A wall clock, one boot's monotonic readings and the flag, moved only by the test.</summary>
-    private sealed class TestClock : TimeProvider, IMonotonicClock, IClockSynchronisation
-    {
-        private DateTimeOffset _wall = Start;
-        private TimeSpan _sinceBoot;
-
-        public BootId CurrentBoot { get; } = new(Guid.Parse("b0000000-0000-0000-0000-0000000000ea"));
-
-        public TimeSpan SinceBootIncludingSuspend => _sinceBoot;
-
-        public TimeSpan SinceBootAwake => _sinceBoot;
-
-        public bool IsSynchronised => true;
-
-        public override DateTimeOffset GetUtcNow() => _wall;
-
-        public void Advance(TimeSpan duration)
-        {
-            _wall += duration;
-            _sinceBoot += duration;
-        }
-
-        public void JumpWall(TimeSpan offset) => _wall += offset;
-    }
-
-    private sealed class TestRandom(int seed) : IRandomSource
-    {
-        private readonly Random _random = new(seed);
-
-        public void Fill(Span<byte> destination) => _random.NextBytes(destination);
-    }
 }
