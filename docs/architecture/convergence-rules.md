@@ -549,6 +549,12 @@ A change buffered for a missing dependency is judged again when what it waits fo
 batch that brings it and not only at the next exchange, so that the applied watermark is held back
 no longer than the wait itself.
 
+The applied watermark of a stream is recomputed in the transaction in which a change of it enters
+the buffer, leaves it or changes its reason there, since the reason decides whether the change holds
+it (D-4). It falls in one case only: a build older than the one that buffered a set under step 9 of
+D-4 judges the set again as unknown (D-9), and the set holds the watermark from then. The set is
+derived data and still held, so what read the higher watermark was told nothing false about history.
+
 **D-6. A buffered change keeps its blobs.** Blobs named by a buffered change are live to the
 collector while it is buffered, and every apply, including a retry from the buffer, re-checks that
 they are present and re-fetches any that are missing under a pin.
@@ -1012,9 +1018,11 @@ K-3, G-6), the minimum age must have passed on both of these:
   `CreatedAt`, the deciding site's own `StoredAt` for the record, and the physical component of the
   record's HLC.
 - **Running time:** the deciding site's *running-time counter* minus its reading when the site
-  stored the record. The counter is persisted, advances only while the service runs and the
-  machine is awake, from a monotonic clock that does not count suspend, and is never set from the
-  wall clock.
+  stored the record. The counter is persisted, advances only while the service runs and the machine
+  is awake, from a monotonic clock that does not count suspend, and is never set from the wall
+  clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
+  stores the counter at that reading, so a backup never holds a reading that its restored site has
+  yet to reach.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
