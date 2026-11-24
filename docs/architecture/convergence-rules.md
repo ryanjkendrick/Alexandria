@@ -534,11 +534,11 @@ it waits for is derived data, which converges by selection (G-6) and not by hist
 in the buffer, durably held, and is judged again as above; lag, acknowledgement (K-1), retention
 (X-3) and the replay of a restored site (I-7) go on as though it were not there. The one thing it
 holds is the buffering site's own pruning of that stream, which stops at the set's row and is
-reported once the row would otherwise be pruned (K-1). A seed's cursors and a pull's acknowledgement
-pass it too, so a seeded site may never receive the set and its origin may prune it; where it is
-missed, the reconciler supplies the vectors (G-7). Otherwise a set waiting for chunks that no site
-can supply (G-8) would keep a restored site from opening, since a site that has not opened derives
-nothing, until the tool chain was raised at its peer.
+reported once the row is acknowledged and past the minimum age (K-1). A seed's cursors and a pull's
+acknowledgement pass it too, so a seeded site may never receive the set and its origin may prune it;
+where it is missed, the reconciler supplies the vectors (G-7). Otherwise a set waiting for chunks
+that no site can supply (G-8) would keep a restored site from opening, since a site that has not
+opened derives nothing, until the tool chain was raised at its peer.
 
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
@@ -763,14 +763,14 @@ the freshness window can still lose to the purge, as one made a moment after the
 The freshness window is measured on both clocks of K-2, the wall clock and the running-time counter,
 and a pull stamped later than the deciding site's wall clock is not fresh: one clock alone must not
 make a stale pull look fresh. A pull counts only if the incarnation now current at this site
-completed it: a restored site counts no pull its loaded rows record, and a seeded site has none, so
-each purges nothing by retention until an exchange of its own has completed, however it opened. A
-site opened isolated or in maintenance takes part in no exchange and treats no peer as current. The
-rule version is the peer's latest report: the one in the pull this site last completed from it, or
-the one in the peer's own pull request if that came later. While a site has one peer, everything in
-its buffer came through that peer, and any buffered change but the set named above stops the purge.
-Each retention purge is written with an administrative audit event that names the entity purged, in
-the purge's transaction.
+completed it, which the site records with the pull: a restored site counts no pull its loaded rows
+record, and a seeded site has none, so each purges nothing by retention until an exchange of its own
+has completed, however it opened. A site opened isolated or in maintenance takes part in no exchange
+and treats no peer as current. The rule version is the peer's latest report: the one in the pull
+this site last completed from it, or the one in the peer's own pull request if that came later.
+While a site has one peer, everything in its buffer came through that peer, and any buffered change
+but the set named above stops the purge. Each retention purge is written with an administrative
+audit event that names the entity purged, in the purge's transaction.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
 purge per page and document it holds, then the project, each applied in its own transaction. When
@@ -1048,10 +1048,10 @@ creation in the redacted form that no expunge accounts for (D-10). Pruning takes
 its start and stops at the first row it keeps, so that a site holds each stream without a gap from
 its lowest row to its head, which is where the pruned-history check says it serves the stream from.
 Each of those holds but one has a report of its own (D-9, T-4, D-10). The one is an embedding set
-waiting under step 9 of D-4, which D-10 never reports: a row that would otherwise be pruned, kept
-because such a set waits in it, is reported with the set and its source. Purge changes, and stubs
-that a purge accounts for, are pruned as any other row is: what is never pruned is the purge set
-(X-1).
+waiting under step 9 of D-4, which D-10 never reports: a row that every peer has acknowledged and
+that is past the minimum age, in which such a set waits, is reported with the set and its source,
+until the set leaves the buffer. Purge changes, and stubs that a purge accounts for, are pruned as
+any other row is: what is never pruned is the purge set (X-1).
 
 **K-2. Destructive ages must pass on two clocks.** For any decision that removes data (X-3, K-1,
 K-3, G-6), the minimum age must have passed on both of these:
