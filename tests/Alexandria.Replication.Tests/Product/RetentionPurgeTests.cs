@@ -186,4 +186,108 @@ public sealed class RetentionPurgeTests
 
         await w.AssertFreshOk(w.A, w.B);
     }
+
+    // X-3 (pins that a document is purged only while it is deleted; the review's X16c): a document
+    // deleted and then restored keeps its delete record, and is live; however old the record, it is
+    // never purged by retention.
+    [Fact]
+    public async Task A_document_deleted_and_restored_is_never_purged_by_retention()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, project, "Doc", "f.txt", "bytes"))).Value.Document;
+        await w.Settle();
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, document));
+        await w.Settle();
+        await w.ActAssertCommitted(new Restore(w.A, w.Admin, document));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        Assert.False((await w.Registers(w.A)).PurgeSet.ContainsKey(document.Id));
+    }
+
+    // X-3 and X-2 (pins that an orphaned deleted document is never purged by retention; the review's
+    // X18): apart, A expunges project one while B moves a document into it and deletes it. Once they
+    // converge the document is orphaned and deleted at both, and neither purges it by retention.
+    [Fact]
+    public async Task An_orphaned_deleted_document_is_never_purged_by_retention()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var one = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "one", "One"))).Value;
+        var two = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "two", "Two"))).Value;
+        var document = (await w.ActAssertCommitted(new CreateDocument(w.A, w.Admin, two, "Doc", "f.txt", "bytes"))).Value.Document;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(one), "gone"));
+        await w.ActAssertCommitted(new Move(w.B, w.Admin, document, one));
+        await w.ActAssertCommitted(new Delete(w.B, w.Admin, document));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        Assert.True((await w.Report(w.A)).Orphaned.Contains(document), "Setup: the document is orphaned at A.");
+        Assert.True((await w.Projections(w.A)).Content[document.Id].IsDeleted, "Setup: and deleted.");
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        Assert.Empty((await w.RunJob(w.B, SiteJob.Retention)).PurgesIssued);
+    }
+
+    // X-3 and K-2 (pins the wall-clock reading of the receipt of a delete record; the review's X23a):
+    // B deletes p while apart from A; 100 days on, A takes it with its wall clock 30 days ahead, then
+    // the clock is put right. 91 days later the record was made 191 days ago, but A stored it 61 days
+    // ago on its wall clock, and K-2 takes the latest reading: nothing is purged. 30 days more, and p
+    // is.
+    [Fact]
+    public async Task Retention_measures_the_wall_clock_from_this_sites_receipt_of_the_delete_record()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.B)).Page;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.ActAssertCommitted(new Delete(w.B, w.Admin, page));
+        await w.Elapse(TimeSpan.FromDays(100));
+        await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromDays(30)));
+        await w.Heal(w.A, w.B);
+        await w.Pull(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.JumpWallClock(-TimeSpan.FromDays(30)));
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Elapse(TimeSpan.FromDays(30));
+        await w.Settle();
+        Assert.Contains(page, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+    }
+
+    // X-3 and K-1 (pins that a peer acknowledges only its current incarnation's changes of its own;
+    // the review's X27): B deletes p and A takes it; B is restored from a backup taken before, while
+    // A is out of reach, and opens degraded; its handshake tells A it holds B#1's stream only to the
+    // backup, below the delete. Past the age, A, current with B#2, purges nothing: B#2 has not seen
+    // the delete, and B#1's stream is retired.
+    [Fact]
+    public async Task A_delete_of_the_peers_retired_incarnation_needs_the_peers_own_acknowledgement()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new Delete(w.B, w.Admin, page));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
+        var b2 = restored.Instance;
+        await w.Heal(w.A, b2);
+        await w.Handshake(b2, w.A);
+        await w.Elapse(PastTheAge);
+        await w.Pull(w.A, b2);
+
+        Assert.DoesNotContain(page, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+    }
 }

@@ -116,8 +116,12 @@ public sealed partial class SiteService
                 // redaction those purges account for is reported in.
                 await LostHistory.Report(reader, buffer, RunTimeOf(counter), _environment.LostHistoryBound, alerts, cancellationToken);
 
+                // K-1: a row kept for an embedding set waiting under step 9 of D-4, which no other
+                // report covers.
                 var now = _environment.Now();
                 var wall = now.WallClock;
+                var retention = await RetentionFacts.Read(reader, wall, RunTimeOf(counter), cancellationToken);
+                await Pruning.ReportHolds(reader, buffer, retention, _environment.MinimumAge, alerts, cancellationToken);
                 alerts.AddRange(await SkewAcceptedAlerts(reader, wall, cancellationToken));
                 var ahead = Drift.HlcAheadOfWallClock(counter?.LastHlc, wall);
                 if (Drift.Raises(ahead, _environment.SkewBound))

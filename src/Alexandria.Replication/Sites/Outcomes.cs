@@ -123,10 +123,17 @@ public enum SiteAlertKind
     /// <summary>A peer refused this site as not registered in the last exchange with it (K-4).</summary>
     PeerNotRegistered,
 
-    /// <summary>Changes are buffered as unknown, awaiting an upgrade (D-9).</summary>
+    /// <summary>
+    /// Changes are buffered as unknown, awaiting an upgrade (D-9). Past the bound of D-10 it names
+    /// besides the stubs and redacted messages a purge among them accounts for.
+    /// </summary>
     BufferedUnknown,
 
-    /// <summary>An origin's changes are deferred for skew (T-4), one alert per origin, while any is.</summary>
+    /// <summary>
+    /// An origin's changes are deferred for skew (T-4), one alert per origin, while any is. Past the
+    /// bound of D-10 it names besides the stubs and redacted messages a purge among them accounts
+    /// for, and the changes waiting for an entity such a purge names.
+    /// </summary>
     ClockSkewDeferred,
 
     /// <summary>
@@ -185,7 +192,8 @@ public enum SiteAlertKind
 
     /// <summary>
     /// D-10: a change has waited for a missing dependency longer than the bound, in running time from
-    /// when it began to wait for one. It names the change and the identifiers still missing.
+    /// when it began to wait for one, and no purge waiting in the buffer names what it misses. It
+    /// names the change and the identifiers still missing.
     /// </summary>
     LostHistory,
 
@@ -207,6 +215,14 @@ public enum SiteAlertKind
     /// flag. It names the message's change and its prompt sources.
     /// </summary>
     RedactionWithoutExpunge,
+
+    /// <summary>
+    /// K-1: a change row pruning would otherwise take, acknowledged by every registered peer and past
+    /// the minimum age on both clocks of K-2, kept because an embedding set waits in it under step 9
+    /// of D-4. It names the set's change, the set and its source, and stands until the set leaves
+    /// the buffer. Pruning takes each stream from its start, so the rows above it are kept too.
+    /// </summary>
+    PruningHeldByWaitingSet,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>

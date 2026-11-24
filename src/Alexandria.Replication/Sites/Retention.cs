@@ -183,8 +183,7 @@ internal static class Pruning
             return false;
         }
 
-        var times = new RecordTimes(row.StoredAt, row.StoredRunTime) { CreatedAt = row.CreatedAt, Hlc = row.Hlc };
-        if (!RemovalAge.HasPassed(minimumAge, times, facts.WallClock, facts.RunningTime))
+        if (!RemovalAge.HasPassed(minimumAge, TimesOf(row), facts.WallClock, facts.RunningTime))
         {
             return false;
         }
@@ -192,13 +191,56 @@ internal static class Pruning
         var envelope = row.ToEnvelope();
         return !LostHistory.UnaccountedStub(envelope, purged) && !LostHistory.UnaccountedRedaction(envelope, expunged);
     }
+
+    /// <summary>
+    /// K-1's report of a hold that no other report covers: an embedding set waiting under step 9 of
+    /// D-4 holds no watermark and raises no alert of D-10, yet its row is kept, and with it the rest
+    /// of its stream. Once the row is acknowledged by every registered peer and past the minimum age
+    /// on both clocks, so that pruning would otherwise take it, it is reported with the set and its
+    /// source, until the set leaves the buffer. Every other reason a row is kept has its own report.
+    /// </summary>
+    public static async Task ReportHolds(
+        ISiteReader reader, IReadOnlyList<BufferedObservation> buffer, RetentionFacts facts, TimeSpan minimumAge, List<SiteAlert> alerts, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(reader);
+        ArgumentNullException.ThrowIfNull(buffer);
+        ArgumentNullException.ThrowIfNull(facts);
+        ArgumentNullException.ThrowIfNull(alerts);
+        foreach (var waiting in buffer.Where(b => b.Entry.Reason == BufferReason.AwaitingGeneration))
+        {
+            if (await reader.ChangeById(waiting.Entry.ChangeId, cancellationToken) is not { } row
+                || !facts.AcknowledgedByEveryPeer(row.Coordinates)
+                || !RemovalAge.HasPassed(minimumAge, TimesOf(row), facts.WallClock, facts.RunningTime))
+            {
+                continue;
+            }
+
+            var change = row.ToEnvelope();
+            List<EntityRef> subjects = [new EntityRef(change.EntityType, change.EntityId)];
+            if (PayloadReader.CanRead<EmbeddingSetPayload>(change))
+            {
+                subjects.Add(PayloadReader.Read<EmbeddingSetPayload>(change).Source);
+            }
+
+            alerts.Add(new SiteAlert(SiteAlertKind.PruningHeldByWaitingSet)
+            {
+                Origin = row.OriginSite,
+                Subjects = subjects,
+                Changes = [new ChangeKey(row.Id, row.Coordinates, row.Hlc)],
+            });
+        }
+    }
+
+    /// <summary>A change row's readings for K-2: its origin's creation time and HLC, and this site's storing on both clocks.</summary>
+    private static RecordTimes TimesOf(ChangeRow row) => new(row.StoredAt, row.StoredRunTime) { CreatedAt = row.CreatedAt, Hlc = row.Hlc };
 }
 
 /// <summary>
 /// The reports of D-10, all measured in this site's running time against the bound: a change waiting
 /// for a missing dependency since longer than the bound is lost history, with the identifiers it
 /// misses, unless what it waits for is named by a purge that waits as unknown (D-9), when it is
-/// reported with that purge; a delete waiting for a head it observed is one such change. A stub of
+/// reported with that purge, or deferred for skew (T-4), when it joins that purge's alert; a delete
+/// waiting for a head it observed is one such change. A stub of
 /// which no entity of its purge scope is in the purge set, and a message held redacted of which no
 /// prompt source, nor the page or document one belongs to, has an expunged purge row, are reported
 /// once the bound has passed since they were stored; while a purge naming one of those entities waits
@@ -256,6 +298,7 @@ internal static class LostHistory
         bool Past(RunningTime since) => now - since > bound;
         static ChangeKey Key(BufferedObservation b) => new(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc);
 
+        var skewedPurges = waitingPurges.Where(p => p.Purge.Entry.Reason == BufferReason.ClockSkew).ToList();
         foreach (var waiting in buffer.Where(b => b.Entry.Reason == BufferReason.MissingDependencies && Past(b.Entry.BufferedRunTime)))
         {
             var missing = waiting.Entry.MissingDependencies;
@@ -263,19 +306,28 @@ internal static class LostHistory
                 .Where(p => p.Purge.Entry.Reason == BufferReason.UnknownOperation && missing.Any(m => m.Id == p.Entity))
                 .Select(p => p.Purge)
                 .ToList();
-            alerts.Add(unknownPurges.Count != 0
-                ? new SiteAlert(SiteAlertKind.WaitingForUnknownPurge)
+            if (unknownPurges.Count != 0)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.WaitingForUnknownPurge)
                 {
                     Origin = waiting.Entry.OriginSite,
                     Subjects = [.. missing],
                     Changes = [Key(waiting), .. unknownPurges.Select(Key)],
-                }
-                : new SiteAlert(SiteAlertKind.LostHistory)
+                });
+                continue;
+            }
+
+            // A purge deferred for skew settles the wait once the skew is accepted (T-6): the change
+            // is reported with that purge, joined to its alert, as a stub it accounts for is.
+            if (!WithWaitingPurge(alerts, skewedPurges, missing.Select(m => m.Id), Key(waiting)))
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.LostHistory)
                 {
                     Origin = waiting.Entry.OriginSite,
                     Subjects = [.. missing],
                     Changes = [Key(waiting)],
                 });
+            }
         }
 
         foreach (var stub in await reader.Stubs(cancellationToken))
@@ -296,27 +348,46 @@ internal static class LostHistory
 
         foreach (var message in await reader.RedactedMessages(cancellationToken))
         {
-            if (Redaction.DrawsOnAny(message.PromptSources, e => expunged.Contains(e.Id))
-                || await reader.ChangeAt(message.Origin, cancellationToken) is not { } row || !Past(row.StoredRunTime))
+            if (Redaction.DrawsOnAny(message.PromptSources, e => expunged.Contains(e.Id)))
+            {
+                continue;
+            }
+
+            // Measured from the storing of its change; a message a seed carried came with no change
+            // row, and counts as stored at the import (K-2), as the receipt the import wrote says.
+            var row = await reader.ChangeAt(message.Origin, cancellationToken);
+            var stored = row?.StoredRunTime
+                ?? (await reader.Receipt(ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id), cancellationToken))?.StoredRunTime;
+            if (stored is not { } since || !Past(since))
             {
                 continue;
             }
 
             var sources = message.PromptSources.SelectMany(s => new[] { s.Source, s.Root }).Distinct().ToList();
-            var key = new ChangeKey(row.Id, row.Coordinates, row.Hlc);
-            if (!WithWaitingPurge(alerts, waitingPurges, sources.Select(e => e.Id), key))
+            var key = row is null ? (ChangeKey?)null : new ChangeKey(row.Id, row.Coordinates, row.Hlc);
+            if (!WithWaitingPurge(alerts, waitingPurges, sources.Select(e => e.Id), key, message.Entity))
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.RedactionWithoutExpunge) { Origin = row.OriginSite, Subjects = sources, Changes = [key] });
+                alerts.Add(new SiteAlert(SiteAlertKind.RedactionWithoutExpunge)
+                {
+                    Origin = message.OriginSite,
+                    Subjects = [message.Entity, .. sources],
+                    Changes = key is { } change ? [change] : [],
+                });
             }
         }
     }
 
     /// <summary>
-    /// Adds <paramref name="reported"/> to the alert of a purge waiting in the buffer that names one of
-    /// <paramref name="entities"/>, as unknown or for skew; false when no such purge waits.
+    /// Adds what is reported to the alert of a purge waiting in the buffer that names one of
+    /// <paramref name="entities"/>, as unknown or for skew: its change, or, for a message a seed
+    /// carried with no change row, the message itself; false when no such purge waits.
     /// </summary>
     private static bool WithWaitingPurge(
-        List<SiteAlert> alerts, IReadOnlyList<(EntityId Entity, BufferedObservation Purge)> waitingPurges, IEnumerable<EntityId> entities, ChangeKey reported)
+        List<SiteAlert> alerts,
+        IReadOnlyList<(EntityId Entity, BufferedObservation Purge)> waitingPurges,
+        IEnumerable<EntityId> entities,
+        ChangeKey? reported,
+        EntityRef? subject = null)
     {
         var named = entities.ToHashSet();
         var purge = waitingPurges.FirstOrDefault(p => named.Contains(p.Entity)).Purge;
@@ -332,9 +403,13 @@ internal static class LostHistory
             return false;
         }
 
-        if (!alerts[index].Changes.Contains(reported))
+        if (reported is { } change && !alerts[index].Changes.Contains(change))
         {
-            alerts[index] = alerts[index] with { Changes = [.. alerts[index].Changes, reported] };
+            alerts[index] = alerts[index] with { Changes = [.. alerts[index].Changes, change] };
+        }
+        else if (reported is null && subject is { } entity && !alerts[index].Subjects.Contains(entity))
+        {
+            alerts[index] = alerts[index] with { Subjects = [.. alerts[index].Subjects, entity] };
         }
 
         return true;

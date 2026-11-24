@@ -4,7 +4,9 @@ namespace Alexandria.Core.Storage;
 
 // The site-local rows of retention (K-1 to K-4): when this site stored each delete record and each
 // audit event, kept apart from the change row that carried it so that their ages can still be
-// measured on both clocks of K-2 once that row is pruned. Never in a seed and never replicated.
+// measured on both clocks of K-2 once that row is pruned; and when a seeded site loaded each message
+// held redacted, which arrived with no change row to measure from (D-10). Never in a seed and never
+// replicated.
 
 /// <summary>The kind of record a receipt is for (<c>Receipt.RecordKind</c>).</summary>
 public enum ReceiptKind
@@ -14,6 +16,12 @@ public enum ReceiptKind
 
     /// <summary>An audit event, read by the retention of activity audit events (K-3).</summary>
     AuditEvent,
+
+    /// <summary>
+    /// A message held redacted that a seed carried, with no change row, read by the report of D-10 of
+    /// a redaction no expunge accounts for.
+    /// </summary>
+    RedactedMessage,
 }
 
 /// <summary>
@@ -22,7 +30,8 @@ public enum ReceiptKind
 /// whether it was written here, received, or loaded from a seed, which counts as stored at the
 /// import; never replaced, so that the age runs from the first storing; and kept when the change row
 /// that carried the record is pruned (K-1). A delete record is keyed by its entity and the
-/// coordinates of its change, an audit event by its identifier (<see cref="ReceiptKeys"/>).
+/// coordinates of its change, an audit event by its identifier (<see cref="ReceiptKeys"/>). A seed's
+/// message held redacted has one too, at the import, keyed by the message.
 /// </summary>
 public sealed record ReceiptRow
 {
@@ -46,4 +55,7 @@ public static class ReceiptKeys
 
     /// <summary>An audit event, by its identifier.</summary>
     public static string Audit(EntityId auditEvent) => auditEvent.ToString();
+
+    /// <summary>A message held redacted, by its identifier.</summary>
+    public static string Message(EntityId message) => message.ToString();
 }

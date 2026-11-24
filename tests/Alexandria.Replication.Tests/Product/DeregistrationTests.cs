@@ -73,4 +73,24 @@ public sealed class DeregistrationTests
         var deregistered = await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         Assert.Equal(2, deregistered.Value.UnreceivedChanges);
     }
+
+    // K-4 (pins the fence from the moment a seed opens whose call met the deregistered refusal; the
+    // review's G7): A deregisters B; B is seeded again from A without being registered again,
+    // stopped before catching up, and completed with no exchange at all. It is fenced from the
+    // moment it opens: its first write is refused as read-only for that reason.
+    [Fact]
+    public async Task A_seed_whose_call_met_the_deregistered_refusal_is_fenced_from_the_moment_it_opens()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+
+        var seeded = await w.SeedFrom(w.A, w.B, stop: true);
+        var opened = seeded.Step is RestoreStep.Open or RestoreStep.OpenDegraded ? seeded : await w.Act(new CompleteRestore(seeded.Instance));
+        Assert.True(opened.Step is RestoreStep.Open or RestoreStep.OpenDegraded, $"Setup: expected the seed to open ({opened.Step}).");
+        (await w.Act(new CreatePage(seeded.Instance, w.Admin, project, "after", "Text")))
+            .AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+    }
 }

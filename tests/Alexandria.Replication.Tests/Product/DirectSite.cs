@@ -54,6 +54,9 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public TransactionHook Transactions { get; }
 
+    /// <summary>The principal background jobs act as, once the pair this site belongs to is made.</summary>
+    public EntityRef? Jobs { get; private set; }
+
     public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1, configure: null);
 
     /// <summary>
@@ -67,6 +70,7 @@ internal sealed class DirectSite : IAsyncDisposable
         var b = await Create(SiteB, "B", machine: 2, configure);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
+        a.Jobs = b.Jobs = bootstrap.Jobs;
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, cancel)).AssertCommitted();
         await b.Site.LoadSeed(await a.Site.ExportSeed(cancel), new DirectLink(a.Site, SiteB), cancel);
         Assert.Equal(RestorePhase.Open, (await b.Site.CompleteRestore(cancel)).Phase);
@@ -89,6 +93,12 @@ internal sealed class DirectSite : IAsyncDisposable
         _keepAlive.BackupDatabase(copy._keepAlive);
         return copy;
     }
+
+    /// <summary>
+    /// A new instance of this site on an empty database, on the same machine, to be seeded
+    /// (<see cref="SiteService.LoadSeed"/>); its identifiers and incarnations are its own.
+    /// </summary>
+    public Task<DirectSite> NewInstance() => Open(Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
 
     private static Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure) =>
         Open(site, name, new TestClock(machine), 6 + machine, configure);

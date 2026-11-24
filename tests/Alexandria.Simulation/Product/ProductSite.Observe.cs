@@ -113,16 +113,20 @@ public sealed partial class ProductSiteHost
             })));
     }
 
+    private static readonly HashSet<SiteAlertKind> OutsideTheContract = [SiteAlertKind.RedactionWithoutExpunge, SiteAlertKind.PruningHeldByWaitingSet];
+
     /// <summary>
-    /// The product's alerts and figures. The report of D-10 of a redaction no expunge accounts for has
-    /// no kind in the contract, whose alerts were fixed before decision 43 added it: the product
-    /// raises it (<see cref="SiteAlertKind.RedactionWithoutExpunge"/>) and the host leaves it out.
+    /// The product's alerts and figures. Two reports have no kind in the contract, whose alerts were
+    /// fixed before the rulings that added them: D-10's of a redaction no expunge accounts for
+    /// (decision 43) and K-1's of a row kept for an embedding set waiting under step 9 of D-4 (the
+    /// review of P0-16). The product raises them (<see cref="SiteAlertKind.RedactionWithoutExpunge"/>,
+    /// <see cref="SiteAlertKind.PruningHeldByWaitingSet"/>) and the host leaves them out.
     /// </summary>
     public async Task<SiteReport> Report()
     {
         var seen = await _site.ObserveReport();
         var orphans = await _site.ObserveOrphans();
-        return new SiteReport(new ValueList<Alert>(seen.Alerts.Where(a => a.Kind != SiteAlertKind.RedactionWithoutExpunge).Select(a => new Alert(Map(a.Kind), IsActive: true)
+        return new SiteReport(new ValueList<Alert>(seen.Alerts.Where(a => !OutsideTheContract.Contains(a.Kind)).Select(a => new Alert(Map(a.Kind), IsActive: true)
         {
             Origin = a.Origin,
             Subjects = new ValueSet<EntityRef>(a.Subjects),

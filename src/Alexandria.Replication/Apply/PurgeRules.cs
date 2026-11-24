@@ -225,6 +225,7 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
             foreach (var message in await context.MessagesOf(id))
             {
                 context.Remove(message, entity);
+                await context.ForgetReceipt(ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id));
             }
 
             await RemoveIfHeld<ConversationRow>(context, id, entity);

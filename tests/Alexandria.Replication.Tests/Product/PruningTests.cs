@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.P0_15;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 
@@ -248,5 +249,113 @@ public sealed class PruningTests
         Assert.DoesNotContain((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Id == x.Id);
         await w.Elapse(TimeSpan.FromDays(2));
         Assert.Contains((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Id == x.Id);
+    }
+
+    // K-1 and D-4 (pins that pruning keeps the row of a set waiting under step 9, so that the set can
+    // be judged again from it; the review's P2b): the history of C-106, B's set of g waiting at A.
+    // Past the minimum age, pruning at A keeps the set's row. A newer generation of the source
+    // published at A judges the set again from that row and discards it at step 8; past the age
+    // again, pruning takes it, and the sites agree.
+    [Fact]
+    public async Task A_waiting_sets_row_is_kept_by_pruning_judged_again_from_it_and_then_pruned()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await DerivedSetup.CreateAssertCommitted(w, w.A, w.B);
+        var g = (await DerivedSetup.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, DerivedSetup.Chunks("X"))).Value;
+        await w.Settle();
+        var set = (await DerivedSetup.EmbedAssertCommitted(w, w.B, d.Revision, d.Page, g.Generation, d.Space)).Last();
+        await w.Cut(w.A, w.B);
+        var streamB = await w.CurrentStream(w.B);
+        var r2 = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, d.Page, d.Revision, "at A"))).Value;
+        var r3 = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, d.Page, d.Revision, "at B"))).Value;
+        await w.RunJob(w.B, SiteJob.EmbeddingReconciler);
+        await w.Elapse(PastTheAge);
+        foreach (var site in new[] { w.A, w.B })
+        {
+            await w.RunJob(site, SiteJob.ChunkCollection);
+        }
+
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(r2), "removed at A"));
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(r3), "removed at B"));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        (await w.Replication(w.A)).AssertBufferHolds(set, BufferReason.AwaitingGeneration);
+
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+        Assert.NotNull(await w.StoredChange(w.A, set));
+
+        await DerivedSetup.PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, DerivedSetup.Chunks("Z"), extractor: 2);
+        (await w.Disposition(w.A, set)).AssertDisposition(ChangeDisposition.Discarded(8), "B's set of g, judged again from its kept row");
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        Assert.Contains((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Id == set.Id);
+        Assert.DoesNotContain((await w.Log(w.A)).Changes, c => c.Ref.Coordinates.Stream == streamB && c.Ref.Coordinates.Sequence <= set.Coordinates.Sequence);
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // K-1 (pins that an acknowledgement can fall, and pruning then keeps what the peer's replay
+    // needs; the review's W01): B is restored from a backup older than A's last changes and stops
+    // before its replay; its first handshake tells A it holds A's stream only to the backup. A, past
+    // the minimum age, prunes nothing B#2 still needs, and B#2's replay completes and opens.
+    [Fact]
+    public async Task An_acknowledgement_that_falls_after_a_restore_holds_pruning_so_that_the_replay_opens()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        for (var i = 0; i < 3; i++)
+        {
+            await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, $"later {i}", "Text"));
+        }
+
+        await w.Settle();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        Assert.Equal(RestoreStep.Adopted, restored.Step);
+        var b2 = restored.Instance;
+        await w.Handshake(b2, w.A);
+        await w.Elapse(PastTheAge);
+        await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+
+        await w.Pull(b2, w.A);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(b2))).Step);
+    }
+
+    // The hard point (pins that the record of a revision's removal keeps its merged-from edges; the
+    // review's H03): a merge revision of p, whose page is expunged at both sites; 91 days on A prunes
+    // its changes. Its expunge at A, built from the record of its row's removal, carries its own
+    // parent and merged-from edges.
+    [Fact]
+    public async Task The_record_of_a_removed_merge_revision_keeps_its_edges_for_its_expunge()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var atA = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, first, "at A"))).Value;
+        var atB = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, page, first, "at B"))).Value;
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        var merge = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page, atA, "merged") { MergedFrom = new ValueList<EntityRef>([atB]) })).Value;
+        await w.Settle();
+        var expected = (await w.Registers(w.B)).Revisions[merge.Id];
+        Assert.Contains(atB.Id, expected.MergedFrom);
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "page"));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+        Assert.DoesNotContain((await w.Log(w.A)).Changes, c => c.Envelope.EntityId == merge.Id);
+
+        await w.Cut(w.A, w.B);
+        (await w.Act(new Expunge(w.A, w.Admin, ExpungeTarget.Of(merge), "merge at A"))).AssertCommitted("the expunge at A");
+        var stub = (await w.Registers(w.A)).PurgeSet[merge.Id].Stub!;
+        Assert.Equal(expected.MergedFrom, stub.Graph.MergedFrom);
+        Assert.Equal(expected.Parent, stub.Graph.Parent);
     }
 }

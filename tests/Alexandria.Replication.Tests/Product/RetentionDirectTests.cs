@@ -214,6 +214,75 @@ public sealed class RetentionDirectTests
         Assert.Contains((await b.Site.PruneChangeLog(Cancel)).Pruned, c => c.Id == m.Id);
     }
 
+    // D-10 and K-2 (pins that a message a seed carried redacted, with no change row, is measured from
+    // the import; the review's F5): m drew on p; A expunges p, and B takes m redacted and not the
+    // purge. A is then seeded again from B: its new instance holds m redacted, with no change row and
+    // no expunge accounting for it. One tick short of the bound from the import nothing is reported;
+    // one tick past, the redaction is, naming m and its sources.
+    [Fact]
+    public async Task A_redaction_a_seed_carried_is_reported_past_the_bound_from_the_import()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var conversation = (await a.Site.CreateConversation(admin, StoredKind.Documents, "Conversation", null, Cancel)).AssertCommitted();
+        var message = (await a.Site.AddMessage(
+            admin, new MessageRequest(conversation.Id, StoredRole.Assistant, "drew on p") { PromptSources = [new PromptSourceRecord(revision, page)] }, Cancel)).AssertCommitted();
+        var x = (await a.Site.CreateProject(admin, "after", "After", Cancel)).Changes[^1];
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+        var link = new DirectLink(a.Site, DirectSite.SiteB);
+        await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, x.Coordinates.Stream, x.Coordinates.Sequence, null, null, Cancel);
+        AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
+        AssertSetup(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)) is null, "B not to hold p's purge");
+
+        await using var seeded = await a.NewInstance();
+        await seeded.Site.LoadSeed(await b.Site.ExportSeed(Cancel), new DirectLink(b.Site, DirectSite.SiteA), Cancel);
+        AssertSetup((await seeded.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "A's new instance to open from B's seed");
+        var held = await seeded.Read(r => r.Find<MessageRow>(message.Id, default));
+        AssertSetup(held?.IsRedacted == true, "the seeded instance to hold m redacted");
+        AssertSetup(await seeded.Read(r => r.ChangeAt(held!.Origin, default)) is null, "the seeded instance to hold no change row of m");
+
+        a.Clock.Advance(TimeSpan.FromHours(24) - Tick);
+        Assert.DoesNotContain((await seeded.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
+        a.Clock.Advance(Tick + Tick);
+        var alert = Assert.Single((await seeded.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
+        Assert.Equal(new HashSet<EntityRef> { message, revision, page }, alert.Subjects.ToHashSet());
+        Assert.Empty(alert.Changes);
+    }
+
+    // K-2 (pins the readings a seed's receipts take at the import, on both clocks; the review's F6
+    // and mutant R04): p deleted and an audit event written at A; ten days on, B is seeded again from
+    // A. Its new instance's receipts of p's delete record and of the event read the import on its wall
+    // clock, not the record's own times, and one reading of its running-time counter.
+    [Fact]
+    public async Task A_seed_counts_its_delete_records_and_audit_events_as_stored_at_the_import()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, _) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        (await a.Site.Delete(admin, page, Cancel)).AssertCommitted();
+        var audit = (await a.Site.WriteAuditEvent(admin, AuditClass.Activity, "viewed", null, Cancel)).AssertCommitted();
+        Advance(TimeSpan.FromDays(10), a, b);
+
+        await using var seeded = await b.NewInstance();
+        var import = b.Clock.GetUtcNow();
+        await seeded.Site.LoadSeed(await a.Site.ExportSeed(Cancel), new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        var delete = Assert.Single((await seeded.Read(r => r.Find<PageRow>(page.Id, default)))!.Deletes);
+        var ofDelete = await seeded.Read(r => r.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(page, delete.Origin), default));
+        var ofAudit = await seeded.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(audit.Id), default));
+
+        Assert.Equal(import, ofDelete?.StoredAt);
+        Assert.Equal(import, ofAudit?.StoredAt);
+        Assert.True(delete.CreatedAt < import - TimeSpan.FromDays(9), "Setup: the delete record's own time is ten days before the import.");
+        Assert.Equal(ofDelete?.StoredRunTime, ofAudit?.StoredRunTime);
+    }
+
     // K-1 and restore step 3 (pins that a responder never serves across what it pruned): A prunes
     // the start of its stream; a batch asked for from below where it now serves the stream is
     // answered with nothing, and one from where it serves it with the rows there on.

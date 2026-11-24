@@ -147,7 +147,9 @@ public sealed partial class SiteService
             await DerivedActivity.Refresh(writer, activity, now, runTime, cancellationToken);
 
             // K-2: the delete records and audit events the seed carried count as stored at the
-            // import, on both clocks, whatever their own times say.
+            // import, on both clocks, whatever their own times say; and so do the messages it
+            // carried redacted, which D-10 measures from their storing and which came with no
+            // change row.
             foreach (var (kind, key) in SeedReceipts(seed))
             {
                 await writer.Receive(new ReceiptRow { Kind = kind, Key = key, StoredAt = now, StoredRunTime = runTime }, cancellationToken);
@@ -191,7 +193,10 @@ public sealed partial class SiteService
             });
         }
 
-        /// <summary>The receipts a seed's rows call for: one per delete record of a project, page or document, and one per audit event (K-2).</summary>
+        /// <summary>
+        /// The receipts a seed's rows call for: one per delete record of a project, page or document,
+        /// one per audit event, and one per message held redacted (K-2, D-10).
+        /// </summary>
         private static IEnumerable<(ReceiptKind Kind, string Key)> SeedReceipts(SeedDocument seed)
         {
             foreach (var row in seed.Rows.All())
@@ -211,6 +216,11 @@ public sealed partial class SiteService
                 if (row is AuditEventRow audit)
                 {
                     yield return (ReceiptKind.AuditEvent, ReceiptKeys.Audit(audit.Id));
+                }
+
+                if (row is MessageRow { IsRedacted: true } message)
+                {
+                    yield return (ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id));
                 }
             }
         }
