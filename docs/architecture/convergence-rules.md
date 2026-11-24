@@ -578,7 +578,10 @@ are judged in this order:
 
 1. **A replay.** The row is present with the same origin coordinates: skipped. Only the
    coordinates are compared. A seed taken while an earlier change in a stream was buffered holds
-   rows that catch-up then replays, and a seeded site has no log to recognise them by.
+   rows that catch-up then replays, and a seeded site has no log to recognise them by. One replay
+   is not skipped: a message's creation received in the redacted form, replayed onto a row held
+   whole, redacts that row (X-7) and is recorded as applied, because a redaction is taken and
+   never undone.
 2. **An independent creation of a row with a derived identifier** (N-2). Two sites, or two
    incarnations of one site, made the same row, so the coordinates differ and neither change is a
    replay. This is not an error and is never rejected: the row's own rule decides. For a
@@ -610,6 +613,15 @@ it (D-7), and the origin's stubs for the entity are no-ops as usual, so the enti
 may fall silent before the purge can be applied; what the receiver holds of the entity stays until
 then. A newer receiver applies a purge of a lower removal version by its own procedure.
 
+A change that waits as unknown keeps the form it arrived in. A build that cannot read a message
+cannot redact it or blank its quoted text (X-5, X-7), so while it waits the message holds the
+content and the quoted text it came with, in the site's log and as served to a peer, though in no
+row and in no seed; a purge of an entity in its purge scope still makes it a stub, since the scope
+is carried on the change (X-9). It is given its form when a build that reads it judges it again:
+the stored form of a buffered change is derived from the purge set each time the change is judged
+again, whichever route releases it, and a receiver that reads the change stores it in the form its
+own purge set gives.
+
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. The
 bound is measured in the site's running time (K-2) since the change was buffered, so a clock that
@@ -631,6 +643,15 @@ site that purged the entity served the stubs and was lost before it served the p
 purge naming an entity of the scope waits in this site's buffer, as unknown or for skew, the stub
 is reported with that purge and not as unaccounted for. The remedy is an administrator's: expunge
 the entity here too, or reseed.
+
+The same bound covers a redaction taken from a received change (X-7). A message held in the
+redacted form is reported, with its prompt sources, once the bound has passed since it was stored
+and none of those sources, nor the page or document one belongs to, has a purge row with the
+expunged flag. The site was sent a redacted message and no expunge accounts for it, which happens
+when the site that expunged the source served the message and was lost before it served the
+purge. While a purge naming one of those entities waits in this site's buffer, the message is
+reported with that purge. The redaction stands, since it is never undone; the remedy is an
+administrator's: expunge the source here too, or accept the message as it is.
 
 ## Purge
 
@@ -819,11 +840,19 @@ audit event with an HLC, written **after** its purges, so that a conversation cr
 issuing site while they ran is flagged and not missed. A conversation of that principal that is
 not purged, whose `CreatedHlc` is below the request's HLC and that falls within the request's
 limits (its kind, and a period, within which a conversation falls when one of its messages was
-written in it), is flagged at every site until a further request purges it or a dismissal clears the
-flag. A dismissal is an audit event naming the conversation and the request, and clears the flag
-for that request only. A conversation created shortly before the request at a site whose clock
-runs ahead, by less than the skew bound, can carry a `CreatedHlc` above the request's and so be
-neither purged nor flagged; where certainty matters the request is repeated.
+written in it, the bounds included), is flagged at every site until a further request purges it or
+a dismissal clears the flag. A dismissal is an audit event naming the conversation and the request,
+and clears the flag of that conversation for that request only. A request that finds nothing to
+purge is still written, because what arrives later is flagged from it. A conversation created
+shortly before the request at a site whose clock runs ahead, by less than the skew bound, can carry
+a `CreatedHlc` above the request's and so be neither purged nor flagged; where certainty matters
+the request is repeated.
+
+A flag is not stored: it is computed where it is read, from the rows and audit events the site
+holds, so sites that hold the same rows raise the same flags. While a message of the conversation
+waits in a site's buffer, the sites may differ on whether the conversation falls within a period.
+A dismissal is checked only where it is written, against the flags that site raises, so it may be
+refused at one site and accepted at the other meanwhile; a received dismissal always applies.
 
 **X-9. Every change has a purge scope.** The scope is the set of purgeable entities a change
 belongs to, carried on the change itself so that it can be judged when their rows are gone.
