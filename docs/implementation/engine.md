@@ -198,9 +198,26 @@ transaction that writes a replicated row (a local write, a batch, either handsha
 and the puller's re-judging of the buffer, the override, a load and an adoption, a purge) runs
 under it. `Write(Expunge)` calls `SiteService.Expunge`: a check under the exclusion that writes
 nothing, then one purge per transaction (for a project, one page or document per transaction while
-it holds any, then the project), then the audit event. `FindText` in a database reads every column
-of every row of every table through EF Core, as the column stores it (`EfSiteStore.FindText`).
-`Log` reports a stub as `Stub` and a message change citing a purged source as `QuotedTextBlanked`.
+it holds any, then the project), then the audit event. Revisions, versions and attachments are
+purged first, then pages and documents, then projects, so that a page named with its project is
+purged once, as named. What a purge names besides its entity (`PurgeTarget`: the root whose lock it
+takes, and for a revision or version the stub it carries) is read from the entity's row, or where
+the row is gone, from its purge row or its changes: an attachment's page from its changes' scope,
+a revision's or version's owner, edges, HLC and coordinates from its creation, whole or stubbed. So
+a revision, version or attachment whose page or document is purged may be expunged: its purge adds
+it to the set, removes nothing and makes no stub row, as the same purge does when received (X-6);
+and a target the check accepted stays one whatever purge arrives before its own. The check refuses
+an entity of which the site holds no row, purge row or change. An expunge that stops before any
+purge commits is refused and keeps nothing. One stopped after a purge has committed (the site
+turned read-only between its transactions: the clock guard, a fence, maintenance) keeps its purges,
+which are final, and still writes its audit event, naming the purges it issued, if the site accepts
+that write; its outcome carries the refusal with the purges in its result and the changes committed
+in order, the audit event's when written, and no HLC. The host maps such an outcome to a refused
+`WriteOutcome` carrying the result and the changes; every other refusal carries neither. Issued
+again, the expunge merges what it purged and purges the rest. `FindText` in a database reads
+every column of every row of every table through EF Core, as the column stores it
+(`EfSiteStore.FindText`). `Log` reports a stub as `Stub` and a message change citing a purged
+source as `QuotedTextBlanked`.
 
 ## What must exist before a test can run
 

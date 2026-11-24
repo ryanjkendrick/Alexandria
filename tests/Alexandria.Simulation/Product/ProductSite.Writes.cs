@@ -133,14 +133,19 @@ public sealed partial class ProductSiteHost
             ModelProfile = message.ModelProfile?.Id,
         };
 
+    /// <summary>
+    /// A write's outcome as the contract reports it. A refused write keeps nothing, with one exception:
+    /// an expunge stopped after some of its purges committed, each final in a transaction of its own,
+    /// reports the refusal that stopped it with those purges and the changes committed (X-4, X-7).
+    /// </summary>
     private static WriteOutcome<TContract> Map<TProduct, TContract>(LocalWriteOutcome<TProduct> outcome, Func<TProduct, TContract> result)
     {
+        var changes = new ValueList<ChangeRef>(outcome.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc)));
         if (outcome.Refusal is { } refusal)
         {
-            return new WriteOutcome<TContract>(default, Map(refusal), ValueList<ChangeRef>.Empty);
+            return new WriteOutcome<TContract>(changes.Count == 0 ? default : result(outcome.Result!), Map(refusal), changes);
         }
 
-        var changes = new ValueList<ChangeRef>(outcome.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc)));
         return new WriteOutcome<TContract>(result(outcome.Result!), null, changes) { Hlc = outcome.Hlc };
     }
 

@@ -52,7 +52,10 @@ public sealed record WriteRefusal(WriteRefusalKind Kind)
 
 /// <summary>
 /// The outcome of a local write: committed with its result, the changes it logged in order and the
-/// one HLC of its transaction; or refused, keeping nothing.
+/// one HLC of its transaction; or refused, keeping nothing. An expunge, whose purges commit each in
+/// a transaction of its own, may instead be stopped after some of them: its outcome then carries the
+/// refusal that stopped it together with the purges it issued and the changes it committed, and no
+/// HLC, as its changes span transactions.
 /// </summary>
 public sealed record LocalWriteOutcome<T>(T? Result, WriteRefusal? Refusal, IReadOnlyList<ChangeEnvelope> Changes, Hlc? Hlc)
 {

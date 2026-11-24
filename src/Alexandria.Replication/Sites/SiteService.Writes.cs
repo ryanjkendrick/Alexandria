@@ -115,11 +115,16 @@ public sealed partial class SiteService
     /// page and document it holds here, looking again before each, then the project's own once it
     /// holds nothing more; then an administrative audit event with the reason, after them. Single
     /// revisions, versions and attachments are purged first, then pages and documents, then projects,
-    /// each class in the order named, so that every named entity has its own purge and none is gone
-    /// with another before it. The result is every purge issued, in the order of their changes. An
-    /// expunge refused for what it names keeps nothing; one refused part way, as when the clock guard
-    /// stops writes between two of its transactions, keeps the purges it committed, which are final,
-    /// and may be issued again.
+    /// each class in the order named, so that every named entity has its own purge, issued once,
+    /// and a page named with its project is purged as named and not again as the project's content.
+    /// The result is every purge issued, in the order of their changes. An expunge refused for what it
+    /// names, or before any of its purges commits, keeps nothing. One stopped after a purge has
+    /// committed, as when the clock guard, a fence or maintenance stops writes between two of its
+    /// transactions, keeps the purges it committed, which are final: it still writes its audit event,
+    /// naming the purges it issued, if the site accepts that write, and its outcome carries the
+    /// refusal that stopped it with the purges and the changes committed so far, in order, the audit
+    /// event's among them when it was written. It may be issued again: what it purged merges, and the
+    /// rest is purged.
     /// </summary>
     public async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> Expunge(
         EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken = default)
@@ -143,7 +148,7 @@ public sealed partial class SiteService
                 var step = await Run(new PurgeWrite(_environment, CurrentRunTime, _build, actor.Id, target, payload), cancellationToken);
                 if (step.Refusal is { } stopped)
                 {
-                    return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(stopped);
+                    return await StoppedPartWay(actor, named, purged, changes, reason, stopped, cancellationToken);
                 }
 
                 var issued = step.Result!;
@@ -161,11 +166,40 @@ public sealed partial class SiteService
         var audit = await Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken);
         if (audit.Refusal is { } late)
         {
-            return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(late);
+            return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, late, changes, null);
         }
 
         changes.AddRange(audit.Changes);
         return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, audit.Hlc);
+    }
+
+    /// <summary>
+    /// An expunge stopped by <paramref name="stopped"/> before one of its purges: with nothing
+    /// committed it keeps nothing and is refused; after a purge has committed, its audit event is
+    /// written if the site accepts it, naming the purges it issued, and the outcome carries the
+    /// refusal with the purges and the changes committed, the audit event's included when written.
+    /// </summary>
+    private async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay(
+        EntityRef actor,
+        IReadOnlyList<EntityRef> named,
+        List<EntityRef> purged,
+        List<ChangeEnvelope> changes,
+        string reason,
+        WriteRefusal stopped,
+        CancellationToken cancellationToken)
+    {
+        if (purged.Count == 0)
+        {
+            return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(stopped);
+        }
+
+        var audit = await Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken);
+        if (audit.IsCommitted)
+        {
+            changes.AddRange(audit.Changes);
+        }
+
+        return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, stopped, changes, null);
     }
 
     /// <summary>Enables or disables a registered peer, with its audit event (K-4).</summary>
