@@ -40,6 +40,42 @@ public sealed class RetentionPurgeTests
         Assert.False((await w.Registers(a2)).PurgeSet.ContainsKey(page.Id));
     }
 
+    // X-3 and K-2 (pins that freshness is read on both clocks): p deleted, acknowledged and aged,
+    // the last pull from B fresh. Then A is switched off for a day, so that its running time since
+    // that pull is nothing and its wall clock a day; or ten minutes pass and A's wall clock is set
+    // back nine, so that its wall clock says a minute and its running time ten. Either way B is not
+    // current and nothing is purged, until A pulls from B again.
+    [Theory]
+    [InlineData("switched off")]
+    [InlineData("wall clock set back")]
+    public async Task A_pull_stale_on_either_clock_does_not_make_the_peer_current(string how)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, page));
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        if (how == "switched off")
+        {
+            await w.StopInstance(w.A);
+            await w.Elapse(TimeSpan.FromDays(1));
+            await w.StartInstance(w.A);
+        }
+        else
+        {
+            await w.Elapse(TimeSpan.FromMinutes(10));
+            await w.Clock(w.A, new ClockStep.JumpWallClock(-TimeSpan.FromMinutes(9)));
+        }
+
+        Assert.False((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent, $"X-3: the last pull from B is stale on one clock ({how}).");
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Pull(w.A, w.B);
+        Assert.Equal(new[] { page }, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+    }
+
     // X-2 and X-3 (pins that orphaned content is never purged by retention): during a partition B
     // creates q in P and deletes it, while A expunges P. Settled, q is orphaned and deleted at both;
     // 91 days later, B current and the delete acknowledged, neither site's retention purges it.

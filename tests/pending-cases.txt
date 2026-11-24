@@ -3,15 +3,17 @@
 # Remove the line when the implementation lands. Implementers edit this file; they may not edit
 # specification tests. A line that matches no test, or no case, fails the meta-test.
 
-# The worked examples of the specification-test support (Spec/Support/Examples), one per group;
-# the example C-029 passes at P0-12, and C-092 at P0-14.
-C-077 0
+# Nothing of the spine (P0-8 to P0-16) is pending: every case of phase 0 that the specification
+# tests of groups P0-8 to P0-16 cover passes, wherever its tests sit.
 
-# Group P0-9 (Spec/P0-9). C-043 is listed above with the examples; the example C-013 passes at
-# P0-9, as do the group's own cases but C-032, whose test needs a restore and passes at P0-11.
-# C-041, C-048, C-063, C-084, C-093 and C-097 belong to later groups and carry rule tests written
-# by group P0-9, each on a case of the package at which it can first pass; C-010 and C-033
-# carried such tests too, and pass at P0-11, and C-024 and C-027 pass at P0-12.
+# The worked examples of the specification-test support (Spec/Support/Examples), one per group;
+# the example C-029 passes at P0-12, C-092 at P0-14, and C-077 at P0-16.
+
+# Group P0-9 (Spec/P0-9). The example C-013 passes at P0-9, as do the group's own cases but C-032,
+# whose test needs a restore and passes at P0-11. C-041, C-048, C-063, C-084, C-093 and C-097
+# belong to later groups and carry rule tests written by group P0-9, each on a case of the package
+# at which it can first pass; C-010 and C-033 carried such tests too, and pass at P0-11, and C-024
+# and C-027 pass at P0-12.
 
 # P0-10 (T-4, T-6, T-8). Its cases C-002, C-071 and the example C-004 pass at P0-10. C-041, C-084
 # (P0-13) and C-076 (P0-15) carry P0-10 tests that can first pass in those packages.
@@ -20,13 +22,12 @@ C-077 0
 # and C-052, pass at P0-8; C-118 to C-121, P0-8 cases placed at P0-9, pass at P0-9. C-112, C-123
 # and C-124 carry P0-8 rule tests that can first pass in later packages; the P0-8 tests on C-002
 # pass at P0-10, those on C-122 at P0-11, those on C-030 at P0-12, those on C-097 rely on the
-# lines above, and those on C-017, C-059 and C-066 pass at P0-9.
-C-123 0
+# lines above, those on C-017, C-059 and C-066 pass at P0-9, and those on C-123 at P0-16.
 
 # P0-13, first half (Spec/P0-13: the purge set, later changes, scope and atomicity). C-041, C-043
-# and C-084 are listed above and carry this half's tests too. C-087 (P0-15) carries this half's
-# tests of a purged source's embedding job (C-094) and of an orphaned page's derived data (C-102),
-# which need a derivation generation.
+# and C-084 carry this half's tests too. C-087 (P0-15) carries this half's tests of a purged
+# source's embedding job (C-094) and of an orphaned page's derived data (C-102), which need a
+# derivation generation.
 
 # P0-11 (I-1 to I-9; Spec/P0-11). Every case of the group passes at P0-11, as do C-010, C-012,
 # C-032, C-033 and C-122, whose tests other groups wrote.
@@ -35,36 +36,20 @@ C-123 0
 # passes at P0-12, as do C-024, C-027, C-029 and C-030, whose tests other groups wrote too.
 
 # Group P0-13, second half (Spec/P0-13: what a purge removes, and the purge of a single revision,
-# version or attachment). C-048 and C-097 are listed above with group P0-9. C-064 and C-097 first
-# pass at P0-15 (derived data and citations), C-103 at P0-16 (retention).
-C-103 0
+# version or attachment). C-064 and C-097 first pass at P0-15 (derived data and citations), C-103
+# at P0-16 (retention).
 
-# Group P0-14 (Spec/P0-14: redaction and conversations). C-093 is listed above. The group's
-# cases C-053, C-065, C-078, C-079, C-081, C-082 and C-100, and C-092, pass at P0-14. C-080 and
-# C-093 first pass at P0-15 (a citation needs a generation), C-091 and C-105 at P0-16
-# (retention); the P0-14 clauses of C-080, C-093 and C-105 are tested on C-078 and C-065.
-C-091 0
-C-105 0
+# Group P0-14 (Spec/P0-14: redaction and conversations). The group's cases C-053, C-065, C-078,
+# C-079, C-081, C-082 and C-100, and C-092, pass at P0-14. C-080 and C-093 first pass at P0-15 (a
+# citation needs a generation), C-091 and C-105 at P0-16 (retention); the P0-14 clauses of C-080,
+# C-093 and C-105 are tested on C-078 and C-065.
 
 # Cases added after the second wave: C-126, C-127 and C-130 (Spec/P0-11) pass at P0-11, and C-125
 # and C-129 (Spec/P0-8) at P0-8; none is listed.
 
-# Group P0-15 (Spec/P0-15): derived data. C-038, C-063, C-076, C-087, C-112 and C-124 are listed
-# above and carry this group's tests too. C-036 prunes a change-log entry and first passes at P0-16.
-C-036 0
+# Group P0-15 (Spec/P0-15): derived data. C-038, C-063, C-076, C-087, C-112 and C-124 carry this
+# group's tests too. C-036 prunes a change-log entry and first passes at P0-16.
 
-# Group P0-16 (Spec/P0-16: retention, pruning, deregistration and lost history). C-077 and C-123
-# are listed above, with the worked examples and with group P0-8; C-036 above first passes at P0-16.
-C-006 0
-C-049 0
-C-057 0
-C-060 0
-C-061 0
-C-070 0
-C-075 0
-C-083 0
-C-096 0
-C-101 0
-C-104 0
-C-116 0
-C-128 0
+# Group P0-16 (Spec/P0-16: retention, pruning, deregistration and lost history). Every case of the
+# group passes at P0-16: C-006, C-049, C-057, C-060, C-061, C-070, C-075, C-083, C-096, C-101,
+# C-104, C-116 and C-128, with C-077 and C-123, whose tests other groups wrote too.

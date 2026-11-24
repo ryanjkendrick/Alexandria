@@ -137,10 +137,11 @@ public sealed class RetentionDirectTests
     }
 
     // D-10 and decision 43 (pins the report of a redaction no expunge accounts for, at the bound, and
-    // that pruning keeps its change while the report reads it): m drew on p; A expunges p, which
-    // redacts m's change; B takes m redacted and not the purge. One tick short of the bound nothing
-    // is reported; one tick past, the redaction is, with m's sources. 91 days on, pruning at B takes
-    // the stream's rows before m and keeps m; once the purge arrives the report clears and m goes.
+    // that pruning keeps its change while the report reads it, and stops there): m drew on p; A
+    // writes x after it and then expunges p, which redacts m's change; B takes m redacted and x, and
+    // not the purge. One tick short of the bound nothing is reported; one tick past, the redaction
+    // is, with m's sources. 91 days on, pruning at B takes the stream's rows before m and keeps m and
+    // x after it; once the purge arrives the report clears and m goes.
     [Fact]
     public async Task A_redaction_no_expunge_accounts_for_is_reported_past_the_bound_and_its_change_is_kept_until_the_expunge_arrives()
     {
@@ -155,11 +156,12 @@ public sealed class RetentionDirectTests
             admin, new MessageRequest(conversation.Id, StoredRole.Assistant, "drew on p") { PromptSources = [new PromptSourceRecord(revision, page)] }, Cancel);
         var message = written.AssertCommitted();
         var m = written.Changes.Single();
+        var x = (await a.Site.CreateProject(admin, "after", "After", Cancel)).Changes[^1];
         (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
         var streamA = m.Coordinates.Stream;
         var link = new DirectLink(a.Site, DirectSite.SiteB);
         await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
-        await b.Site.PullChanges(DirectSite.SiteA, link, streamA, m.Coordinates.Sequence, null, null, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, streamA, x.Coordinates.Sequence, null, null, Cancel);
         AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
         AssertSetup(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)) is null, "B not to hold p's purge");
 
@@ -174,8 +176,9 @@ public sealed class RetentionDirectTests
         b.Clock.Advance(PastTheAge);
         var pruned = (await b.Site.PruneChangeLog(Cancel)).Pruned;
         Assert.Contains(pruned, c => c.Coordinates.Stream == streamA && c.Coordinates.Sequence < m.Coordinates.Sequence);
-        Assert.DoesNotContain(pruned, c => c.Id == m.Id);
+        Assert.DoesNotContain(pruned, c => c.Id == m.Id || c.Id == x.Id);
         Assert.NotNull(await b.Read(r => r.ChangeById(m.Id, default)));
+        Assert.NotNull(await b.Read(r => r.ChangeById(x.Id, default)));
 
         await b.PullFrom(a);
         Assert.DoesNotContain((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);

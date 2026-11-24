@@ -33,13 +33,14 @@ column stores it).
 | | built in P0-12: `Delete`, `Restore`, and `AddRevision` through the editor or the API | P0-12 |
 | | built in P0-13: `Expunge` of named projects, pages, documents, revisions, versions and attachments | P0-13 |
 | | built in P0-14: `Expunge` of named conversations and of every conversation of a principal, `DeleteConversation`, `DismissConversationFlag` | P0-14 |
-| | built in P0-15: `CreateChunkingConfiguration`, `CreateEmbeddingSpace`, `SetEmbeddingRole`, `PublishGeneration`, `PublishEmbeddings`; deregistration P0-16 | P0-15 |
+| | built in P0-15: `CreateChunkingConfiguration`, `CreateEmbeddingSpace`, `SetEmbeddingRole`, `PublishGeneration`, `PublishEmbeddings` | P0-15 |
+| | built in P0-16: `ConfigurePeer` (deregister) | P0-16 |
 | `RunJob` | chunk collection and the embedding reconciler P0-15; retention and pruning P0-16 | P0-15 |
 | `SetBuild` | unknown types and removal versions P0-9; the re-projection of a changed rule version P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
 | `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); the chunk sets of G-8 P0-15 | P0-9 |
 | `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
-| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); the merge of the request's incarnations and fences and self-fencing before the answer P0-11; chunk sets P0-15, K-4 P0-16 | P0-9 |
+| | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); the merge of the request's incarnations and fences and self-fencing before the answer P0-11; chunk sets P0-15; nothing served across a pruned gap P0-16 | P0-9 |
 | `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; refused before an adoption P0-11 | P0-9 |
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
 | `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
@@ -48,8 +49,8 @@ column stores it).
 | `Removals` | the record of every removal of a replicated row, kept where rows are stored; the purge's removals, each naming its purge, P0-13 | P0-9 |
 | `RecomputedProjections`, `Derived` | P0-12; P0-15 | P0-12 |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
-| | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13; the form redacted and the conversations flagged for a further request P0-14; the alerts of G-3 and G-8 P0-15 (stubs without a purge P0-16) | P0-8 |
+| | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11; a peer deregistered, whether each peer is current (X-3), the fence of the deregistered refusal P0-16 | |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13; the form redacted and the conversations flagged for a further request P0-14; the alerts of G-3 and G-8 P0-15; lost history, a wait on a purge buffered as unknown, stubs without a purge, the alert of the deregistered refusal, and the age of the oldest change each peer holds back P0-16 | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -136,7 +137,8 @@ on the incarnation call before anything is written: a stream the peer can serve 
 what the site holds reports `PrunedHistory`, with no refusal, and the site stays where it was (in
 maintenance and not adopted, or opened isolated). A running site never selects such a stream from
 that peer, which would apply changes across a gap; the contract's alert `PrunedHistory` names the
-peer and stands while the peer's last report shows one. P0-16 extends the same report to pruning.
+peer and stands while the peer's last report shows one. Since P0-16 the same report answers from
+what was pruned (see below).
 At an adoption the clock merges the adoption HLCs the peer reports for incarnations of this site
 only (lead's ruling on I-6): another site's HLC reaches the clock only through changes that pass
 the skew check.
@@ -328,7 +330,7 @@ each source whose lexically active generation is not fully embedded in a space s
 project's policy lets this site's profile compute, unless the origin serves the space, was reached
 within the timeout and the grace period since the row was held has not passed, both measured on the
 running-time counter (`GenerationStore.HeldSinceRunTime`, `ReplicationPeer.LastSuccessRunTime`;
-decision 44). The other jobs stay not implemented until P0-16. `PullChunkSets` asks the responder for the
+decision 44). `PullChunkSets` asks the responder for the
 chunk sets this site wants (a recorded hash its own derivation did not reproduce, where it lacks the
 chunks; and the lexically active generation a buffered set waits for); the responder serves only
 under the hash its row records, and a refusal is recorded, from which `Report` raises the alert of
@@ -342,6 +344,73 @@ derived registers and the projections per source of `State`, the two jobs, and `
 removals each rule and job may record as `DerivedRows` (`ChangeRule.ReplacesDerivedRowsOf`,
 `SiteService.JobRemovals`). The settings of the harness give the minimum age, the grace period and
 the timeout after which an origin counts as out of reach (`SiteEnvironment`).
+
+**As built in P0-16.** Every removal's age is one predicate of `Alexandria.Core`
+(`RemovalAge.HasPassed` over `RecordTimes`): the age has passed on the wall clock, less the latest of
+the record's origin creation time, this site's storing of it and the physical part of its HLC, and on
+the running-time counter, less its reading at the storing. Pruning, retention, the retention of
+activity audit events and chunk collection all read it; a generation that stopped being active is a
+site-local event, whose two readings are the site's own. When this site stored each delete record and
+each audit event is kept apart from the change row, in the site-local table `Receipt` (kind, key,
+stored time, running-time reading): written by the rule that stores the record, never replaced, by a
+seed's load for every record it carries (counted as stored at the import), carried by a backup, and
+forgotten when a purge removes the record's entity or retention the event.
+
+`RunJob(ChangeLogPruning)` (`SiteService.PruneChangeLog`) is one transaction per stream under the
+exclusion, which prunes the longest prefix of the stream's rows each of which every registered peer
+has acknowledged (`RetentionFacts.Acknowledged`: its last reported applied watermark, or, for the
+peer's own current incarnation as this site knows it, the peer itself, which holds its own stream),
+past the minimum age, and read by nothing any more: not buffered, not a stub of which no entity of its
+scope is purged here, not a message's change redacted with no expunge here to account for it
+(`Pruning.MayPrune`). A copy of a retired incarnation of a peer is kept whole until the peer's
+reported cursor for it reaches the fence. Pruning only a prefix keeps what a site holds of a stream
+without a gap from its first row to its head, so the lowest sequence of P0-11's report is where the
+site can serve it from, and the pruned-history check answers from what was pruned: a restore or
+enable below it reports pruned history at its adoption, a running site never selects the stream, a
+restore whose peer prunes what its replay needs after its adoption (its read-only call told the peer
+nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedHistory`), and a
+responder asked for a batch that would start above the gap serves nothing. The lowest sequence
+reported is never beyond the stream's head.
+
+`RunJob(Retention)` (`SiteService.RunRetention`) issues purges one transaction at a time
+(`RetentionPurgeWrite`, a local write: the site's own refusals and the guard first), each deciding
+under the exclusion: every registered peer current (`RetentionFacts.IsCurrent`: enabled; this site
+neither opened isolated nor in maintenance; a pull from it completed within the freshness window on
+both clocks; the heads it reported then covered by this site's applied watermarks; nothing buffered
+that holds a watermark) and reporting the rule version this site runs; then the first entity
+`RetentionTargets.Next` allows: a deleted page, then document, neither delete-conflicted nor orphaned,
+then a deleted project without unseen content, whose latest delete record every peer has acknowledged
+and whose minimum age has passed on both clocks from its receipt; of a project, its pages and documents
+one per transaction, then the project. The purge goes through `RecordPurge` with reason `Retention`,
+no expunge, by the principal background jobs act as (the one the first site's initialisation event
+names), with an administrative `RetentionPurge` audit event in the same transaction. A pass the site
+stops part way keeps what it committed. Then one transaction removes the activity audit events past the
+configured period (`SiteEnvironment.ActivityAuditPeriod`, two years) that every peer has acknowledged,
+each recorded as `ActivityAuditRetention`; administrative events, the requests and dismissals of X-8
+among them, are kept. The harness has no setting for the period, so only the product's own tests make
+that removal happen.
+
+`Write(ConfigurePeer Deregister)` calls `SiteService.DeregisterPeer`: the row is kept, marked
+deregistered and disabled, with an administrative audit event; its result counts, from the heads the
+peer last reported for streams of its own, the changes not received. The responder's distinct refusal
+was already built (P0-9); a site that receives it, in an exchange or in the read-only call of a seed's
+or restore's load, records it on its peer row, and that record is the fence: every write is refused
+`ReadOnly` (`DeregisteredByPeer`) and its alert raised until an exchange with that peer completes,
+which the peer allows only once it has registered the site again. A seed or restore whose call met
+the refusal treats the peer as out of reach for the load and is fenced from the moment it opens.
+
+`Report` raises the alerts of D-10 (`LostHistory.Report`), each measured in running time against the
+bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
+bound is `LostHistory` with what it misses, or `WaitingForUnknownPurge` with the purge where a purge
+buffered as unknown names what it misses; a stub of which no entity of its scope is purged here, past
+the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming one of
+those entities that waits as unknown or for skew. A message held redacted that no expunge here accounts
+for is the product's `RedactionWithoutExpunge`; the contract has no alert kind for it (decision 43 came
+after the contract's alerts), so the host leaves it out. `Report` also fills `OldestHeldBackByPeer`,
+and `Replication` each peer's `IsCurrent`. An expunge of a revision, version or attachment whose row
+went with its owner's purge and whose changes were pruned is built from the record of that row's
+removal, which now keeps the owner and, of a revision or version, its stub fields (`RowRemovalRow`).
+The settings of the harness give the freshness window and the bound of lost history.
 
 ## What must exist before a test can run
 

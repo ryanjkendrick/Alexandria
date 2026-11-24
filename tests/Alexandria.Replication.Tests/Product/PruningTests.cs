@@ -69,6 +69,37 @@ public sealed class PruningTests
         Assert.All(created.Changes, stub => Assert.Contains(later, c => c.Id == stub.Id));
     }
 
+    // K-1 (pins that a copy of a retired incarnation of the peer is kept whole until the peer's
+    // cursor for it reaches the fence, not only above that cursor): w written before A's backup, x
+    // after it. A is restored and stops before its replay; its cursor for its old stream is at w.
+    // 91 days on B keeps both, w too though the restored instance holds it; once the replay has taken
+    // x and the cursor reached the fence, B prunes both.
+    [Fact]
+    public async Task A_copy_of_a_retired_incarnation_of_the_peer_is_kept_whole_until_its_cursor_reaches_the_fence()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var before = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "w", "W"))).Last();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var x = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "x", "X"))).Last();
+        await w.Settle();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        var a2 = restored.Instance;
+        await w.Handshake(a2, w.B);
+        await w.Elapse(PastTheAge);
+
+        var pruned = (await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned;
+        Assert.DoesNotContain(pruned, c => c.Coordinates.Stream == before.Coordinates.Stream);
+        Assert.NotNull(await w.StoredChange(w.B, before));
+
+        await w.CompleteAssertOpen(a2, w.B);
+        await w.Handshake(a2, w.B);
+        var later = (await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned;
+        Assert.Contains(later, c => c.Id == before.Id);
+        Assert.Contains(later, c => c.Id == x.Id);
+    }
+
     // Restore step 3 made real by pruning (pins that a rejoin below what the peer pruned stops at
     // the check): A writes x after a backup; 91 days on both sites prune it, and a restore of the
     // backup is refused as pruned history, to be seeded instead, with nothing replayed.
