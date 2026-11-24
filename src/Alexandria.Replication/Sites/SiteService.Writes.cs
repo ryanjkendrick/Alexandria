@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Changes;
 
 namespace Alexandria.Replication.Sites;
 
@@ -107,6 +108,99 @@ public sealed partial class SiteService
 
     public Task<LocalWriteOutcome<bool>> SetGlobalSetting(EntityRef actor, string key, string value, CancellationToken cancellationToken = default) =>
         Run(new SetGlobalSettingWrite(_environment, CurrentRunTime, actor.Id, key, value), cancellationToken);
+
+    /// <summary>
+    /// An expunge by a System Administrator (X-7, X-4): of each named project, page, document,
+    /// revision, version or attachment, one purge in a transaction of its own; for a project, one per
+    /// page and document it holds here, looking again before each, then the project's own once it
+    /// holds nothing more; then an administrative audit event with the reason, after them. Single
+    /// revisions, versions and attachments are purged first, then pages and documents, then projects,
+    /// each class in the order named, so that every named entity has its own purge, issued once,
+    /// and a page named with its project is purged as named and not again as the project's content.
+    /// The result is every purge issued, in the order of their changes. An expunge refused for what it
+    /// names, or before any of its purges commits, keeps nothing. One stopped after a purge has
+    /// committed, as when the clock guard, a fence or maintenance stops writes between two of its
+    /// transactions, keeps the purges it committed, which are final: it still writes its audit event,
+    /// naming the purges it issued, if the site accepts that write, and its outcome carries the
+    /// refusal that stopped it with the purges and the changes committed so far, in order, the audit
+    /// event's among them when it was written. It may be issued again: what it purged merges, and the
+    /// rest is purged.
+    /// </summary>
+    public async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> Expunge(
+        EntityRef actor, IReadOnlyList<EntityRef> targets, string reason, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(targets);
+        var named = targets.Distinct().ToList();
+        var check = await Run(new ExpungeCheck(_environment, CurrentRunTime, named, reason), cancellationToken);
+        if (check.Refusal is { } refused)
+        {
+            return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(refused);
+        }
+
+        var payload = new PurgePayload(PurgeReason.Expunge, reason);
+        var purged = new List<EntityRef>();
+        var changes = new List<ChangeEnvelope>();
+        foreach (var target in named.OrderBy(t => t.Kind == EntityKind.Project ? 2 : t.Kind == EntityKind.Page || t.Kind == EntityKind.Document ? 1 : 0))
+        {
+            var done = false;
+            while (!done)
+            {
+                var step = await Run(new PurgeWrite(_environment, CurrentRunTime, _build, actor.Id, target, payload), cancellationToken);
+                if (step.Refusal is { } stopped)
+                {
+                    return await StoppedPartWay(actor, named, purged, changes, reason, stopped, cancellationToken);
+                }
+
+                var issued = step.Result!;
+                if (!issued.TargetDone && purged.Contains(issued.Purged))
+                {
+                    throw new InvalidOperationException($"The purge of {issued.Purged} left it in {target}: a purge removes the rows of what it names (X-5).");
+                }
+
+                purged.Add(issued.Purged);
+                changes.AddRange(step.Changes);
+                done = issued.TargetDone;
+            }
+        }
+
+        var audit = await Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken);
+        if (audit.Refusal is { } late)
+        {
+            return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, late, changes, null);
+        }
+
+        changes.AddRange(audit.Changes);
+        return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, audit.Hlc);
+    }
+
+    /// <summary>
+    /// An expunge stopped by <paramref name="stopped"/> before one of its purges: with nothing
+    /// committed it keeps nothing and is refused; after a purge has committed, its audit event is
+    /// written if the site accepts it, naming the purges it issued, and the outcome carries the
+    /// refusal with the purges and the changes committed, the audit event's included when written.
+    /// </summary>
+    private async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay(
+        EntityRef actor,
+        IReadOnlyList<EntityRef> named,
+        List<EntityRef> purged,
+        List<ChangeEnvelope> changes,
+        string reason,
+        WriteRefusal stopped,
+        CancellationToken cancellationToken)
+    {
+        if (purged.Count == 0)
+        {
+            return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(stopped);
+        }
+
+        var audit = await Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken);
+        if (audit.IsCommitted)
+        {
+            changes.AddRange(audit.Changes);
+        }
+
+        return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, stopped, changes, null);
+    }
 
     /// <summary>Enables or disables a registered peer, with its audit event (K-4).</summary>
     public Task<LocalWriteOutcome<long>> EnablePeer(EntityRef actor, SiteId peer, bool enabled, CancellationToken cancellationToken = default) =>

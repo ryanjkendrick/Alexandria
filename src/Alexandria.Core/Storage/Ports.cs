@@ -81,14 +81,41 @@ public interface ISiteReader
     /// <summary>The documents whose <c>ProjectId</c> register holds the project, in key order.</summary>
     Task<IReadOnlyList<DocumentRow>> DocumentsIn(EntityId project, CancellationToken cancellationToken);
 
-    /// <summary>The revisions of one page, stubs included once they exist (P0-13), in key order.</summary>
+    /// <summary>The revisions of one page, the stub rows of purged ones included (X-6), in key order.</summary>
     Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page, CancellationToken cancellationToken);
 
-    /// <summary>The versions of one document, in key order.</summary>
+    /// <summary>The versions of one document, the stub rows of purged ones included (X-6), in key order.</summary>
     Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document, CancellationToken cancellationToken);
 
     /// <summary>The attachments of one page, in key order.</summary>
     Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page, CancellationToken cancellationToken);
+
+    /// <summary>The label assignments of one page or document, whatever their register holds, in key order.</summary>
+    Task<IReadOnlyList<LabelAssignmentRow>> LabelAssignmentsOf(EntityRef target, CancellationToken cancellationToken);
+
+    /// <summary>The memberships of one project, whatever their role register holds, in key order.</summary>
+    Task<IReadOnlyList<ProjectMembershipRow>> MembershipsOf(EntityId project, CancellationToken cancellationToken);
+
+    /// <summary>The model policy entries of one project, in key order.</summary>
+    Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The change rows whose purge scope holds the entity (X-9), purges excepted since their scope
+    /// is empty, by origin, incarnation and sequence: read by a query, never by loading the log.
+    /// </summary>
+    Task<IReadOnlyList<ChangeRow>> ChangesInScope(EntityRef entity, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The change rows of messages whose payload names the entity, as a prompt source or a citation,
+    /// by origin, incarnation and sequence: read by a query, never by loading the log.
+    /// </summary>
+    Task<IReadOnlyList<ChangeRow>> MessageChangesNaming(EntityRef entity, CancellationToken cancellationToken);
+
+    /// <summary>The buffered entry of one change, if it is buffered.</summary>
+    Task<BufferedChangeRow?> BufferedEntry(ChangeId change, CancellationToken cancellationToken);
+
+    /// <summary>The records of the removals of one row, in the order recorded.</summary>
+    Task<IReadOnlyList<RowRemovalRow>> RemovalsOf(EntityRef row, CancellationToken cancellationToken);
 
     /// <summary>
     /// The projected values stored for pages (P-2, P-5): of the pages named, or of every page when

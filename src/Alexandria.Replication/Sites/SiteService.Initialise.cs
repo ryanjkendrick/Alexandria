@@ -23,7 +23,7 @@ public sealed partial class SiteService
     private static Task<ChangeEnvelope> LogOwnSite(StampedWriter writer, SiteRow? existing, SitePayload payload)
     {
         var entity = new EntityRef(EntityKind.Site, new EntityId(writer.Environment.Site.Value));
-        return writer.Record(entity, existing is null ? OperationKind.Create : OperationKind.Update, PurgeScope.Empty, payload, actor: null);
+        return writer.Record(entity, existing is null ? OperationKind.Create : OperationKind.Update, payload, actor: null);
     }
 
     private static async Task<EntityRef> CreatePrincipal(StampedWriter writer, string displayName)
@@ -32,7 +32,6 @@ public sealed partial class SiteService
         await writer.Record(
             entity,
             OperationKind.Create,
-            PurgeScope.Empty,
             new PrincipalPayload(PrincipalKind.User, displayName, null, null, null, IsDisabled: false),
             actor: null);
         return entity;
@@ -76,7 +75,6 @@ public sealed partial class SiteService
             await stamped.Record(
                 new EntityRef(EntityKind.LocalCredential, administrator.Id),
                 OperationKind.Create,
-                PurgeScope.Empty,
                 new LocalCredentialPayload(string.Empty, IsEnabled: true, IsBreakGlass: false, MustChangePassword: true),
                 actor: null,
                 new ValueSet<EntityRef>([administrator]));
@@ -85,7 +83,6 @@ public sealed partial class SiteService
             await stamped.Record(
                 new EntityRef(EntityKind.RoleAssignment, roleId),
                 OperationKind.SetMember,
-                PurgeScope.Empty,
                 new RoleAssignmentPayload(PrincipalKind.User, administrator.Id, SystemRole.SystemAdministrator, IsRevoked: false, Created: true),
                 actor: null,
                 new ValueSet<EntityRef>([administrator]));

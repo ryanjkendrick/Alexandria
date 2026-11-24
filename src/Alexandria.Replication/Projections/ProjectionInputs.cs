@@ -12,11 +12,31 @@ namespace Alexandria.Replication.Projections;
 /// </summary>
 internal static class ProjectionInputs
 {
+    /// <summary>A revision as a node of its graph; a stub row is a purged node, transparent to P-4 (X-6).</summary>
     public static GraphNode Node(PageRevisionRow revision) =>
-        new(revision.Id, revision.ParentRevisionId, revision.MergedFromRevisionIds, revision.Hlc);
+        new(revision.Id, revision.ParentRevisionId, revision.MergedFromRevisionIds, revision.Hlc) { IsPurged = revision.IsStub };
 
+    /// <summary>A version as a node of its graph; a stub row is a purged node (X-6).</summary>
     public static GraphNode Node(DocumentVersionRow version) =>
-        new(version.Id, version.ParentVersionId, version.MergedFromVersionIds, version.Hlc);
+        new(version.Id, version.ParentVersionId, version.MergedFromVersionIds, version.Hlc) { IsPurged = version.IsStub };
+
+    /// <summary>
+    /// The membership coordinates P-6 reads of a page's revisions: those of its unpurged revisions.
+    /// A stub row is no content of the project (X-6).
+    /// </summary>
+    public static IReadOnlyList<Coordinates> Members(IEnumerable<PageRevisionRow> revisions) =>
+        [.. revisions.Where(r => !r.IsStub).Select(r => r.Origin)];
+
+    /// <summary>The membership coordinates P-6 reads of a document's versions: those of its unpurged versions.</summary>
+    public static IReadOnlyList<Coordinates> Members(IEnumerable<DocumentVersionRow> versions) =>
+        [.. versions.Where(v => !v.IsStub).Select(v => v.Origin)];
+
+    /// <summary>
+    /// Whether a page or document is orphaned (X-2): its project, by its register, is in the purge
+    /// set. Orphaning is computed wherever it is read, from the register and the set, and stored
+    /// nowhere, as the data model stores it nowhere.
+    /// </summary>
+    public static bool IsOrphaned(EntityId project, IReadOnlySet<EntityId> purgeSet) => purgeSet.Contains(project);
 
     /// <summary>A page as P-2 reads it: its project and its requested parent with that register's HLC.</summary>
     public static TreeNode Node(PageRow page) =>

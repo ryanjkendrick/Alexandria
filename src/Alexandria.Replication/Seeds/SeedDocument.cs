@@ -109,6 +109,9 @@ public sealed record SeedRows
 
     public IReadOnlyList<GlobalSettingRow> GlobalSettings { get; init; } = [];
 
+    /// <summary>The purge set, which travels in every seed and is never pruned (X-1).</summary>
+    public IReadOnlyList<PurgedEntityRow> PurgedEntities { get; init; } = [];
+
     /// <summary>Every row, table by table.</summary>
     public IEnumerable<ReplicatedRow> All() =>
         Sites.Cast<ReplicatedRow>()
@@ -116,7 +119,7 @@ public sealed record SeedRows
             .Concat(Pages).Concat(PageRevisions).Concat(Documents).Concat(DocumentVersions).Concat(Attachments)
             .Concat(Labels).Concat(LabelAssignments).Concat(ProjectMemberships).Concat(LocalGroupMemberships)
             .Concat(ModelProfiles).Concat(ProjectModelPolicies).Concat(ProjectModelPolicyEntries).Concat(ModelProfileAccess)
-            .Concat(ModelProfileAccessEntries).Concat(Conversations).Concat(Messages).Concat(GlobalSettings);
+            .Concat(ModelProfileAccessEntries).Concat(Conversations).Concat(Messages).Concat(GlobalSettings).Concat(PurgedEntities);
 
     /// <summary>
     /// The rows sorted into their tables. A row of a table the seed format does not hold fails the
@@ -151,6 +154,7 @@ public sealed record SeedRows
             Conversations = [.. all.OfType<ConversationRow>()],
             Messages = [.. all.OfType<MessageRow>()],
             GlobalSettings = [.. all.OfType<GlobalSettingRow>()],
+            PurgedEntities = [.. all.OfType<PurgedEntityRow>()],
         };
         var unknown = all.Except(seed.All()).FirstOrDefault();
         if (unknown is not null)

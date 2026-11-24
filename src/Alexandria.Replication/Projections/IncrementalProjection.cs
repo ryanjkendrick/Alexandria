@@ -7,13 +7,16 @@ namespace Alexandria.Replication.Projections;
 
 /// <summary>
 /// The projections kept up to date as a change is applied, locally or at a receiver, in the
-/// transaction that writes its rows (P-1). From the rows a change wrote, with what each held
-/// before, it works out which projections could have changed and recomputes those alone, reading
-/// the stored projections of everything else: the liveness of the pages and documents whose delete
-/// records, restore register or revision graph changed (P-5); the trees of the projects a page
-/// entered, left, was re-parented in or changed liveness in (P-2); the keys of the projects from
-/// the earliest key register that changed on, the earlier allocations being kept as stored (P-3);
-/// and the liveness of the projects whose records or content changed (P-6). The functions are those
+/// transaction that writes its rows (P-1). From the rows a change wrote or removed, with what each
+/// held before, it works out which projections could have changed and recomputes those alone,
+/// reading the stored projections of everything else: the liveness of the pages and documents whose
+/// delete records, restore register or revision graph changed, a revision reduced to its stub
+/// included (P-5, X-6); the trees of the projects a page entered, left, was re-parented in, changed
+/// liveness in or was removed from, so that the children of a purged parent are displaced (P-2);
+/// the keys of the projects from the earliest key register that changed or was removed on, the
+/// earlier allocations being kept as stored, so that a purge frees its project's key (P-3); and the
+/// liveness of the projects whose records or content changed, content removed included (P-6). A
+/// removed row's own projected columns go with it. The functions are those
 /// of <c>Alexandria.Core.Projections</c>, which the full re-projection (<see cref="Reprojection"/>)
 /// also uses; what it reads besides rows (the stored projections) and what it decides to recompute
 /// are its own, and the full re-projection shares neither.
@@ -56,9 +59,15 @@ internal static class IncrementalProjection
 
         public bool IsEmpty => _content.Count == 0 && _trees.Count == 0 && _projects.Count == 0 && _keysFrom is null;
 
-        /// <summary>Notes what a row's write could have changed.</summary>
+        /// <summary>Notes what a row's write, or its removal, could have changed.</summary>
         public async Task Note(ISiteReader reader, RowWrite write, CancellationToken cancellationToken)
         {
+            if (write.IsRemoval)
+            {
+                await NoteRemoval(reader, write.Row, cancellationToken);
+                return;
+            }
+
             switch (write.After)
             {
                 case PageRow page:
@@ -149,6 +158,53 @@ internal static class IncrementalProjection
 
                         break;
                     }
+            }
+        }
+
+        /// <summary>
+        /// What the removal of a row by a purge could have changed (X-5): a page's removal reaches its
+        /// project's tree, where its children are displaced, and the project's liveness; a document's
+        /// or an attachment's, its project's liveness; a revision's or version's, its owner's liveness
+        /// and project; a project's, the keys from its key register on, which frees its key.
+        /// </summary>
+        private async Task NoteRemoval(ISiteReader reader, ReplicatedRow removed, CancellationToken cancellationToken)
+        {
+            switch (removed)
+            {
+                case PageRow page:
+                    _trees.Add(page.ProjectId);
+                    _projects.Add(page.ProjectId);
+                    break;
+                case DocumentRow document:
+                    _projects.Add(document.ProjectId);
+                    break;
+                case PageRevisionRow revision:
+                    _content.Add(new EntityRef(EntityKind.Page, revision.PageId));
+                    if (await reader.Find<PageRow>(revision.PageId, cancellationToken) is { } owner)
+                    {
+                        _projects.Add(owner.ProjectId);
+                    }
+
+                    break;
+                case DocumentVersionRow version:
+                    _content.Add(new EntityRef(EntityKind.Document, version.DocumentId));
+                    if (await reader.Find<DocumentRow>(version.DocumentId, cancellationToken) is { } versioned)
+                    {
+                        _projects.Add(versioned.ProjectId);
+                    }
+
+                    break;
+                case AttachmentRow attachment:
+                    if (await reader.Find<PageRow>(attachment.PageId, cancellationToken) is { } attachedTo)
+                    {
+                        _projects.Add(attachedTo.ProjectId);
+                    }
+
+                    break;
+                case ProjectRow project:
+                    var from = ProjectionInputs.Request(project).KeyHlc;
+                    _keysFrom = _keysFrom is { } known ? Hlc.Min(known, from) : from;
+                    break;
             }
         }
 
@@ -298,7 +354,7 @@ internal static class IncrementalProjection
                 : new ProjectMember(
                     page.ProjectIdOrigin,
                     false,
-                    [.. (await reader.RevisionsOf(page.Id, cancellationToken)).Select(r => r.Origin)],
+                    ProjectionInputs.Members(await reader.RevisionsOf(page.Id, cancellationToken)),
                     [.. (await reader.AttachmentsOf(page.Id, cancellationToken)).Select(ProjectionInputs.Member)]));
         }
 
@@ -309,7 +365,7 @@ internal static class IncrementalProjection
             var deleted = documentsProjected.GetValueOrDefault(document.Id, DocumentProjected.None).IsDeleted;
             members.Add(deleted
                 ? new ProjectMember(document.ProjectIdOrigin, true, [], [])
-                : new ProjectMember(document.ProjectIdOrigin, false, [.. (await reader.VersionsOf(document.Id, cancellationToken)).Select(v => v.Origin)], []));
+                : new ProjectMember(document.ProjectIdOrigin, false, ProjectionInputs.Members(await reader.VersionsOf(document.Id, cancellationToken)), []));
         }
 
         return members;

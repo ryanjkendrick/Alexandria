@@ -24,6 +24,20 @@ public abstract class ChangeRule
     public ScopeRow Scope { get; }
 
     /// <summary>
+    /// The kinds of row this change type removes (K-3), each by the purge it applies (X-5): empty for
+    /// every type but a purge. The model's description lists them as the paths by which handlers
+    /// remove replicated rows.
+    /// </summary>
+    public virtual IReadOnlyList<EntityKind> RemovesRowsOf => [];
+
+    /// <summary>
+    /// The purge scope of a change of this type about <paramref name="entity"/>: the one the type's
+    /// row of X-9 gives it (<see cref="PurgeScopes.Of"/>), given what the row's scope holds besides the
+    /// entity itself.
+    /// </summary>
+    public PurgeScope ScopeOf(EntityRef entity, params EntityRef[] belongsTo) => PurgeScopes.Of(Scope, entity, belongsTo);
+
+    /// <summary>
     /// Whether this build can read the change's payload as its rule needs it. One it cannot read is a
     /// change it does not know how to apply, which judgement buffers as unknown before anything else
     /// reads the payload (D-9). Only after this is true are <see cref="IsCreation"/> and

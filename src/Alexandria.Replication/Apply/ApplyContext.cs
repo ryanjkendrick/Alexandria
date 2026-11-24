@@ -6,7 +6,8 @@ namespace Alexandria.Replication.Apply;
 /// <summary>
 /// What a change's own rule may do, and all it may read: rows. A rule reads and writes registers,
 /// sets and history through row records, which have no projected member, and it is given nothing
-/// that reads a projection; so no rule can make a register out of a projected value (P-1).
+/// that reads a projection; so no rule can make a register out of a projected value (P-1). A purge
+/// also removes rows (X-5), which only a purge does among the rules (K-3).
 /// </summary>
 public interface IRuleContext
 {
@@ -20,20 +21,51 @@ public interface IRuleContext
 
     void Replace(ReplicatedRow row);
 
+    /// <summary>Removes a row the purge of <paramref name="purged"/> takes away (X-5), recorded with the purge as its cause (K-3).</summary>
+    void Remove(ReplicatedRow row, EntityRef purged);
+
+    /// <summary>The revisions of a page, stub rows included (X-6).</summary>
+    Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page);
+
+    /// <summary>The versions of a document, stub rows included (X-6).</summary>
+    Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document);
+
+    Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page);
+
+    /// <summary>The label assignments of a page or document, whatever their register holds.</summary>
+    Task<IReadOnlyList<LabelAssignmentRow>> LabelAssignmentsOf(EntityRef target);
+
+    /// <summary>The memberships of a project, whatever their register holds.</summary>
+    Task<IReadOnlyList<ProjectMembershipRow>> MembershipsOf(EntityId project);
+
+    Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project);
+
+    /// <summary>The messages one of whose citations has the entity as its source or its root (X-5).</summary>
+    Task<IReadOnlyList<MessageRow>> MessagesCiting(EntityRef entity);
+
     /// <summary>How far this site holds a stream (I-5).</summary>
     Task<Sequence> Received(OriginStream stream);
 }
 
-/// <summary>One row a change wrote: as it stood before (null for a creation) and as it was written.</summary>
-public sealed record RowWrite(ReplicatedRow? Before, ReplicatedRow After);
+/// <summary>
+/// One row a change wrote: as it stood before (null for a creation) and as it was written (null for
+/// a removal, X-5); at least one of the two is present.
+/// </summary>
+public sealed record RowWrite(ReplicatedRow? Before, ReplicatedRow? After)
+{
+    /// <summary>The row as it is now, or as it was before it was removed.</summary>
+    public ReplicatedRow Row => After ?? Before ?? throw new InvalidOperationException("A row write has a row before it or after it.");
+
+    public bool IsRemoval => After is null;
+}
 
 /// <summary>
 /// What a change's own rule works on, inside the transaction that applies it and under the
 /// exclusion that allocates sequences, so that every read a decision makes is of a state no other
 /// write can change before this one commits (T-2): the site's rows, its counter as it stands, the
 /// entities that came to exist in this transaction, for the buffer to be judged again by, and the
-/// rows each change wrote, with what they held before, for the projections to be brought up to
-/// date by (P-1).
+/// rows each change wrote or removed, with what they held before, for the projections to be brought
+/// up to date by (P-1).
 /// </summary>
 public sealed class ApplyContext : IRuleContext
 {
@@ -88,7 +120,42 @@ public sealed class ApplyContext : IRuleContext
         _written.Add(new RowWrite(_read.GetValueOrDefault(row.Entity), row));
     }
 
-    /// <summary>The rows written since this was last called, each with what it held before; and forgets them.</summary>
+    /// <summary>
+    /// Removes a row as its purge takes it away: the storage records the removal with the purge as
+    /// its cause, and the removal reaches the projections as a written row does, with the row as it
+    /// stood before (P-1).
+    /// </summary>
+    public void Remove(ReplicatedRow row, EntityRef purged)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        Data.Remove(row, RemovalCause.Purge, purged);
+        _written.Add(new RowWrite(_read.GetValueOrDefault(row.Entity) ?? row, null));
+    }
+
+    public Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page) => Kept(Data.RevisionsOf(page, _cancellationToken));
+
+    public Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document) => Kept(Data.VersionsOf(document, _cancellationToken));
+
+    public Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page) => Kept(Data.AttachmentsOf(page, _cancellationToken));
+
+    public Task<IReadOnlyList<LabelAssignmentRow>> LabelAssignmentsOf(EntityRef target) => Kept(Data.LabelAssignmentsOf(target, _cancellationToken));
+
+    public Task<IReadOnlyList<ProjectMembershipRow>> MembershipsOf(EntityId project) => Kept(Data.MembershipsOf(project, _cancellationToken));
+
+    public Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project) => Kept(Data.PolicyEntriesOf(project, _cancellationToken));
+
+    /// <summary>
+    /// The messages citing the entity. Messages are read whole and filtered here: a citation is a
+    /// member of a JSON column, which the storage does not index (a concern of P0-19 at scale).
+    /// </summary>
+    public async Task<IReadOnlyList<MessageRow>> MessagesCiting(EntityRef entity)
+    {
+        var all = await Data.All<MessageRow>(_cancellationToken);
+        return await Kept(Task.FromResult<IReadOnlyList<MessageRow>>(
+            [.. all.Where(m => m.Citations.Any(c => c.Source == entity || c.Root == entity))]));
+    }
+
+    /// <summary>The rows written or removed since this was last called, each with what it held before; and forgets them.</summary>
     public IReadOnlyList<RowWrite> TakeWritten()
     {
         var written = _written.ToList();
@@ -109,5 +176,18 @@ public sealed class ApplyContext : IRuleContext
         }
 
         return (await Data.Cursor(stream, _cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
+    }
+
+    /// <summary>Rows read as a list, each kept as its first read, so that a write to it is paired with what it held.</summary>
+    private async Task<IReadOnlyList<T>> Kept<T>(Task<IReadOnlyList<T>> read)
+        where T : ReplicatedRow
+    {
+        var rows = await read;
+        foreach (var row in rows)
+        {
+            _read.TryAdd(row.Entity, row);
+        }
+
+        return rows;
     }
 }

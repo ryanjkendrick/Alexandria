@@ -164,3 +164,11 @@ public sealed record MessagePayload(
 
 /// <summary><c>Setting.Create</c> and <c>Setting.Update</c>: a global setting's register (R-1).</summary>
 public sealed record SettingPayload(string Key, string Value);
+
+/// <summary>
+/// <c>Purge</c> of a project, page, document, revision, version or attachment (X-1): why it was
+/// purged and, for an expunge, the reason the administrator typed, the one free text an audit trail
+/// keeps (X-9). Its removal version, its root and, for a revision or version, its stub are on the
+/// envelope (D-9, X-6). A purge keeps this payload for as long as its row is in the log (X-2).
+/// </summary>
+public sealed record PurgePayload(PurgeReason Reason, string? ExpungeReason);

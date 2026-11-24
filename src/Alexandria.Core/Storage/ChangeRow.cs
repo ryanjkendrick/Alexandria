@@ -69,16 +69,33 @@ public sealed record ChangeRow
     public ChangeRow WithDisposition(ChangeDisposition? disposition) =>
         this with { Disposition = disposition is null ? null : CoreJson.Serialize(DispositionForm.Of(disposition)) };
 
+    /// <summary>
+    /// The row as its stub (X-2, X-5): it keeps its identifier, coordinates, HLC, creation time,
+    /// entity, purge scope, operation, graph fields and what this site recorded of it (when and how it
+    /// stored it, its disposition), and loses its payload, actor, dependencies and blobs. A purge is
+    /// never a stub, and this throws for one.
+    /// </summary>
+    public ChangeRow AsStub()
+    {
+        if (Operation == OperationKind.Purge)
+        {
+            throw new InvalidOperationException("A purge is never a stub (X-2).");
+        }
+
+        return this with
+        {
+            Payload = null,
+            ActorId = null,
+            Dependencies = CoreJson.Serialize(ValueSet<EntityRef>.Empty),
+            BlobHashes = CoreJson.Serialize(ValueSet<ContentHash>.Empty),
+            IsStub = true,
+        };
+    }
+
     /// <summary>A row for a change, stored now at this site.</summary>
     public static ChangeRow From(ChangeEnvelope change, DateTimeOffset storedAt, RunningTime storedRunTime, ChangeDisposition? disposition = null)
     {
         ArgumentNullException.ThrowIfNull(change);
-        if (change.PurgedRevision is not null)
-        {
-            // Purges of revisions arrive with P0-13, which defines the stored form of their stub.
-            throw new NotSupportedException("This build stores no purged revision's stub.");
-        }
-
         return new ChangeRow
         {
             Id = change.Id,
@@ -101,17 +118,13 @@ public sealed record ChangeRow
             RevisionGraph = change.RevisionGraph is { } graph ? CoreJson.Serialize(new GraphForm(graph.Owner, graph.Parent, graph.MergedFrom)) : null,
             RemovalVersion = change.RemovalVersion?.Value,
             PurgeRoot = change.PurgeRoot,
+            PurgedRevision = change.PurgedRevision is { } stub ? CoreJson.Serialize(StubForm.Of(stub)) : null,
         }.WithDisposition(disposition);
     }
 
     /// <summary>The envelope as stored; the disposition is site-local and not part of it.</summary>
     public ChangeEnvelope ToEnvelope()
     {
-        if (PurgedRevision is not null)
-        {
-            throw new NotSupportedException("This build reads no purged revision's stub.");
-        }
-
         var graph = RevisionGraph is { } text ? CoreJson.Deserialize<GraphForm>(text) : null;
         return new ChangeEnvelope(
             Id,
@@ -129,10 +142,20 @@ public sealed record ChangeRow
             IsStub,
             graph is null ? null : new RevisionGraphFields(graph.Owner, graph.Parent, graph.MergedFrom),
             RemovalVersion is { } version ? new RemovalVersion(version) : null,
-            PurgeRoot);
+            PurgeRoot,
+            PurgedRevision is { } stub ? CoreJson.Deserialize<StubForm>(stub).ToStub() : null);
     }
 
     private sealed record GraphForm(EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom);
+
+    /// <summary>The stored form of the stub a purge of a revision or version carries (X-6).</summary>
+    private sealed record StubForm(EntityRef Revision, EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom, Hlc Hlc, Coordinates Origin)
+    {
+        public static StubForm Of(RevisionStub stub) =>
+            new(stub.Revision, stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom, stub.Hlc, stub.Origin);
+
+        public RevisionStub ToStub() => new(Revision, new RevisionGraphFields(Owner, Parent, MergedFrom), Hlc, Origin);
+    }
 
     /// <summary>The stored form of a disposition: its kind, and the step of D-4 or the reason of a rejection.</summary>
     private sealed record DispositionForm(DispositionKind Kind, int? DiscardStep, RejectionReason? Rejection)

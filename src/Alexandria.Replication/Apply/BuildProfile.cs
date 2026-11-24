@@ -17,6 +17,10 @@ public sealed record BuildProfile(RuleVersions Rules)
     /// <summary>This build: rule version 1, compatible with 1, knowing every change type it has a rule for.</summary>
     public static BuildProfile Current { get; } = new(new RuleVersions(RuleVersion.One, RuleVersion.One));
 
+    /// <summary>The removal version this build implements for an entity type (D-9): the one a purge it issues carries.</summary>
+    public RemovalVersion RemovalVersionOf(EntityKind kind) =>
+        RemovalVersions.TryGetValue(kind, out var implemented) ? implemented : new RemovalVersion(1);
+
     /// <summary>The rule this build applies a change type by, or null when it does not know the type (D-9).</summary>
     public ChangeRule? RuleOf(ChangeEnvelope change)
     {
@@ -26,10 +30,9 @@ public sealed record BuildProfile(RuleVersions Rules)
             return null;
         }
 
-        // A purge of a removal version above the one this build implements is unknown (D-9); purges
-        // arrive with package P0-13, which applies this check to them.
-        if (change.RemovalVersion is { } version
-            && version > (RemovalVersions.TryGetValue(change.EntityType, out var implemented) ? implemented : new RemovalVersion(1)))
+        // A purge of a removal version above the one this build implements is unknown (D-9); one of
+        // a lower version is applied by this build's own procedure.
+        if (change.RemovalVersion is { } version && version > RemovalVersionOf(change.EntityType))
         {
             return null;
         }

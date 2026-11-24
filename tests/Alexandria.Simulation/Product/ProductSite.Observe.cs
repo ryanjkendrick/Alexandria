@@ -10,9 +10,9 @@ namespace Alexandria.Simulation.Product;
 public sealed partial class ProductSiteHost
 {
     /// <summary>
-    /// The registers, sets, graphs and history this instance holds, and its projections as it keeps
-    /// them. Purges arrive with P0-13, derived rows and the projections per source with P0-15; until
-    /// then those parts are empty.
+    /// The registers, sets, graphs and history this instance holds, the purge set and the stub rows
+    /// of purged revisions among them, and its projections as it keeps them. Derived rows and the
+    /// projections per source arrive with P0-15; until then those parts are empty.
     /// </summary>
     public async Task<ReplicatedState> State()
     {
@@ -74,17 +74,18 @@ public sealed partial class ProductSiteHost
 
     public async Task<ChangeLogState> Log()
     {
-        var rows = await _site.ObserveLog();
-        return new ChangeLogState(new ValueList<StoredChange>(rows.Select(r =>
-            new StoredChange(r.ToEnvelope(), r.IsStub ? StoredForm.Stub : StoredForm.Whole, r.StoredAt, r.StoredRunTime)
+        var logged = await _site.ObserveLog();
+        return new ChangeLogState(new ValueList<StoredChange>(logged.Select(l =>
+            new StoredChange(l.Row.ToEnvelope(), To<StoredForm>(l.Form), l.Row.StoredAt, l.Row.StoredRunTime)
             {
-                Disposition = r.StoredDisposition,
+                Disposition = l.Row.StoredDisposition,
             })));
     }
 
     public async Task<SiteReport> Report()
     {
         var seen = await _site.ObserveReport();
+        var orphans = await _site.ObserveOrphans();
         return new SiteReport(new ValueList<Alert>(seen.Alerts.Select(a => new Alert(Map(a.Kind), IsActive: true)
         {
             Origin = a.Origin,
@@ -96,6 +97,7 @@ public sealed partial class ProductSiteHost
             Lag = seen.Lag,
             HlcAheadOfWallClock = seen.HlcAheadOfWallClock,
             ProjectionsMayDiffer = seen.ProjectionsMayDiffer,
+            Orphaned = new ValueSet<EntityRef>(orphans),
         };
     }
 
@@ -161,12 +163,12 @@ public sealed partial class ProductSiteHost
             }));
 
         var revisions = rows.OfType<PageRevisionRow>().Select(r => KeyValuePair.Create(r.Id, new RevisionView(
-            r.Entity, Ref(EntityKind.Page, r.PageId), r.ParentRevisionId, r.MergedFromRevisionIds, r.Hlc, r.Origin, IsStub: false)
+            r.Entity, Ref(EntityKind.Page, r.PageId), r.ParentRevisionId, r.MergedFromRevisionIds, r.Hlc, r.Origin, r.IsStub)
         {
             Content = r.Markdown,
             Author = r.AuthorId is { } author ? Ref(EntityKind.Principal, author) : null,
         })).Concat(rows.OfType<DocumentVersionRow>().Select(v => KeyValuePair.Create(v.Id, new RevisionView(
-            v.Entity, Ref(EntityKind.Document, v.DocumentId), v.ParentVersionId, v.MergedFromVersionIds, v.Hlc, v.Origin, IsStub: false)
+            v.Entity, Ref(EntityKind.Document, v.DocumentId), v.ParentVersionId, v.MergedFromVersionIds, v.Hlc, v.Origin, v.IsStub)
         {
             Author = v.UploaderId is { } uploader ? Ref(EntityKind.Principal, uploader) : null,
             FileName = v.FileName,
@@ -267,6 +269,7 @@ public sealed partial class ProductSiteHost
             }),
             Settings = new ValueMap<string, Register<string>>(rows.OfType<GlobalSettingRow>().Select(s =>
                 KeyValuePair.Create(s.Key, new Register<string>(s.Value, s.UpdatedHlc)))),
+            PurgeSet = Map(rows.OfType<PurgedEntityRow>(), p => p.EntityId, p => p.ToRecord()),
             SiteRows = new ValueMap<SiteId, SiteRowView>(rows.OfType<SiteRow>().Select(s => KeyValuePair.Create(s.Id, new SiteRowView(
                 s.Id,
                 s.CurrentIncarnation,

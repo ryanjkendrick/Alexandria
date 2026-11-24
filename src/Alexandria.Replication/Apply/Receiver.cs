@@ -33,6 +33,9 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
 {
     private readonly HashSet<OriginStream> _touched = [];
 
+    /// <summary>Buffered changes that a purge applied in this transaction turned into stubs, not yet reported (X-5).</summary>
+    private readonly List<ReceivedChange> _releasedByPurges = [];
+
     /// <summary>The streams whose buffered changes moved, for their applied watermarks (D-5).</summary>
     public IReadOnlySet<OriginStream> Touched => _touched;
 
@@ -78,11 +81,24 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             await Data.RemoveRejection(change.Id, Cancel);
         }
 
-        var verdict = await Judge(change);
-        Data.AddChange(ChangeRow.From(change, now, runTime, verdict.Disposition));
-        await Record(change, verdict, firstBuffered: true);
+        // The form this site stores and applies the change in (X-5): a citation of a source purged
+        // here has blank quoted text, in the row and in the payload. A no-op of X-2 is stored as its
+        // stub, so that content purged before it arrived is not kept in the log.
+        var stored = await PurgeForms.Stored(Data, change, Cancel);
+        var verdict = await Judge(stored);
+        var kept = verdict.Disposition?.Kind == DispositionKind.NoOpPurged ? stored.ToStub() : stored;
+        Data.AddChange(ChangeRow.From(kept, now, runTime, verdict.Disposition));
+        await Record(kept, verdict, firstBuffered: true);
         await Data.Flush(Cancel);
         return verdict;
+    }
+
+    /// <summary>The buffered changes the purges applied so far turned into stubs, which left the buffer (X-5); and forgets them.</summary>
+    public IReadOnlyList<ReceivedChange> TakeReleasedByPurges()
+    {
+        var released = _releasedByPurges.ToList();
+        _releasedByPurges.Clear();
+        return released;
     }
 
     /// <summary>
@@ -107,6 +123,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         }
         while (moved);
 
+        left.AddRange(TakeReleasedByPurges());
         context.Arrived.Clear();
         return left;
     }
@@ -135,6 +152,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             }
         }
 
+        left.AddRange(TakeReleasedByPurges());
         return left;
     }
 
@@ -200,6 +218,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             }
         }
 
+        left.AddRange(TakeReleasedByPurges());
         return left;
     }
 
@@ -243,33 +262,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
     /// is buffered, never past the received cursor (D-5), with the creation time of the change at
     /// it, from which lag is read (T-7).
     /// </summary>
-    public async Task UpdateWatermarks()
-    {
-        foreach (var stream in _touched)
-        {
-            var cursor = await Data.Cursor(stream, Cancel);
-            if (cursor is null)
-            {
-                continue;
-            }
-
-            var lowest = await Data.LowestBuffered(stream, Cancel);
-            var applied = lowest is { } buffered && buffered <= cursor.ReceivedSequence
-                ? new Sequence(buffered.Value - 1)
-                : cursor.ReceivedSequence;
-            if (applied == cursor.AppliedWatermark)
-            {
-                continue;
-            }
-
-            var createdAt = applied == Sequence.Zero
-                ? null
-                : (await Data.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, applied), Cancel))?.CreatedAt ?? cursor.AppliedCreatedAt;
-            await Data.Put(cursor with { AppliedWatermark = applied, AppliedCreatedAt = createdAt }, Cancel);
-        }
-
-        await Data.Flush(Cancel);
-    }
+    public Task UpdateWatermarks() => Watermarks.Update(Data, _touched, Cancel);
 
     /// <summary>
     /// The order of judgement of an admitted change (D-7): the purge check, the skew check, an
@@ -279,11 +272,18 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
     /// </summary>
     private async Task<ReceivedChange> Judge(ChangeEnvelope change, bool skewAccepted = false)
     {
-        // 1. The purge check (X-2): a stub is a no-op wherever it is received. The purge set arrives
-        //    with package P0-13, which judges here a whole change with a purged entity in its scope.
+        // 1. The purge check (X-2): a stub is a no-op wherever it is received, even where the purge
+        //    that caused it is known already; a whole change with a purged entity in its scope is a
+        //    recorded no-op, whatever else it names. Neither is buffered, for skew or for anything
+        //    else, and neither moves the clock (T-3). A purge is never either: its scope is empty.
         if (change.IsStub)
         {
             return Outcome(change, ChangeDisposition.NoOpStub, moved: false);
+        }
+
+        if (await PurgedInScope(change))
+        {
+            return Outcome(change, ChangeDisposition.NoOpPurged, moved: false);
         }
 
         // 2. The skew check (T-4): more than the bound ahead of the reference time, the later of the
@@ -306,7 +306,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         }
 
         // 4. Dependencies (D-1): what the change names, and for a change that is not a creation its
-        //    own row. Satisfied by a row live or tombstoned (D-2); the purge set too from P0-13.
+        //    own row. Satisfied by a row live or tombstoned, or by the purge set (D-2).
         var missing = await Missing(change, rule);
         if (missing.Count != 0)
         {
@@ -314,15 +314,45 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         }
 
         // 5. Its own rule, and then the projections of what it wrote, in the same transaction (P-1).
+        //    A purge also turns the log rows and the buffered changes of its entity into stubs (X-5).
         context.TakeWritten();
         var disposition = await rule.Apply(context, change);
         await Data.Flush(Cancel);
+        if (change.Operation == OperationKind.Purge)
+        {
+            foreach (var left in await PurgeLog.Apply(Data, change, Cancel))
+            {
+                _releasedByPurges.Add(left);
+                _touched.Add(left.Coordinates.Stream);
+            }
+        }
+
         await IncrementalProjection.Update(Data, context.TakeWritten(), Cancel);
         return Outcome(change, disposition, moved: true);
     }
 
+    /// <summary>Whether an entity of the change's purge scope is in the purge set here (X-2, X-9).</summary>
+    private async Task<bool> PurgedInScope(ChangeEnvelope change)
+    {
+        foreach (var entity in change.PurgeScope.Entities)
+        {
+            if (await context.Find<PurgedEntityRow>(entity.Id) is not null)
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private async Task<ReceivedChange?> JudgeAgain(BufferedChangeRow entry, bool skewAccepted = false)
     {
+        // A purge applied earlier in this pass may have turned it into a stub and let it go (X-5).
+        if (await Data.BufferedEntry(entry.ChangeId, Cancel) is null)
+        {
+            return null;
+        }
+
         var row = await Data.ChangeById(entry.ChangeId, Cancel)
             ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
         var change = row.ToEnvelope();
@@ -350,7 +380,8 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         }
 
         await Data.Unbuffer(entry.ChangeId, Cancel);
-        Data.ReplaceChange(row.WithDisposition(verdict.Disposition));
+        var kept = verdict.Disposition?.Kind == DispositionKind.NoOpPurged ? row.AsStub() : row;
+        Data.ReplaceChange(kept.WithDisposition(verdict.Disposition));
         await Record(change, verdict, firstBuffered: false);
         await Data.Flush(Cancel);
         _touched.Add(change.Coordinates.Stream);
@@ -363,7 +394,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         var missing = new List<EntityRef>();
         foreach (var entity in needed)
         {
-            if (!await Exists(entity))
+            if (!await Exists(entity) && await context.Find<PurgedEntityRow>(entity.Id) is null)
             {
                 missing.Add(entity);
             }

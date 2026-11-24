@@ -61,6 +61,7 @@ public sealed partial class SiteService
         var pagesProjected = await reader.PagesProjected(null, cancellationToken);
         var documentsProjected = await reader.DocumentsProjected(null, cancellationToken);
         var projectsProjected = await reader.ProjectsProjected(null, cancellationToken);
+        var purged = (await reader.All<PurgedEntityRow>(cancellationToken)).Select(p => p.EntityId).ToHashSet();
 
         var content = new Dictionary<EntityId, ContentState>();
         var tree = new Dictionary<EntityId, TreePlacement>();
@@ -68,7 +69,8 @@ public sealed partial class SiteService
         {
             var stored = pagesProjected.GetValueOrDefault(page.Id, PageProjected.None);
             var graph = RevisionGraph.Project([.. revisions[page.Id].Select(ProjectionInputs.Node)]);
-            content[page.Id] = new ContentState(EntityKind.PageRevision, graph, stored.IsDeleted, stored.IsDeleteConflicted, IsOrphaned: false);
+            content[page.Id] = new ContentState(
+                EntityKind.PageRevision, graph, stored.IsDeleted, stored.IsDeleteConflicted, ProjectionInputs.IsOrphaned(page.ProjectId, purged));
             tree[page.Id] = new TreePlacement(stored.ParentPageId, stored.IsDisplaced);
         }
 
@@ -76,7 +78,8 @@ public sealed partial class SiteService
         {
             var stored = documentsProjected.GetValueOrDefault(document.Id, DocumentProjected.None);
             var graph = RevisionGraph.Project([.. versions[document.Id].Select(ProjectionInputs.Node)]);
-            content[document.Id] = new ContentState(EntityKind.DocumentVersion, graph, stored.IsDeleted, stored.IsDeleteConflicted, IsOrphaned: false);
+            content[document.Id] = new ContentState(
+                EntityKind.DocumentVersion, graph, stored.IsDeleted, stored.IsDeleteConflicted, ProjectionInputs.IsOrphaned(document.ProjectId, purged));
         }
 
         var attachmentIsDeleted = attachments.ToDictionary(

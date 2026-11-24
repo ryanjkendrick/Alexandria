@@ -12,9 +12,10 @@ namespace Alexandria.Replication.Sites;
 /// rows, in the order logged, each taking the next sequence (T-1) and the transaction's one HLC
 /// (T-2); and its rows are written by the same rule that applies the change at a receiver
 /// (<see cref="ChangeRules"/>), so that a local write and the applier decide alike and every row
-/// records the coordinates of the change that created it (N-3). Every stamped path opens one with
-/// <see cref="Open"/>, which records an acceptance of a rebooted time by a site with no peer before
-/// anything else (T-5).
+/// records the coordinates of the change that created it (N-3). Every change takes its purge scope
+/// from the row of the X-9 table its rule declares (<see cref="ChangeRule.ScopeOf"/>), and is stored
+/// in the form X-5 gives it at this site. Every stamped path opens one with <see cref="Open"/>,
+/// which records an acceptance of a rebooted time by a site with no peer before anything else (T-5).
 /// </summary>
 public sealed class StampedWriter
 {
@@ -66,19 +67,22 @@ public sealed class StampedWriter
 
     /// <summary>
     /// Logs one change, with the next sequence, the transaction's HLC, the wall clock of the stamp as
-    /// its creation time and its payload as JSON, and writes its rows by its rule. Returns it.
+    /// its creation time, its payload as JSON and the purge scope its rule's row of X-9 gives it
+    /// (<paramref name="belongsTo"/> names what that row's scope holds besides the entity; a revision's
+    /// page or document is its graph's owner), and writes its rows by its rule. Returns it as logged.
     /// </summary>
-    public async Task<ChangeEnvelope> Record<TPayload>(
+    public Task<ChangeEnvelope> Record<TPayload>(
         EntityRef entity,
         OperationKind operation,
-        PurgeScope scope,
         TPayload payload,
         EntityId? actor,
         ValueSet<EntityRef>? dependencies = null,
         RevisionGraphFields? revisionGraph = null,
-        ValueSet<ContentHash>? blobHashes = null)
+        ValueSet<ContentHash>? blobHashes = null,
+        IReadOnlyList<EntityRef>? belongsTo = null)
     {
-        ArgumentNullException.ThrowIfNull(scope);
+        var rule = RuleOf(new ChangeType(entity.Kind, operation));
+        var owners = belongsTo ?? (revisionGraph is { } graph ? [graph.Owner] : []);
         var change = new ChangeEnvelope(
             Environment.NewChangeId(),
             Stamp.Take(),
@@ -86,7 +90,7 @@ public sealed class StampedWriter
             Stamp.WallClock,
             entity.Kind,
             entity.Id,
-            scope,
+            rule.ScopeOf(entity, [.. owners]),
             operation,
             CoreJson.Serialize(payload),
             dependencies ?? ValueSet<EntityRef>.Empty,
@@ -94,20 +98,37 @@ public sealed class StampedWriter
             blobHashes ?? ValueSet<ContentHash>.Empty,
             isStub: false,
             revisionGraph);
-        Data.AddChange(ChangeRow.From(change, Stamp.WallClock, RunTime));
-        _logged.Add(change);
-        var rule = ChangeRules.Find(change.Type)
-            ?? throw new InvalidOperationException($"This build has no rule for the change it writes, {change.Type}.");
-        _apply.TakeWritten();
-        var disposition = await rule.Apply(_apply, change);
-        if (disposition.Kind != DispositionKind.Applied)
-        {
-            throw new InvalidOperationException($"A site's own {change.Type} at {change.Coordinates} was {disposition}: its handler validated it, so it alters its rows.");
-        }
+        return Log(change, rule);
+    }
 
-        await Data.Flush(_apply.CancellationToken);
-        await IncrementalProjection.Update(Data, _apply.TakeWritten(), _apply.CancellationToken);
-        return change;
+    /// <summary>
+    /// Logs a purge (X-1): its scope is empty (X-9); it carries the removal version this build
+    /// implements for the entity's kind (D-9), the root whose purge lock it takes and, for a revision
+    /// or version, the revision's stub (X-6). Its rule merges it into the purge set and removes what
+    /// X-5 lists, and its effects on the log and the buffer follow in the same transaction.
+    /// </summary>
+    public Task<ChangeEnvelope> RecordPurge(
+        EntityRef entity, PurgePayload payload, EntityId? actor, RemovalVersion removalVersion, EntityRef root, RevisionStub? stub)
+    {
+        var rule = RuleOf(new ChangeType(entity.Kind, OperationKind.Purge));
+        var change = new ChangeEnvelope(
+            Environment.NewChangeId(),
+            Stamp.Take(),
+            Hlc,
+            Stamp.WallClock,
+            entity.Kind,
+            entity.Id,
+            rule.ScopeOf(entity),
+            OperationKind.Purge,
+            CoreJson.Serialize(payload),
+            ValueSet<EntityRef>.Empty,
+            actor,
+            ValueSet<ContentHash>.Empty,
+            isStub: false,
+            removalVersion: removalVersion,
+            purgeRoot: root,
+            purgedRevision: stub);
+        return Log(change, rule);
     }
 
     /// <summary>
@@ -120,9 +141,53 @@ public sealed class StampedWriter
         await Record(
             entity,
             OperationKind.Create,
-            PurgeScope.Empty,
             new AuditEventPayload(auditClass, Environment.Site, action, target?.Kind, target?.Id, CoreJson.Serialize(details)),
             actor);
         return entity;
+    }
+
+    private static ChangeRule RuleOf(ChangeType type) =>
+        ChangeRules.Find(type) ?? throw new InvalidOperationException($"This build has no rule for the change it writes, {type}.");
+
+    /// <summary>
+    /// Stores the change in the form this site keeps it (X-5: a citation of a purged source has blank
+    /// quoted text, in the row and in the payload), applies it by its rule, carries out what a purge
+    /// does to the log and the buffer, and brings the projections up to date (P-1).
+    /// </summary>
+    private async Task<ChangeEnvelope> Log(ChangeEnvelope logged, ChangeRule rule)
+    {
+        var cancellationToken = _apply.CancellationToken;
+        foreach (var entity in logged.PurgeScope.Entities)
+        {
+            if (await Data.Find<PurgedEntityRow>(entity.Id, cancellationToken) is not null)
+            {
+                throw new InvalidOperationException(
+                    $"A site's own {logged.Type} names the purged {entity} in its scope: its handler's purge check refuses such a write first (X-2).");
+            }
+        }
+
+        var change = await PurgeForms.Stored(Data, logged, cancellationToken);
+        Data.AddChange(ChangeRow.From(change, Stamp.WallClock, RunTime));
+        _logged.Add(change);
+        _apply.TakeWritten();
+        var disposition = await rule.Apply(_apply, change);
+        var expected = disposition.Kind == DispositionKind.Applied
+            || (change.Operation == OperationKind.Purge && disposition.Kind == DispositionKind.Merged);
+        if (!expected)
+        {
+            throw new InvalidOperationException($"A site's own {change.Type} at {change.Coordinates} was {disposition}: its handler validated it, so it alters its rows.");
+        }
+
+        await Data.Flush(cancellationToken);
+        if (change.Operation == OperationKind.Purge)
+        {
+            // Buffered changes of the purged entity leave the buffer as stubs (X-5): the applied
+            // watermarks of their streams move past them now (D-5).
+            var left = await PurgeLog.Apply(Data, change, cancellationToken);
+            await Watermarks.Update(Data, left.Select(l => l.Coordinates.Stream), cancellationToken);
+        }
+
+        await IncrementalProjection.Update(Data, _apply.TakeWritten(), cancellationToken);
+        return change;
     }
 }

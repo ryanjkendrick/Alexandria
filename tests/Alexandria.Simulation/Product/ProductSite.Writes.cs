@@ -71,6 +71,11 @@ public sealed partial class ProductSiteHost
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer peer => throw Missing($"{nameof(Write)}({nameof(ConfigurePeer)} {peer.Action})", "P0-16"),
             AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
+            Expunge { Target: ExpungeTarget.Entities e } when e.Targets.Any(t => t.Kind == EntityKind.Conversation) =>
+                throw Missing($"{nameof(Write)}({nameof(Expunge)} of a conversation)", "P0-14"),
+            Expunge { Target: ExpungeTarget.Entities e } x =>
+                Map(await _site.Expunge(actor, [.. e.Targets], x.Reason), purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
+            Expunge => throw Missing($"{nameof(Write)}({nameof(Expunge)} of a principal's conversations)", "P0-14"),
             _ => throw Missing($"{nameof(Write)}({write.GetType().Name})", PackageOf(write)),
         };
         return (WriteOutcome<T>)outcome;
@@ -128,14 +133,19 @@ public sealed partial class ProductSiteHost
             ModelProfile = message.ModelProfile?.Id,
         };
 
+    /// <summary>
+    /// A write's outcome as the contract reports it. A refused write keeps nothing, with one exception:
+    /// an expunge stopped after some of its purges committed, each final in a transaction of its own,
+    /// reports the refusal that stopped it with those purges and the changes committed (X-4, X-7).
+    /// </summary>
     private static WriteOutcome<TContract> Map<TProduct, TContract>(LocalWriteOutcome<TProduct> outcome, Func<TProduct, TContract> result)
     {
+        var changes = new ValueList<ChangeRef>(outcome.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc)));
         if (outcome.Refusal is { } refusal)
         {
-            return new WriteOutcome<TContract>(default, Map(refusal), ValueList<ChangeRef>.Empty);
+            return new WriteOutcome<TContract>(changes.Count == 0 ? default : result(outcome.Result!), Map(refusal), changes);
         }
 
-        var changes = new ValueList<ChangeRef>(outcome.Changes.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc)));
         return new WriteOutcome<TContract>(result(outcome.Result!), null, changes) { Hlc = outcome.Hlc };
     }
 
@@ -150,6 +160,7 @@ public sealed partial class ProductSiteHost
     })
     {
         ReadOnlyReason = Map(refusal.ReadOnly),
+        Entity = refusal.Entity,
     };
 
     private static ReadOnlyReason? Map(ReadOnlyCause? cause) => cause switch
@@ -166,7 +177,6 @@ public sealed partial class ProductSiteHost
     /// <summary>The package expected to provide a write's handler, as engine.md lists it.</summary>
     private static string PackageOf<T>(SiteWrite<T> write) => write switch
     {
-        Expunge => "P0-13",
         DeleteConversation or DismissConversationFlag => "P0-14",
         CreateChunkingConfiguration or CreateEmbeddingSpace or SetEmbeddingRole or PublishGeneration or PublishEmbeddings => "P0-15",
         _ => "P0-9",

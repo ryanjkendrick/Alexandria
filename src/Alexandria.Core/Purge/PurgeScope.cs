@@ -68,6 +68,48 @@ public enum ScopeRow
     Empty,
 }
 
+/// <summary>
+/// The table of X-9 as a function: the purge scope a row of the table gives a change about
+/// <c>entity</c>, from the entity and what it belongs to. Every change type declares its row where
+/// its rule is registered, and every change this site writes takes its scope from here, so that the
+/// scope a change carries is the one its row gives it.
+/// </summary>
+public static class PurgeScopes
+{
+    /// <summary>
+    /// The scope of a change about <paramref name="entity"/> whose type belongs to <paramref name="row"/>.
+    /// <paramref name="belongsTo"/> names what the row's scope holds besides the entity itself: the
+    /// project of a membership, a model policy or a policy entry; the page or document of a revision
+    /// or version; the page of an attachment; the source and its page or document for derived data;
+    /// the page or document a label assignment labels; the conversation of a message. Throws when what
+    /// is given does not fit the row: a change whose scope cannot be formed is a defect of its writer.
+    /// </summary>
+    public static PurgeScope Of(ScopeRow row, EntityRef entity, params EntityRef[] belongsTo)
+    {
+        ArgumentNullException.ThrowIfNull(belongsTo);
+        var kind = entity.Kind;
+        EntityRef[] scope = row switch
+        {
+            ScopeRow.Project when kind == EntityKind.Project && belongsTo.Length == 0 => [entity],
+            ScopeRow.ProjectMembershipOrPolicy when belongsTo is [{ } project] && project.Kind == EntityKind.Project => [project],
+            ScopeRow.PageOrDocument when (kind == EntityKind.Page || kind == EntityKind.Document) && belongsTo.Length == 0 => [entity],
+            ScopeRow.RevisionOrVersion when kind.IsRevisionKind && belongsTo is [{ } owner] && owner.Kind == kind.OwnerKind => [entity, owner],
+            ScopeRow.Attachment when kind == EntityKind.Attachment && belongsTo is [{ } page] && page.Kind == EntityKind.Page => [entity, page],
+            ScopeRow.DerivedData when belongsTo is [{ } source, { } root] && IsSourceOf(source, root) => [source, root],
+            ScopeRow.LabelAssignment when belongsTo is [{ } target] && (target.Kind == EntityKind.Page || target.Kind == EntityKind.Document) => [target],
+            ScopeRow.ConversationOrMessage when kind == EntityKind.Conversation && belongsTo.Length == 0 => [entity],
+            ScopeRow.ConversationOrMessage when kind == EntityKind.Message && belongsTo is [{ } conversation] && conversation.Kind == EntityKind.Conversation => [conversation],
+            ScopeRow.Purge or ScopeRow.Empty when belongsTo.Length == 0 => [],
+            _ => throw new ArgumentException($"A change about {entity} of the row {row} of X-9 cannot belong to [{string.Join(", ", belongsTo)}]."),
+        };
+        return scope.Length == 0 ? PurgeScope.Empty : new PurgeScope(scope);
+    }
+
+    private static bool IsSourceOf(EntityRef source, EntityRef root) =>
+        (source.Kind.IsRevisionKind && root.Kind == source.Kind.OwnerKind)
+        || (source.Kind == EntityKind.Attachment && root.Kind == EntityKind.Page);
+}
+
 /// <summary>Why an entity was purged (<c>PurgedEntity.Reason</c>).</summary>
 public enum PurgeReason
 {

@@ -16,9 +16,10 @@ and the one place the model does not write its rows out as bytes.
 
 `ISiteProduct` (no instance): `CreateHost` P0-8; `Model` P0-9 (the tables, read from the EF Core
 model with the role each column is mapped with, and the change types the handlers register with
-their rows of the X-9 table), extended by each package that adds a table or a handler;
-`DescribeSeed` and `FindText` in a seed P0-11 (the seed's rows read as the host reads an
-instance's, and every text value of every column); `FindText` in a database P0-13.
+their rows of the X-9 table), extended by each package that adds a table or a handler, and since
+P0-13 the removals the purge rules declare; `DescribeSeed` and `FindText` in a seed P0-11 (the
+seed's rows read as the host reads an instance's, and every text value of every column);
+`FindText` in a database P0-13 (every column of every row of every table, as the column stores it).
 
 | `ISiteHost` member | Product procedure | Package |
 |---|---|---|
@@ -28,7 +29,8 @@ instance's, and every text value of every column); `FindText` in a database P0-1
 | | built in P0-9: `UpdateProject`, `CreatePage`, `UpdatePage`, `Move`, `AddRevision`, `CreateDocument`, `UpdateDocument`, `AddAttachment`, `CreateLabel`, `CreatePrincipal`, `UpdatePrincipal`, `SetCredential`, `SetMember` (every relation), `CreateModelProfile`, `UpdateModelProfile`, `SetPolicy` (both), `WriteAuditEvent`, `CreateConversation`, `AddMessage`, `SetGlobalSetting`, `ConfigurePeer` (enable, disable) | P0-9 |
 | | built in P0-10: `AcceptSkew` (the override of T-6) | P0-10 |
 | | built in P0-12: `Delete`, `Restore`, and `AddRevision` through the editor or the API | P0-12 |
-| | `Expunge` P0-13; `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
+| | built in P0-13: `Expunge` of named projects, pages, documents, revisions, versions and attachments | P0-13 |
+| | `Expunge` of conversations and of a principal's conversations, `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
 | `SetBuild` | unknown types and removal versions P0-9; the re-projection of a changed rule version P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
@@ -39,12 +41,12 @@ instance's, and every text value of every column); `FindText` in a database P0-1
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
 | `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
 | `RestoreBackup`, `EnableReplication` | the load and adoption of a restore, its isolated and degraded openings; enabling after isolation, with a fresh adoption where the peer holds a higher incarnation | P0-11 |
-| `State` | registers P0-9 (purge set P0-13, derived rows P0-15); projections P0-12 (per source P0-15, orphaning P0-13) | P0-9 |
-| `Removals` | the record of every removal of a replicated row, kept where rows are stored | P0-9 |
+| `State` | registers P0-9 (purge set and revision stubs P0-13, derived rows P0-15); projections P0-12 (orphaning P0-13, per source P0-15) | P0-9 |
+| `Removals` | the record of every removal of a replicated row, kept where rows are stored; the purge's removals, each naming its purge, P0-13 | P0-9 |
 | `RecomputedProjections`, `Derived` | P0-12; P0-15 | P0-12 |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
 | | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; forms P0-13 | P0-8 |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13 (redacted P0-14; stubs without a purge P0-16) | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -160,6 +162,62 @@ orphaning (P0-13) stay empty until those packages. `Write(Delete)` and `Write(Re
 handlers of `Writes.Liveness.cs`; `AddRevision` passes `ThroughEditor`. `Report` maps
 `ProjectionsMayDiffer`, from the rule versions the peers last reported, and the alert
 `PeerBelowMinimumRuleVersion`.
+
+**As built in P0-13.** The purge set is the replicated table `PurgedEntity` (`PurgedEntityRow`,
+keyed by the purged entity), merged by `PurgeRecord.Merge` (X-1); `State` maps it to the contract's
+`PurgeRecord`, and a purged revision's or version's stub row is the revision's own row with
+`IsStub` set and its text, author, file name and creation time gone (X-6). A purge is a change type
+of each purgeable kind (`PurgeRules`), with the row `Purge` of X-9; every change type takes its
+purge scope from its rule's row (`PurgeScopes.Of`, through `StampedWriter.Record`), so the scope a
+change carries is the one the model's description reports. The order of judgement
+(`Receiver.Judge`): admission as before; then a stub is `NoOpStub`; then a whole change with a
+purged entity in its scope is `NoOpPurged` and is stored as its stub; then skew, unknown and
+dependencies, where an absent dependency in the purge set is satisfied (D-2); then the rule.
+Neither no-op moves the clock. A received message is stored and applied with the quoted text of
+any citation of a purged source or root blank (`PurgeForms`, X-5), and so is a local one.
+
+Applying a purge, received or local, merges its record into the set and removes what X-5 lists
+through tracked rows (`IRuleContext.Remove`), each removal recorded with the purge as its cause;
+it reduces a revision to its stub row, or creates the stub row, while its owner is not purged;
+blanks citations; and then (`PurgeLog`) replaces by its stub every change row with the entity in
+its scope, purges excepted, takes buffered ones out of the buffer as `NoOpPurged` (reported in the
+exchange's `FromBuffer`, their watermarks moved), and blanks the quoted text in message payloads.
+A received purge is applied in a transaction of its own: a batch is applied in several
+transactions, cut before and after each purge, with the batch observer counting across them. The
+removals reach the incremental projections as `RowWrite`s with no row after: a removed page's
+project's tree and liveness, a removed project's keys from its key HLC on, a stubbed or removed
+revision's owner. Orphaning is computed where it is read, from the page's or document's project
+register and the purge set, as the data model stores it nowhere; `Report.Orphaned` lists it.
+
+A local write checks the purge set after the site's own refusals and the clock guard and before
+its validation, under the exclusion, for the entities its changes' scopes hold and the project it
+creates in or moves into (`LocalWrite.PurgeChecked`); an attachment whose row is gone finds its page
+in the record of removals. `StampedWriter` throws on a change of its own whose scope names a purged
+entity, a defect of the handler that let it through. The exclusion that allocates sequences is the lock of X-2: every
+transaction that writes a replicated row (a local write, a batch, either handshake with its merge
+and the puller's re-judging of the buffer, the override, a load and an adoption, a purge) runs
+under it. `Write(Expunge)` calls `SiteService.Expunge`: a check under the exclusion that writes
+nothing, then one purge per transaction (for a project, one page or document per transaction while
+it holds any, then the project), then the audit event. Revisions, versions and attachments are
+purged first, then pages and documents, then projects, so that a page named with its project is
+purged once, as named. What a purge names besides its entity (`PurgeTarget`: the root whose lock it
+takes, and for a revision or version the stub it carries) is read from the entity's row, or where
+the row is gone, from its purge row or its changes: an attachment's page from its changes' scope,
+a revision's or version's owner, edges, HLC and coordinates from its creation, whole or stubbed. So
+a revision, version or attachment whose page or document is purged may be expunged: its purge adds
+it to the set, removes nothing and makes no stub row, as the same purge does when received (X-6);
+and a target the check accepted stays one whatever purge arrives before its own. The check refuses
+an entity of which the site holds no row, purge row or change. An expunge that stops before any
+purge commits is refused and keeps nothing. One stopped after a purge has committed (the site
+turned read-only between its transactions: the clock guard, a fence, maintenance) keeps its purges,
+which are final, and still writes its audit event, naming the purges it issued, if the site accepts
+that write; its outcome carries the refusal with the purges in its result and the changes committed
+in order, the audit event's when written, and no HLC. The host maps such an outcome to a refused
+`WriteOutcome` carrying the result and the changes; every other refusal carries neither. Issued
+again, the expunge merges what it purged and purges the rest. `FindText` in a database reads
+every column of every row of every table through EF Core, as the column stores it
+(`EfSiteStore.FindText`). `Log` reports a stub as `Stub` and a message change citing a purged
+source as `QuotedTextBlanked`.
 
 ## What must exist before a test can run
 

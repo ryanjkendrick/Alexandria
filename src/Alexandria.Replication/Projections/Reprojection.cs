@@ -28,19 +28,20 @@ public static class Reprojection
         var versions = (await reader.All<DocumentVersionRow>(cancellationToken)).ToLookup(v => v.DocumentId);
         var attachments = await reader.All<AttachmentRow>(cancellationToken);
         var attachmentsByPage = attachments.ToLookup(a => a.PageId);
+        var purged = (await reader.All<PurgedEntityRow>(cancellationToken)).Select(p => p.EntityId).ToHashSet();
 
-        // P-4 and P-5.
+        // P-4 and P-5, and orphaning (X-2).
         var content = new Dictionary<EntityId, ContentState>();
         foreach (var page in pages)
         {
             var graph = revisions[page.Id].Select(ProjectionInputs.Node).ToList();
-            content[page.Id] = State(EntityKind.PageRevision, graph, page.Deletes, page.RestoreHlc);
+            content[page.Id] = State(EntityKind.PageRevision, graph, page.Deletes, page.RestoreHlc, ProjectionInputs.IsOrphaned(page.ProjectId, purged));
         }
 
         foreach (var document in documents)
         {
             var graph = versions[document.Id].Select(ProjectionInputs.Node).ToList();
-            content[document.Id] = State(EntityKind.DocumentVersion, graph, document.Deletes, document.RestoreHlc);
+            content[document.Id] = State(EntityKind.DocumentVersion, graph, document.Deletes, document.RestoreHlc, ProjectionInputs.IsOrphaned(document.ProjectId, purged));
         }
 
         // P-2, per project, over the liveness just computed.
@@ -74,10 +75,10 @@ public static class Reprojection
                 .Select(p => new ProjectMember(
                     p.ProjectIdOrigin,
                     content[p.Id].IsDeleted,
-                    [.. revisions[p.Id].Select(r => r.Origin)],
+                    ProjectionInputs.Members(revisions[p.Id]),
                     [.. attachmentsByPage[p.Id].Select(ProjectionInputs.Member)]))
                 .Concat(documentsByProject[project.Id]
-                    .Select(d => new ProjectMember(d.ProjectIdOrigin, content[d.Id].IsDeleted, [.. versions[d.Id].Select(v => v.Origin)], [])));
+                    .Select(d => new ProjectMember(d.ProjectIdOrigin, content[d.Id].IsDeleted, ProjectionInputs.Members(versions[d.Id]), [])));
             var liveness = ProjectLiveness.Of(project.Deletes, project.RestoreHlc, ProjectLiveness.LiveContent(members));
             var key = keys[project.Id];
             projectStates[project.Id] = new ProjectState(key.Key, key.Taken, liveness.IsDeleted, liveness.HasUnseenContent);
@@ -120,10 +121,11 @@ public static class Reprojection
         await writer.Flush(cancellationToken);
     }
 
-    private static ContentState State(EntityKind kind, IReadOnlyCollection<GraphNode> graph, IEnumerable<ContentDeleteRecord> deletes, Hlc? restoreHlc)
+    private static ContentState State(
+        EntityKind kind, IReadOnlyCollection<GraphNode> graph, IEnumerable<ContentDeleteRecord> deletes, Hlc? restoreHlc, bool isOrphaned)
     {
         var projected = RevisionGraph.Project(graph);
         var liveness = ContentLiveness.Of(deletes, restoreHlc, graph, projected.EffectiveHeads);
-        return new ContentState(kind, projected, liveness.IsDeleted, liveness.IsDeleteConflicted, IsOrphaned: false);
+        return new ContentState(kind, projected, liveness.IsDeleted, liveness.IsDeleteConflicted, isOrphaned);
     }
 }

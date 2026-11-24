@@ -37,7 +37,13 @@ public sealed record WriteRefusal(WriteRefusalKind Kind)
 {
     public ReadOnlyCause? ReadOnly { get; init; }
 
+    /// <summary>For <see cref="WriteRefusalKind.Purged"/>: the purged entity of the write's scope or purge references (X-2).</summary>
+    public EntityRef? Entity { get; init; }
+
     public static WriteRefusal ReadOnlyBecause(ReadOnlyCause cause) => new(WriteRefusalKind.ReadOnly) { ReadOnly = cause };
+
+    /// <summary>The refusal of a write with <paramref name="entity"/>, which is purged, in its scope or among its purge references (X-2).</summary>
+    public static WriteRefusal PurgedBecause(EntityRef entity) => new(WriteRefusalKind.Purged) { Entity = entity };
 
     public static WriteRefusal NotAdopted { get; } = new(WriteRefusalKind.NotAdopted);
 
@@ -46,7 +52,10 @@ public sealed record WriteRefusal(WriteRefusalKind Kind)
 
 /// <summary>
 /// The outcome of a local write: committed with its result, the changes it logged in order and the
-/// one HLC of its transaction; or refused, keeping nothing.
+/// one HLC of its transaction; or refused, keeping nothing. An expunge, whose purges commit each in
+/// a transaction of its own, may instead be stopped after some of them: its outcome then carries the
+/// refusal that stopped it together with the purges it issued and the changes it committed, and no
+/// HLC, as its changes span transactions.
 /// </summary>
 public sealed record LocalWriteOutcome<T>(T? Result, WriteRefusal? Refusal, IReadOnlyList<ChangeEnvelope> Changes, Hlc? Hlc)
 {
@@ -162,6 +171,24 @@ public sealed record SiteAlert(SiteAlertKind Kind)
     /// <summary>The figure of the alert's own condition, for each condition of T-8.</summary>
     public TimeSpan? Figure { get; init; }
 }
+
+/// <summary>The form a change row is stored in at a site (X-2, X-5, X-7).</summary>
+public enum StoredChangeForm
+{
+    Whole,
+
+    /// <summary>Its payload removed because an entity in its scope is purged (X-2, X-5).</summary>
+    Stub,
+
+    /// <summary>A message's change in the redacted form of an expunge (X-7; package P0-14).</summary>
+    Redacted,
+
+    /// <summary>A message's change whose citations' quoted text is blank, its source purged (X-5).</summary>
+    QuotedTextBlanked,
+}
+
+/// <summary>A change row as this site stores it, with its form.</summary>
+public sealed record LoggedChange(ChangeRow Row, StoredChangeForm Form);
 
 /// <summary>A buffered change, with the HLC and type of its change.</summary>
 public sealed record BufferedObservation(BufferedChangeRow Entry, Hlc Hlc, ChangeType Type);

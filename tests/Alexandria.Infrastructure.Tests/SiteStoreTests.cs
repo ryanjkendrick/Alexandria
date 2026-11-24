@@ -251,6 +251,106 @@ public sealed class SiteStoreTests
         Assert.Single(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken));
     }
 
+    // Remove, like Replace, works through what the unsaved work tracks and loses nothing of it (the
+    // review of P0-12, for P0-13): a row added and removed before the save is not inserted, and no
+    // removal of a stored row is recorded; a row removed twice keeps the cause first declared; a row
+    // whose projected values were stored in the same unsaved work is removed with them.
+    [Fact]
+    public async Task A_row_added_and_removed_before_the_transaction_saves_is_not_inserted_and_no_removal_is_recorded()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000014"));
+        var hlc = Hlc(1);
+
+        await store.Transactions.Run(
+            new Work(writer =>
+            {
+                writer.Add(ProjectRowOf(project, hlc));
+                writer.Remove(ProjectRowOf(project, hlc), RemovalCause.Purge, new EntityRef(EntityKind.Project, project));
+                return Task.CompletedTask;
+            }),
+            TestContext.Current.CancellationToken);
+
+        Assert.Empty(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken));
+        Assert.Empty(await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_row_removed_twice_in_the_unsaved_work_is_removed_once_with_the_cause_first_declared()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000015"));
+        var hlc = Hlc(1);
+        await store.Transactions.Run(new Work(writer => { writer.Add(ProjectRowOf(project, hlc)); return Task.CompletedTask; }), TestContext.Current.CancellationToken);
+        var purged = new EntityRef(EntityKind.Project, project);
+
+        await store.Transactions.Run(
+            new Work(async writer =>
+            {
+                writer.Remove((await writer.Find<ProjectRow>(project, default))!, RemovalCause.Purge, purged);
+                writer.Remove((await writer.Find<ProjectRow>(project, default))!, RemovalCause.Other, null);
+            }),
+            TestContext.Current.CancellationToken);
+
+        var removal = Assert.Single(await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken));
+        Assert.Equal((RemovalCause.Purge, (EntityRef?)purged), (removal.Cause, removal.PurgedEntity));
+        Assert.Empty(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken));
+    }
+
+    [Fact]
+    public async Task A_row_whose_projected_values_were_stored_in_the_unsaved_work_is_removed_with_them_and_recorded()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000016"));
+        var hlc = Hlc(1);
+        await store.Transactions.Run(new Work(writer => { writer.Add(ProjectRowOf(project, hlc)); return Task.CompletedTask; }), TestContext.Current.CancellationToken);
+        var purged = new EntityRef(EntityKind.Project, project);
+
+        await store.Transactions.Run(
+            new Work(async writer =>
+            {
+                await writer.Store(project, new ProjectProjected("ops", IsDeleted: true, HasUnseenContent: false), default);
+                writer.Remove(ProjectRowOf(project, hlc), RemovalCause.Purge, purged);
+            }),
+            TestContext.Current.CancellationToken);
+
+        Assert.Empty(await store.Read(r => r.ReplicatedRows(default), TestContext.Current.CancellationToken));
+        var removal = Assert.Single(await store.Read(r => r.Removals(default), TestContext.Current.CancellationToken));
+        Assert.Equal((purged, RemovalCause.Purge, (EntityRef?)purged), (removal.Row, removal.Cause, removal.PurgedEntity));
+    }
+
+    // FindText reads every column of every row of every table as the column stores it: a replicated
+    // row's text, a change's payload, and a collection held as JSON.
+    [Fact]
+    public async Task Find_text_finds_a_text_in_any_column_of_any_table_as_stored_and_nothing_that_is_not_stored()
+    {
+        await using var database = await MemoryDatabase.Open();
+        var store = database.Store;
+        await store.CreateSchema(TestContext.Current.CancellationToken);
+        await store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
+        var project = new EntityId(Guid.Parse("01900000-0000-7000-8000-000000000017"));
+        await store.Transactions.Run(new CreateProject(project, Now(Start)), TestContext.Current.CancellationToken);
+        await store.Transactions.Run(
+            new Work(writer =>
+            {
+                writer.Replace(ProjectRowOf(project, Hlc(2)) with { Name = "zz-find-name-zz" });
+                return Task.CompletedTask;
+            }),
+            TestContext.Current.CancellationToken);
+
+        var found = await store.FindText("zz-find-name-zz", TestContext.Current.CancellationToken);
+        var place = Assert.Single(found);
+        Assert.Equal(("Project", "Name", (EntityRef?)new EntityRef(EntityKind.Project, project)), (place.Table, place.Column, place.Row));
+        Assert.Empty(await store.FindText("zz-not-stored-zz", TestContext.Current.CancellationToken));
+        Assert.NotEmpty(await store.FindText(project.ToString(), TestContext.Current.CancellationToken));
+    }
+
     private static Hlc Hlc(long physical) => new(physical, 0, Site, Incarnation);
 
     /// <summary>Any writes, under the exclusion, committed with the counter as it was.</summary>
