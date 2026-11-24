@@ -160,17 +160,20 @@ internal static class DerivedFacts
     }
 
     /// <summary>
-    /// The semantically active generation of a source in each space at this site (P-8, G-6): the
-    /// highest ranked of its generations that are fully embedded there. It is site-local, and not
-    /// claimed to converge.
+    /// The semantically active generation of a source in each space this site serves, active or
+    /// warming (P-8, G-6): the highest ranked of its generations that are fully embedded there. A space
+    /// neither active nor warming here makes no generation semantically active, so the reconciler
+    /// removes the vectors held in it and its generations' chunks go by the usual ages (decision 44).
+    /// It is site-local, and not claimed to converge.
     /// </summary>
     public static async Task<IReadOnlyDictionary<EntityId, DerivationGenerationRow>> SemanticallyActive(
         IDerivedReads rows, IReadOnlyList<DerivationGenerationRow> generations, EntityId? activeConfiguration)
     {
+        var served = (await rows.SpaceRoles()).Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming).Select(r => r.SpaceId).ToHashSet();
         var active = new Dictionary<EntityId, DerivationGenerationRow>();
         foreach (var generation in generations)
         {
-            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct().ToList();
+            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct().Where(served.Contains).ToList();
             foreach (var space in spaces)
             {
                 if (!await FullyEmbedded(rows, generation, space))

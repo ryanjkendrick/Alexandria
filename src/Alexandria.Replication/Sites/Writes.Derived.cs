@@ -165,6 +165,9 @@ public sealed class SetEmbeddingRoleWrite(
                 new { Space = space, Profile = profile, Role = role });
         }
 
+        // A space no longer served makes no generation semantically active here, and one served
+        // now may: the record of inactivity of every generation is brought up to date (G-6).
+        writer.Context.Activity.NoteEverySource();
         return true;
     }
 

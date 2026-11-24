@@ -11,7 +11,8 @@ namespace Alexandria.Replication.Derived;
 /// a document's decides nothing of its versions' currency); the sources a generation of which was
 /// published, replaced, embedded, collected or had vectors removed, noted from the generation events
 /// of the transaction (every write of a generation's row raises one, so the row itself is not noted
-/// here); and, on a write of the active configuration (G-2), every source.
+/// here); and, on a write of the active configuration (G-2) or a change of a space's role here,
+/// every source.
 /// </summary>
 public sealed class ActivityNotes
 {
@@ -57,6 +58,12 @@ public sealed class ActivityNotes
 
     /// <summary>Notes a source whose generations' activity may have moved.</summary>
     public void Note(EntityRef source) => _sources.Add(source);
+
+    /// <summary>
+    /// Notes every source: a change of the role of a space at this site moves which generations its
+    /// vectors make semantically active (G-6; decision 44).
+    /// </summary>
+    public void NoteEverySource() => _everySource = true;
 
     /// <summary>The sources noted, read out and forgotten.</summary>
     internal async Task<IReadOnlySet<EntityRef>> Take(ISiteReader reader, CancellationToken cancellationToken)
