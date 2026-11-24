@@ -39,6 +39,8 @@ public sealed class PurgeModelTests
         await w.Elapse(PastTheBound - BeforeTheBound);
         var alerts = (await w.Report(w.B)).AssertAlertActive(AlertKind.RedactionWithoutExpunge);
         Assert.Contains(alerts.SelectMany(a => a.Subjects), s => s == written.Source);
+        Assert.Contains(alerts.SelectMany(a => a.Subjects), s => s == written.Row);
+        Assert.DoesNotContain(alerts.SelectMany(a => a.Subjects), s => s == written.Page);
         Assert.Contains(alerts.SelectMany(a => a.Changes), c => c.Id == written.Message.Id);
         (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
 
@@ -63,7 +65,9 @@ public sealed class PurgeModelTests
 
         var report = await w.Report(w.B);
         report.AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
-        Assert.Contains(report.AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes), c => c.Id == written.Message.Id);
+        var unknown = report.AssertAlertActive(AlertKind.BufferedUnknown);
+        Assert.Contains(unknown.SelectMany(a => a.Changes), c => c.Id == written.Message.Id);
+        Assert.DoesNotContain(unknown.SelectMany(a => a.Subjects), s => s == written.Row);
     }
 
     // The message is redacted in a seed taken at B, which holds no purge: a seeded site counts the
@@ -89,6 +93,8 @@ public sealed class PurgeModelTests
         await w.Elapse(PastTheBound - BeforeTheBound);
         var alerts = (await w.Report(seeded.Instance)).AssertAlertActive(AlertKind.RedactionWithoutExpunge);
         Assert.Contains(alerts.SelectMany(a => a.Subjects), s => s == written.Source);
+        Assert.Contains(alerts.SelectMany(a => a.Subjects), s => s == written.Row);
+        Assert.Empty(alerts.SelectMany(a => a.Changes));
     }
 
     // ---- K-1: a redaction that no expunge accounts for is kept -------------------------------------

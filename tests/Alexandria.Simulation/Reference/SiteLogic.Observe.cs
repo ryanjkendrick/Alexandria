@@ -131,7 +131,7 @@ internal sealed partial class SiteLogic
         {
             yield return new Alert(AlertKind.RedactionWithoutExpunge, true)
             {
-                Subjects = new ValueSet<EntityRef>(unaccounted.SelectMany(m => m.Sources)),
+                Subjects = new ValueSet<EntityRef>(unaccounted.SelectMany(m => m.Sources.Prepend(new EntityRef(EntityKind.Message, m.Message)))),
                 Changes = new ValueSet<ChangeRef>(unaccounted.Where(m => m.Creation is not null).Select(m => Ref(m.Creation!))),
             };
         }
@@ -263,8 +263,12 @@ internal sealed partial class SiteLogic
             // X-2, D-10: a stub whose scope a purge buffered as unknown names is reported with that purge.
             var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).Select(r => r.Envelope.Entity).ToHashSet();
             var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(purgesWaiting.Contains));
-            var redacted = RedactedMessages().Where(m => m.Creation is not null && m.Sources.Concat(m.Roots).Any(purgesWaiting.Contains)).Select(m => m.Creation!); // D-10: a redaction no expunge yet accounts for is reported with the purge that waits.
-            alerts.Add(new Alert(AlertKind.BufferedUnknown, true) { Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted).Select(Ref)) });
+            var redacted = RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(purgesWaiting.Contains)).ToList(); // D-10: a redaction no expunge yet accounts for is reported with the purge that waits.
+            alerts.Add(new Alert(AlertKind.BufferedUnknown, true)
+            {
+                Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!)).Select(Ref)),
+                Subjects = new ValueSet<EntityRef>(redacted.Where(m => m.Creation is null).Select(m => new EntityRef(EntityKind.Message, m.Message))),
+            });
         }
 
         var existing = Recomputation.ExistingInRows(Rows());
