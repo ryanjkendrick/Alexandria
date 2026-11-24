@@ -164,15 +164,19 @@ internal static class DerivedFacts
     /// warming (P-8, G-6): the highest ranked of its generations that are fully embedded there. A space
     /// neither active nor warming here makes no generation semantically active, so the reconciler
     /// removes the vectors held in it and its generations' chunks go by the usual ages (decision 44).
-    /// But a site that serves no space at all has not yet been told what it serves, as a seeded site
-    /// until its roles are set: there every space counts, and the vectors its seed carried wait for
-    /// the role (decision 44). It is site-local, and not claimed to converge.
+    /// But a site that has never been given a role for any space has not yet been told what it
+    /// serves, as a seeded site until its roles are set: there every space counts, and the vectors its
+    /// seed carried wait for the role (decision 44). Told is holding any role row, a retired one
+    /// included, so a site that retires its only space loses that space's vectors at the reconciler's
+    /// next run and its generations' chunks by the usual ages; a restored site holds its backup's
+    /// roles. It is site-local, and not claimed to converge.
     /// </summary>
     public static async Task<IReadOnlyDictionary<EntityId, DerivationGenerationRow>> SemanticallyActive(
         IDerivedReads rows, IReadOnlyList<DerivationGenerationRow> generations, EntityId? activeConfiguration)
     {
-        var served = (await rows.SpaceRoles()).Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming).Select(r => r.SpaceId).ToHashSet();
-        var told = served.Count != 0;
+        var roles = await rows.SpaceRoles();
+        var served = roles.Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming).Select(r => r.SpaceId).ToHashSet();
+        var told = roles.Count != 0;
         var active = new Dictionary<EntityId, DerivationGenerationRow>();
         foreach (var generation in generations)
         {

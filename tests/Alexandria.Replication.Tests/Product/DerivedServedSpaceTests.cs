@@ -8,9 +8,10 @@ namespace Alexandria.Replication.Tests.Product;
 
 // A site keeps no vectors in a space that is neither active nor warming there (G-6; decision 44):
 // such a space makes no generation semantically active, the reconciler removes its vectors, and
-// the chunks they kept go by the usual ages. A site that serves no space at all, as a seeded site
-// before its roles are set, has not yet been told what it serves: it removes nothing on that
-// ground, and the vectors its seed carried wait for the role.
+// the chunks they kept go by the usual ages. A site that has never been given a role for any
+// space, as a seeded site before its roles are set, has not yet been told what it serves: it
+// removes nothing on that ground, and the vectors its seed carried wait for the role. A site that
+// retires its only space has been told, and keeps nothing in it.
 public sealed class DerivedServedSpaceTests
 {
     private static readonly TimeSpan PastMinimumAge = TimeSpan.FromDays(91);
@@ -160,6 +161,49 @@ public sealed class DerivedServedSpaceTests
         Assert.DoesNotContain(new SourceInSpace(d.Revision, s2), reconciled.VectorsRemoved);
         Assert.NotEmpty(await VectorsOf(w, w.A, s2, g.OutputHash));
         Assert.Contains(new SourceInSpace(d.Revision, s2), (await w.Derived(w.A)).SemanticallyActive.Keys);
+    }
+
+    // Decision 44 (G-6): told is holding any role row, a retired one included. A site that retires
+    // its only space loses that space's vectors at the reconciler's next run, and the chunks they
+    // alone kept active go at collection past the minimum age.
+    [Fact]
+    public async Task A_site_that_retires_its_only_space_loses_its_vectors_at_the_next_reconciler_run_and_their_chunks_by_the_usual_ages()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A);
+        var g1 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("old"))).Value;
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g1.Generation, d.Space);
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+        var g2 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("new"), extractor: 2)).Value;
+
+        var reconciled = await w.RunJob(w.A, SiteJob.EmbeddingReconciler);
+        Assert.Contains(new SourceInSpace(d.Revision, d.Space), reconciled.VectorsRemoved);
+        Assert.DoesNotContain((await w.Derived(w.A)).Embeddings.Values, v => v.Space == d.Space);
+        Assert.DoesNotContain(new SourceInSpace(d.Revision, d.Space), (await w.Derived(w.A)).SemanticallyActive.Keys);
+
+        await w.Elapse(PastMinimumAge);
+        var collected = await w.RunJob(w.A, SiteJob.ChunkCollection);
+        Assert.Contains(g1.Generation, collected.GenerationsCollected);
+        Assert.DoesNotContain(g2.Generation, collected.GenerationsCollected);
+    }
+
+    // Decision 44 (G-6): retiring the only space is a change of role like any other, and starts the
+    // minimum age of the generation its vectors alone kept active: g1, embedded there and ranked
+    // below g2, is collected past the minimum age with no job run in between.
+    [Fact]
+    public async Task Retiring_the_only_space_starts_the_minimum_age_of_the_generation_it_alone_kept_active()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A);
+        var g1 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("old"))).Value;
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g1.Generation, d.Space);
+        var g2 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("new"), extractor: 2)).Value;
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+
+        await w.Elapse(PastMinimumAge);
+        var collected = await w.RunJob(w.A, SiteJob.ChunkCollection);
+        Assert.Contains(g1.Generation, collected.GenerationsCollected);
+        Assert.DoesNotContain(g2.Generation, collected.GenerationsCollected);
     }
 
     /// <summary>B rebuilt from a seed of A, opened; it serves no space until told.</summary>

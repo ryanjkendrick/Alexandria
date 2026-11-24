@@ -308,10 +308,13 @@ stored projections' reading alike). An orphan (X-2), decided as the content proj
 step 4, the reconciler, a local embedding and a cut-over agree. The semantically active generation of
 a source in a space is computed from the vectors held (`DerivedFacts`), and only in a space active or
 warming here: one this site no longer serves makes no generation semantically active (decision 44).
-A site that serves no space at all, as a seeded site before its roles are set, has not yet been told
-what it serves: there every space counts, so its reconciler removes nothing on that ground and the
-vectors its seed carried wait for the role; step 3 still discards a received set, nothing is queued
-and a local embedding is still refused. Its first role is a change of role like any other.
+A site that has never been given a role for any space, as a seeded site before its roles are set,
+has not yet been told what it serves: there every space counts, so its reconciler removes nothing
+on that ground and the vectors its seed carried wait for the role; step 3 still discards a received
+set, nothing is queued and a local embedding is still refused. Told is holding any role row, a
+retired one included: a site that retires its only space loses that space's vectors at the
+reconciler's next run, and a restored site holds its backup's roles. A first role, and a
+retirement, are changes of role like any other.
 G-6's record of inactivity is kept by triggers: the rows a transaction writes note what they could
 change (`ActivityNotes`: a page row, a revision, an attachment, a version, the active configuration's
 setting, every generation event, and a change of a space's role here, which notes every source), and the
