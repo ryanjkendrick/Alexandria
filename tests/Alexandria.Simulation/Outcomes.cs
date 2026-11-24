@@ -2,7 +2,10 @@ namespace Alexandria.Simulation;
 
 /// <summary>
 /// The outcome of a local write: committed with its result and the changes it logged in order, each
-/// with its own HLC on its <see cref="ChangeRef"/>; or refused, keeping nothing (X-2).
+/// with its own HLC on its <see cref="ChangeRef"/>; or refused, keeping nothing (X-2). The one
+/// exception is a write of several transactions (an expunge, X-4 and X-7) that stops after some
+/// have committed: it is refused with the refusal that stopped it, and its changes and result
+/// hold what it committed, which is final.
 /// </summary>
 public sealed record WriteOutcome<T>(T? Result, Refusal? Refusal, ValueList<ChangeRef> Changes)
 {
