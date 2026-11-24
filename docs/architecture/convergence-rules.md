@@ -767,12 +767,16 @@ applied up to the heads the peer reported in it: an answer alone, or a pull stop
 no peer current. A pull counts only if the incarnation now current at this site completed it, which
 the site records with the pull: a restored site counts no pull its loaded rows record, and a seeded
 site has none, so each purges nothing by retention until an exchange of its own has completed,
-however it opened. A site opened isolated or in maintenance takes part in no exchange and treats no
-peer as current. The rule version is the peer's latest report: the one in the pull this site last
-completed from it, or the one in the peer's own pull request if that came later. While a site has
-one peer, everything in its buffer came through that peer, and any buffered change but the set named
-above stops the purge. Each retention purge is written with an administrative audit event that names
-the entity purged, in the purge's transaction.
+however it opened. A pull counts, too, only if the peer's current incarnation answered it, as this
+site knows once it has merged the answer: an answer from any other instance of the peer, one that
+was not replaced at a restore or one that has fenced itself, still delivers its changes and records
+nothing of the peer, neither a completed pull nor heads nor a rule version, and the same holds for
+the rule version in a pull request (K-1). A site opened isolated or in maintenance takes part in no
+exchange and treats no peer as current. The rule version is the peer's latest report: the one in the
+pull this site last completed from it, or the one in the peer's own pull request if that came later.
+While a site has one peer, everything in its buffer came through that peer, and any buffered change
+but the set named above stops the purge. Each retention purge is written with an administrative
+audit event that names the entity purged, in the purge's transaction.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
 purge per page and document it holds, then the project, each applied in its own transaction. When
@@ -1045,10 +1049,16 @@ assumes that acknowledgements only rise. An acknowledgement counts only while th
 peer that reported it is the peer's current one as this site knows it: once that incarnation is
 known to be retired, the peer has acknowledged nothing, for pruning or for X-3, until its current
 incarnation reports. The restored peer may never have seen what its earlier instance acknowledged. A
-site keeps one report for each peer, the last, with the incarnation that made it: a report from an
-instance that is not the peer's current incarnation counts nothing and replaces the one before, so
-that pruning and retention then wait for the current incarnation's next pull. Until this site learns
-of the restore it reads the old report: what it prunes then is met by the pruned-history check, and
+report is credited to the incarnation the reporting instance writes under, which its request names.
+An instance that has fenced itself (I-8) names its site's current incarnation in what it says of
+incarnations and still writes under its own, so it acknowledges nothing for the current one. A site
+keeps for each peer the last report made by the incarnation it knows as that peer's current one,
+once it has merged what the request says of incarnations: a report from any other instance is not
+kept and replaces nothing, so an old instance that goes on pulling neither counts nor holds anything
+up. A site that holds no row yet for the peer's site knows no incarnation of it to be retired: it
+keeps the report, and counts no acknowledgement from it until the row arrives. A request that names
+no reporting incarnation, as an older build's does, is credited to none. Until this site learns of
+the restore it reads the old report: what it prunes then is met by the pruned-history check, and
 what it purges then is the restore inside the freshness window that X-3 accepts. A backup older than
 the minimum age may therefore need history its peer has pruned; it is then refused by the
 pruned-history check and the site is seeded.
