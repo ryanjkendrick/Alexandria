@@ -74,7 +74,12 @@ public sealed partial class SiteService
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(peer);
-        var call = await AskIncarnations(peer, cancellationToken);
+        var (call, deregistered) = await AskIncarnations(peer, cancellationToken);
+        if (deregistered)
+        {
+            await _transactions.Run(new DeregisteredRefusal(null), cancellationToken);
+        }
+
         return await _transactions.Run(new EnableTransaction(this, call), cancellationToken);
     }
 
@@ -103,10 +108,17 @@ public sealed partial class SiteService
                 return adopted;
             }
         }
-        else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null
-            && await AskIncarnations(peer, cancellationToken) is { } call)
+        else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null)
         {
-            await _transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
+            var (call, deregistered) = await AskIncarnations(peer, cancellationToken);
+            if (deregistered)
+            {
+                await _transactions.Run(new DeregisteredRefusal(null), cancellationToken);
+            }
+            else if (call is not null)
+            {
+                await _transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
+            }
         }
 
         return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
@@ -115,26 +127,58 @@ public sealed partial class SiteService
     /// <summary>Step 2: the read-only incarnation call, when there is a peer to ask, then the adoption.</summary>
     private async Task<RestoreProgress> Adopt(IPeerLink? peer, CancellationToken cancellationToken)
     {
-        var call = peer is null ? null : await AskIncarnations(peer, cancellationToken);
-        return await _transactions.Run(new AdoptTransaction(this, call), cancellationToken);
+        var (call, deregistered) = peer is null ? (null, false) : await AskIncarnations(peer, cancellationToken);
+        return await _transactions.Run(new AdoptTransaction(this, call, deregistered), cancellationToken);
     }
 
     /// <summary>
-    /// The read-only incarnation call; null when the peer cannot be reached, refuses it, or the link or
-    /// the answer fails, which is a transport's failure and so a peer out of reach.
+    /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
+    /// or the link or the answer fails, which is a transport's failure and so a peer out of reach
+    /// (I-6). A refusal as deregistered is said apart: the load treats that peer as one it cannot
+    /// reach, and the site is fenced by the refusal from the moment it opens (K-4).
     /// </summary>
-    private async Task<IncarnationCall?> AskIncarnations(IPeerLink peer, CancellationToken cancellationToken)
+    private async Task<(IncarnationCall? Call, bool Deregistered)> AskIncarnations(IPeerLink peer, CancellationToken cancellationToken)
     {
         try
         {
             var answer = await peer.Send(new IncarnationsRequest(_environment.WallClock.GetUtcNow()).ToBytes(), cancellationToken);
-            return answer is not null && ReplicationMessage.TryFromBytes(answer) is IncarnationsAnswer incarnations
-                ? new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow())
-                : null;
+            return (answer is null ? null : ReplicationMessage.TryFromBytes(answer)) switch
+            {
+                IncarnationsAnswer incarnations => (new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow()), false),
+                RefusedAnswer { Reason: RefusalReason.Deregistered } => (null, true),
+                _ => (null, false),
+            };
         }
         catch (Exception) when (!cancellationToken.IsCancellationRequested)
         {
-            return null;
+            return (null, false);
+        }
+    }
+
+    /// <summary>
+    /// K-4: the peer answered this site with the deregistered refusal, recorded on its peer row under
+    /// the exclusion as for a refusal in an exchange: the site is fenced read-only from then on, or
+    /// from the moment it opens, until an exchange with that peer completes. A restore's or an
+    /// enable's peer is the one its call reached; phase 0 has one, so every registered peer is marked
+    /// (<paramref name="only"/> names one where it is known).
+    /// </summary>
+    private sealed class DeregisteredRefusal(SiteId? only) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            await MarkDeregistered(writer, only, cancellationToken);
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
+
+    /// <summary>Records the deregistered refusal on the registered peers' rows, or on the one named (K-4).</summary>
+    private static async Task MarkDeregistered(ISiteWriter writer, SiteId? only, CancellationToken cancellationToken)
+    {
+        foreach (var peer in (await writer.Peers(cancellationToken)).Where(p => p.IsPeer && (only is null || p.Site == only)))
+        {
+            await writer.Put(peer with { LastError = PeerError.Deregistered }, cancellationToken);
         }
     }
 
@@ -146,7 +190,7 @@ public sealed partial class SiteService
     /// the fresh adoption of <c>replication enable</c>. It is the new incarnation's first write.
     /// </summary>
     private static async Task<TransactionEnd<RestoreProgress>> AdoptUnderExclusion(
-        SiteService site, ISiteWriter writer, SiteCounter counter, SiteStateRow state, IncarnationCall? call, bool fresh, CancellationToken cancellationToken)
+        SiteService site, ISiteWriter writer, SiteCounter counter, SiteStateRow state, IncarnationCall? call, bool fresh, CancellationToken cancellationToken, bool deregistered = false)
     {
         var environment = site._environment;
         var self = environment.Site;
@@ -304,6 +348,14 @@ public sealed partial class SiteService
             await RegisterPeerWrite.WriteRegistration(stamped, null, exporter, cancellationToken);
         }
 
+        // K-4: a call refused as deregistered reached a peer that refuses this site; the load went on
+        // as with a peer out of reach, and the site is fenced by the refusal from the moment it
+        // opens, until the peer registers it again and an exchange with it completes.
+        if (deregistered)
+        {
+            await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken);
+        }
+
         // The high-water mark the replay drains to, captured now (step 4). A restore that rejoins
         // and could not reach its peer has none to capture; a seed whose exporter is out of reach
         // drains to what it loaded (I-6).
@@ -444,7 +496,7 @@ public sealed partial class SiteService
     }
 
     /// <summary>Step 2 after a load, under the exclusion: once, and only after a load.</summary>
-    private sealed class AdoptTransaction(SiteService site, IncarnationCall? call) : ISiteTransaction<RestoreProgress>
+    private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
@@ -457,7 +509,7 @@ public sealed partial class SiteService
                 throw new InvalidOperationException("Adoption follows a load, once.");
             }
 
-            return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken);
+            return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken, deregistered);
         }
     }
 

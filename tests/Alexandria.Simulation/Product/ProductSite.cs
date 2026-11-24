@@ -30,9 +30,9 @@ public sealed class ProductSite : ISiteProduct
     /// The replicated model as the product's EF Core model maps it, with the role declared for each
     /// column where it is mapped, the change types its handlers register with their rows of the X-9
     /// table, and the removals of replicated rows its handlers declare: those of the purges (X-5),
-    /// each a removal by purge, and those of derived rows replaced under G-3 and D-4 or removed by the
-    /// jobs of G-5 and G-6, each a removal of derived rows (K-3). A table is named by the kind of row
-    /// it holds.
+    /// each a removal by purge; those of derived rows replaced under G-3 and D-4 or removed by the
+    /// jobs of G-5 and G-6, each a removal of derived rows; and the activity audit events the
+    /// retention job removes (K-3). A table is named by the kind of row it holds.
     /// </summary>
     public Task<ReplicatedModelDescription> Model() => Task.FromResult(new ReplicatedModelDescription(
         new ValueList<TableDescription>(SiteModel.Describe().Select(ProductSiteHost.Map)),
@@ -41,7 +41,7 @@ public sealed class ProductSite : ISiteProduct
                 new RowRemovalDescription(r.Type.ToString(), kind.Name, RemovalKind.Purge)))
             .Concat(ChangeRules.All.SelectMany(r => r.ReplacesDerivedRowsOf.Select(kind =>
                 new RowRemovalDescription(r.Type.ToString(), kind.Name, RemovalKind.DerivedRows))))
-            .Concat(SiteService.JobRemovals.Select(r => new RowRemovalDescription(r.Job, r.Kind.Name, RemovalKind.DerivedRows))))));
+            .Concat(SiteService.JobRemovals.Select(r => new RowRemovalDescription(r.Job, r.Kind.Name, ProductSiteHost.Map(r.Cause)))))));
 
     /// <summary>The seed's replicated rows as registers, read as the product reads its own rows, and its starting cursors.</summary>
     public Task<SeedContents> DescribeSeed(SeedFile seed)
@@ -148,6 +148,8 @@ public sealed partial class ProductSiteHost : ISiteHost
             MinimumAge = context.Settings.MinimumAge,
             EmbeddingGracePeriod = context.Settings.EmbeddingGracePeriod,
             OriginUnreachableTimeout = context.Settings.OriginUnreachableTimeout,
+            FreshnessWindow = context.Settings.FreshnessWindow,
+            LostHistoryBound = context.Settings.LostHistoryBound,
 
             // A mechanism, not a rule: the harness hashes passwords cheaply so that its worlds run fast.
             PasswordIterations = 1_000,
@@ -171,11 +173,21 @@ public sealed partial class ProductSiteHost : ISiteHost
         return new SiteBootstrap(bootstrap.Administrator, bootstrap.Jobs);
     }
 
-    /// <summary>One pass of a job: chunk collection (G-6) and the embedding reconciler (G-5, G-7); retention and pruning are P0-16's.</summary>
+    /// <summary>
+    /// One pass of a job: retention, which issues the purges X-3 allows and removes the activity audit
+    /// events K-3 allows; the pruning of the change log (K-1); chunk collection (G-6); and the
+    /// embedding reconciler (G-5, G-7).
+    /// </summary>
     public async Task<JobReport> RunJob(SiteJob job)
     {
         switch (job)
         {
+            case SiteJob.Retention:
+                var retention = await _site.RunRetention();
+                return new JobReport(job) { PurgesIssued = new ValueList<EntityRef>(retention.Purged) };
+            case SiteJob.ChangeLogPruning:
+                var pruning = await _site.PruneChangeLog();
+                return new JobReport(job) { ChangesPruned = new ValueList<ChangeRef>(pruning.Pruned.Select(c => new ChangeRef(c.Id, c.Coordinates, c.Hlc))) };
             case SiteJob.ChunkCollection:
                 var collected = await _site.CollectChunks();
                 return new JobReport(job) { GenerationsCollected = new ValueList<EntityRef>(collected.Collected) };
@@ -187,7 +199,7 @@ public sealed partial class ProductSiteHost : ISiteHost
                     QueuedForLocalEmbedding = new ValueList<SourceInSpace>(reconciled.Queued.Select(Map)),
                 };
             default:
-                throw Missing($"{nameof(RunJob)}({job})", "P0-16");
+                throw new ArgumentOutOfRangeException(nameof(job), job, "The host knows no such job.");
         }
     }
 

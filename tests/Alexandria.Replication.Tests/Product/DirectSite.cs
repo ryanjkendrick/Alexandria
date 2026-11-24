@@ -22,14 +22,28 @@ internal sealed class DirectSite : IAsyncDisposable
     public static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     private readonly SqliteConnection _keepAlive;
+    private readonly string _name;
+    private readonly int _randomSeed;
+    private readonly Func<SiteEnvironment, SiteEnvironment>? _configure;
 
-    private DirectSite(SqliteConnection keepAlive, EfSiteStore store, SiteService site, TestClock clock, TransactionHook transactions)
+    private DirectSite(
+        SqliteConnection keepAlive,
+        EfSiteStore store,
+        SiteService site,
+        TestClock clock,
+        TransactionHook transactions,
+        string name,
+        int randomSeed,
+        Func<SiteEnvironment, SiteEnvironment>? configure)
     {
         _keepAlive = keepAlive;
         Store = store;
         Site = site;
         Clock = clock;
         Transactions = transactions;
+        _name = name;
+        _randomSeed = randomSeed;
+        _configure = configure;
     }
 
     public EfSiteStore Store { get; }
@@ -40,18 +54,23 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public TransactionHook Transactions { get; }
 
-    public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1);
+    /// <summary>The principal background jobs act as, once the pair this site belongs to is made.</summary>
+    public EntityRef? Jobs { get; private set; }
+
+    public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1, configure: null);
 
     /// <summary>
     /// Two sites as a world starts: A initialised and registering B, B seeded from A and open, each
-    /// on a machine of its own whose clocks the test moves together.
+    /// on a machine of its own whose clocks the test moves together; <paramref name="configure"/>
+    /// sets the bounds both are given.
     /// </summary>
-    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair()
+    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(Func<SiteEnvironment, SiteEnvironment>? configure = null)
     {
-        var a = await Create(SiteA, "A", machine: 1);
-        var b = await Create(SiteB, "B", machine: 2);
+        var a = await Create(SiteA, "A", machine: 1, configure);
+        var b = await Create(SiteB, "B", machine: 2, configure);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
+        a.Jobs = b.Jobs = bootstrap.Jobs;
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, cancel)).AssertCommitted();
         await b.Site.LoadSeed(await a.Site.ExportSeed(cancel), new DirectLink(a.Site, SiteB), cancel);
         Assert.Equal(RestorePhase.Open, (await b.Site.CompleteRestore(cancel)).Phase);
@@ -62,7 +81,29 @@ internal sealed class DirectSite : IAsyncDisposable
     public Task<PullResult> PullFrom(DirectSite from) =>
         Site.Pull(from.Site.Environment.Site, new DirectLink(from.Site, Site.Environment.Site), TestContext.Current.CancellationToken);
 
-    private static async Task<DirectSite> Create(SiteId site, string name, int machine)
+    /// <summary>
+    /// A backup of this site as it is now: a copy of its database, with a service for the instance
+    /// that will run on it on the same machine, which nothing starts until the test restores it
+    /// (<see cref="SiteService.RestoreBackup"/>). Its identifiers and incarnations are drawn from a
+    /// source of its own, so that they repeat none of the instance it was taken from.
+    /// </summary>
+    public async Task<DirectSite> Backup()
+    {
+        var copy = await Open(Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure);
+        _keepAlive.BackupDatabase(copy._keepAlive);
+        return copy;
+    }
+
+    /// <summary>
+    /// A new instance of this site on an empty database, on the same machine, to be seeded
+    /// (<see cref="SiteService.LoadSeed"/>); its identifiers and incarnations are its own.
+    /// </summary>
+    public Task<DirectSite> NewInstance() => Open(Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
+
+    private static Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure) =>
+        Open(site, name, new TestClock(machine), 6 + machine, configure);
+
+    private static async Task<DirectSite> Open(SiteId site, string name, TestClock clock, int randomSeed, Func<SiteEnvironment, SiteEnvironment>? configure)
     {
         var connection = new SqliteConnectionStringBuilder
         {
@@ -75,13 +116,13 @@ internal sealed class DirectSite : IAsyncDisposable
         await keepAlive.OpenAsync();
         var hook = new TransactionHook();
         var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection) { Interceptors = [hook] });
-        var clock = new TestClock(machine);
-        var random = new TestRandom(6 + machine);
+        var random = new TestRandom(randomSeed);
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {
             PasswordIterations = 1_000,
         };
-        return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook);
+        environment = configure?.Invoke(environment) ?? environment;
+        return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure);
     }
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);

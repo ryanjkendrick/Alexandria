@@ -94,6 +94,7 @@ public sealed partial class ProductSiteHost
                     ReportedRules = p.LastReportedRuleVersion is { } current && p.LastReportedMinimumRuleVersion is { } minimum
                         ? new RuleVersions(new RuleVersion(current), new RuleVersion(minimum))
                         : null,
+                    IsCurrent = seen.CurrentPeers.Contains(p.Site),
                 })),
             RestoreStep = seen.RestorePhase is not { } phase ? null
                 : seen.PrunedHistory && phase != RestorePhase.Open ? Simulation.RestoreStep.PrunedHistory
@@ -112,11 +113,20 @@ public sealed partial class ProductSiteHost
             })));
     }
 
+    private static readonly HashSet<SiteAlertKind> OutsideTheContract = [SiteAlertKind.RedactionWithoutExpunge, SiteAlertKind.PruningHeldByWaitingSet];
+
+    /// <summary>
+    /// The product's alerts and figures. Two reports have no kind in the contract, whose alerts were
+    /// fixed before the rulings that added them: D-10's of a redaction no expunge accounts for
+    /// (decision 43) and K-1's of a row kept for an embedding set waiting under step 9 of D-4 (the
+    /// review of P0-16). The product raises them (<see cref="SiteAlertKind.RedactionWithoutExpunge"/>,
+    /// <see cref="SiteAlertKind.PruningHeldByWaitingSet"/>) and the host leaves them out.
+    /// </summary>
     public async Task<SiteReport> Report()
     {
         var seen = await _site.ObserveReport();
         var orphans = await _site.ObserveOrphans();
-        return new SiteReport(new ValueList<Alert>(seen.Alerts.Select(a => new Alert(Map(a.Kind), IsActive: true)
+        return new SiteReport(new ValueList<Alert>(seen.Alerts.Where(a => !OutsideTheContract.Contains(a.Kind)).Select(a => new Alert(Map(a.Kind), IsActive: true)
         {
             Origin = a.Origin,
             Subjects = new ValueSet<EntityRef>(a.Subjects),
@@ -130,6 +140,7 @@ public sealed partial class ProductSiteHost
             Orphaned = new ValueSet<EntityRef>(orphans),
             ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(
                 seen.ConversationFlags.Select(f => new FlaggedConversation(f.Conversation, f.Request))),
+            OldestHeldBackByPeer = seen.OldestHeldBackByPeer,
         };
     }
 
@@ -392,8 +403,12 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.PeerBelowMinimumRuleVersion => AlertKind.PeerBelowMinimumRuleVersion,
         SiteAlertKind.GenerationOutputDiffers => AlertKind.GenerationOutputDiffers,
         SiteAlertKind.NoChunksWithRecordedHash => AlertKind.NoChunksWithRecordedHash,
+        SiteAlertKind.DeregisteredByPeer => AlertKind.DeregisteredByPeer,
+        SiteAlertKind.LostHistory => AlertKind.LostHistory,
+        SiteAlertKind.WaitingForUnknownPurge => AlertKind.WaitingForUnknownPurge,
+        SiteAlertKind.StubWithoutPurge => AlertKind.StubWithoutPurge,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 
-    private static RemovalKind Map(Stored.RemovalCause cause) => To<RemovalKind>(cause);
+    internal static RemovalKind Map(Stored.RemovalCause cause) => To<RemovalKind>(cause);
 }

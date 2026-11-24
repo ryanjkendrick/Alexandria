@@ -34,6 +34,7 @@ public sealed partial class SiteService
                     _environment.Synchronisation.IsSynchronised,
                     counter?.CorroboratedWallClock,
                     counter?.CorroboratedBootClock);
+                var retention = await RetentionFacts.Read(reader, now.WallClock, RunTimeOf(counter), cancellationToken);
                 return new ReplicationObservation(_environment.Site, IsRunning, state?.Mode ?? ServiceMode.Maintenance, counter?.Incarnation, clocks)
                 {
                     ReadOnly = readOnly,
@@ -41,6 +42,9 @@ public sealed partial class SiteService
                     Incarnations = await KnownIncarnations(reader, cancellationToken),
                     Cursors = await reader.Cursors(cancellationToken),
                     Peers = peers,
+                    CurrentPeers = IsRunning
+                        ? retention.Peers.Where(p => retention.IsCurrent(p, _environment.FreshnessWindow)).Select(p => p.Site).ToHashSet()
+                        : new HashSet<SiteId>(),
                     Buffer = await BufferOf(reader, cancellationToken),
                     RestorePhase = state?.RestorePhase,
                     PrunedHistory = state?.PrunedHistory ?? false,
@@ -108,8 +112,16 @@ public sealed partial class SiteService
                         Changes = [.. g.Select(b => new ChangeKey(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc))],
                     }));
 
+                // D-10, after the alerts of the purges waiting in the buffer, which a stub or a
+                // redaction those purges account for is reported in.
+                await LostHistory.Report(reader, buffer, RunTimeOf(counter), _environment.LostHistoryBound, alerts, cancellationToken);
+
+                // K-1: a row kept for an embedding set waiting under step 9 of D-4, which no other
+                // report covers.
                 var now = _environment.Now();
                 var wall = now.WallClock;
+                var retention = await RetentionFacts.Read(reader, wall, RunTimeOf(counter), cancellationToken);
+                await Pruning.ReportHolds(reader, buffer, retention, _environment.MinimumAge, alerts, cancellationToken);
                 alerts.AddRange(await SkewAcceptedAlerts(reader, wall, cancellationToken));
                 var ahead = Drift.HlcAheadOfWallClock(counter?.LastHlc, wall);
                 if (Drift.Raises(ahead, _environment.SkewBound))
@@ -151,9 +163,41 @@ public sealed partial class SiteService
                     HlcAheadOfWallClock = ahead,
                     ProjectionsMayDiffer = differ,
                     ConversationFlags = await ConversationRequests.Flags(reader, cancellationToken),
+                    OldestHeldBackByPeer = await OldestHeldBack(reader, wall, RunTimeOf(counter), cancellationToken),
                 };
             },
             cancellationToken);
+
+    /// <summary>
+    /// K-4's figure for the dashboard: per registered peer, the age on the wall clock, never
+    /// negative, of the oldest change row this site keeps because that peer has not acknowledged it:
+    /// in each stream this site holds rows of, the first row above what the peer last acknowledged.
+    /// </summary>
+    private static async Task<ValueMap<SiteId, TimeSpan>> OldestHeldBack(ISiteReader reader, DateTimeOffset wall, RunningTime runTime, CancellationToken cancellationToken)
+    {
+        var facts = await RetentionFacts.Read(reader, wall, runTime, cancellationToken);
+        var streams = await reader.LowestChanges(cancellationToken);
+        var oldest = new Dictionary<SiteId, TimeSpan>();
+        foreach (var peer in facts.Peers)
+        {
+            foreach (var (stream, lowest) in streams)
+            {
+                var acknowledged = facts.ReportedApplied(peer, stream) ?? Sequence.Zero;
+                var first = new Sequence(Math.Max(lowest.Value, acknowledged.Value + 1));
+                if (facts.Acknowledged(peer, new Coordinates(stream.Site, stream.Incarnation, first))
+                    || await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, first), cancellationToken) is not { } row)
+                {
+                    continue;
+                }
+
+                var age = wall - row.StoredAt;
+                age = age < TimeSpan.Zero ? TimeSpan.Zero : age;
+                oldest[peer.Site] = oldest.TryGetValue(peer.Site, out var known) && known > age ? known : age;
+            }
+        }
+
+        return new ValueMap<SiteId, TimeSpan>(oldest);
+    }
 
     /// <summary>
     /// The alerts of derived data, each naming the source of a generation that is its source's
@@ -294,7 +338,8 @@ public sealed partial class SiteService
 
     /// <summary>
     /// Why a write now would be refused for the site as a whole, if it would: fenced for good (I-8),
-    /// in maintenance, or by the clock guard (T-5), in the order a write is refused.
+    /// in maintenance, fenced by a peer's deregistered refusal (K-4), or by the clock guard (T-5), in
+    /// the order a write is refused.
     /// </summary>
     private ReadOnlyCause? ReadOnlyNow(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, bool fenced)
     {
@@ -311,6 +356,11 @@ public sealed partial class SiteService
         if (counter?.Incarnation is null)
         {
             return null;
+        }
+
+        if (SiteRules.IsDeregistered(peers))
+        {
+            return ReadOnlyCause.DeregisteredByPeer;
         }
 
         var decision = Stamp.Decide(
@@ -332,9 +382,12 @@ public sealed partial class SiteService
         Sequence HeadOf(OriginStream stream) =>
             counter?.Stream == stream ? counter.Head : received.GetValueOrDefault(stream, Sequence.Zero);
 
+        // Pruning (K-1) removes a prefix of each stream and nothing above it, so the first row held
+        // is where the stream can be served from, up to its head; a row held beyond the head, such as
+        // a forged change, is no part of the stream (restore step 3).
         var firstRows = await reader.LowestChanges(cancellationToken);
         Sequence LowestOf(OriginStream stream) =>
-            firstRows.TryGetValue(stream, out var first) ? first : new Sequence(HeadOf(stream).Value + 1);
+            firstRows.TryGetValue(stream, out var first) && first <= HeadOf(stream) ? first : new Sequence(HeadOf(stream).Value + 1);
 
         var known = new List<IncarnationReport>();
         foreach (var row in await reader.Sites(cancellationToken))

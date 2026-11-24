@@ -274,24 +274,36 @@ internal static class PortalRules
     /// change's HLC and coordinates and its origin's creation time, joins the grow-only set (R-4).
     /// The record of this change already in the set is this change arriving again.
     /// </summary>
-    private static Task<ChangeDisposition> DeleteContent<T>(
+    private static async Task<ChangeDisposition> DeleteContent<T>(
         IRuleContext context, ChangeEnvelope change, Func<T, ValueSet<ContentDeleteRecord>> deletes, Func<T, ValueSet<ContentDeleteRecord>, T> with)
         where T : ReplicatedRow
     {
         var p = Payload<ContentDeletePayload>(change);
         var record = new ContentDeleteRecord(change.Hlc, p.DeletedHeads, change.Coordinates, change.CreatedAt);
-        return RowRules.Update<T>(context, change.EntityId, change, held =>
+        var disposition = await RowRules.Update<T>(context, change.EntityId, change, held =>
             deletes(held).Any(d => d.Origin == change.Coordinates) ? (held, true) : (with(held, deletes(held).Add(record)), false));
+        await StoredRecord(context, change);
+        return disposition;
     }
 
     /// <summary>A delete of a project (P-6): its record, with the watermarks and the coordinates its payload names, joins the set (R-4).</summary>
-    private static Task<ChangeDisposition> DeleteProject(IRuleContext context, ChangeEnvelope change)
+    private static async Task<ChangeDisposition> DeleteProject(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<ProjectDeletePayload>(change);
         var record = new ProjectDeleteRecord(change.Hlc, p.ObservedWatermarks, p.ObservedAbove, change.Coordinates, change.CreatedAt);
-        return RowRules.Update<ProjectRow>(context, change.EntityId, change, held =>
+        var disposition = await RowRules.Update<ProjectRow>(context, change.EntityId, change, held =>
             held.Deletes.Any(d => d.Origin == change.Coordinates) ? (held, true) : (held with { Deletes = held.Deletes.Add(record) }, false));
+        await StoredRecord(context, change);
+        return disposition;
     }
+
+    /// <summary>
+    /// K-2: this site keeps when it first stored the delete record, apart from the change row, so
+    /// that the record's age is measured on both clocks once that row is pruned (K-1). A record held
+    /// already, from this change applied before or from a seed, keeps its receipt.
+    /// </summary>
+    private static Task StoredRecord(IRuleContext context, ChangeEnvelope change) =>
+        context.Received(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(change.Entity, change.Coordinates));
 
     /// <summary>
     /// A restore (P-5, P-6, P-7): the restore register takes the change's HLC when it is higher than

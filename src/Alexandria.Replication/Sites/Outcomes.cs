@@ -30,6 +30,13 @@ public enum ReadOnlyCause
 
     /// <summary>I-8: this instance learned that its incarnation is retired and fenced itself, for good.</summary>
     IncarnationRetired,
+
+    /// <summary>
+    /// K-4: a peer answered this site with the deregistered refusal, so anything it wrote would reach
+    /// nobody. Not the retirement of I-8: it lifts once the peer has registered the site again and an
+    /// exchange with that peer completes.
+    /// </summary>
+    DeregisteredByPeer,
 }
 
 /// <summary>A refusal: an outcome the rules require, not a failure.</summary>
@@ -116,10 +123,17 @@ public enum SiteAlertKind
     /// <summary>A peer refused this site as not registered in the last exchange with it (K-4).</summary>
     PeerNotRegistered,
 
-    /// <summary>Changes are buffered as unknown, awaiting an upgrade (D-9).</summary>
+    /// <summary>
+    /// Changes are buffered as unknown, awaiting an upgrade (D-9). Past the bound of D-10 it names
+    /// besides the stubs and redacted messages a purge among them accounts for.
+    /// </summary>
     BufferedUnknown,
 
-    /// <summary>An origin's changes are deferred for skew (T-4), one alert per origin, while any is.</summary>
+    /// <summary>
+    /// An origin's changes are deferred for skew (T-4), one alert per origin, while any is. Past the
+    /// bound of D-10 it names besides the stubs and redacted messages a purge among them accounts
+    /// for, and the changes waiting for an entity such a purge names.
+    /// </summary>
     ClockSkewDeferred,
 
     /// <summary>
@@ -169,6 +183,46 @@ public enum SiteAlertKind
     /// chunks are not held here.
     /// </summary>
     NoChunksWithRecordedHash,
+
+    /// <summary>
+    /// K-4: a peer refused this site as deregistered; it is read-only until the peer registers it
+    /// again and an exchange with it completes. It names the peer.
+    /// </summary>
+    DeregisteredByPeer,
+
+    /// <summary>
+    /// D-10: a change has waited for a missing dependency longer than the bound, in running time from
+    /// when it began to wait for one, and no purge waiting in the buffer names what it misses. It
+    /// names the change and the identifiers still missing.
+    /// </summary>
+    LostHistory,
+
+    /// <summary>
+    /// D-10: a change has waited longer than the bound for an entity named by a purge that waits in
+    /// the buffer as unknown (D-9). It names the change and that purge, and is not lost history.
+    /// </summary>
+    WaitingForUnknownPurge,
+
+    /// <summary>
+    /// D-10: changes received as stubs, the bound past since they were stored, of which no entity of
+    /// the purge scope is in the purge set. It names the stubs and the entities of their scopes.
+    /// </summary>
+    StubWithoutPurge,
+
+    /// <summary>
+    /// D-10: a message held in the redacted form, the bound past since it was stored, of which no
+    /// prompt source, nor the page or document one belongs to, has a purge row with the expunged
+    /// flag. It names the message's change and its prompt sources.
+    /// </summary>
+    RedactionWithoutExpunge,
+
+    /// <summary>
+    /// K-1: a change row pruning would otherwise take, acknowledged by every registered peer and past
+    /// the minimum age on both clocks of K-2, kept because an embedding set waits in it under step 9
+    /// of D-4. It names the set's change, the set and its source, and stands until the set leaves
+    /// the buffer. Pruning takes each stream from its start, so the rows above it are kept too.
+    /// </summary>
+    PruningHeldByWaitingSet,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>
@@ -228,6 +282,13 @@ public sealed record SiteReportObservation(IReadOnlyList<SiteAlert> Alerts)
 
     /// <summary>X-8: the conversations flagged for a further request, each with the request's audit event that flags it.</summary>
     public IReadOnlyList<ConversationFlag> ConversationFlags { get; init; } = [];
+
+    /// <summary>
+    /// K-4: per registered peer, how long the oldest change row it holds back from pruning has been
+    /// stored here, on the wall clock: the oldest row of a stream this site holds above what the peer
+    /// has acknowledged of it. A peer holding nothing back is not listed.
+    /// </summary>
+    public ValueMap<SiteId, TimeSpan> OldestHeldBackByPeer { get; init; } = ValueMap<SiteId, TimeSpan>.Empty;
 }
 
 /// <summary>An instance's clocks as it reads them now, with the readings of the last corroboration.</summary>
@@ -258,6 +319,9 @@ public sealed record ReplicationObservation(
     public IReadOnlyList<ReplicationCursorRow> Cursors { get; init; } = [];
 
     public IReadOnlyList<ReplicationPeerRow> Peers { get; init; } = [];
+
+    /// <summary>The registered peers that are current as X-3 says, as this site evaluates it now.</summary>
+    public IReadOnlySet<SiteId> CurrentPeers { get; init; } = new HashSet<SiteId>();
 
     public IReadOnlyList<BufferedObservation> Buffer { get; init; } = [];
 

@@ -31,6 +31,23 @@ public sealed record SiteEnvironment(
     /// <summary>G-7: how long an origin that cannot be reached is waited for before embedding locally (one hour by default).</summary>
     public TimeSpan OriginUnreachableTimeout { get; init; } = TimeSpan.FromHours(1);
 
+    /// <summary>
+    /// X-3: a registered peer is current only when a pull from it completed within this window (five
+    /// minutes by default), on both clocks of K-2, so that neither a wall clock set back nor time
+    /// spent switched off makes a stale pull look fresh.
+    /// </summary>
+    public TimeSpan FreshnessWindow { get; init; } = TimeSpan.FromMinutes(5);
+
+    /// <summary>D-10: how long a change may wait for a missing dependency, in running time, before it is lost history (24 hours by default).</summary>
+    public TimeSpan LostHistoryBound { get; init; } = TimeSpan.FromHours(24);
+
+    /// <summary>
+    /// K-3: how long activity audit events are kept, on both clocks of K-2, before each site removes
+    /// them once its peers have acknowledged them (two years by default, never less than the backup
+    /// retention period). Administrative events are kept indefinitely.
+    /// </summary>
+    public TimeSpan ActivityAuditPeriod { get; init; } = TimeSpan.FromDays(730);
+
     /// <summary>The clocks as the guard reads them now.</summary>
     public ClockNow Now() => new(WallClock.GetUtcNow(), new MonotonicReading(Monotonic.CurrentBoot, Monotonic.SinceBootIncludingSuspend));
 

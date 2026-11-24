@@ -141,7 +141,7 @@ public sealed partial class SiteService
     {
         ArgumentNullException.ThrowIfNull(link);
         var request = await _store.Read(
-            async reader => (await reader.Counter(cancellationToken))?.Incarnation is null
+            async reader => await reader.Counter(cancellationToken) is not { Incarnation: { } writesUnder }
                 || (await reader.State(cancellationToken))?.Mode == ServiceMode.OpenIsolated
                 ? null
                 : new PullRequest(
@@ -149,7 +149,10 @@ public sealed partial class SiteService
                     ReplicationProtocol.Version,
                     RulesStated.Of(_build.Rules),
                     [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)],
-                    [.. (await reader.Cursors(cancellationToken)).Select(c => new StreamPosition(c.Stream, c.AppliedWatermark))]),
+                    [.. (await reader.Cursors(cancellationToken)).Select(c => new StreamPosition(c.Stream, c.AppliedWatermark))])
+                {
+                    Reporter = writesUnder,
+                },
             cancellationToken);
         if (request is null)
         {
@@ -311,9 +314,13 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// What a refusal means for the puller, recorded on the peer row until an exchange succeeds:
-    /// "not registered" is a peer out of reach for this exchange, with an alert, and no fence (K-4).
-    /// The fence on "deregistered" arrives with package P0-16.
+    /// What a refusal means for the puller, recorded on the peer row under the exclusion until an
+    /// exchange with that peer completes: "not registered" is a peer out of reach for this exchange,
+    /// with an alert, and no fence; "deregistered" fences this site read-only from this commit on,
+    /// with its alert, since anything it wrote would reach nobody (K-4). That fence is not the
+    /// retirement of I-8: the next completed exchange with the peer, which the peer allows only once
+    /// it has registered this site again, clears the record and lifts it, and the site writes on
+    /// under the same incarnation.
     /// </summary>
     private async Task<ExchangeOutcome> Refused(SiteId peer, RefusedAnswer refused, CancellationToken cancellationToken)
     {
@@ -351,6 +358,27 @@ public sealed partial class SiteService
 
     private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
 
+    /// <summary>
+    /// Whether a peer's report, in its pull request or its answer, is kept: it is credited to the
+    /// incarnation the reporting instance writes under, as the message names it, and read once what
+    /// the message says of incarnations is merged. A report from an incarnation other than the one
+    /// this site knows as the peer's current one, a stale instance's, fenced or not, and one credited
+    /// to no incarnation, are not kept and replace nothing (K-1, X-3). Of a peer whose site row this
+    /// site does not hold yet, it knows no incarnation and none retired: the merge has nothing to
+    /// merge into until the row arrives with the peer's stream (I-9), so the report is kept, and an
+    /// acknowledgement in it counts for nothing until then (<see cref="RetentionFacts.ReportedApplied"/>).
+    /// </summary>
+    private static async Task<bool> CreditedToCurrent(ISiteReader reader, SiteId peer, IncarnationId? reporter, CancellationToken cancellationToken)
+    {
+        if (reporter is not { } incarnation)
+        {
+            return false;
+        }
+
+        var site = await reader.Find<SiteRow>(new EntityId(peer.Value), cancellationToken);
+        return site is null || (site.CurrentIncarnation == incarnation && !site.RetiredIncarnations.ContainsKey(incarnation));
+    }
+
     /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
     private sealed class PullerHandshake(SiteService site, SiteId peer, PullAnswer answer) : ISiteTransaction<HandshakeResult>
     {
@@ -368,7 +396,9 @@ public sealed partial class SiteService
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
             if (RulesStated.Of(site._build.Rules).Refuses(answer.Rules))
             {
-                if (row is not null)
+                // P-9's refusal merges nothing: the answer's versions are kept or not by what this
+                // site knows now, as any report of the peer.
+                if (row is not null && await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
                 {
                     await writer.Put(
                         row with { LastError = PeerError.RuleVersion, LastReportedRuleVersion = answer.Rules.Current, LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible },
@@ -378,13 +408,26 @@ public sealed partial class SiteService
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
             }
 
-            if (row is not null)
+            // The responder's incarnations and fences are merged before anything is selected or
+            // admitted (I-3, I-5); a merge that retires this instance's own incarnation fences it
+            // here, under the exclusion (I-8).
+            var context = new ApplyContext(writer, site.Corroborate(counter, now, answer.WallClock), cancellationToken);
+            var pullerFenced = await IncarnationMerge.Merge(context, environment.Site, answer.Incarnations);
+            await writer.Flush(cancellationToken);
+
+            // X-3: the pull counts towards the peer's freshness, and its heads and versions are kept,
+            // only if the peer's current incarnation answered it, the merge done: a stale instance
+            // of the peer, which may know nothing of what the current one holds, makes no peer
+            // current, and its answer replaces nothing.
+            if (row is not null && await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
             {
                 await writer.Put(
                     row with
                     {
                         LastSuccessAt = now.WallClock,
                         LastSuccessRunTime = site.CurrentRunTime(),
+                        LastSuccessIncarnation = counter.Incarnation,
+                        LastSuccessAnsweredBy = answer.Reporter,
                         LastError = null,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
@@ -393,13 +436,8 @@ public sealed partial class SiteService
                     },
                     cancellationToken);
             }
-
-            // The responder's incarnations and fences are merged before anything is selected or
-            // admitted (I-3, I-5); a merge that retires this instance's own incarnation fences it
-            // here, under the exclusion (I-8).
-            var context = new ApplyContext(writer, site.Corroborate(counter, now, answer.WallClock), cancellationToken);
-            var pullerFenced = await IncarnationMerge.Merge(context, environment.Site, answer.Incarnations);
             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
+            await StopReplayAtPrunedHistory(writer, counter, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
@@ -414,6 +452,31 @@ public sealed partial class SiteService
                     PullerFenced = pullerFenced,
                 },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// Restore step 3 during the replay: a restore whose peer, since the check at its adoption,
+        /// has pruned (K-1) what the replay still needs of a stream, below the high-water mark it
+        /// drains to and above what this site holds, can never reach that mark. It stops at the
+        /// pruned-history check rather than replaying for good, and is to be seeded instead. The peer
+        /// learns of a restored incarnation only from its first exchange, so a pruning between the
+        /// adoption's read-only call, which records nothing, and that exchange is what this catches.
+        /// </summary>
+        private static async Task StopReplayAtPrunedHistory(
+            ISiteWriter writer, SiteCounter counter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+        {
+            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
+            {
+                return;
+            }
+
+            var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+            var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
+                .Where(s => state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
+            if (needed.Any())
+            {
+                await writer.Put(state with { PrunedHistory = true }, cancellationToken);
+            }
         }
 
         /// <summary>
@@ -551,7 +614,12 @@ public sealed partial class SiteService
     /// A batch of one stream this site holds, whoever its origin (I-7): read from the database in
     /// sequence order and in the range asked for, never above what this site holds of the stream (its
     /// head for its own current incarnation, its received cursor for any other), so that nothing
-    /// stored beyond a stream, such as a forged change, is served as part of it.
+    /// stored beyond a stream, such as a forged change, is served as part of it. Nor is anything
+    /// served to a puller that holds the stream below where this site can serve it from, its pruned
+    /// prefix (K-1): the batch would start above a gap, and the puller would apply changes across it.
+    /// The handshake reported where it can serve from, so a puller does not ask; one that asks after
+    /// a pruning committed since its handshake gets nothing, and its next handshake reports the
+    /// pruned history (restore step 3).
     /// </summary>
     private async Task<ReplicationMessage> Serve(ISiteReader reader, SiteId caller, ChangesRequest request, CancellationToken cancellationToken)
     {
@@ -569,12 +637,18 @@ public sealed partial class SiteService
         var rows = through > request.After
             ? await reader.ChangesOfStream(request.Stream, request.After, through, limit, cancellationToken)
             : [];
+        if (rows.Count != 0 && rows[0].Sequence.Value != request.After.Value + 1)
+        {
+            rows = [];
+        }
+
         return new ChangesAnswer(_environment.WallClock.GetUtcNow(), request.Stream, [.. rows.Select(r => WireChange.Of(r.ToEnvelope()))]);
     }
 
     /// <summary>
     /// The responder's handshake, under the exclusion: the refusal of P-9; the caller's
-    /// acknowledgement and report, kept for retention (K-1, X-3); the incarnations and fences the
+    /// acknowledgement and report, kept for retention (K-1, X-3) with the incarnation of the caller
+    /// that made it, its own current one as it names it; the incarnations and fences the
     /// caller reported, merged into this site's rows as any incarnation update (I-3, I-5), which
     /// fences this instance before it answers if they retire its own incarnation, at what it has
     /// written (I-8), under the same exclusion that allocates sequences, so that no write of its own
@@ -597,21 +671,14 @@ public sealed partial class SiteService
 
             var rules = RulesStated.Of(site._build.Rules);
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller);
-            if (row is not null)
-            {
-                await writer.Put(
-                    row with
-                    {
-                        LastReportedWatermarks = new ValueMap<OriginStream, Sequence>(request.Applied.Select(a => KeyValuePair.Create(a.Stream, a.Sequence))),
-                        LastReportedRuleVersion = request.Rules.Current,
-                        LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible,
-                        LastReportedIncarnations = new ValueList<PeerIncarnation>(request.Incarnations.Select(i => i.ToKept())),
-                    },
-                    cancellationToken);
-            }
-
             if (rules.Refuses(request.Rules))
             {
+                // P-9's refusal merges nothing: the report is kept or not by what this site knows now.
+                if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
+                {
+                    await writer.Put(WithReport(row, request, counter?.Incarnation), cancellationToken);
+                }
+
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);
             }
 
@@ -623,6 +690,12 @@ public sealed partial class SiteService
 
             var context = new ApplyContext(writer, site.Corroborate(counter, now, request.WallClock), cancellationToken);
             var fenced = await IncarnationMerge.Merge(context, environment.Site, request.Incarnations);
+            await writer.Flush(cancellationToken);
+            if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
+            {
+                await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
+            }
+
             var answer = new PullAnswer(
                 now.WallClock,
                 ReplicationProtocol.Version,
@@ -630,8 +703,36 @@ public sealed partial class SiteService
                 [.. (await KnownIncarnations(writer, cancellationToken)).Select(Reported)])
             {
                 Fenced = fenced,
+                Reporter = counter.Incarnation,
             };
             return TransactionEnd<ReplicationMessage>.Committed(answer, context.Counter);
         }
+
+        /// <summary>
+        /// K-1: whether this site keeps the caller's report. A report is credited to the incarnation
+        /// the reporting instance writes under, which its request names; this site keeps for each
+        /// peer the last report made by the incarnation it knows as the peer's current one, its merge
+        /// of what the request says of incarnations done. A report from an incarnation it knows to be
+        /// retired, as a stale instance's, fenced or not, is not kept and replaces nothing, so that
+        /// which instance pulled last decides nothing; nor is one credited to no incarnation.
+        /// </summary>
+        private static Task<bool> ReportKept(ISiteReader reader, SiteId caller, PullRequest request, CancellationToken cancellationToken) =>
+            CreditedToCurrent(reader, caller, request.Reporter, cancellationToken);
+
+        /// <summary>
+        /// The peer row with the caller's report: its acknowledgement, the incarnation of the caller it
+        /// is credited to and the incarnation of this site that took it (K-1, X-3), the rule versions
+        /// it states (P-9, X-3), and the incarnations it knows, kept for the dashboard. They are one
+        /// report, kept or not together.
+        /// </summary>
+        private static ReplicationPeerRow WithReport(ReplicationPeerRow row, PullRequest request, IncarnationId? recordedUnder) => row with
+        {
+            LastReportedWatermarks = new ValueMap<OriginStream, Sequence>(request.Applied.Select(a => KeyValuePair.Create(a.Stream, a.Sequence))),
+            WatermarksReportedBy = request.Reporter,
+            WatermarksRecordedUnder = recordedUnder,
+            LastReportedRuleVersion = request.Rules.Current,
+            LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible,
+            LastReportedIncarnations = new ValueList<PeerIncarnation>(request.Incarnations.Select(i => i.ToKept())),
+        };
     }
 }

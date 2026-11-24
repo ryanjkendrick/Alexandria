@@ -138,7 +138,17 @@ public sealed record PullRequest(
     int Protocol,
     RulesStated Rules,
     IReadOnlyList<ReportedIncarnation> Incarnations,
-    IReadOnlyList<StreamPosition> Applied) : ReplicationMessage(WallClock);
+    IReadOnlyList<StreamPosition> Applied) : ReplicationMessage(WallClock)
+{
+    /// <summary>
+    /// The incarnation the puller's instance writes under, its counter's, to which its report is
+    /// credited (K-1). An instance that has fenced itself still writes under its own, now retired,
+    /// whichever incarnation it has learned is its site's current one, so it acknowledges nothing
+    /// for that one. A request without it, from a build before it was added, is credited to no
+    /// incarnation, and its report is neither kept nor counted.
+    /// </summary>
+    public IncarnationId? Reporter { get; init; }
+}
 
 /// <summary>
 /// The responder's answer to the handshake: the protocol and rule versions, its wall clock, and
@@ -154,6 +164,14 @@ public sealed record PullAnswer(
     IReadOnlyList<ReportedIncarnation> Incarnations) : ReplicationMessage(WallClock)
 {
     public bool Fenced { get; init; }
+
+    /// <summary>
+    /// The incarnation the responder's instance writes under, its counter's, to which its report is
+    /// credited: the puller counts the pull towards the peer's freshness, and keeps the heads and
+    /// versions it reports, only if this is the peer's current incarnation as the puller knows it
+    /// (X-3). An answer without it, from a build before it was added, is credited to none.
+    /// </summary>
+    public IncarnationId? Reporter { get; init; }
 }
 
 /// <summary>A batch: the next changes of one stream after <see cref="After"/>, none above <see cref="Through"/>, at most <see cref="Limit"/>.</summary>

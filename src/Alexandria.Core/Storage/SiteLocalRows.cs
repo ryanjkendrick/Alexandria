@@ -304,7 +304,29 @@ public sealed record SiteStateRow
     public int? ProjectionRuleVersion { get; init; }
 }
 
-/// <summary><c>ReplicationPeer</c>: a site this one registered (K-4).</summary>
+/// <summary>
+/// <c>ReplicationPeer</c>: a site this one registered (K-4), with what the exchanges with it
+/// reported. Its fields are of two kinds.
+/// <para>
+/// The registration (<see cref="IsEnabled"/>, <see cref="RegisteredAt"/>,
+/// <see cref="DeregisteredAt"/>) is this site's administrators' setting, made by a local write and
+/// kept across a restore (the backup document), and no report of the peer's.
+/// </para>
+/// <para>
+/// Everything else is a report of the peer's, and holds this invariant: every field a decision
+/// reads is tied, at decision time, to the incarnation of this site that recorded it and to the
+/// incarnation of the peer it came from, either directly or because the decision reads it only
+/// behind a check that is; a field so tied counts only while both are current as this site knows
+/// them. The completed pull is tied by <see cref="LastSuccessIncarnation"/> and
+/// <see cref="LastSuccessAnsweredBy"/>, and the heads and rule versions are read only behind it
+/// (X-3); the acknowledgement by <see cref="WatermarksRecordedUnder"/> and
+/// <see cref="WatermarksReportedBy"/> (K-1, X-3). What no decision reads, or only the dashboard and
+/// the alerts, need not be. Two reads stand apart by ruling: G-7's wait for an origin reads
+/// <see cref="LastSuccessRunTime"/> untied, which can only delay embedding; and a refusal, which
+/// names no incarnation, records <see cref="LastError"/> untied, so that an old instance's refusal
+/// can fence this site until the peer's current incarnation answers a pull (phase 1A).
+/// </para>
+/// </summary>
 public sealed record ReplicationPeerRow
 {
     public required SiteId Site { get; init; }
@@ -316,7 +338,7 @@ public sealed record ReplicationPeerRow
     /// <summary>Set when the peer was deregistered; a deregistered site is no longer a peer (K-4).</summary>
     public DateTimeOffset? DeregisteredAt { get; init; }
 
-    /// <summary>When the last exchange with the peer as responder completed.</summary>
+    /// <summary>When the last pull from the peer completed that its current incarnation answered.</summary>
     public DateTimeOffset? LastSuccessAt { get; init; }
 
     /// <summary>
@@ -325,16 +347,55 @@ public sealed record ReplicationPeerRow
     /// </summary>
     public RunningTime? LastSuccessRunTime { get; init; }
 
-    /// <summary>Why the last exchange with the peer was refused, until one succeeds (K-4, P-9).</summary>
+    /// <summary>
+    /// The incarnation of this site that completed that pull. X-3 counts a pull towards the
+    /// freshness window only if the incarnation now current here completed it: a restored site counts
+    /// no pull its loaded rows record, and a seeded site, whose site-local rows start empty, none.
+    /// </summary>
+    public IncarnationId? LastSuccessIncarnation { get; init; }
+
+    /// <summary>
+    /// The incarnation of the peer that answered that pull, the one its instance writes under, as the
+    /// answer names it. A completed pull counts only while this incarnation is the peer's current one
+    /// as this site knows it: once this site learns it is retired, the peer is not current until its
+    /// current incarnation has answered a pull (X-3).
+    /// </summary>
+    public IncarnationId? LastSuccessAnsweredBy { get; init; }
+
+    /// <summary>
+    /// Why the last exchange with the peer was refused, until a pull its current incarnation answers
+    /// completes (K-4, P-9). A refusal names no incarnation.
+    /// </summary>
     public PeerError? LastError { get; init; }
 
     /// <summary>What the peer last acknowledged as applied, from its own pull requests (K-1, X-3).</summary>
     public ValueMap<OriginStream, Sequence> LastReportedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The head sequences the peer reported in the last completed pull from it (X-3, T-7).</summary>
+    /// <summary>
+    /// The incarnation of the peer that made that report, the one its instance writes under, as its
+    /// request names it. An acknowledgement counts only while this incarnation is the peer's current
+    /// one as this site knows it: once it is known to be retired, the peer has acknowledged nothing
+    /// until its current incarnation reports (K-1, X-3).
+    /// </summary>
+    public IncarnationId? WatermarksReportedBy { get; init; }
+
+    /// <summary>
+    /// The incarnation of this site that took that report. An acknowledgement counts only while it is
+    /// this site's current one: a restored site counts no acknowledgement its loaded rows record, and
+    /// takes the peer's next report instead (K-1, X-3).
+    /// </summary>
+    public IncarnationId? WatermarksRecordedUnder { get; init; }
+
+    /// <summary>
+    /// The head sequences the peer reported in the last completed pull from it, read by X-3 only
+    /// behind the check of that pull (X-3, T-7).
+    /// </summary>
     public ValueMap<OriginStream, Sequence> LastReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The rule version the peer reported in the last exchange with it (P-9, X-3).</summary>
+    /// <summary>
+    /// The rule version the peer's current incarnation reported in its latest exchange with this
+    /// site, read by X-3 only behind the check of the completed pull (P-9, X-3).
+    /// </summary>
     public int? LastReportedRuleVersion { get; init; }
 
     /// <summary>The minimum compatible rule version the peer reported with it (P-9).</summary>
@@ -474,6 +535,13 @@ public enum RemovalCause
 /// One removal of a replicated row at this site, written by the code that stores rows whenever a
 /// replicated row is deleted, with the cause its remover declared or <see cref="RemovalCause.Other"/>
 /// when none did, so that no handler removes a row unrecorded. Numbered in the order recorded.
+/// <para>
+/// Of a revision, a version or an attachment it also keeps what a later purge of that entity needs
+/// once its row is gone with its page or document and the changes that wrote it are pruned (K-1,
+/// X-6, X-7): the page or document it belonged to (<see cref="Owner"/>), and for a revision or
+/// version the fields of its stub (<see cref="Stub"/>): identifiers, edges, HLC and coordinates,
+/// never content.
+/// </para>
 /// </summary>
 public sealed record RowRemovalRow
 {
@@ -486,6 +554,34 @@ public sealed record RowRemovalRow
     public required RemovalCause Cause { get; init; }
 
     public EntityRef? PurgedEntity { get; init; }
+
+    /// <summary>The page of a removed attachment or revision, the document of a removed version.</summary>
+    public EntityRef? Owner { get; init; }
+
+    /// <summary>JSON of the stub fields of a removed revision or version (X-6), as its row held them.</summary>
+    public string? Stub { get; init; }
+
+    /// <summary>The stub fields the record keeps, for a revision or version.</summary>
+    public RevisionStub? KeptStub => Stub is { } text ? CoreJson.Deserialize<StubForm>(text).ToStub() : null;
+
+    /// <summary>What a record of the removal of <paramref name="row"/> keeps beside it: its owner and, for a revision or version, its stub fields.</summary>
+    public static (EntityRef? Owner, string? Stub) KeptOf(ReplicatedRow row) => row switch
+    {
+        PageRevisionRow r => (new EntityRef(EntityKind.Page, r.PageId), StubJson(new RevisionStub(
+            r.Entity, new RevisionGraphFields(new EntityRef(EntityKind.Page, r.PageId), r.ParentRevisionId, r.MergedFromRevisionIds), r.Hlc, r.Origin))),
+        DocumentVersionRow v => (new EntityRef(EntityKind.Document, v.DocumentId), StubJson(new RevisionStub(
+            v.Entity, new RevisionGraphFields(new EntityRef(EntityKind.Document, v.DocumentId), v.ParentVersionId, v.MergedFromVersionIds), v.Hlc, v.Origin))),
+        AttachmentRow a => (new EntityRef(EntityKind.Page, a.PageId), null),
+        _ => (null, null),
+    };
+
+    private static string StubJson(RevisionStub stub) =>
+        CoreJson.Serialize(new StubForm(stub.Revision, stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom, stub.Hlc, stub.Origin));
+
+    private sealed record StubForm(EntityRef Revision, EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom, Hlc Hlc, Coordinates Origin)
+    {
+        public RevisionStub ToStub() => new(Revision, new RevisionGraphFields(Owner, Parent, MergedFrom), Hlc, Origin);
+    }
 }
 
 /// <summary>

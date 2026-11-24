@@ -107,6 +107,15 @@ public interface IRuleContext : IDerivedReads
 
     /// <summary>How far this site holds a stream (I-5).</summary>
     Task<Sequence> Received(OriginStream stream);
+
+    /// <summary>
+    /// Keeps when this site first stored a delete record or an audit event, at the transaction's
+    /// clocks, unless it keeps that already (K-2): apart from the change row, which is pruned (K-1).
+    /// </summary>
+    Task Received(ReceiptKind kind, string key);
+
+    /// <summary>Forgets the receipt of a record that a purge removed with its entity (X-5).</summary>
+    Task ForgetReceipt(ReceiptKind kind, string key);
 }
 
 /// <summary>
@@ -284,6 +293,18 @@ public sealed class ApplyContext : IRuleContext
 
         return (await Data.Cursor(stream, _cancellationToken))?.ReceivedSequence ?? Sequence.Zero;
     }
+
+    public Task Received(ReceiptKind kind, string key)
+    {
+        if (Now == default)
+        {
+            throw new InvalidOperationException("A transaction that applies rules sets its clocks first: a receipt needs them (K-2).");
+        }
+
+        return Data.Receive(new ReceiptRow { Kind = kind, Key = key, StoredAt = Now, StoredRunTime = RunTime }, _cancellationToken);
+    }
+
+    public Task ForgetReceipt(ReceiptKind kind, string key) => Data.ForgetReceipt(kind, key, _cancellationToken);
 
     /// <summary>Rows read as a list, each kept as its first read, so that a write to it is paired with what it held.</summary>
     private async Task<IReadOnlyList<T>> Kept<T>(Task<IReadOnlyList<T>> read)

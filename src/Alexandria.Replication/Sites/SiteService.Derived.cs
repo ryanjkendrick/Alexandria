@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Projections;
+using Alexandria.Core.Retention;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Changes;
@@ -43,12 +44,19 @@ public sealed record DerivedObservation(
 public sealed partial class SiteService
 {
     /// <summary>
-    /// The removals of replicated rows the jobs of derived data make, each a removal of derived rows
-    /// (K-3): chunk collection removes chunks and the vectors on them (G-6), and the reconciler vectors
-    /// (G-5, G-6). The model's description lists them beside the rules' own.
+    /// The removals of replicated rows the jobs make, each with the removal of K-3 it is: chunk
+    /// collection removes chunks and the vectors on them (G-6), and the reconciler vectors (G-5,
+    /// G-6), each a removal of derived rows; retention removes activity audit events (K-3), and its
+    /// purges remove what the purge rules declare. The model's description lists them beside the
+    /// rules' own.
     /// </summary>
-    public static IReadOnlyList<(string Job, EntityKind Kind)> JobRemovals { get; } =
-        [("ChunkCollection", EntityKind.Chunk), ("ChunkCollection", EntityKind.Embedding), ("EmbeddingReconciler", EntityKind.Embedding)];
+    public static IReadOnlyList<(string Job, EntityKind Kind, RemovalCause Cause)> JobRemovals { get; } =
+    [
+        ("ChunkCollection", EntityKind.Chunk, RemovalCause.DerivedRows),
+        ("ChunkCollection", EntityKind.Embedding, RemovalCause.DerivedRows),
+        ("EmbeddingReconciler", EntityKind.Embedding, RemovalCause.DerivedRows),
+        ("Retention", EntityKind.AuditEvent, RemovalCause.ActivityAuditRetention),
+    ];
 
     /// <summary>Creates a chunking configuration (G-2), or returns the one this site holds with the same settings.</summary>
     public Task<LocalWriteOutcome<EntityRef>> CreateChunkingConfiguration(EntityRef actor, ChunkingSettingsRequest settings, CancellationToken cancellationToken = default) =>
@@ -328,9 +336,11 @@ public sealed partial class SiteService
             var collected = new List<EntityRef>();
             foreach (var record in await writer.GenerationStores(cancellationToken))
             {
+                // K-2: a generation that stopped being active is a site-local event with no change
+                // behind it, so both clocks start at this site's own record of it.
                 if (!record.ChunksPresent || cited.Contains(record.GenerationId)
                     || record.InactiveSince is not { } since || record.InactiveSinceRunTime is not { } sinceRunTime
-                    || now - since < minimum || runTime - sinceRunTime < minimum
+                    || !RemovalAge.HasPassed(minimum, RecordTimes.LocalEvent(since, sinceRunTime), now, runTime)
                     || await writer.Find<DerivationGenerationRow>(record.GenerationId, cancellationToken) is not { } row
                     || !GenerationOutput.HasChunks(row.OutputHash))
                 {
