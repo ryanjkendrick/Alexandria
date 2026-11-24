@@ -169,6 +169,7 @@ internal sealed partial class SiteLogic
             }
         }
 
+        var redactedMessages = Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Form == StoredForm.Redacted).Select(r => r.Envelope.EntityId).ToHashSet();
         var purges = Counted().Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var set = Recomputation.PurgeSet(purges, Store.BaseRows);
         if (set.Count == 0)
@@ -207,14 +208,15 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            if (change.EntityType == EntityKind.Message && change.Payload is not null)
+            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again.
+            if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build))
             {
                 var body = record.Body;
 
                 var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
                 var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
                 var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
-                var redact = sources.Concat(cited).Any(expunged.Contains);
+                var redact = sources.Concat(cited).Any(expunged.Contains) || redactedMessages.Contains(change.EntityId);
                 var blank = cited.Any(purged.Contains);
                 if (redact && record.Form != StoredForm.Redacted)
                 {

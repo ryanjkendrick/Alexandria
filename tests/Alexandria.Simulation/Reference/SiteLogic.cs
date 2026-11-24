@@ -55,9 +55,15 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     public Sequence Applied(OriginStream stream, IReadOnlyList<ChangeRecord>? buffered = null)
     {
         var received = Received(stream);
-        var lowest = (buffered ?? Buffered()).Where(r => r.Stream == stream).Select(r => r.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(long.MaxValue).Min();
+        var lowest = (buffered ?? Buffered()).Where(HoldsWatermark).Where(r => r.Stream == stream).Select(r => r.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(long.MaxValue).Min();
         return lowest == long.MaxValue || lowest > received.Value ? received : new Sequence(lowest - 1);
     }
+
+    /// <summary>
+    /// D-4, D-5: an embedding set waiting under step 9 does not hold the applied watermark, however long it waits;
+    /// a build older than the one that buffered it judges it again as unknown (D-9), and it holds the watermark from then.
+    /// </summary>
+    public bool HoldsWatermark(ChangeRecord record) => !record.Awaiting || Recomputation.IsUnknown(record.Envelope, Build);
 
     /// <summary>Every stream this site keeps a cursor for, and the one it writes.</summary>
     public IEnumerable<OriginStream> Streams() => Store.Cursors.Keys;
@@ -154,7 +160,12 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         // D-7, I-9: coordinates held in the log under another identifier.
         if (Store.Records.Any(r => r.Envelope.Coordinates == change.Coordinates))
         {
-            return Turned(ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), true);
+            if (moveCursor && stream != CurrentStream && change.Coordinates.Sequence > Received(stream))
+            {
+                Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var passed) ? passed.AppliedCreatedAtOfSeed : null);
+            }
+
+            return Turned(ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), true); // D-5: recorded as rejected; the cursor may pass it.
         }
 
         // D-7: at or below the received cursor with no log row left: cannot be told from a replay.
@@ -163,6 +174,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             return Turned(ChangeDisposition.Replayed, false);
         }
 
+        Store.AdmissionRejections.RemoveAll(r => r.Id == change.Id); // D-5: the record of a rejection above a fence goes when the change is admitted under the raised fence.
         var record = new ChangeRecord(change, false, Store.NextArrival++, Now, RunTime) { JudgedUnder = Build };
         Store.Records.Add(record);
         if (change.Operation == OperationKind.Delete && !change.IsStub)
@@ -194,7 +206,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
         // D-7 step 2: the skew check (T-4). A deferred change is stored and not applied, does not move the clock,
         // and does not pass the received cursor's applied watermark.
-        if (BeyondSkew(change.Hlc))
+        if (BeyondSkew(change.Hlc) || EarlierDeferred(change))
         {
             record.Deferred = true;
             return new DeliveredChange(reference, change.Type) { Buffered = BufferReason.ClockSkew };
@@ -310,7 +322,9 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         {
             var held = RowOrigin(before, change.Entity);
             var derived = IsDerived(change, record.Body);
-            if (held is { } origin && isCreation && !derived)
+            // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
+            var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;
+            if (held is { } origin && isCreation && !derived && !redactsHeld)
             {
                 return origin == change.Coordinates
                     ? (ChangeDisposition.Replayed, before)

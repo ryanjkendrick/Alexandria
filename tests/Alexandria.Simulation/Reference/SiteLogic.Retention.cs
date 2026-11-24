@@ -22,17 +22,20 @@ internal sealed partial class SiteLogic
         return Now - latest >= Context.Settings.MinimumAge && RunTime - storedRun >= Context.Settings.MinimumAge;
     }
 
-    /// <summary>K-1: a peer holds a change until it has acknowledged it, its own changes counting as acknowledged.</summary>
-    private static bool Acknowledged(KeyValuePair<SiteId, PeerRecord> peer, ChangeEnvelope change, ReferenceStore store)
+    /// <summary>
+    /// K-1: a peer has acknowledged the changes of its own current incarnation; for any other stream only the cursor the peer reports
+    /// counts, while it counts (AcknowledgementCounts), and a retired stream is kept until the peer's cursor has reached its fence (I-7).
+    /// </summary>
+    private bool Acknowledged(KeyValuePair<SiteId, PeerRecord> peer, OriginStream stream, Sequence sequence)
     {
-        var stream = change.Coordinates.Stream;
-        var acknowledged = peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
-        if (store.Retired.TryGetValue(stream.Incarnation, out var retired))
+        var acknowledged = AcknowledgementCounts(peer.Key, peer.Value) && peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
+        if (Store.Retired.TryGetValue(stream.Incarnation, out var retired))
         {
-            return acknowledged >= retired.Fence; // a retired stream is kept until the peer has reached its fence (K-1, I-7).
+            return acknowledged >= retired.Fence;
         }
 
-        return change.Coordinates.Origin == peer.Key || acknowledged >= change.Coordinates.Sequence;
+        return (stream.Site == peer.Key && Store.CurrentIncarnations.TryGetValue(peer.Key, out var current) && current.Incarnation == stream.Incarnation)
+            || acknowledged >= sequence;
     }
 
     /// <summary>
@@ -54,9 +57,7 @@ internal sealed partial class SiteLogic
         var latest = inForce.OrderBy(d => d.DeletedHlc).Last();
         foreach (var peer in RegisteredPeers())
         {
-            var stream = latest.Origin.Stream;
-            var passed = latest.Origin.Origin == peer.Key
-                || (peer.Value.Acknowledged.TryGetValue(stream, out var watermark) && watermark >= latest.Origin.Sequence);
+            var passed = Acknowledged(peer, latest.Origin.Stream, latest.Origin.Sequence);
             var view = PeerViewOf(peer.Key, peer.Value, buffered);
             if (!passed || !view.IsCurrent || peer.Value.ReportedRules?.Current != Build.Rules.Current)
             {
@@ -157,7 +158,7 @@ internal sealed partial class SiteLogic
         var peers = RegisteredPeers().ToList();
         var pruned = Store.Records
             .Where(r => !waiting.Contains(r) && !r.Deferred && !r.Awaiting)
-            .Where(r => peers.All(p => Acknowledged(p, r.Envelope, Store)))
+            .Where(r => peers.All(p => Acknowledged(p, r.Stream, r.Envelope.Coordinates.Sequence)))
             .Where(r => AgedOnBothClocks(r.Envelope.CreatedAt, r.StoredAt, r.Envelope.Hlc, r.StoredRunTime))
             .ToList();
         if (pruned.Count != 0)
@@ -187,7 +188,7 @@ internal sealed partial class SiteLogic
         var held = new Dictionary<SiteId, TimeSpan>();
         foreach (var peer in RegisteredPeers())
         {
-            var oldest = Store.Records.Where(r => !Acknowledged(peer, r.Envelope, Store)).Select(r => r.Envelope.CreatedAt).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
+            var oldest = Store.Records.Where(r => !Acknowledged(peer, r.Stream, r.Envelope.Coordinates.Sequence)).Select(r => r.Envelope.CreatedAt).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
             if (oldest != DateTimeOffset.MaxValue)
             {
                 held[peer.Key] = Now > oldest ? Now - oldest : TimeSpan.Zero;

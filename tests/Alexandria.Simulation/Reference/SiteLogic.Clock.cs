@@ -145,7 +145,7 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>The refusal of a write that the clock, a fence or an unfinished restore forbids, or null.</summary>
-    public Refusal? ReadOnlyRefusal(bool lookAgain = true)
+    public Refusal? ReadOnlyRefusal(bool lookAgain = true, bool replayingMayWrite = false)
     {
         if (Store.Incarnation is null)
         {
@@ -157,7 +157,7 @@ internal sealed partial class SiteLogic
             return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.IncarnationRetired };
         }
 
-        if (Store.Mode == SiteMode.Maintenance)
+        if (Store.Mode == SiteMode.Maintenance && !(replayingMayWrite && !Store.AdoptionRefused))
         {
             return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.Maintenance };
         }
@@ -185,6 +185,30 @@ internal sealed partial class SiteLogic
     public bool IsFenced => Store.Incarnation is { } incarnation && Store.Retired.ContainsKey(incarnation);
 
     // ---- Stamping (T-2, T-3) ----------------------------------------------------------------------
+
+    /// <summary>
+    /// K-2: the running-time counter is persisted at each transaction, so that no reading a site stores exceeds the counter
+    /// it stores (a backup never holds a reading its restored site has yet to reach).
+    /// </summary>
+    public void Checkpoint()
+    {
+        if (Store.Running)
+        {
+            var awake = Monotonic.SinceBootAwake;
+            Store.RunTimeBase += awake - Store.AwakeAtStart;
+            Store.AwakeAtStart = awake;
+        }
+    }
+
+    /// <summary>D-10: notes when each buffered change began to wait for a missing dependency; time waiting as unknown, for skew or as a set under step 9 does not count.</summary>
+    public void NoteWaiting()
+    {
+        var waiting = Buffered().Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build)).ToHashSet();
+        foreach (var record in Store.Records)
+        {
+            record.WaitingSince = waiting.Contains(record) ? record.WaitingSince ?? RunTime : null;
+        }
+    }
 
     /// <summary>T-2, T-3: one HLC for a transaction, above the last the site stamped or accepted.</summary>
     public Hlc Stamp()
@@ -235,13 +259,19 @@ internal sealed partial class SiteLogic
         hlc.PhysicalMilliseconds > Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0) + BoundMilliseconds;
 
     /// <summary>T-4: the buffer is judged again in every exchange: a deferred change that passes the check now is released, and moves the clock.</summary>
-    private HashSet<ChangeRecord> ReleaseDeferred()
+    private HashSet<ChangeRecord> ReleaseDeferred(OriginStream? only = null)
     {
+        // T-4: the deferred changes of a stream are judged again in sequence order; no later change passes while an earlier one is held (D-7).
         var released = new HashSet<ChangeRecord>();
-        foreach (var record in Store.Records.Where(r => r.Deferred).OrderBy(r => r.Arrival).ToList())
+        foreach (var stream in Store.Records.Where(r => r.Deferred && (only is null || r.Stream == only)).Select(r => r.Stream).Distinct().ToList())
         {
-            if (!BeyondSkew(record.Envelope.Hlc))
+            foreach (var record in Store.Records.Where(r => r.Deferred && r.Stream == stream).OrderBy(r => r.Envelope.Coordinates.Sequence).ToList())
             {
+                if (BeyondSkew(record.Envelope.Hlc))
+                {
+                    break;
+                }
+
                 record.Deferred = false;
                 AdvanceTo(record.Envelope.Hlc);
                 released.Add(record);
@@ -251,12 +281,22 @@ internal sealed partial class SiteLogic
         return released;
     }
 
+    /// <summary>T-4, D-7: a change is deferred while an earlier change of its stream is held by the skew check.</summary>
+    private bool EarlierDeferred(ChangeEnvelope change) =>
+        Store.Records.Any(r => r.Deferred && r.Stream == change.Coordinates.Stream && r.Envelope.Coordinates.Sequence < change.Coordinates.Sequence);
+
     /// <summary>T-6: the override passes the changes of one origin deferred for skew through the check as they are, moves the clock to each, and does nothing else.</summary>
     private WriteOutcome<Done> AcceptSkew(AcceptSkew write)
     {
         var origin = Context.Directory.IdOf(write.Origin);
+        var held = Store.Records.Where(r => r.Deferred && r.Envelope.Coordinates.Origin == origin).OrderBy(r => r.Stream).ThenBy(r => r.Envelope.Coordinates.Sequence).ToList();
+        if (held.Count == 0)
+        {
+            return Refused<Done>(RefusalKind.Invalid); // T-6: the override passes only changes deferred for skew, and is refused where the named origin has none.
+        }
+
         var released = new HashSet<ChangeRecord>();
-        foreach (var record in Store.Records.Where(r => r.Deferred && r.Envelope.Coordinates.Origin == origin).OrderBy(r => r.Arrival).ToList())
+        foreach (var record in held)
         {
             record.Deferred = false;
             AdvanceTo(record.Envelope.Hlc);

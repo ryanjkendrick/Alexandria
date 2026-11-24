@@ -625,13 +625,16 @@ internal sealed partial class SiteLogic
             return true;
         }
 
-        if (Store.Spaces.Values.Any(s => SemanticallyActive(rows, row.Source, s.Space) == row.Generation))
+        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, row.Source, s.Space) == row.Generation))
         {
             return true;
         }
 
         return rows.Messages.Values.Any(m => m.Citations.Any(c => c.Generation == row.Generation));
     }
+
+    /// <summary>G-6: a space is served here while it is active or warming; a retired one is not.</summary>
+    private static bool Serves(SpaceAtSite space) => space.Role != EmbeddingSpaceRole.Retired;
 
     /// <summary>P-8, G-6: the semantically active generation of a source in a space is the newest of its generations fully embedded here.</summary>
     private EntityRef? SemanticallyActive(RegisterState rows, EntityRef source, EntityRef space) =>
@@ -720,6 +723,25 @@ internal sealed partial class SiteLogic
             }
         }
 
+        // G-6: a site keeps no vectors in a space it no longer serves; one never given a role for any space removes nothing on that ground.
+        if (Store.Spaces.Count != 0)
+        {
+            foreach (var group in Store.VectorGeneration.Where(e => !(Store.Spaces.TryGetValue(e.Key.Space.Id, out var at) && Serves(at)) && rows.Generations.ContainsKey(e.Value))
+                .GroupBy(e => new SourceInSpace(rows.Generations[e.Value].Source, e.Key.Space)).OrderBy(g => g.Key).ToList())
+            {
+                foreach (var vector in group.Select(e => e.Key).ToList())
+                {
+                    Store.Vectors.Remove(vector);
+                    Store.VectorGeneration.Remove(vector);
+                }
+
+                if (!removed.Contains(group.Key))
+                {
+                    removed.Add(group.Key);
+                }
+            }
+        }
+
         var lacking = LackingNow(rows, projections);
         foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
         {
@@ -733,7 +755,7 @@ internal sealed partial class SiteLogic
 
         var buffered = Buffered();
         var caughtUp = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered)
-            .All(p => p.LastSuccessAt is not null && p.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value));
+            .All(p => p.LastReachedRun is not null && p.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value));
         Store.Due.Clear();
         foreach (var key in lacking.OrderBy(k => k))
         {
@@ -750,9 +772,9 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            var graced = Now - since.Wall >= Context.Settings.EmbeddingGracePeriod && RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod;
+            var graced = RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
             var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
-            var unreachable = peer is not null && Now - (peer.LastSuccessAt ?? since.Wall) >= Context.Settings.OriginUnreachableTimeout;
+            var unreachable = peer is not null && RunTime - (peer.LastReachedRun ?? since.Run) >= Context.Settings.OriginUnreachableTimeout;
             // G-7: a site waits for another site's vectors; a source it is the origin of has none to wait for.
             if (origin == Site || (caughtUp && graced) || unreachable)
             {
@@ -783,7 +805,7 @@ internal sealed partial class SiteLogic
                 ChunksHash = Store.Chunks.TryGetValue(g.Generation.Id, out var held) ? held.Hash : null,
             });
         var active = new Dictionary<SourceInSpace, EntityRef>();
-        foreach (var space in Store.Spaces.Values)
+        foreach (var space in Store.Spaces.Values.Where(Serves))
         {
             foreach (var source in rows.Generations.Values.Select(g => g.Source).Distinct())
             {

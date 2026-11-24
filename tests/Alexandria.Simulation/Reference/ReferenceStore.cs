@@ -130,8 +130,14 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>D-4 step 9: an embedding set waiting for its generation, judged again when a generation of its source is published, embedded or collected.</summary>
     public bool Awaiting { get; set; }
 
-    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting };
+    /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
+    public RunningTime? WaitingSince { get; set; }
+
+    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting, WaitingSince = WaitingSince };
 }
+
+/// <summary>What a pull's answer reported, held until the pull has completed (X-3).</summary>
+internal sealed record PendingPull(IncarnationId By, IReadOnlyDictionary<OriginStream, Sequence> Heads, RuleVersions Rules);
 
 /// <summary>A registered peer (K-4): site-local.</summary>
 internal sealed class PeerRecord
@@ -139,6 +145,9 @@ internal sealed class PeerRecord
     public PeerStatus Status { get; set; } = PeerStatus.Enabled;
 
     public DateTimeOffset? LastSuccessAt { get; set; }
+
+    /// <summary>G-7: the running-time reading when this peer last answered a handshake: how long its origin has been out of reach is measured from it.</summary>
+    public RunningTime? LastReachedRun { get; set; }
 
     public Dictionary<OriginStream, Sequence> Acknowledged { get; set; } = [];
 
@@ -148,6 +157,23 @@ internal sealed class PeerRecord
 
     public bool RefusedAsNotRegistered { get; set; }
 
+    /// <summary>K-1: the incarnation of the peer that reported the acknowledgement above (credited to the one the reporting instance writes under), and the incarnation of this site that recorded it.</summary>
+    public IncarnationId? AcknowledgedBy { get; set; }
+
+    public IncarnationId? AcknowledgedUnder { get; set; }
+
+    /// <summary>X-3: the last completed pull: when (both clocks), under which incarnation of this site, answered by which of the peer, and the heads it reported then.</summary>
+    public RunningTime? PullDoneRun { get; set; }
+
+    public IncarnationId? PullDoneUnder { get; set; }
+
+    public IncarnationId? PullDoneBy { get; set; }
+
+    public Dictionary<OriginStream, Sequence> PullDoneHeads { get; set; } = [];
+
+    /// <summary>An answer of the peer's current incarnation that this site has not yet applied up to: it becomes a completed pull when it has.</summary>
+    public PendingPull? Pending { get; set; }
+
     /// <summary>P-9: the peer's rule version is below this site's minimum compatible version; cleared when an exchange succeeds.</summary>
     public bool BelowMinimum { get; set; }
 
@@ -155,10 +181,18 @@ internal sealed class PeerRecord
     {
         Status = Status,
         LastSuccessAt = LastSuccessAt,
+        LastReachedRun = LastReachedRun,
         Acknowledged = new(Acknowledged),
         ReportedHeads = new(ReportedHeads),
         ReportedRules = ReportedRules,
         RefusedAsNotRegistered = RefusedAsNotRegistered,
+        AcknowledgedBy = AcknowledgedBy,
+        AcknowledgedUnder = AcknowledgedUnder,
+        PullDoneRun = PullDoneRun,
+        PullDoneUnder = PullDoneUnder,
+        PullDoneBy = PullDoneBy,
+        PullDoneHeads = new(PullDoneHeads),
+        Pending = Pending,
         BelowMinimum = BelowMinimum,
     };
 }
@@ -216,6 +250,9 @@ internal sealed class ReferenceStore
 
     /// <summary>T-5: after a reboot, a restore or a seed, the time is further ahead than the bound and nothing has corroborated it.</summary>
     public bool Awaiting { get; set; }
+
+    /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
+    public RunningTime? WaitingSince { get; set; }
 
     /// <summary>T-8: the origin of the received change that last carried the HLC ahead of the wall clock, or this site.</summary>
     public SiteId? ClockAheadOrigin { get; set; }

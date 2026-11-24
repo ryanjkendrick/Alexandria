@@ -50,12 +50,10 @@ internal sealed partial class SiteLogic
             return null;
         }
 
-        return Store.Retired.TryGetValue(stream.Incarnation, out var retired)
-            ? (retired.Site == Site ? retired.Fence : new Sequence(Math.Min(head.Value, retired.Fence.Value)))
-            : head;
+        return head; // I-7: the mark is what a holder in reach has received, never a fence.
     }
 
-    /// <summary>The high-water mark captured at the start of the replay (step 4): the peer's current sequences and fences, and the fences of this site's own retired streams.</summary>
+    /// <summary>The high-water mark captured at the start of the replay (step 4): what a holder in reach has received: the peer's current sequences (never a fence, I-7).</summary>
     private void CaptureHighWaterMark(IEnumerable<KeyValuePair<OriginStream, Sequence>> heads)
     {
         Store.HighWaterMark.Clear();
@@ -64,15 +62,6 @@ internal sealed partial class SiteLogic
             if (MarkFor(stream, head) is { } mark)
             {
                 Store.HighWaterMark[stream] = mark;
-            }
-        }
-
-        foreach (var (incarnation, retired) in Store.Retired.Where(r => r.Value.Site == Site))
-        {
-            var stream = new OriginStream(Site, incarnation);
-            if (!Store.HighWaterMark.ContainsKey(stream) && retired.Fence > Received(stream))
-            {
-                Store.HighWaterMark[stream] = retired.Fence;
             }
         }
     }
@@ -107,9 +96,9 @@ internal sealed partial class SiteLogic
         // I-6: merge what the peer reports before adopting.
         foreach (var entry in peer?.Entries ?? [])
         {
-            if (entry.Hlc is { } hlc)
+            if (entry.Hlc is { } hlc && entry.Site == Site)
             {
-                AdvanceTo(hlc);
+                AdvanceTo(hlc); // I-6: only the adoption HLCs of this site's own incarnations; another site's clock reaches this one only through changes that pass the skew check.
             }
         }
 
@@ -338,7 +327,7 @@ internal sealed partial class SiteLogic
         if (Store.HwmUnknown)
         {
             // The peer could not be reached when the replay began: its sequences are known from the first exchange since.
-            var peers = Store.Peers.Values.Where(p => p.LastSuccessAt is not null).ToList();
+            var peers = Store.Peers.Values.Where(p => p.LastReachedRun is not null).ToList();
             if (peers.Count == 0)
             {
                 Store.RestoreStep = RestoreStep.Replaying;

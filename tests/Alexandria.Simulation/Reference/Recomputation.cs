@@ -460,6 +460,22 @@ internal static class Recomputation
                         new(Payload.Str(body, "Title"), hlc)));
                     break;
                 case ("Message", "Create"):
+                    if (messages.TryGetValue(id, out var heldMessage))
+                    {
+                        // D-7, X-7: the creation received in its redacted form, onto a row held whole, redacts the row; a redaction is taken and never undone.
+                        if (body["Redacted"] is { } already && (bool)already && !heldMessage.IsRedacted)
+                        {
+                            messages[id] = heldMessage with
+                            {
+                                IsRedacted = true,
+                                Content = null,
+                                Citations = new ValueList<CitationView>(heldMessage.Citations.Select(c => c with { QuotedText = string.Empty })),
+                            };
+                        }
+
+                        break;
+                    }
+
                     messages.TryAdd(id, new MessageView(
                         change.Entity,
                         Payload.Reference(body, "Conversation"),

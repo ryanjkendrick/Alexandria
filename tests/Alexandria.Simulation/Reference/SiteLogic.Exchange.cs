@@ -193,6 +193,7 @@ internal sealed partial class SiteLogic
             ["Kind"] = kind,
             ["Wall"] = Now.UtcTicks,
             ["Rules"] = RulesJson(),
+            ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture), // K-1: a report is credited to the incarnation the reporting instance writes under.
             ["Acks"] = Payload.WriteMap(Streams().Select(s => KeyValuePair.Create(s, Applied(s, buffered)))),
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
@@ -246,9 +247,18 @@ internal sealed partial class SiteLogic
 
             peer.BelowMinimum = false;
 
-            peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
             fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
+
+            // K-1: a report is kept only from the incarnation this site knows as the peer's current one, once it has merged what the request says of incarnations.
+            var by = request["By"] is { } named ? new IncarnationId(Guid.Parse((string)named!)) : (IncarnationId?)null;
+            if (by is { } reporter && (!Store.CurrentIncarnations.TryGetValue(caller, out var known) || known.Incarnation == reporter))
+            {
+                peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
+                peer.AcknowledgedBy = reporter;
+                peer.AcknowledgedUnder = Store.Incarnation;
+                peer.ReportedRules = theirs; // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
+            }
         }
 
         return new JsonObject
@@ -257,8 +267,33 @@ internal sealed partial class SiteLogic
             ["Wall"] = Now.UtcTicks,
             ["Rules"] = RulesJson(),
             ["Fenced"] = fenced,
+            ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture),
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
+    }
+
+    /// <summary>
+    /// X-3: a pull has completed when the peer has answered it and this site has applied up to the heads the peer reported in it;
+    /// it is recorded with the incarnation of this site that completed it and the peer's that answered, on both clocks.
+    /// </summary>
+    public void CompletePull(SiteId peerSite)
+    {
+        if (!Store.Peers.TryGetValue(peerSite, out var peer) || peer.Pending is not { } pending)
+        {
+            return;
+        }
+
+        var buffered = Buffered();
+        if (pending.Heads.All(h => Applied(h.Key, buffered) >= h.Value))
+        {
+            peer.LastSuccessAt = Now;
+            peer.PullDoneRun = RunTime;
+            peer.PullDoneUnder = Store.Incarnation;
+            peer.PullDoneBy = pending.By;
+            peer.PullDoneHeads = new Dictionary<OriginStream, Sequence>(pending.Heads);
+            peer.ReportedRules = pending.Rules;
+            peer.Pending = null;
+        }
     }
 
     /// <summary>I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds.</summary>
@@ -319,9 +354,20 @@ internal sealed partial class SiteLogic
             peer.RefusedAsNotRegistered = false;
             peer.BelowMinimum = false;
             Store.DeregisteredByPeer = false;
-            peer.LastSuccessAt = Now;
-            peer.ReportedRules = ReadRules(answer["Rules"]!);
-            peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+            peer.LastReachedRun = RunTime;
+
+            // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
+            // an answer from any other instance delivers its changes and records nothing of the peer.
+            var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
+            if (answeredBy is { } incarnation && Store.CurrentIncarnations.TryGetValue(peerSite, out var current) && current.Incarnation == incarnation)
+            {
+                peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+                peer.Pending = new PendingPull(incarnation, peer.ReportedHeads, ReadRules(answer["Rules"]!));
+            }
+            else
+            {
+                peer.Pending = null;
+            }
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.
