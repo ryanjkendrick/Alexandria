@@ -17,9 +17,11 @@ and the one place the model does not write its rows out as bytes.
 `ISiteProduct` (no instance): `CreateHost` P0-8; `Model` P0-9 (the tables, read from the EF Core
 model with the role each column is mapped with, and the change types the handlers register with
 their rows of the X-9 table), extended by each package that adds a table or a handler, and since
-P0-13 the removals the purge rules declare; `DescribeSeed` and `FindText` in a seed P0-11 (the
-seed's rows read as the host reads an instance's, and every text value of every column);
-`FindText` in a database P0-13 (every column of every row of every table, as the column stores it).
+P0-13 the removals the purge rules declare (since P0-14 a conversation's purge, removing
+conversations and messages, and the message's column `IsRedacted`); `DescribeSeed` and `FindText`
+in a seed P0-11 (the seed's rows read as the host reads an instance's, and every text value of
+every column); `FindText` in a database P0-13 (every column of every row of every table, as the
+column stores it).
 
 | `ISiteHost` member | Product procedure | Package |
 |---|---|---|
@@ -30,7 +32,8 @@ seed's rows read as the host reads an instance's, and every text value of every 
 | | built in P0-10: `AcceptSkew` (the override of T-6) | P0-10 |
 | | built in P0-12: `Delete`, `Restore`, and `AddRevision` through the editor or the API | P0-12 |
 | | built in P0-13: `Expunge` of named projects, pages, documents, revisions, versions and attachments | P0-13 |
-| | `Expunge` of conversations and of a principal's conversations, `DeleteConversation`, `DismissConversationFlag` P0-14; derived-data writes P0-15; deregistration P0-16 | |
+| | built in P0-14: `Expunge` of named conversations and of every conversation of a principal, `DeleteConversation`, `DismissConversationFlag` | P0-14 |
+| | derived-data writes P0-15; deregistration P0-16 | |
 | `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
 | `SetBuild` | unknown types and removal versions P0-9; the re-projection of a changed rule version P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
@@ -41,12 +44,12 @@ seed's rows read as the host reads an instance's, and every text value of every 
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
 | `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
 | `RestoreBackup`, `EnableReplication` | the load and adoption of a restore, its isolated and degraded openings; enabling after isolation, with a fresh adoption where the peer holds a higher incarnation | P0-11 |
-| `State` | registers P0-9 (purge set and revision stubs P0-13, derived rows P0-15); projections P0-12 (orphaning P0-13, per source P0-15) | P0-9 |
+| `State` | registers P0-9 (purge set and revision stubs P0-13, a message's redaction P0-14, derived rows P0-15); projections P0-12 (orphaning P0-13, per source P0-15) | P0-9 |
 | `Removals` | the record of every removal of a replicated row, kept where rows are stored; the purge's removals, each naming its purge, P0-13 | P0-9 |
 | `RecomputedProjections`, `Derived` | P0-12; P0-15 | P0-12 |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
 | | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13 (redacted P0-14; stubs without a purge P0-16) | P0-8 |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13; the form redacted and the conversations flagged for a further request P0-14 (stubs without a purge P0-16) | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -218,6 +221,50 @@ again, the expunge merges what it purged and purges the rest. `FindText` in a da
 every column of every row of every table through EF Core, as the column stores it
 (`EfSiteStore.FindText`). `Log` reports a stub as `Stub` and a message change citing a purged
 source as `QuotedTextBlanked`.
+
+**As built in P0-14.** A message row has `IsRedacted`, and its `Content` is null exactly when it is
+set; a message's payload (`MessagePayload`) has the same member, and the redacted form of the payload
+has no content and no quoted text, everything else as written. A message is redacted, never by a
+change of its own, at each of these moments: when it is stored, received or written locally, and a
+prompt source of it, or the page or document the source belongs to, has a purge row with the
+expunged flag (`PurgeForms.Stored`, the one place a message is judged on arrival); when it is stored
+from a change received already in the redacted form, which is taken as it is
+(`PurgeForms.Stored` keeps the form and drops any content it carries); when a purge is applied or
+merged and the row it leaves carries the flag, whichever purge of the entity arrived first
+(`PurgeRule.Apply` rewrites the rows, `PurgeLog.Apply` the payloads, buffered ones included); and
+when the creation of a message the site holds whole is replayed to it in the redacted form, as to a
+seeded site whose seed held the row (`AssistantRules.CreateMessage`, recorded `Applied` since it alters the row; a replay that alters nothing stays `Replayed`). Only a
+build that reads a change decides its form: one waiting as unknown (D-9) is stored as it came and is
+left alone by the purges applied while it waits (`PurgeForms.Readable`; a site's own changes and
+those it applied are always rewritten), and whenever a buffered change is judged again (every
+exchange's handshake, the batches of its stream, a release by an arrival, the override of T-6),
+`Receiver.JudgeAgain` derives its form again from the purge set as it stands, under the exclusion,
+and the log keeps that form in the same transaction, whatever the verdict. A redaction is never
+undone. `Log` reports a message change whose stored payload is in the redacted
+form as `Redacted`, before `QuotedTextBlanked`; a site serves and seeds what it stores.
+
+A conversation's purge is a rule of `PurgeRules`: it removes the conversation's row and every
+message of it (their citations are in the message rows), each removal recorded with the purge as
+its cause, leaves no stub row, and `PurgeLog` makes stubs of the changes in its scope, buffered ones
+leaving the buffer as no-ops; a received one is no longer unknown. `Write(DeleteConversation)` is one
+transaction: the purge, reason `OwnerDelete` with no actor, then an activity audit event. An expunge
+of named conversations is the expunge of named entities (`PurgeTarget` names a conversation's root as
+itself). `Write(Expunge)` of a principal's conversations calls `SiteService.ExpungeConversationsOf`: a
+check that writes nothing (the principal held, a reason, a period that does not end before it
+begins), then one transaction after another, each looking under the exclusion for a conversation of
+the principal within the request's limits (`ConversationRequests.NextHeld`): one found is purged,
+an expunge; none found, the request's administrative audit event is written in that transaction,
+carrying the principal, the limits, the reason and the purges. So a conversation created at the
+issuing site before the audit event is purged by the request. Stopped part way it keeps, audits and
+reports as an expunge of entities does. A conversation falls within a period when one of its
+messages has its creation time within it, bounds included. The flags are computed where they are
+read (`ConversationRequests.Flags`, in `Report`) from conversation rows, messages and the audit
+events of requests and dismissals: a conversation held, owned by the request's principal, created
+below the request's HLC and within its limits, and named with that request by no dismissal.
+`Write(DismissConversationFlag)` judges the flag under the exclusion and writes an administrative
+audit event naming the conversation and the request; one not raised is refused as invalid. The
+storage gained queries of conversations by owner, messages by conversation and audit events by
+action, each with an index.
 
 ## What must exist before a test can run
 

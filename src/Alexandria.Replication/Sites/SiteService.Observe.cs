@@ -59,9 +59,10 @@ public sealed partial class SiteService
     /// computed now with its figure and never latched, and the figure of the first always (T-8);
     /// the lag of every stream of which something is applied, zero when its applied
     /// watermark has reached the head the peer last reported and otherwise the wall clock less the
-    /// creation time of the change at the watermark, never negative (T-7); and, from the rule
+    /// creation time of the change at the watermark, never negative (T-7); from the rule
     /// versions the peers last reported, one alert per peer below this build's minimum and whether
-    /// the claim of equal projections is suspended (P-9).
+    /// the claim of equal projections is suspended (P-9); and the conversations flagged for a
+    /// further request, each with the request that flags it (X-8).
     /// </summary>
     public Task<SiteReportObservation> ObserveReport(CancellationToken cancellationToken = default) =>
         _store.Read(
@@ -147,6 +148,7 @@ public sealed partial class SiteService
                     Lag = new ValueMap<OriginStream, TimeSpan>(lag),
                     HlcAheadOfWallClock = ahead,
                     ProjectionsMayDiffer = differ,
+                    ConversationFlags = await ConversationRequests.Flags(reader, cancellationToken),
                 };
             },
             cancellationToken);
@@ -203,9 +205,9 @@ public sealed partial class SiteService
 
     /// <summary>
     /// Every change row this site stores, by origin, incarnation and sequence, each with the form it
-    /// is stored in: a stub (X-2, X-5); a message whose citation has a purged source or root, its
-    /// quoted text blank (X-5), which X-5 makes exactly the state of the purge set here; or whole.
-    /// The redacted form of an expunge (X-7) arrives with package P0-14.
+    /// is stored in: a stub (X-2, X-5, X-8); a message in the redacted form of an expunge, as its
+    /// stored payload says (X-7); a message whose citation has a purged source or root, its quoted
+    /// text blank (X-5), which X-5 makes exactly the state of the purge set here; or whole.
     /// </summary>
     public Task<IReadOnlyList<LoggedChange>> ObserveLog(CancellationToken cancellationToken = default) =>
         _store.Read(
@@ -215,6 +217,7 @@ public sealed partial class SiteService
                 return (IReadOnlyList<LoggedChange>)[.. (await reader.Changes(cancellationToken)).Select(row => new LoggedChange(
                     row,
                     row.IsStub ? StoredChangeForm.Stub
+                    : PurgeForms.IsRedacted(row.ToEnvelope()) ? StoredChangeForm.Redacted
                     : PurgeForms.CitesPurged(row.ToEnvelope(), purged) ? StoredChangeForm.QuotedTextBlanked
                     : StoredChangeForm.Whole))];
             },

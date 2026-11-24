@@ -262,6 +262,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(a => a.TargetType).Role(ColumnRole.History);
             e.Property(a => a.TargetId).Role(ColumnRole.Reference);
             e.Property(a => a.Details).Role(ColumnRole.History);
+            e.HasIndex(a => a.Action);
         });
         Replicated<GlobalSettingRow>(modelBuilder, "GlobalSetting", s => s.Id, RowIdentity.Derived, e =>
         {
@@ -480,13 +481,18 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(c => c.CreatedHlc).Role(ColumnRole.History);
             e.Property(c => c.FieldHlcs).Role(ColumnRole.FieldClocks);
             e.Property(c => c.UpdatedHlc).Role(ColumnRole.FieldClocks);
+            e.HasIndex(c => c.OwnerId);
         });
+
+        // A message is history (R-5), changed only as a purge defines: its citations' quoted text
+        // blanked (X-5), and the whole message redacted by an expunge (X-7), which IsRedacted marks.
         Replicated<MessageRow>(modelBuilder, "Message", m => m.Id, RowIdentity.Random, e =>
         {
             e.Property(m => m.Id).Role(ColumnRole.Key);
             e.Property(m => m.ConversationId).Role(ColumnRole.Reference);
             e.Property(m => m.Role).Role(ColumnRole.History);
             e.Property(m => m.Content).Role(ColumnRole.History);
+            e.Property(m => m.IsRedacted).Role(ColumnRole.History);
             e.Property(m => m.CreatedAt).Role(ColumnRole.History);
             e.Property(m => m.Hlc).Role(ColumnRole.History);
             e.Property(m => m.AuthorId).Role(ColumnRole.Reference);
@@ -495,6 +501,7 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.Property(m => m.Outcome).Role(ColumnRole.History);
             e.Property(m => m.PromptSources).Role(ColumnRole.History);
             e.Property(m => m.Citations).Role(ColumnRole.History);
+            e.HasIndex(m => m.ConversationId);
         });
     }
 

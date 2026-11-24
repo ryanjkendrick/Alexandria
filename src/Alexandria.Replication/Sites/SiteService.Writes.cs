@@ -110,8 +110,8 @@ public sealed partial class SiteService
         Run(new SetGlobalSettingWrite(_environment, CurrentRunTime, actor.Id, key, value), cancellationToken);
 
     /// <summary>
-    /// An expunge by a System Administrator (X-7, X-4): of each named project, page, document,
-    /// revision, version or attachment, one purge in a transaction of its own; for a project, one per
+    /// An expunge by a System Administrator (X-7, X-4, X-8): of each named project, page, document,
+    /// revision, version, attachment or conversation, one purge in a transaction of its own; for a project, one per
     /// page and document it holds here, looking again before each, then the project's own once it
     /// holds nothing more; then an administrative audit event with the reason, after them. Single
     /// revisions, versions and attachments are purged first, then pages and documents, then projects,
@@ -179,28 +179,100 @@ public sealed partial class SiteService
     /// written if the site accepts it, naming the purges it issued, and the outcome carries the
     /// refusal with the purges and the changes committed, the audit event's included when written.
     /// </summary>
-    private async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay(
+    private Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay(
         EntityRef actor,
         IReadOnlyList<EntityRef> named,
         List<EntityRef> purged,
         List<ChangeEnvelope> changes,
         string reason,
         WriteRefusal stopped,
-        CancellationToken cancellationToken)
+        CancellationToken cancellationToken) =>
+        StoppedPartWay(purged, changes, stopped, () => Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken));
+
+    /// <summary>
+    /// A series of purges stopped by <paramref name="stopped"/> before one of them (X-7): with nothing
+    /// committed, the refusal alone; otherwise the audit event <paramref name="audit"/> writes, if the
+    /// site accepts it, and the refusal with the purges and the changes committed, in order.
+    /// </summary>
+    private static async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> StoppedPartWay<TAudit>(
+        List<EntityRef> purged,
+        List<ChangeEnvelope> changes,
+        WriteRefusal stopped,
+        Func<Task<LocalWriteOutcome<TAudit>>> audit)
     {
         if (purged.Count == 0)
         {
             return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(stopped);
         }
 
-        var audit = await Run(new ExpungeAuditWrite(_environment, CurrentRunTime, actor.Id, named, purged, reason), cancellationToken);
-        if (audit.IsCommitted)
+        var written = await audit();
+        if (written.IsCommitted)
         {
-            changes.AddRange(audit.Changes);
+            changes.AddRange(written.Changes);
         }
 
         return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, stopped, changes, null);
     }
+
+    /// <summary>The owner's delete of a conversation (X-8): its purge and an activity audit event, final at once.</summary>
+    public Task<LocalWriteOutcome<bool>> DeleteConversation(EntityRef actor, EntityId conversation, CancellationToken cancellationToken = default) =>
+        Run(new DeleteConversationWrite(_environment, CurrentRunTime, _build, actor.Id, conversation), cancellationToken);
+
+    /// <summary>
+    /// An administrator's request for every conversation of a principal (X-8, X-4, X-7): a check that
+    /// writes nothing, then one transaction after another, each looking again under the exclusion at
+    /// what the site holds: while it holds a conversation of the principal within the request's
+    /// limits, the expunge of one of them; once it holds none, the request's administrative audit
+    /// event, whose HLC the flag compares with. The result is the conversations purged, in the order
+    /// of their changes. A request refused at its check, or before its first purge commits, keeps
+    /// nothing. One stopped after a purge has committed, the site having turned read-only between
+    /// its transactions, keeps its purges, which are final, still writes its audit event if the site
+    /// accepts it, and reports the refusal with the purges and the changes committed; issued again
+    /// it purges what is left, and a conversation it purged already is no longer held.
+    /// </summary>
+    public async Task<LocalWriteOutcome<IReadOnlyList<EntityRef>>> ExpungeConversationsOf(
+        EntityRef actor, ConversationRequest request, string reason, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        var check = await Run(new ConversationRequestCheck(_environment, CurrentRunTime, request, reason), cancellationToken);
+        if (check.Refusal is { } refused)
+        {
+            return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(refused);
+        }
+
+        var purged = new List<EntityRef>();
+        var changes = new List<ChangeEnvelope>();
+        while (true)
+        {
+            var step = await Run(new ConversationRequestWrite(_environment, CurrentRunTime, _build, actor.Id, request, reason, [.. purged], auditOnly: false), cancellationToken);
+            if (step.Refusal is { } stopped)
+            {
+                return await StoppedPartWay(
+                    purged,
+                    changes,
+                    stopped,
+                    () => Run(new ConversationRequestWrite(_environment, CurrentRunTime, _build, actor.Id, request, reason, [.. purged], auditOnly: true), cancellationToken));
+            }
+
+            changes.AddRange(step.Changes);
+            if (step.Result!.Purged is { } conversation)
+            {
+                if (purged.Contains(conversation))
+                {
+                    throw new InvalidOperationException($"The purge of {conversation} left its row: a conversation's purge removes it (X-8).");
+                }
+
+                purged.Add(conversation);
+                continue;
+            }
+
+            return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, null, changes, step.Hlc);
+        }
+    }
+
+    /// <summary>An administrator's dismissal of a conversation's flag for one request (X-8): an administrative audit event.</summary>
+    public Task<LocalWriteOutcome<EntityRef>> DismissConversationFlag(EntityRef actor, EntityId conversation, EntityId request, CancellationToken cancellationToken = default) =>
+        Run(new DismissConversationFlagWrite(_environment, CurrentRunTime, actor.Id, conversation, request), cancellationToken);
 
     /// <summary>Enables or disables a registered peer, with its audit event (K-4).</summary>
     public Task<LocalWriteOutcome<long>> EnablePeer(EntityRef actor, SiteId peer, bool enabled, CancellationToken cancellationToken = default) =>

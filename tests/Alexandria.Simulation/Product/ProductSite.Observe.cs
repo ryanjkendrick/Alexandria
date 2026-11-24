@@ -98,6 +98,8 @@ public sealed partial class ProductSiteHost
             HlcAheadOfWallClock = seen.HlcAheadOfWallClock,
             ProjectionsMayDiffer = seen.ProjectionsMayDiffer,
             Orphaned = new ValueSet<EntityRef>(orphans),
+            ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(
+                seen.ConversationFlags.Select(f => new FlaggedConversation(f.Conversation, f.Request))),
         };
     }
 
@@ -255,7 +257,7 @@ public sealed partial class ProductSiteHost
                 To<MessageRole>(m.Role),
                 m.Hlc,
                 m.Origin,
-                IsRedacted: false,
+                m.IsRedacted,
                 new ValueList<PromptSource>(m.PromptSources.Select(p => new PromptSource(p.Source, p.Root))),
                 new ValueList<CitationView>(m.Citations.Select(c => new CitationView(c.Index, c.Source, c.Root, c.Generation, c.Ordinal, c.QuotedText))))
             {

@@ -98,18 +98,21 @@ public sealed class StampedWriter
             blobHashes ?? ValueSet<ContentHash>.Empty,
             isStub: false,
             revisionGraph);
-        return Log(change, rule);
+        return Log(change, rule, null);
     }
 
     /// <summary>
     /// Logs a purge (X-1): its scope is empty (X-9); it carries the removal version this build
     /// implements for the entity's kind (D-9), the root whose purge lock it takes and, for a revision
     /// or version, the revision's stub (X-6). Its rule merges it into the purge set and removes what
-    /// X-5 lists, and its effects on the log and the buffer follow in the same transaction.
+    /// X-5 lists, and its effects on the log and the buffer follow in the same transaction, as
+    /// <paramref name="build"/> reads what they touch: a message waiting as a change of a type it does
+    /// not know is left for its judgement again (D-9).
     /// </summary>
     public Task<ChangeEnvelope> RecordPurge(
-        EntityRef entity, PurgePayload payload, EntityId? actor, RemovalVersion removalVersion, EntityRef root, RevisionStub? stub)
+        EntityRef entity, PurgePayload payload, EntityId? actor, BuildProfile build, EntityRef root, RevisionStub? stub)
     {
+        ArgumentNullException.ThrowIfNull(build);
         var rule = RuleOf(new ChangeType(entity.Kind, OperationKind.Purge));
         var change = new ChangeEnvelope(
             Environment.NewChangeId(),
@@ -125,10 +128,10 @@ public sealed class StampedWriter
             actor,
             ValueSet<ContentHash>.Empty,
             isStub: false,
-            removalVersion: removalVersion,
+            removalVersion: build.RemovalVersionOf(entity.Kind),
             purgeRoot: root,
             purgedRevision: stub);
-        return Log(change, rule);
+        return Log(change, rule, build);
     }
 
     /// <summary>
@@ -151,10 +154,11 @@ public sealed class StampedWriter
 
     /// <summary>
     /// Stores the change in the form this site keeps it (X-5: a citation of a purged source has blank
-    /// quoted text, in the row and in the payload), applies it by its rule, carries out what a purge
-    /// does to the log and the buffer, and brings the projections up to date (P-1).
+    /// quoted text; X-7: a message that drew on an expunged source is redacted; in the row and in the
+    /// payload), applies it by its rule, carries out what a purge does to the log and the buffer, as
+    /// <paramref name="build"/> reads them, and brings the projections up to date (P-1).
     /// </summary>
-    private async Task<ChangeEnvelope> Log(ChangeEnvelope logged, ChangeRule rule)
+    private async Task<ChangeEnvelope> Log(ChangeEnvelope logged, ChangeRule rule, BuildProfile? build)
     {
         var cancellationToken = _apply.CancellationToken;
         foreach (var entity in logged.PurgeScope.Entities)
@@ -166,7 +170,7 @@ public sealed class StampedWriter
             }
         }
 
-        var change = await PurgeForms.Stored(Data, logged, cancellationToken);
+        var change = await PurgeForms.Stored(Data, logged, null, cancellationToken);
         Data.AddChange(ChangeRow.From(change, Stamp.WallClock, RunTime));
         _logged.Add(change);
         _apply.TakeWritten();
@@ -183,7 +187,7 @@ public sealed class StampedWriter
         {
             // Buffered changes of the purged entity leave the buffer as stubs (X-5): the applied
             // watermarks of their streams move past them now (D-5).
-            var left = await PurgeLog.Apply(Data, change, cancellationToken);
+            var left = await PurgeLog.Apply(Data, change, build ?? throw new InvalidOperationException("A purge is logged through RecordPurge, with the build that applies it."), cancellationToken);
             await Watermarks.Update(Data, left.Select(l => l.Coordinates.Stream), cancellationToken);
         }
 
