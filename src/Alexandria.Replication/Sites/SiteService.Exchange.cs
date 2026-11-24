@@ -46,6 +46,9 @@ public sealed record HandshakeResult(ExchangeOutcome Outcome)
 /// <summary>What a pull, or one batch of it, did; for a whole pull, whether either side fenced itself in its handshake (I-8).</summary>
 public sealed record PullResult(ExchangeOutcome Outcome, IReadOnlyList<ReceivedChange> Delivered, IReadOnlyList<ReceivedChange> FromBuffer)
 {
+    /// <summary>The generations whose chunk sets the exchange obtained under G-8.</summary>
+    public IReadOnlyList<EntityRef> ChunkSetsObtained { get; init; } = [];
+
     public bool ResponderFenced { get; init; }
 
     public bool PullerFenced { get; init; }
@@ -117,7 +120,7 @@ public sealed partial class SiteService
 
         var chunks = await PullChunkSets(peer, link, cancellationToken);
         fromBuffer.AddRange(chunks.FromBuffer);
-        return Result(chunks.Outcome);
+        return Result(chunks.Outcome) with { ChunkSetsObtained = chunks.ChunkSetsObtained };
     }
 
     /// <summary>
@@ -156,7 +159,7 @@ public sealed partial class SiteService
         switch (await Ask(link, request, cancellationToken))
         {
             case PullAnswer answer:
-                return await _store.Transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
+                return await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
             case RefusedAnswer refused:
                 return new HandshakeResult(await Refused(peer, refused, cancellationToken));
             default:
@@ -236,7 +239,7 @@ public sealed partial class SiteService
         foreach (var segment in segments)
         {
             var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
-            var applied = await _store.Transactions.Run(
+            var applied = await _transactions.Run(
                 new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted),
                 cancellationToken);
             received.AddRange(applied.Received);
@@ -258,16 +261,38 @@ public sealed partial class SiteService
         public void Judged(int count, int inTransaction) => observer.Judged(offset + count, total);
     }
 
-    /// <summary>The last part of an exchange: the chunk sets asked for under G-8, which arrive with package P0-15.</summary>
-    public Task<PullResult> PullChunkSets(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default) =>
-        Task.FromResult(PullResult.Of(ExchangeOutcome.Completed));
+    /// <summary>
+    /// The last part of an exchange (G-8): this site asks its peer for the chunk sets it wants, and
+    /// stores those served under the hash its rows record, recording each the peer could not supply.
+    /// An exchange that wants none asks nothing.
+    /// </summary>
+    public async Task<PullResult> PullChunkSets(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        var wanted = await _store.ReadConsistent(reader => WantedChunkSets(reader, cancellationToken), cancellationToken);
+        if (wanted.Count == 0)
+        {
+            return PullResult.Of(ExchangeOutcome.Completed);
+        }
+
+        switch (await Ask(link, new ChunkSetsRequest(_environment.WallClock.GetUtcNow(), wanted), cancellationToken))
+        {
+            case ChunkSetsAnswer answer:
+                var (obtained, fromBuffer) = await _transactions.Run(new ObtainChunkSets(this, wanted, answer.Served), cancellationToken);
+                return new PullResult(ExchangeOutcome.Completed, [], fromBuffer) { ChunkSetsObtained = obtained };
+            case RefusedAnswer refused:
+                return PullResult.Of(await Refused(peer, refused, cancellationToken));
+            default:
+                return PullResult.Of(ExchangeOutcome.Unreachable);
+        }
+    }
 
     /// <summary>
     /// A change that came from no stream, as a faulty or hostile peer would send one: admitted and
     /// judged like any received change, in a transaction of its own, moving no cursor (D-7).
     /// </summary>
     public Task<BatchResult> ReceiveOutOfStream(ChangeEnvelope change, CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(
+        _transactions.Run(
             new ReceiveTransaction([change], null, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, null),
             cancellationToken);
 
@@ -301,7 +326,7 @@ public sealed partial class SiteService
         };
         if (error is { } recorded)
         {
-            await _store.Transactions.Run(new PeerUpdate(peer, p => p with { LastError = recorded }), cancellationToken);
+            await _transactions.Run(new PeerUpdate(peer, p => p with { LastError = recorded }), cancellationToken);
         }
 
         return outcome;
@@ -359,6 +384,7 @@ public sealed partial class SiteService
                     row with
                     {
                         LastSuccessAt = now.WallClock,
+                        LastSuccessRunTime = site.CurrentRunTime(),
                         LastError = null,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
@@ -378,6 +404,7 @@ public sealed partial class SiteService
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
             await receiver.UpdateWatermarks();
+            await receiver.RefreshActivity();
             return TransactionEnd<HandshakeResult>.Committed(
                 new HandshakeResult(ExchangeOutcome.Completed)
                 {
@@ -477,8 +504,9 @@ public sealed partial class SiteService
             : ReplicationMessage.TryFromBytes(request) switch
             {
                 IncarnationsRequest => await _store.ReadConsistent(reader => ServeIncarnations(reader, caller, cancellationToken), cancellationToken),
-                PullRequest pull => await _store.Transactions.Run(new ResponderHandshake(this, caller, pull), cancellationToken),
+                PullRequest pull => await _transactions.Run(new ResponderHandshake(this, caller, pull), cancellationToken),
                 ChangesRequest batch => await _store.ReadConsistent(reader => Serve(reader, caller, batch, cancellationToken), cancellationToken),
+                ChunkSetsRequest chunks => await _store.ReadConsistent(reader => ServeChunkSets(reader, caller, chunks, cancellationToken), cancellationToken),
                 _ => new RefusedAnswer(now, RefusalReason.Malformed),
             };
         return answer.ToBytes();

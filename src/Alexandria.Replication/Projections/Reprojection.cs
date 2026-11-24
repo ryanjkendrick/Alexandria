@@ -84,11 +84,18 @@ public static class Reprojection
             projectStates[project.Id] = new ProjectState(key.Key, key.Taken, liveness.IsDeleted, liveness.HasUnseenContent);
         }
 
+        // P-8 and G-5, per source, over the currency and liveness just computed.
+        var sources = await SourceProjections.Compute(
+            reader,
+            SourceProjections.Of(pages, documents, revisions, versions, attachments, content, attachmentIsDeleted, id => projectStates.GetValueOrDefault(id)?.IsDeleted == true),
+            cancellationToken);
+
         return new ProjectionSnapshot(
             new ValueMap<EntityId, ProjectState>(projectStates),
             new ValueMap<EntityId, TreePlacement>(tree),
             new ValueMap<EntityId, ContentState>(content),
-            new ValueMap<EntityId, bool>(attachmentIsDeleted));
+            new ValueMap<EntityId, bool>(attachmentIsDeleted),
+            sources);
     }
 
     /// <summary>

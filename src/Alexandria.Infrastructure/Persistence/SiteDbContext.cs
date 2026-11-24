@@ -27,7 +27,8 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         typeof(ProjectMembershipRow), typeof(LocalGroupMembershipRow), typeof(ModelProfileRow),
         typeof(ProjectModelPolicyRow), typeof(ProjectModelPolicyEntryRow), typeof(ModelProfileAccessRow),
         typeof(ModelProfileAccessEntryRow), typeof(ConversationRow), typeof(MessageRow), typeof(GlobalSettingRow),
-        typeof(PurgedEntityRow),
+        typeof(ChunkingConfigurationRow), typeof(EmbeddingSpaceRow), typeof(DerivationGenerationRow), typeof(ChunkRow),
+        typeof(EmbeddingRow), typeof(PurgedEntityRow),
     ];
 
     /// <summary>The causes declared for the replicated rows removed in this context and not yet saved.</summary>
@@ -103,7 +104,74 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         Identity(modelBuilder);
         Portal(modelBuilder);
         Assistant(modelBuilder);
+        Derived(modelBuilder);
         Purge(modelBuilder);
+    }
+
+    private static void Derived(ModelBuilder modelBuilder)
+    {
+        // Content-addressed and immutable (G-2, N-2): two creations are one row, whose fields follow
+        // the creation that wins (N-3).
+        Replicated<ChunkingConfigurationRow>(modelBuilder, "ChunkingConfiguration", c => c.Id, RowIdentity.Derived, e =>
+        {
+            e.Property(c => c.Id).Role(ColumnRole.Key);
+            e.Property(c => c.Tokenizer).Role(ColumnRole.History);
+            e.Property(c => c.TargetTokens).Role(ColumnRole.History);
+            e.Property(c => c.TokenCap).Role(ColumnRole.History);
+            e.Property(c => c.Overlap).Role(ColumnRole.History);
+            e.Property(c => c.CreatedAt).Role(ColumnRole.History);
+            e.Property(c => c.OriginHlc).Role(ColumnRole.Coordinates);
+        });
+        Replicated<EmbeddingSpaceRow>(modelBuilder, "EmbeddingSpace", s => s.Id, RowIdentity.Derived, e =>
+        {
+            e.Property(s => s.Id).Role(ColumnRole.Key);
+            e.Property(s => s.Backend).Role(ColumnRole.History);
+            e.Property(s => s.ModelIdentity).Role(ColumnRole.History);
+            e.Property(s => s.Settings).Role(ColumnRole.History);
+            e.Property(s => s.Dimensions).Role(ColumnRole.History);
+            e.Property(s => s.ProbeVectors).Role(ColumnRole.History);
+            e.Property(s => s.ProbeSiteId).Role(ColumnRole.History);
+            e.Property(s => s.OriginHlc).Role(ColumnRole.Coordinates);
+        });
+
+        // A generation is immutable once published, but for the origin-wins replacement of G-3, which
+        // takes the winning publication's hash, publisher, coordinates, HLC and creation time together.
+        Replicated<DerivationGenerationRow>(modelBuilder, "DerivationGeneration", g => g.Id, RowIdentity.Derived, e =>
+        {
+            e.Property(g => g.Id).Role(ColumnRole.Key);
+            e.Property(g => g.Source).Role(ColumnRole.Reference);
+            e.Property(g => g.SourceRoot).Role(ColumnRole.Reference);
+            e.Property(g => g.ExtractorVersion).Role(ColumnRole.History);
+            e.Property(g => g.ChunkerVersion).Role(ColumnRole.History);
+            e.Property(g => g.ConfigId).Role(ColumnRole.Reference);
+            e.Property(g => g.OutputHash).Role(ColumnRole.History);
+            e.Property(g => g.PublishedBySiteId).Role(ColumnRole.History);
+            e.Property(g => g.CreatedAt).Role(ColumnRole.History);
+            e.Property(g => g.Hlc).Role(ColumnRole.Coordinates);
+            e.HasIndex(g => g.Source);
+            e.HasIndex(g => g.SourceRoot);
+        });
+
+        // Derived rows kept by a site-local predicate (G-6), sharing their set's coordinates (N-3).
+        Replicated<ChunkRow>(modelBuilder, "Chunk", c => c.Id, RowIdentity.Derived, e =>
+        {
+            e.Property(c => c.Id).Role(ColumnRole.Key);
+            e.Property(c => c.GenerationId).Role(ColumnRole.Reference);
+            e.Property(c => c.Ordinal).Role(ColumnRole.History);
+            e.Property(c => c.Text).Role(ColumnRole.History);
+            e.HasIndex(c => c.GenerationId);
+        });
+        Replicated<EmbeddingRow>(modelBuilder, "Embedding", v => v.Id, RowIdentity.Derived, e =>
+        {
+            e.Property(v => v.Id).Role(ColumnRole.Key);
+            e.Property(v => v.ChunkId).Role(ColumnRole.Reference);
+            e.Property(v => v.EmbeddingSpaceId).Role(ColumnRole.Reference);
+            e.Property(v => v.GenerationId).Role(ColumnRole.Reference);
+            e.Property(v => v.OutputHash).Role(ColumnRole.History);
+            e.Property(v => v.Vector).Role(ColumnRole.History);
+            e.Property(v => v.Hlc).Role(ColumnRole.Coordinates);
+            e.HasIndex(v => v.GenerationId);
+        });
     }
 
     private static void Purge(ModelBuilder modelBuilder)
@@ -181,6 +249,24 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.HasKey(r => r.Number);
             e.Property(r => r.Number).ValueGeneratedNever();
             e.HasIndex(r => r.Row);
+        });
+
+        // Derived data as one site keeps it (R-7, G-6, G-7).
+        modelBuilder.Entity<GenerationStoreRow>(e =>
+        {
+            e.ToTable("GenerationStore");
+            e.HasKey(g => g.GenerationId);
+            e.HasIndex(g => g.Source);
+        });
+        modelBuilder.Entity<EmbeddingSpaceStateRow>(e =>
+        {
+            e.ToTable("SiteEmbeddingSpaceState");
+            e.HasKey(s => s.SpaceId);
+        });
+        modelBuilder.Entity<DueEmbeddingRow>(e =>
+        {
+            e.ToTable("DueEmbedding");
+            e.HasKey(d => new { d.Source, d.SpaceId });
         });
     }
 

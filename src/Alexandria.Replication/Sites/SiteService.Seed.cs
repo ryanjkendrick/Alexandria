@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Derived;
 using Alexandria.Replication.Projections;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
@@ -43,11 +44,41 @@ public sealed partial class SiteService
                     ExportedAt = _environment.WallClock.GetUtcNow(),
                     Clock = counter.LastHlc,
                     StartingCursors = cursors,
-                    Rows = SeedRows.Of(await reader.ReplicatedRows(cancellationToken)),
+                    Rows = SeedRows.Of(await CarriedRows(reader, cancellationToken)),
                 };
             },
             cancellationToken);
         return document.ToBytes();
+    }
+
+    /// <summary>
+    /// The replicated rows a seed carries: every one, but of derived rows only the chunks of the
+    /// lexically active generation of each current source that this site holds, and the vectors it
+    /// holds on them (G-6; the data model). Every generation row travels, kept until its source is
+    /// purged.
+    /// </summary>
+    private static async Task<IReadOnlyList<ReplicatedRow>> CarriedRows(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        var rows = await reader.ReplicatedRows(cancellationToken);
+        var reads = new ReaderReads(reader, cancellationToken);
+        var configuration = await DerivedFacts.ActiveConfiguration(reads);
+        var carried = new HashSet<EntityId>();
+        foreach (var bySource in rows.OfType<DerivationGenerationRow>().GroupBy(g => g.Source))
+        {
+            if (await DerivedFacts.Source(reads, bySource.Key) is { IsCurrent: true }
+                && DerivedFacts.LexicallyActive([.. bySource], configuration) is { } lexical
+                && await reader.GenerationStore(lexical.Id, cancellationToken) is { ChunksPresent: true })
+            {
+                carried.Add(lexical.Id);
+            }
+        }
+
+        return [.. rows.Where(r => r switch
+        {
+            ChunkRow chunk => carried.Contains(chunk.GenerationId),
+            EmbeddingRow vector => carried.Contains(vector.GenerationId),
+            _ => true,
+        })];
     }
 
     /// <summary>
@@ -68,7 +99,7 @@ public sealed partial class SiteService
         var document = SeedDocument.FromBytes(seed);
         await _store.CreateSchema(cancellationToken);
         StartRunning(RunningTime.Zero);
-        await _store.Transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
+        await _transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
         return await Adopt(peer, cancellationToken);
     }
 
@@ -92,6 +123,28 @@ public sealed partial class SiteService
             // what it loaded, from scratch, as a re-projection does (P-1).
             await writer.Flush(cancellationToken);
             await Reprojection.Store(writer, cancellationToken);
+
+            // What the seeded site holds of each generation: the chunks the seed carried, counted as
+            // held from the import (K-2); and since when each has not been active (G-6).
+            var now = site._environment.WallClock.GetUtcNow();
+            var runTime = site.CurrentRunTime();
+            var withChunks = seed.Rows.Chunks.Select(c => c.GenerationId).ToHashSet();
+            var activity = new ActivityNotes();
+            foreach (var generation in seed.Rows.Generations)
+            {
+                await writer.Put(
+                    new GenerationStoreRow
+                    {
+                        GenerationId = generation.Id,
+                        Source = generation.Source,
+                        ChunksPresent = withChunks.Contains(generation.Id) || !GenerationOutput.HasChunks(generation.OutputHash),
+                        HeldSinceRunTime = runTime,
+                    },
+                    cancellationToken);
+                activity.Note(generation.Source);
+            }
+
+            await DerivedActivity.Refresh(writer, activity, now, runTime, cancellationToken);
 
             foreach (var cursor in seed.StartingCursors)
             {

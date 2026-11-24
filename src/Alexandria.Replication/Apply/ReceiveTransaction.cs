@@ -78,6 +78,7 @@ internal sealed class ReceiveTransaction(
 
         var fromBuffer = await receiver.JudgeWaitingAgain();
         await receiver.UpdateWatermarks();
+        await receiver.RefreshActivity();
         return TransactionEnd<BatchResult>.Committed(new BatchResult(received, [.. released, .. fromBuffer]), context.Counter);
     }
 }

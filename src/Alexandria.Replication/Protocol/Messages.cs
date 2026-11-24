@@ -20,8 +20,9 @@ public interface IPeerLink
 /// Every message carries the wall clock of its sender, the puller's in a request and the responder's
 /// in an answer, either of which may corroborate the other side's (T-5). A pull is a handshake
 /// (<see cref="PullRequest"/>, <see cref="PullAnswer"/>) followed by batches, one stream at a time
-/// (<see cref="ChangesRequest"/>, <see cref="ChangesAnswer"/>); the read-only incarnation call is
-/// apart from it. A reader ignores members it does not know.
+/// (<see cref="ChangesRequest"/>, <see cref="ChangesAnswer"/>), and then the chunk sets the puller
+/// asks for under G-8 (<see cref="ChunkSetsRequest"/>, <see cref="ChunkSetsAnswer"/>); the read-only
+/// incarnation call is apart from it. A reader ignores members it does not know.
 /// </summary>
 [JsonPolymorphic(TypeDiscriminatorPropertyName = "Kind")]
 [JsonDerivedType(typeof(IncarnationsRequest), "IncarnationsRequest")]
@@ -31,6 +32,8 @@ public interface IPeerLink
 [JsonDerivedType(typeof(PullAnswer), "PullAnswer")]
 [JsonDerivedType(typeof(ChangesRequest), "ChangesRequest")]
 [JsonDerivedType(typeof(ChangesAnswer), "ChangesAnswer")]
+[JsonDerivedType(typeof(ChunkSetsRequest), "ChunkSetsRequest")]
+[JsonDerivedType(typeof(ChunkSetsAnswer), "ChunkSetsAnswer")]
 public abstract record ReplicationMessage(DateTimeOffset WallClock)
 {
     public byte[] ToBytes() => Encoding.UTF8.GetBytes(JsonSerializer.Serialize(this, CoreJson.Options));
@@ -160,6 +163,21 @@ public sealed record ChangesRequest(DateTimeOffset WallClock, OriginStream Strea
 /// <summary>The changes of a batch, in sequence order.</summary>
 public sealed record ChangesAnswer(DateTimeOffset WallClock, OriginStream Stream, IReadOnlyList<WireChange> Changes)
     : ReplicationMessage(WallClock);
+
+/// <summary>A generation whose chunk set the puller asks for, with the output hash its row records there (G-8).</summary>
+public sealed record RequestedChunkSet(EntityId Generation, ContentHash OutputHash);
+
+/// <summary>The last part of an exchange: the chunk sets the puller asks for (G-8).</summary>
+public sealed record ChunkSetsRequest(DateTimeOffset WallClock, IReadOnlyList<RequestedChunkSet> Wanted) : ReplicationMessage(WallClock);
+
+/// <summary>A generation's chunk set, the texts in ordinal order, served under the output hash the responder's row records.</summary>
+public sealed record ServedChunkSet(EntityId Generation, ContentHash OutputHash, IReadOnlyList<string> Chunks);
+
+/// <summary>
+/// The chunk sets the responder holds under the hash asked for, which is the hash its row records;
+/// a set asked for and not served is one the responder cannot supply (G-8).
+/// </summary>
+public sealed record ChunkSetsAnswer(DateTimeOffset WallClock, IReadOnlyList<ServedChunkSet> Served) : ReplicationMessage(WallClock);
 
 /// <summary>The graph fields of a change about a revision or version (D-3, X-6).</summary>
 public sealed record WireGraph(EntityRef Owner, EntityId? Parent, ValueSet<EntityId> MergedFrom);

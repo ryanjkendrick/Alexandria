@@ -10,7 +10,7 @@ namespace Alexandria.Replication.Sites;
 public sealed partial class SiteService
 {
     private Task<LocalWriteOutcome<T>> Run<T>(LocalWrite<T> write, CancellationToken cancellationToken) =>
-        _store.Transactions.Run(write, cancellationToken);
+        _transactions.Run(write, cancellationToken);
 
     public Task<LocalWriteOutcome<EntityRef>> UpdateProject(EntityRef actor, EntityId project, ProjectEdit edit, CancellationToken cancellationToken = default) =>
         Run(new UpdateProjectWrite(_environment, CurrentRunTime, actor.Id, project, edit), cancellationToken).Then(new EntityRef(EntityKind.Project, project));

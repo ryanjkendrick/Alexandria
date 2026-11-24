@@ -88,7 +88,7 @@ public enum BufferReason
 
     /// <summary>
     /// An embedding set buffered under D-4 step 9 (ruling Q7). Never reported as lost history; it
-    /// ends under D-4's own re-judging.
+    /// ends under D-4's own re-judging, and it does not hold its stream's applied watermark (D-5).
     /// </summary>
     AwaitingGeneration,
 }

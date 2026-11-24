@@ -46,7 +46,7 @@ public sealed partial class SiteService
         var state = await _store.Read(r => r.State(cancellationToken), cancellationToken);
         if (state is not null && state.ProjectionRuleVersion != _build.Rules.Current.Value)
         {
-            await _store.Transactions.Run(new ReprojectTransaction(_build.Rules.Current), cancellationToken);
+            await _transactions.Run(new ReprojectTransaction(_build.Rules.Current), cancellationToken);
         }
     }
 
@@ -95,11 +95,20 @@ public sealed partial class SiteService
                 return new ProjectState(key, key != ProjectKeys.Normalise(p.RequestedKey), stored.IsDeleted, stored.HasUnseenContent);
             });
 
+        // P-8 and G-5 are stored nowhere: computed here from the stored currency and liveness and
+        // from rows, as the full re-projection computes them from its own.
+        var sources = await SourceProjections.Compute(
+            reader,
+            SourceProjections.Of(
+                pages, documents, revisions, versions, attachments, content, attachmentIsDeleted, id => projectsProjected.GetValueOrDefault(id)?.IsDeleted == true),
+            cancellationToken);
+
         return new ProjectionSnapshot(
             new ValueMap<EntityId, ProjectState>(projectStates),
             new ValueMap<EntityId, TreePlacement>(tree),
             new ValueMap<EntityId, ContentState>(content),
-            new ValueMap<EntityId, bool>(attachmentIsDeleted));
+            new ValueMap<EntityId, bool>(attachmentIsDeleted),
+            sources);
     }
 
     /// <summary>

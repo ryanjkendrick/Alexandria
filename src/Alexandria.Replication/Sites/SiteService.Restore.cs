@@ -52,11 +52,11 @@ public sealed partial class SiteService
         var counter = await _store.Read(r => r.Counter(cancellationToken), cancellationToken)
             ?? throw new InvalidOperationException("A backup is a site's database: it holds the site's counter.");
         StartRunning(counter.RunTime);
-        await _store.Transactions.Run(new LoadBackupTransaction(this, options), cancellationToken);
+        await _transactions.Run(new LoadBackupTransaction(this, options), cancellationToken);
         var adopted = await Adopt(peer, cancellationToken);
         if (adopted.Refusal is null && !options.Rejoin && !options.StopBeforeReplay)
         {
-            return await _store.Transactions.Run(new OpenCheckTransaction(this), cancellationToken);
+            return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
         }
 
         return adopted;
@@ -75,7 +75,7 @@ public sealed partial class SiteService
     {
         ArgumentNullException.ThrowIfNull(peer);
         var call = await AskIncarnations(peer, cancellationToken);
-        return await _store.Transactions.Run(new EnableTransaction(this, call), cancellationToken);
+        return await _transactions.Run(new EnableTransaction(this, call), cancellationToken);
     }
 
     /// <summary>The open check (step 5), with no peer to ask; see <see cref="CompleteRestore(IPeerLink?, CancellationToken)"/>.</summary>
@@ -106,17 +106,17 @@ public sealed partial class SiteService
         else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null
             && await AskIncarnations(peer, cancellationToken) is { } call)
         {
-            await _store.Transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
+            await _transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
         }
 
-        return await _store.Transactions.Run(new OpenCheckTransaction(this), cancellationToken);
+        return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
     }
 
     /// <summary>Step 2: the read-only incarnation call, when there is a peer to ask, then the adoption.</summary>
     private async Task<RestoreProgress> Adopt(IPeerLink? peer, CancellationToken cancellationToken)
     {
         var call = peer is null ? null : await AskIncarnations(peer, cancellationToken);
-        return await _store.Transactions.Run(new AdoptTransaction(this, call), cancellationToken);
+        return await _transactions.Run(new AdoptTransaction(this, call), cancellationToken);
     }
 
     /// <summary>
@@ -280,13 +280,19 @@ public sealed partial class SiteService
 
         await writer.Flush(cancellationToken);
         var retiredMap = new ValueMap<IncarnationId, Sequence>(retired);
+        // The spaces this instance serves are re-asserted with a fresh HLC from its own site-local
+        // roles (R-7, G-7): a restored site serves what its backup says it served, a seeded site,
+        // whose site-local tables start empty, none until it is told.
+        var served = (await writer.SpaceRoles(cancellationToken))
+            .Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming)
+            .Select(r => r.SpaceId);
         await LogOwnSite(stamped, own, new SitePayload(
             environment.Name,
             own?.CreatedAt ?? stamp.WallClock,
             adopted,
             stamped.Hlc,
             retiredMap,
-            own?.ServedEmbeddingSpaces ?? ValueSet<EntityId>.Empty));
+            new ValueSet<EntityId>(served)));
         await stamped.Audit(
             AuditClass.Administrative,
             AuditActions.IncarnationAdopted,

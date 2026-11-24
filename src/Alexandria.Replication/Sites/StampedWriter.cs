@@ -3,6 +3,7 @@ using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Derived;
 using Alexandria.Replication.Projections;
 
 namespace Alexandria.Replication.Sites;
@@ -28,7 +29,7 @@ public sealed class StampedWriter
         Data = writer;
         Stamp = stamp;
         RunTime = runTime;
-        _apply = new ApplyContext(writer, stamp.Counter, cancellationToken);
+        _apply = new ApplyContext(writer, stamp.Counter, cancellationToken) { Now = stamp.WallClock, RunTime = runTime };
     }
 
     /// <summary>
@@ -64,6 +65,39 @@ public sealed class StampedWriter
 
     /// <summary>The changes logged so far, in order.</summary>
     public IReadOnlyList<ChangeEnvelope> Logged => _logged;
+
+    /// <summary>
+    /// The context the transaction's rules write through: what a local write of derived data reads
+    /// and writes beside its changes (G-6, G-8), and the sources it published, embedded or collected
+    /// a generation of (D-4).
+    /// </summary>
+    internal ApplyContext Context => _apply;
+
+    /// <summary>
+    /// What follows the writes of a local transaction, in it: every embedding set waiting for a
+    /// generation of a source one of whose generations the write published, embedded or collected
+    /// is judged again, as <paramref name="build"/> reads it (D-4), with the applied watermarks of
+    /// what left the buffer (D-5); and the record of since when the generations the write touched
+    /// have not been active is brought up to date (G-6). A write that touches no derived data does
+    /// nothing here.
+    /// </summary>
+    public async Task Settle(BuildProfile? build)
+    {
+        foreach (var source in _apply.GenerationEvents)
+        {
+            _apply.Activity.Note(source);
+        }
+
+        if (build is not null && _apply.GenerationEvents.Count != 0)
+        {
+            await Data.Flush(_apply.CancellationToken);
+            var receiver = new Receiver(_apply, build, Environment.SkewBound, Stamp.WallClock, RunTime);
+            await receiver.JudgeWaitingAgain();
+            await receiver.UpdateWatermarks();
+        }
+
+        await DerivedActivity.Refresh(Data, _apply.Activity, Stamp.WallClock, RunTime, _apply.CancellationToken);
+    }
 
     /// <summary>
     /// Logs one change, with the next sequence, the transaction's HLC, the wall clock of the stamp as
@@ -191,7 +225,9 @@ public sealed class StampedWriter
             await Watermarks.Update(Data, left.Select(l => l.Coordinates.Stream), cancellationToken);
         }
 
-        await IncrementalProjection.Update(Data, _apply.TakeWritten(), cancellationToken);
+        var written = _apply.TakeWritten();
+        await IncrementalProjection.Update(Data, written, cancellationToken);
+        _apply.Activity.Note(written);
         return change;
     }
 }
