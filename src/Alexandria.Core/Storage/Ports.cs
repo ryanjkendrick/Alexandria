@@ -57,8 +57,8 @@ public interface ISiteReader
     /// <summary>The buffered changes that wait for an entity, through the index of what they wait for.</summary>
     Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken);
 
-    /// <summary>The lowest sequence of a stream held in the buffer, if any is.</summary>
-    Task<Sequence?> LowestBuffered(OriginStream stream, CancellationToken cancellationToken);
+    /// <summary>The lowest sequence of a stream held in the buffer for one of <paramref name="reasons"/>, if any is.</summary>
+    Task<Sequence?> LowestBuffered(OriginStream stream, IReadOnlyCollection<BufferReason> reasons, CancellationToken cancellationToken);
 
     /// <summary>Every change this site rejected, in the order of their coordinates.</summary>
     Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken);

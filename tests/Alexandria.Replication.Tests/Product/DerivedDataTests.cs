@@ -19,7 +19,7 @@ namespace Alexandria.Replication.Tests.Product;
 // attachment, and end with both undone there and the other site's embedding job run, so that sets
 // arrive for generations whose chunks the receiver collected. It is delivered in batches of one to
 // three changes from streams drawn from the seed, some delivered twice; one site is re-seeded part
-// way; and at the end a restored observer replays it.
+// way; and at the end a restored observer replays it and opens with no help from its peer.
 //
 // After every write and every batch, at every running instance: the incremental projections
 // equal their full recomputation (P-1); no chunks are held under a row recording another hash
@@ -29,9 +29,10 @@ namespace Alexandria.Replication.Tests.Product;
 // active configuration (P-8). After every batch, once the puller has judged its buffer again as
 // every exchange does (T-4), every embedding set waiting there has a reason that can end (D-4): its
 // generation's row, which a running instance holds; the origin's publication, the row it holds
-// being another site's of another text; or the chunks of its own lexically active text. After
-// every round, settled, the sites agree; every set still waiting waits for chunks no instance
-// holds under the hash its row records; and a derivation of the recorded text ends that wait (G-8).
+// being another site's of another text; or the chunks of its own lexically active text; and no
+// such set holds the applied watermark of its stream (D-5; decision 44). After every round,
+// settled, the sites agree; every set still waiting waits for chunks no instance holds under the
+// hash its row records; and a derivation of the recorded text ends that wait (G-8).
 public sealed class DerivedDataTests
 {
     private const int Rounds = 3;
@@ -109,16 +110,17 @@ public sealed class DerivedDataTests
         }
 
         // A restored observer replays both streams, batch by batch, in an order drawn from the
-        // seed. It writes nothing while it replays: a set waiting there for chunks no instance
-        // holds is released by a derivation at the responder, whose chunk set it then obtains.
+        // seed. A set waiting there for chunks no instance holds holds no watermark, so the
+        // observer opens without help; open, it ends the wait by a derivation of its own.
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         Assert.Equal(RestoreStep.Adopted, restored.Step);
         history.B = restored.Instance;
         await history.Deliver(restored.Instance, w.A, all: true);
-        await history.EndEveryWaitAtTheResponder(restored.Instance, w.A);
         await w.CompleteAssertOpen(restored.Instance, w.A);
         await w.AssertFreshOk(w.A, restored.Instance);
         await history.AssertSound();
+        await history.EndEveryWait();
+        await w.AssertFreshOk(w.A, restored.Instance);
     }
 
     /// <summary>One random history: the world, its chance, the instance that is site B now, and every text derived.</summary>
@@ -537,49 +539,35 @@ public sealed class DerivedDataTests
         }
 
         /// <summary>
-        /// The same at a restored observer, which writes nothing while it replays: the derivation of the
-        /// recorded text is the responder's, and the observer then obtains the chunk set from it (G-8).
-        /// </summary>
-        public async Task EndEveryWaitAtTheResponder(SiteRef observer, SiteRef responder)
-        {
-            var waiting = await WaitingForChunks(observer);
-            if (waiting.Count == 0)
-            {
-                return;
-            }
-
-            var sources = (await w.Projections(responder)).Sources;
-            foreach (var (_, row, _) in waiting)
-            {
-                await AssertNoInstanceHoldsTheChunks(row);
-                var source = sources[row.Source.Id];
-                await w.ActAssertCommitted(new PublishGeneration(
-                    responder, w.Jobs, source.Source, source.Root, row.ExtractorVersion, row.ChunkerVersion, row.Configuration, Text(row)));
-            }
-
-            await w.Pull(observer, responder);
-            await AssertSound();
-            var buffer = (await w.Replication(observer)).Buffer;
-            foreach (var (set, _, _) in waiting)
-            {
-                Assert.True(buffer.All(b => b.Change != set), $"D-4: the set at {set.Coordinates} still waits at {observer} once it could obtain its generation's chunks.");
-            }
-        }
-
-        /// <summary>
         /// D-4 for every set waiting at the instance, its buffer just judged again: its generation's
         /// row is absent and a running instance holds it (steps 7 to 9 have nothing to read yet);
         /// or, the set having passed steps 3 to 5, the row records another text and was published by
         /// a site other than the source's origin, whose own derivation ends the wait (step 7); or it
         /// records the set's own text, lexically active, whose chunks the instance does not hold
-        /// (steps 6, 8, 9), which a peer's chunk set or a derivation ends (G-8).
+        /// (steps 6, 8, 9), which a peer's chunk set or a derivation ends (G-8). And no such set holds
+        /// its stream's applied watermark, which stops only below a change buffered for another
+        /// reason, or at the received cursor (D-5; decision 44).
         /// </summary>
         private async Task AssertEveryWaitHasAReasonThatCanEnd(SiteRef instance)
         {
             var registers = await w.Registers(instance);
             var projections = await w.Projections(instance);
             var derived = await w.Derived(instance);
-            foreach (var entry in (await w.Replication(instance)).Buffer.Where(b => b.Reason == BufferReason.AwaitingGeneration))
+            var replication = await w.Replication(instance);
+            foreach (var stream in replication.Buffer.Select(b => b.Change.Coordinates.Stream).Distinct())
+            {
+                var cursor = replication.CursorOf(stream);
+                var holding = replication.Buffer
+                    .Where(b => b.Change.Coordinates.Stream == stream && b.Reason != BufferReason.AwaitingGeneration)
+                    .Select(b => (Sequence?)b.Change.Coordinates.Sequence)
+                    .Min();
+                var expected = holding is { } lowest && lowest <= cursor!.Received ? new Sequence(lowest.Value - 1) : cursor!.Received;
+                Assert.True(
+                    cursor.Applied == expected,
+                    $"D-5: the applied watermark of {stream} at {instance} is {cursor.Applied}, where only changes buffered for another reason than step 9 of D-4 hold it ({expected}).");
+            }
+
+            foreach (var entry in replication.Buffer.Where(b => b.Reason == BufferReason.AwaitingGeneration))
             {
                 var set = await SetOf(instance, entry.Change);
                 var what = $"The set at {entry.Change.Coordinates} waiting at {instance}";

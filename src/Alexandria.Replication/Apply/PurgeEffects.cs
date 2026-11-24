@@ -198,12 +198,23 @@ internal static class PurgeForms
 }
 
 /// <summary>
-/// The applied watermark of a stream (D-5): the highest sequence below which nothing is buffered,
-/// never past the received cursor, with the creation time of the change at it, from which lag is
-/// read (T-7).
+/// The applied watermark of a stream (D-5): the highest sequence below which nothing is buffered
+/// that holds it, never past the received cursor, with the creation time of the change at it, from
+/// which lag is read (T-7). Everything that reads whether a stream is caught up reads this: the
+/// restore's open check, lag, the positions a pull acknowledges, a project delete's record, a seed's
+/// starting cursors.
 /// </summary>
 internal static class Watermarks
 {
+    /// <summary>
+    /// The reasons for which a buffered change holds the applied watermark of its stream below it:
+    /// every reason but step 9 of D-4. A set waiting for a generation waits for derived data, which
+    /// converges by selection: it stays buffered and is judged again as any waiting set is, and the
+    /// watermark passes it (D-4, D-5).
+    /// </summary>
+    public static IReadOnlyCollection<BufferReason> HoldingTheWatermark { get; } =
+        [.. Enum.GetValues<BufferReason>().Where(r => r != BufferReason.AwaitingGeneration)];
+
     public static async Task Update(ISiteWriter data, IEnumerable<OriginStream> streams, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(data);
@@ -216,7 +227,7 @@ internal static class Watermarks
                 continue;
             }
 
-            var lowest = await data.LowestBuffered(stream, cancellationToken);
+            var lowest = await data.LowestBuffered(stream, HoldingTheWatermark, cancellationToken);
             var applied = lowest is { } buffered && buffered <= cursor.ReceivedSequence
                 ? new Sequence(buffered.Value - 1)
                 : cursor.ReceivedSequence;
