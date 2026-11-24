@@ -108,6 +108,27 @@ public sealed class DerivedKeepingTests
         Assert.Equal(2, (await VectorsOf(w, seeded.Instance, d.Space, g.OutputHash)).Count);
     }
 
+    // K-2 and G-6 (pins the counter stored with every reading): the inactivity a received change records is stored with the counter at
+    // its reading. g1 stops being active at B ten days after B's last stamped write; restored from a
+    // backup taken then, B#2 collects g1 one minimum age after it stopped, not ten days later.
+    [Fact]
+    public async Task A_site_restored_from_a_backup_collects_one_minimum_age_after_a_generation_stopped_being_active()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var g1 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("old"))).Value;
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromDays(10));
+        await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, d.Page, d.Revision, "second"));
+        await w.Settle();
+
+        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"B#2 to open ({restored.Step})");
+        await w.Elapse(PastMinimumAge);
+        var collected = await w.RunJob(restored.Instance, SiteJob.ChunkCollection);
+        Assert.Contains(g1.Generation, collected.GenerationsCollected);
+    }
+
     // R-7 and G-7 (pins the restore's reassertion of the spaces served): a restored site serves
     // again the spaces its backup's roles say it served, and says so in its site row.
     [Fact]

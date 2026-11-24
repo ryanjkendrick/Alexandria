@@ -46,7 +46,7 @@ public sealed partial class SiteService
         var state = await _store.Read(r => r.State(cancellationToken), cancellationToken);
         if (state is not null && state.ProjectionRuleVersion != _build.Rules.Current.Value)
         {
-            await _store.Transactions.Run(new ReprojectTransaction(_build.Rules.Current), cancellationToken);
+            await _transactions.Run(new ReprojectTransaction(_build.Rules.Current), cancellationToken);
         }
     }
 

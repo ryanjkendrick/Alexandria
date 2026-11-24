@@ -102,7 +102,7 @@ public sealed partial class SiteService
     /// are judged again (D-4).
     /// </summary>
     public Task<CollectionResult> CollectChunks(CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(new ChunkCollection(this), cancellationToken);
+        _transactions.Run(new ChunkCollection(this), cancellationToken);
 
     /// <summary>
     /// One pass of the embedding reconciler (G-5, G-7), in one transaction under the exclusion: the
@@ -113,7 +113,7 @@ public sealed partial class SiteService
     /// queued is decided again at every pass.
     /// </summary>
     public Task<ReconcilerResult> ReconcileEmbeddings(CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(new EmbeddingReconciler(this), cancellationToken);
+        _transactions.Run(new EmbeddingReconciler(this), cancellationToken);
 
     /// <summary>The derived rows this site keeps and its decisions about them, read now.</summary>
     public Task<DerivedObservation> ObserveDerived(CancellationToken cancellationToken = default) =>

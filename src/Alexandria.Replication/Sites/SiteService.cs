@@ -15,12 +15,14 @@ public sealed partial class SiteService
 {
     private readonly SiteEnvironment _environment;
     private readonly ISiteStore _store;
+    private readonly ISequenceAllocator _transactions;
     private RunningSince? _running;
 
     public SiteService(SiteEnvironment environment, ISiteStore store)
     {
         _environment = environment ?? throw new ArgumentNullException(nameof(environment));
         _store = store ?? throw new ArgumentNullException(nameof(store));
+        _transactions = new KeepingRunTime(store.Transactions, () => _running is null ? null : CurrentRunTime());
     }
 
     public SiteEnvironment Environment => _environment;
@@ -41,7 +43,7 @@ public sealed partial class SiteService
     {
         await _store.CreateSchema(cancellationToken);
         StartRunning(RunningTime.Zero);
-        return await _store.Transactions.Run(new InitialiseTransaction(this), cancellationToken);
+        return await _transactions.Run(new InitialiseTransaction(this), cancellationToken);
     }
 
     /// <summary>Starts the service again with no peer to ask; see <see cref="Start(IPeerLink?, CancellationToken)"/>.</summary>
@@ -75,7 +77,7 @@ public sealed partial class SiteService
         }
         else if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance)
         {
-            await _store.Transactions.Run(new ClockAcceptanceWrite(_environment, CurrentRunTime), cancellationToken);
+            await _transactions.Run(new ClockAcceptanceWrite(_environment, CurrentRunTime), cancellationToken);
         }
     }
 
@@ -89,7 +91,7 @@ public sealed partial class SiteService
 
         var runTime = CurrentRunTime();
         _running = null;
-        await _store.Transactions.Run(new CounterUpdate(c => c is null ? null : c with { RunTime = runTime }), cancellationToken);
+        await _transactions.Run(new CounterUpdate(c => c is null ? null : c with { RunTime = runTime }), cancellationToken);
     }
 
     // ---- Local writes -----------------------------------------------------------------------
@@ -97,11 +99,11 @@ public sealed partial class SiteService
     /// <summary>Creates a project (<c>Project.Create</c>).</summary>
     public Task<LocalWriteOutcome<EntityRef>> CreateProject(
         EntityRef actor, string requestedKey, string name, CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(new CreateProjectWrite(_environment, CurrentRunTime, actor.Id, requestedKey, name), cancellationToken);
+        _transactions.Run(new CreateProjectWrite(_environment, CurrentRunTime, actor.Id, requestedKey, name), cancellationToken);
 
     /// <summary>Registers a site as a peer, with its audit event (K-4).</summary>
     public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer), cancellationToken);
+        _transactions.Run(new RegisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer), cancellationToken);
 
     // ---- Running time (K-2) -----------------------------------------------------------------
 
@@ -125,6 +127,33 @@ public sealed partial class SiteService
         {
             var awake = clock.CurrentBoot == Boot ? clock.SinceBootAwake - AwakeAtStart : TimeSpan.Zero;
             return new RunningTime(AtStart.Elapsed + (awake > TimeSpan.Zero ? awake : TimeSpan.Zero));
+        }
+    }
+
+    /// <summary>
+    /// The one place every transaction of this service ends: the counter a committing transaction
+    /// stores carries at least the running time it ended at, so that no running-time reading the
+    /// transaction stored (a change's storing, a buffering, a holding, an inactivity, a peer's last
+    /// contact) exceeds the counter it stores (K-2). A backup, a seed or a crash then never holds a
+    /// reading above its own counter, and every age measured from one after a restore is exact. A
+    /// transaction run while the service does not run stores the counter it chose.
+    /// </summary>
+    private sealed class KeepingRunTime(ISequenceAllocator inner, Func<RunningTime?> now) : ISequenceAllocator
+    {
+        public Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken) =>
+            inner.Run(new Kept<T>(transaction, now), cancellationToken);
+
+        private sealed class Kept<T>(ISiteTransaction<T> transaction, Func<RunningTime?> now) : ISiteTransaction<T>
+        {
+            public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => transaction.Prepare(writer, cancellationToken);
+
+            public async Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+            {
+                var end = await transaction.UnderExclusion(writer, counter, cancellationToken);
+                return end.Commit && (end.Counter ?? counter) is { } kept && now() is { } reading && kept.RunTime < reading
+                    ? end with { Counter = kept with { RunTime = reading } }
+                    : end;
+            }
         }
     }
 

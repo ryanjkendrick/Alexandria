@@ -159,7 +159,7 @@ public sealed partial class SiteService
         switch (await Ask(link, request, cancellationToken))
         {
             case PullAnswer answer:
-                return await _store.Transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
+                return await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
             case RefusedAnswer refused:
                 return new HandshakeResult(await Refused(peer, refused, cancellationToken));
             default:
@@ -239,7 +239,7 @@ public sealed partial class SiteService
         foreach (var segment in segments)
         {
             var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
-            var applied = await _store.Transactions.Run(
+            var applied = await _transactions.Run(
                 new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted),
                 cancellationToken);
             received.AddRange(applied.Received);
@@ -278,7 +278,7 @@ public sealed partial class SiteService
         switch (await Ask(link, new ChunkSetsRequest(_environment.WallClock.GetUtcNow(), wanted), cancellationToken))
         {
             case ChunkSetsAnswer answer:
-                var (obtained, fromBuffer) = await _store.Transactions.Run(new ObtainChunkSets(this, wanted, answer.Served), cancellationToken);
+                var (obtained, fromBuffer) = await _transactions.Run(new ObtainChunkSets(this, wanted, answer.Served), cancellationToken);
                 return new PullResult(ExchangeOutcome.Completed, [], fromBuffer) { ChunkSetsObtained = obtained };
             case RefusedAnswer refused:
                 return PullResult.Of(await Refused(peer, refused, cancellationToken));
@@ -292,7 +292,7 @@ public sealed partial class SiteService
     /// judged like any received change, in a transaction of its own, moving no cursor (D-7).
     /// </summary>
     public Task<BatchResult> ReceiveOutOfStream(ChangeEnvelope change, CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(
+        _transactions.Run(
             new ReceiveTransaction([change], null, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, null),
             cancellationToken);
 
@@ -326,7 +326,7 @@ public sealed partial class SiteService
         };
         if (error is { } recorded)
         {
-            await _store.Transactions.Run(new PeerUpdate(peer, p => p with { LastError = recorded }), cancellationToken);
+            await _transactions.Run(new PeerUpdate(peer, p => p with { LastError = recorded }), cancellationToken);
         }
 
         return outcome;
@@ -504,7 +504,7 @@ public sealed partial class SiteService
             : ReplicationMessage.TryFromBytes(request) switch
             {
                 IncarnationsRequest => await _store.ReadConsistent(reader => ServeIncarnations(reader, caller, cancellationToken), cancellationToken),
-                PullRequest pull => await _store.Transactions.Run(new ResponderHandshake(this, caller, pull), cancellationToken),
+                PullRequest pull => await _transactions.Run(new ResponderHandshake(this, caller, pull), cancellationToken),
                 ChangesRequest batch => await _store.ReadConsistent(reader => Serve(reader, caller, batch, cancellationToken), cancellationToken),
                 ChunkSetsRequest chunks => await _store.ReadConsistent(reader => ServeChunkSets(reader, caller, chunks, cancellationToken), cancellationToken),
                 _ => new RefusedAnswer(now, RefusalReason.Malformed),

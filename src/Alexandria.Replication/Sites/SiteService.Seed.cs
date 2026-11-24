@@ -99,7 +99,7 @@ public sealed partial class SiteService
         var document = SeedDocument.FromBytes(seed);
         await _store.CreateSchema(cancellationToken);
         StartRunning(RunningTime.Zero);
-        await _store.Transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
+        await _transactions.Run(new LoadSeedTransaction(this, document), cancellationToken);
         return await Adopt(peer, cancellationToken);
     }
 

@@ -21,7 +21,7 @@ public sealed partial class SiteService
     /// that it has retired (T-6, I-7).
     /// </summary>
     public Task<LocalWriteOutcome<SkewAccepted>> AcceptSkew(EntityRef actor, SiteId origin, CancellationToken cancellationToken = default) =>
-        _store.Transactions.Run(new AcceptSkewWrite(this, actor.Id, origin), cancellationToken);
+        _transactions.Run(new AcceptSkewWrite(this, actor.Id, origin), cancellationToken);
 
     /// <summary>
     /// The override in one transaction under the exclusion. The guard is judged first, from the
