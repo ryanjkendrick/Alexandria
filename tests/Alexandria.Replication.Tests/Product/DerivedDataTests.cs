@@ -30,7 +30,8 @@ namespace Alexandria.Replication.Tests.Product;
 // every exchange does (T-4), every embedding set waiting there has a reason that can end (D-4): its
 // generation's row, which a running instance holds; the origin's publication, the row it holds
 // being another site's of another text; or the chunks of its own lexically active text; and no
-// such set holds the applied watermark of its stream (D-5; decision 44). After every round,
+// such set holds the applied watermark of its stream (D-5; decision 44), and no watermark ever
+// moves backwards, as none may where no build changes (D-5). After every round,
 // settled, the sites agree; every set still waiting waits for chunks no instance holds under the
 // hash its row records; and a derivation of the recorded text ends that wait (G-8).
 public sealed class DerivedDataTests
@@ -131,6 +132,9 @@ public sealed class DerivedDataTests
 
         /// <summary>Every text derived in the history, by its output hash: a row's chunks are those of the text its hash names.</summary>
         private readonly Dictionary<ContentHash, ValueList<string>> _texts = new() { [GenerationOutput.Of([])] = ValueList<string>.Empty };
+
+        /// <summary>The applied watermark each instance last showed of each stream: it never moves backwards here, where no build changes (D-5).</summary>
+        private readonly Dictionary<(SiteRef Instance, OriginStream Stream), Sequence> _applied = [];
 
         private EntityRef _s1;
         private EntityRef _p1;
@@ -502,6 +506,13 @@ public sealed class DerivedDataTests
                 await w.AssertProjectionsMatchRecomputation(instance);
                 await AssertChunksOnlyUnderRecordedHash(w, instance);
                 await AssertVectorsOnlyOnHeldChunksOfTheRecordedText(instance);
+                foreach (var (stream, cursor) in (await w.Replication(instance)).Cursors)
+                {
+                    Assert.True(
+                        !_applied.TryGetValue((instance, stream), out var before) || cursor.Applied >= before,
+                        $"D-5: the applied watermark of {stream} at {instance} moved backwards, from {before} to {cursor.Applied}.");
+                    _applied[(instance, stream)] = cursor.Applied;
+                }
             }
 
             if (running.Contains(w.A) && running.Contains(B))

@@ -53,7 +53,10 @@ internal sealed class Receiver
     /// <summary>Buffered changes that a purge applied in this transaction turned into stubs, not yet reported (X-5).</summary>
     private readonly List<ReceivedChange> _releasedByPurges = [];
 
-    /// <summary>The streams whose buffered changes moved, for their applied watermarks (D-5).</summary>
+    /// <summary>
+    /// The streams a change of which entered the buffer, left it or changed its reason there in this
+    /// transaction, for their applied watermarks (D-5), which every caller recomputes before it ends.
+    /// </summary>
     public IReadOnlySet<OriginStream> Touched => _touched;
 
     private ISiteWriter Data => _context.Data;
@@ -431,6 +434,15 @@ internal sealed class Receiver
 
                 await Data.Put(updated, Cancel);
                 await Data.Flush(Cancel);
+            }
+
+            // Whether a buffered change holds its stream's applied watermark is its reason's to say
+            // (D-4, D-5): one that waits on for another reason has its stream's watermark recomputed
+            // in this transaction, as one that enters the buffer or leaves it does. It falls only
+            // where a set waiting under step 9 is judged again as unknown, by an older build.
+            if (reason != entry.Reason)
+            {
+                _touched.Add(change.Coordinates.Stream);
             }
 
             return null;
