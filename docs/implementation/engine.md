@@ -33,11 +33,11 @@ column stores it).
 | | built in P0-12: `Delete`, `Restore`, and `AddRevision` through the editor or the API | P0-12 |
 | | built in P0-13: `Expunge` of named projects, pages, documents, revisions, versions and attachments | P0-13 |
 | | built in P0-14: `Expunge` of named conversations and of every conversation of a principal, `DeleteConversation`, `DismissConversationFlag` | P0-14 |
-| | derived-data writes P0-15; deregistration P0-16 | |
-| `RunJob` | chunk collection and reconciler P0-15; retention and pruning | P0-16 |
+| | built in P0-15: `CreateChunkingConfiguration`, `CreateEmbeddingSpace`, `SetEmbeddingRole`, `PublishGeneration`, `PublishEmbeddings`; deregistration P0-16 | P0-15 |
+| `RunJob` | chunk collection and the embedding reconciler P0-15; retention and pruning P0-16 | P0-15 |
 | `SetBuild` | unknown types and removal versions P0-9; the re-projection of a changed rule version P0-12 | P0-9 |
 | `PullEverything` | the product's own pull loop (`SiteService.Pull`), built from the steps below | P0-9 |
-| `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); chunk sets answer nothing until P0-15 | P0-9 |
+| `OpenPull`, `PullChanges`, `PullChunkSets` | the steps of a pull (`SiteService.OpenPull`, `PullChanges`, `PullChunkSets`); the chunk sets of G-8 P0-15 | P0-9 |
 | `Respond(caller, request)` | the read-only incarnation call, and the refusal of a site never registered | P0-8 |
 | | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); the merge of the request's incarnations and fences and self-fencing before the answer P0-11; chunk sets P0-15, K-4 P0-16 | P0-9 |
 | `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; refused before an adoption P0-11 | P0-9 |
@@ -49,7 +49,7 @@ column stores it).
 | `RecomputedProjections`, `Derived` | P0-12; P0-15 | P0-12 |
 | `Replication` | clocks, mode, read-only, last HLC, peers, incarnations from site rows, cursors | P0-8 |
 | | cursors as the exchange moves them, the buffer, peers' reports, the build P0-9; fences, the fenced reason, the steps of a restore, an instance with no incarnation P0-11 | |
-| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13; the form redacted and the conversations flagged for a further request P0-14 (stubs without a purge P0-16) | P0-8 |
+| `Log`, `Report` | own rows and the alerts of T-5 P0-8; dispositions, rejections, a peer that has not registered this site, changes buffered as unknown, lag P0-9; deferral for skew, the override, both conditions of the drift alert with their figures and the dashboard figure P0-10; the alert of a fenced instance P0-11; that projections may differ and the alert of a peer below the minimum rule version P0-12; the forms whole, stub and quoted text blanked, and the orphans P0-13; the form redacted and the conversations flagged for a further request P0-14; the alerts of G-3 and G-8 P0-15 (stubs without a purge P0-16) | P0-8 |
 
 A host receives a `SiteHostContext`: its `SiteRef` and site identifier, the directory of site
 names, its `SiteDatabase` (provider name and connection string, no EF Core type), its machine's
@@ -265,6 +265,60 @@ below the request's HLC and within its limits, and named with that request by no
 audit event naming the conversation and the request; one not raised is refused as invalid. The
 storage gained queries of conversations by owner, messages by conversation and audit events by
 action, each with an index.
+
+**As built in P0-15.** Derived data are five replicated tables, `ChunkingConfiguration`,
+`EmbeddingSpace`, `DerivationGeneration`, `Chunk` and `Embedding`, and three site-local ones:
+`GenerationStore` (per generation row held: whether its chunks are, the hash a re-derivation found
+when it differed, whether the peer lacked the chunks, since when the row is held, and since when the
+generation has been inactive on both clocks of K-2), `SiteEmbeddingSpaceState` (the role and profile
+of each space here) and `DueEmbedding` (the reconciler's queue). Every identifier is derived
+(`DerivedIds`, N-2, G-1): a configuration from its settings, a space from its backend, model identity
+and settings, a generation from its source and tool-chain versions and configuration, a chunk from
+its generation and ordinal, a vector from its chunk and space. A configuration and a space are
+created as contested rows (D-7); the space keeps the winning creation's probe vectors. A generation's
+publication carries its chunks; the rule (`DerivedRules`) creates the row, the chunks and the store
+record, replays one of the same coordinates, and between two publications lets the origin's win, or
+the earlier by D-7 (`OriginContest`): the winner replaces the row in place, the chunks by ordinal,
+and removes the vectors of another hash (removals recorded `DerivedRows`), the loser is
+`Superseded`. An embedding set carries its vectors (phase 0 has no transport blob), the generation's
+key and the hash of the text embedded. Steps 1 and 2 of D-4 are the purge and dependency checks
+every change passes (its dependencies are its source and space); steps 3 to 9 are
+`EmbeddingSetJudgement.Decide` over the facts `EmbeddingSets.Judge` reads; step 9 is
+`ChangeRule.Waits`, buffered `AwaitingGeneration` and indexed on the source. A waiting set is
+judged again by every exchange's handshake, with the whole buffer (T-4), and in the transaction of
+any generation event of its source (`ApplyContext.GenerationEvents`): a publication or replacement,
+an embedding applied, a collection, a re-derivation that stores chunks, a chunk set obtained; a
+receiver does it in `Receiver.JudgeWaitingAgain`, a local write in `StampedWriter.Settle`, and the
+jobs and the chunk-set exchange in `SiteService.SettleDerived`. G-4 is decided per chunk.
+
+P-8 (the lexically active generation) and G-5 (embeddability) are computed where they are read, as
+the data model stores no column for them (`SourceProjections`, used by `Reprojection` and by the
+stored projections' reading alike); the semantically active generation of a source in a space is
+computed from the vectors held (`DerivedFacts`). G-6's record of inactivity is kept by triggers: the
+rows a transaction writes note what they could change (`ActivityNotes`: a page row, a revision, an
+attachment, a version, the active configuration's setting, and every generation event), and the
+records of the noted sources' generations are brought up to date as the transaction ends
+(`DerivedActivity.Refresh`). `RunJob(ChunkCollection)` (`SiteService.CollectChunks`) refreshes every
+record first, then removes the chunks and vectors of every generation inactive past the minimum age
+on both clocks and cited by no message held. `RunJob(EmbeddingReconciler)`
+(`SiteService.ReconcileEmbeddings`) removes the vectors of generations not embeddable in their space
+or not semantically active there, and queues each source whose lexically active generation is not
+fully embedded in a space served here that its project's policy lets this site's profile compute,
+unless the origin serves the space, is reachable and the grace period since the row was held has not
+passed. The other jobs stay not implemented until P0-16. `PullChunkSets` asks the responder for the
+chunk sets this site wants (a recorded hash its own derivation did not reproduce, where it lacks the
+chunks; and the lexically active generation a buffered set waits for); the responder serves only
+under the hash its row records, and a refusal is recorded, from which `Report` raises the alert of
+G-8; `Report` also raises G-3's while a generation whose derivations differed is lexically active.
+A purge removes the derived rows of the source or root it names, each removal naming the purge.
+A seed carries every generation row and the chunks and vectors of the lexically active generation
+of each current source; a seeded site serves no space until told, and a restored site serves what
+its site-local roles say, reasserted at the adoption. The host maps the five writes (probe vectors and vectors are
+SHA-256 stand-ins: of the site and the space, and of the seed, the chunk and its text), `Derived`, the
+derived registers and the projections per source of `State`, the two jobs, and `Model` lists the
+removals each rule and job may record as `DerivedRows` (`ChangeRule.ReplacesDerivedRowsOf`,
+`SiteService.JobRemovals`). The settings of the harness give the minimum age, the grace period and
+the timeout after which an origin counts as out of reach (`SiteEnvironment`).
 
 ## What must exist before a test can run
 
