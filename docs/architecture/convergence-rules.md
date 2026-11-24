@@ -427,7 +427,8 @@ buffered. As for a page, a project's delete records what the deleting site can s
 that writes it needs the projections: the liveness of the content (P-5, P-7). A record *covers*
 coordinates that are at or below its watermark for their origin incarnation, or that it lists. The
 **live content** of a project is every page and document in it that is not deleted (P-5), and every
-revision, version and undeleted attachment (P-7) of one.
+revision, version and undeleted attachment (P-7) of one. A purged revision or version, of which
+only the stub row remains (X-6), is not live content and has no membership coordinates.
 
 Let *D* be the records with `DeletedHlc > RestoreHlc`. `IsDeleted`: *D* is non-empty.
 `HasUnseenContent`: *D* is non-empty and some live content of the project has membership
@@ -722,8 +723,9 @@ project's own purge only when the project holds nothing more there, looking agai
 atomicity of X-2 until that is so, so that nothing created in or moved into the project at that
 site meanwhile is left behind. A page that the other site moved
 out of the project meanwhile was named, and is purged at both. An item that reaches a purged
-project afterwards was not named and is orphaned at both sites (X-2). An expunge reports its purges
-in the order of their changes.
+project afterwards was not named and is orphaned at both sites (X-2). An expunge of a project
+already purged purges the content orphaned in it at the issuing site, as it purges the content a
+project holds. An expunge reports its purges in the order of their changes.
 
 **X-5. What a purge removes.** The entity's rows, its revisions or versions with any stub rows among
 them (X-6), attachments and label assignments, the memberships, model policy and policy entries of a
@@ -761,6 +763,20 @@ order. A stub row is a replicated row, and travels in a seed as the purge set do
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
 revision, version, attachment or project without waiting for X-3, and a conversation under X-8. It
 is named by entity id, never by key, carries a reason and is audited.
+
+A revision, version or attachment whose page or document is already purged may still be expunged:
+its purge adds it to the purge set and removes nothing (X-6), and carries the stub fields that the
+stub of its own change kept. An entity already in the purge set may be expunged again, and the
+purge merges (X-1).
+
+An expunge of several entities, or of a project, is a series of transactions (X-4): it is checked
+as a whole before anything is written, so that an expunge naming something it cannot purge is
+refused with nothing kept, and then each purge commits on its own and is final. Its audit event
+is written after its purges and names them. An expunge that stops after some of its purges have
+committed, because the site began to refuse writes meanwhile, keeps those purges; it reports them
+with the refusal that stopped it, and still writes its audit event, naming the purges it issued,
+where the site accepts that write. Where it does not, the purge rows themselves record who
+expunged and why (X-1), and the expunge issued again purges the rest and is audited.
 
 An expunge sets `Expunged` on the entity's purge row (X-1). The following hold at every site
 **whenever that flag is set, whichever purge of the entity arrived first**:

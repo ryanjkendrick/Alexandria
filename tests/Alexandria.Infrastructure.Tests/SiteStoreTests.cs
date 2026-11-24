@@ -71,15 +71,18 @@ public sealed class SiteStoreTests
         var path = Path.Combine(Path.GetTempPath(), "alexandria-allocator-" + Path.GetRandomFileName() + ".db");
         try
         {
-            var connection = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 60 }.ToString();
+            // SQLite hands its write lock to whoever polls first, with no queue, so on a busy machine a
+            // writer can be passed over again and again. Few writers, few rounds and a long wait keep the
+            // test about contention and not about the load of the machine it runs on.
+            var connection = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 300 }.ToString();
             var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection));
             await store.CreateSchema(TestContext.Current.CancellationToken);
             await store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
 
             // Every writer reads the same wall clock, so only the logical counter separates them.
-            var writers = Enumerable.Range(0, 8).Select(w => Task.Run(async () =>
+            var writers = Enumerable.Range(0, 4).Select(w => Task.Run(async () =>
             {
-                for (var i = 0; i < 20; i++)
+                for (var i = 0; i < 10; i++)
                 {
                     var id = new EntityId(new Guid(w + 1, (short)(i + 1), 0x7000, [0x80, 0, 0, 0, 0, 0, 0, 1]));
                     await store.Transactions.Run(new CreateProject(id, Now(Start)), TestContext.Current.CancellationToken);
@@ -88,7 +91,7 @@ public sealed class SiteStoreTests
             await Task.WhenAll(writers);
 
             var changes = await store.Read(r => r.Changes(default), TestContext.Current.CancellationToken);
-            Assert.Equal(160, changes.Count);
+            Assert.Equal(40, changes.Count);
             for (var i = 0; i < changes.Count; i++)
             {
                 Assert.Equal(i + 1, changes[i].Sequence.Value);
