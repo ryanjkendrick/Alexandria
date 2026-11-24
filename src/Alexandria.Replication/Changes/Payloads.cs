@@ -175,6 +175,50 @@ public sealed record MessagePayload(
 /// <summary><c>Setting.Create</c> and <c>Setting.Update</c>: a global setting's register (R-1).</summary>
 public sealed record SettingPayload(string Key, string Value);
 
+/// <summary><c>ChunkingConfiguration.Create</c>: the settings its identifier is derived from (G-2).</summary>
+public sealed record ChunkingConfigurationPayload(string Tokenizer, int TargetTokens, int TokenCap, int Overlap);
+
+/// <summary>
+/// <c>EmbeddingSpace.Create</c>: the model identity and settings its identifier is derived from, its
+/// dimensions, and the probe vectors the creating site computed, which the change's origin names
+/// (N-2).
+/// </summary>
+public sealed record EmbeddingSpacePayload(ModelBackend Backend, string ModelIdentity, string Settings, int Dimensions, ContentHash ProbeVectors);
+
+/// <summary>
+/// <c>DerivationGeneration.PublishGeneration</c>: the generation (G-1) with its source and the page
+/// or document the source belongs to, its output hash, and its chunks' texts in ordinal order, which
+/// the hash is of (<see cref="GenerationOutput"/>). The row and its complete chunk set are written in
+/// one transaction (G-1).
+/// </summary>
+public sealed record GenerationPayload(
+    EntityRef Source,
+    EntityRef Root,
+    int ExtractorVersion,
+    int ChunkerVersion,
+    EntityId ConfigId,
+    ContentHash OutputHash,
+    ValueList<string> Chunks);
+
+/// <summary>One vector of an embedding set: the chunk by its ordinal, and the vector as opaque bytes.</summary>
+public sealed record EmbeddedChunk(int Ordinal, byte[] Vector);
+
+/// <summary>
+/// <c>EmbeddingSet.PublishEmbeddings</c>: the vectors of one generation in one space, with the output
+/// hash of the text embedded (D-4), and the generation's key, so that step 5 can rank it (P-8)
+/// before its row arrives. Phase 0 carries the vectors in the payload; the data model's transport
+/// blob is phase 1A's.
+/// </summary>
+public sealed record EmbeddingSetPayload(
+    EntityRef Source,
+    EntityId GenerationId,
+    EntityId SpaceId,
+    int ExtractorVersion,
+    int ChunkerVersion,
+    EntityId ConfigId,
+    ContentHash OutputHash,
+    ValueList<EmbeddedChunk> Vectors);
+
 /// <summary>
 /// <c>Purge</c> of a project, page, document, revision, version, attachment or conversation (X-1,
 /// X-8): why it was purged and, for an expunge, the reason the administrator typed, the one free

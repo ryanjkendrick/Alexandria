@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
 
 namespace Alexandria.Replication.Sites;
 
@@ -27,6 +28,12 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
     protected SiteEnvironment Environment { get; }
 
     protected Func<RunningTime> RunTime { get; }
+
+    /// <summary>
+    /// The build a write that publishes, embeds or collects a generation judges the waiting embedding
+    /// sets of its source again by (D-4); null for every other write.
+    /// </summary>
+    protected virtual BuildProfile? Build => null;
 
     /// <summary>Unstamped rows no decision reads, written before the exclusion; none by default.</summary>
     public virtual Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
@@ -67,6 +74,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         var runTime = RunTime();
         var stamped = await StampedWriter.Open(Environment, writer, stamp, runTime, cancellationToken);
         var result = await Write(stamped, cancellationToken);
+        await stamped.Settle(Build);
         if (!ShouldCommit(stamped))
         {
             return TransactionEnd<LocalWriteOutcome<T>>.RolledBack(new LocalWriteOutcome<T>(result, null, [], null));

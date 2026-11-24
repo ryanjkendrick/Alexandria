@@ -95,11 +95,20 @@ public sealed partial class SiteService
                 return new ProjectState(key, key != ProjectKeys.Normalise(p.RequestedKey), stored.IsDeleted, stored.HasUnseenContent);
             });
 
+        // P-8 and G-5 are stored nowhere: computed here from the stored currency and liveness and
+        // from rows, as the full re-projection computes them from its own.
+        var sources = await SourceProjections.Compute(
+            reader,
+            SourceProjections.Of(
+                pages, documents, revisions, versions, attachments, content, attachmentIsDeleted, id => projectsProjected.GetValueOrDefault(id)?.IsDeleted == true),
+            cancellationToken);
+
         return new ProjectionSnapshot(
             new ValueMap<EntityId, ProjectState>(projectStates),
             new ValueMap<EntityId, TreePlacement>(tree),
             new ValueMap<EntityId, ContentState>(content),
-            new ValueMap<EntityId, bool>(attachmentIsDeleted));
+            new ValueMap<EntityId, bool>(attachmentIsDeleted),
+            sources);
     }
 
     /// <summary>

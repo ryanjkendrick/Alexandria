@@ -34,8 +34,11 @@ internal static class PurgeRules
 /// not arrived, while its page or document is not purged; and none is kept once it is (X-6). Every
 /// citation of the entity keeps its row and loses its quoted text (X-5); and once the entity's purge
 /// row carries the expunged flag, whichever purge set it, every message with a prompt source that is
-/// the entity or belongs to it is redacted (X-7). Derived data arrives with package P0-15. What the
-/// purge does to the log and the buffer is <see cref="PurgeLog"/>, in the same transaction.
+/// the entity or belongs to it is redacted (X-7). The generations of the sources it removes go with
+/// them, with their chunks and vectors and what this site kept about them: a page's or document's
+/// sources' found by the page or document each generation records, a revision's, version's or
+/// attachment's by its source (X-5). What the purge does to the log and the buffer is
+/// <see cref="PurgeLog"/>, in the same transaction.
 /// </summary>
 internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKind.Purge, ScopeRow.Purge)
 {
@@ -112,10 +115,40 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
 
     private static IReadOnlyList<EntityKind> RemovedBy(EntityKind kind) =>
         kind == EntityKind.Project ? [EntityKind.Project, EntityKind.ProjectMembership, EntityKind.ProjectModelPolicy, EntityKind.ProjectModelPolicyEntry]
-        : kind == EntityKind.Page ? [EntityKind.Page, EntityKind.PageRevision, EntityKind.Attachment, EntityKind.LabelAssignment]
-        : kind == EntityKind.Document ? [EntityKind.Document, EntityKind.DocumentVersion, EntityKind.LabelAssignment]
+        : kind == EntityKind.Page ? [EntityKind.Page, EntityKind.PageRevision, EntityKind.Attachment, EntityKind.LabelAssignment, .. Derived]
+        : kind == EntityKind.Document ? [EntityKind.Document, EntityKind.DocumentVersion, EntityKind.LabelAssignment, .. Derived]
         : kind == EntityKind.Conversation ? [EntityKind.Conversation, EntityKind.Message]
+        : kind == EntityKind.PageRevision || kind == EntityKind.DocumentVersion || kind == EntityKind.Attachment ? [kind, .. Derived]
         : [kind];
+
+    /// <summary>The derived rows of a source, which go with it (X-5).</summary>
+    private static readonly EntityKind[] Derived = [EntityKind.DerivationGeneration, EntityKind.Chunk, EntityKind.Embedding];
+
+    /// <summary>
+    /// X-5: the generations of the sources a purge removes, with their chunks and vectors, each
+    /// removal recorded with the purge as its cause, and what this site kept about them (what it holds
+    /// of a generation, what it queued for its source). <paramref name="generations"/> are those of
+    /// the purged source, or of every source of the purged page or document, found by the page or
+    /// document each generation records, so that a generation is found when its source's row is gone.
+    /// </summary>
+    private static async Task RemoveDerived(IRuleContext context, IReadOnlyList<DerivationGenerationRow> generations, EntityRef purged)
+    {
+        foreach (var generation in generations)
+        {
+            foreach (var vector in await context.EmbeddingsOf(generation.Id))
+            {
+                context.Remove(vector, purged);
+            }
+
+            foreach (var chunk in await context.ChunksOf(generation.Id))
+            {
+                context.Remove(chunk, purged);
+            }
+
+            context.Remove(generation, purged);
+            await context.Forget(generation.Id, generation.Source);
+        }
+    }
 
     private static async Task Remove(IRuleContext context, ChangeEnvelope change)
     {
@@ -138,6 +171,7 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         }
         else if (entity.Kind == EntityKind.Page)
         {
+            await RemoveDerived(context, await context.GenerationsUnder(entity), entity);
             foreach (var revision in await context.RevisionsOf(id))
             {
                 context.Remove(revision, entity);
@@ -157,6 +191,7 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         }
         else if (entity.Kind == EntityKind.Document)
         {
+            await RemoveDerived(context, await context.GenerationsUnder(entity), entity);
             foreach (var version in await context.VersionsOf(id))
             {
                 context.Remove(version, entity);
@@ -171,6 +206,7 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         }
         else if (entity.Kind == EntityKind.Attachment)
         {
+            await RemoveDerived(context, await context.GenerationsOf(entity), entity);
             await RemoveIfHeld<AttachmentRow>(context, id, entity);
         }
         else if (entity.Kind == EntityKind.Conversation)
@@ -186,10 +222,12 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         }
         else if (entity.Kind == EntityKind.PageRevision)
         {
+            await RemoveDerived(context, await context.GenerationsOf(entity), entity);
             await Stub(context, change, PageRevisionRow.StubOf, r => r.IsStub, r => r.AsStub());
         }
         else if (entity.Kind == EntityKind.DocumentVersion)
         {
+            await RemoveDerived(context, await context.GenerationsOf(entity), entity);
             await Stub(context, change, DocumentVersionRow.StubOf, v => v.IsStub, v => v.AsStub());
         }
     }

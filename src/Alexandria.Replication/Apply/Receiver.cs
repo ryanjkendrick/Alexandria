@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Derived;
 using Alexandria.Replication.Projections;
 
 namespace Alexandria.Replication.Apply;
@@ -29,9 +30,25 @@ public sealed record ReceivedChange(ChangeId Id, Coordinates Coordinates, Hlc Hl
 /// Each change is flushed into the transaction before the next is judged, so that a later change of
 /// the batch sees what an earlier one created.
 /// </summary>
-internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpan skewBound, DateTimeOffset now, RunningTime runTime)
+internal sealed class Receiver
 {
+    private readonly ApplyContext _context;
+    private readonly BuildProfile _build;
+    private readonly TimeSpan _skewBound;
+    private readonly DateTimeOffset _now;
+    private readonly RunningTime _runTime;
     private readonly HashSet<OriginStream> _touched = [];
+
+    public Receiver(ApplyContext context, BuildProfile build, TimeSpan skewBound, DateTimeOffset now, RunningTime runTime)
+    {
+        _context = context ?? throw new ArgumentNullException(nameof(context));
+        _build = build ?? throw new ArgumentNullException(nameof(build));
+        _skewBound = skewBound;
+        _now = now;
+        _runTime = runTime;
+        context.Now = now;
+        context.RunTime = runTime;
+    }
 
     /// <summary>Buffered changes that a purge applied in this transaction turned into stubs, not yet reported (X-5).</summary>
     private readonly List<ReceivedChange> _releasedByPurges = [];
@@ -39,9 +56,9 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
     /// <summary>The streams whose buffered changes moved, for their applied watermarks (D-5).</summary>
     public IReadOnlySet<OriginStream> Touched => _touched;
 
-    private ISiteWriter Data => context.Data;
+    private ISiteWriter Data => _context.Data;
 
-    private CancellationToken Cancel => context.CancellationToken;
+    private CancellationToken Cancel => _context.CancellationToken;
 
     /// <summary>Admits a received change or turns it away, and judges it if admitted (D-7).</summary>
     public async Task<ReceivedChange> Receive(ChangeEnvelope change)
@@ -86,10 +103,10 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         // expunged source is redacted, in the row and in the payload. One this build cannot read is
         // stored as it came and its form is derived when it is judged again (JudgeAgain). A no-op of
         // X-2 is stored as its stub, so that content purged before it arrived is not kept in the log.
-        var stored = await PurgeForms.Stored(Data, change, build, Cancel);
+        var stored = await PurgeForms.Stored(Data, change, _build, Cancel);
         var verdict = await Judge(stored);
         var kept = verdict.Disposition?.Kind == DispositionKind.NoOpPurged ? stored.ToStub() : stored;
-        Data.AddChange(ChangeRow.From(kept, now, runTime, verdict.Disposition));
+        Data.AddChange(ChangeRow.From(kept, _now, _runTime, verdict.Disposition));
         await Record(kept, verdict, firstBuffered: true);
         await Data.Flush(Cancel);
         return verdict;
@@ -126,7 +143,8 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         while (moved);
 
         left.AddRange(TakeReleasedByPurges());
-        context.Arrived.Clear();
+        _context.Arrived.Clear();
+        _context.GenerationEvents.Clear();
         return left;
     }
 
@@ -191,15 +209,18 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
     /// <summary>
     /// Judges again the buffered changes that wait for an entity that came to exist in this
     /// transaction, found through the index of what they wait for, and those that wait for what
-    /// they create in turn, until none is left to judge (D-1).
+    /// they create in turn, until none is left to judge (D-1); and the embedding sets waiting for a
+    /// generation of a source one of whose generations was published, embedded or collected in it,
+    /// found through the same index, by their source (D-4).
     /// </summary>
     public async Task<IReadOnlyList<ReceivedChange>> JudgeWaitingAgain()
     {
         var left = new List<ReceivedChange>();
-        while (context.Arrived.Count != 0)
+        while (_context.Arrived.Count != 0 || _context.GenerationEvents.Count != 0)
         {
-            var arrived = context.Arrived.ToList();
-            context.Arrived.Clear();
+            var arrived = _context.Arrived.Concat(_context.GenerationEvents).Distinct().ToList();
+            _context.Arrived.Clear();
+            _context.GenerationEvents.Clear();
             var waiting = new HashSet<ChangeId>();
             foreach (var entity in arrived)
             {
@@ -292,17 +313,17 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         //    wall clock and the physical component of the site's HLC, is deferred, unaltered and
         //    without moving the clock; exactly the bound is accepted. A change that passes moves the
         //    clock before anything else is judged, and records the origin that carried it (T-3, T-8).
-        if (!skewAccepted && context.Counter.IsBeyondSkewBound(change.Hlc, now, skewBound))
+        if (!skewAccepted && _context.Counter.IsBeyondSkewBound(change.Hlc, _now, _skewBound))
         {
             return Waiting(change, BufferReason.ClockSkew, ValueSet<EntityRef>.Empty, moved: false);
         }
 
-        context.Counter = context.Counter.Observed(change.Hlc, now);
+        _context.Counter = _context.Counter.Observed(change.Hlc, _now);
 
         // 3. An unknown type, operation or removal version (D-9); and a change of a known type whose
         //    payload this build cannot read, which it does not know how to apply either. Nothing
         //    reads the payload before this.
-        if (build.RuleOf(change) is not { } rule || !rule.CanRead(change))
+        if (_build.RuleOf(change) is not { } rule || !rule.CanRead(change))
         {
             return Waiting(change, BufferReason.UnknownOperation, ValueSet<EntityRef>.Empty, moved: true);
         }
@@ -317,28 +338,50 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
 
         // 5. Its own rule, and then the projections of what it wrote, in the same transaction (P-1).
         //    A purge also turns the log rows and the buffered changes of its entity into stubs (X-5).
-        context.TakeWritten();
-        var disposition = await rule.Apply(context, change);
+        //    An embedding set its rule says waits for a generation is buffered (D-4 step 9), indexed
+        //    by its source, so that a generation of the source published, embedded or collected here
+        //    judges it again.
+        _context.TakeWritten();
+        if (await rule.Waits(_context, change) is { } wait)
+        {
+            return Waiting(change, wait.Reason, wait.On, moved: true);
+        }
+
+        var disposition = await rule.Apply(_context, change);
         await Data.Flush(Cancel);
         if (change.Operation == OperationKind.Purge)
         {
-            foreach (var left in await PurgeLog.Apply(Data, change, build, Cancel))
+            foreach (var left in await PurgeLog.Apply(Data, change, _build, Cancel))
             {
                 _releasedByPurges.Add(left);
                 _touched.Add(left.Coordinates.Stream);
             }
         }
 
-        await IncrementalProjection.Update(Data, context.TakeWritten(), Cancel);
+        var written = _context.TakeWritten();
+        await IncrementalProjection.Update(Data, written, Cancel);
+        _context.Activity.Note(written);
+        foreach (var source in _context.GenerationEvents)
+        {
+            _context.Activity.Note(source);
+        }
+
         return Outcome(change, disposition, moved: true);
     }
+
+    /// <summary>
+    /// Brings up to date, at the transaction's clocks, since when the generations whose activity the
+    /// changes judged in it could have moved have not been active (G-6). Called once, as the
+    /// transaction ends.
+    /// </summary>
+    public Task RefreshActivity() => DerivedActivity.Refresh(Data, _context.Activity, _now, _runTime, Cancel);
 
     /// <summary>Whether an entity of the change's purge scope is in the purge set here (X-2, X-9).</summary>
     private async Task<bool> PurgedInScope(ChangeEnvelope change)
     {
         foreach (var entity in change.PurgeScope.Entities)
         {
-            if (await context.Find<PurgedEntityRow>(entity.Id) is not null)
+            if (await _context.Find<PurgedEntityRow>(entity.Id) is not null)
             {
                 return true;
             }
@@ -362,7 +405,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         // X-7): a change this build could not read when it arrived, as one waiting as unknown (D-9),
         // was never judged against the purge set, and a purge applied while it waited could not
         // rewrite it. The log keeps the form derived, in this transaction, whatever the verdict.
-        var change = await PurgeForms.Stored(Data, row.ToEnvelope(), build, Cancel);
+        var change = await PurgeForms.Stored(Data, row.ToEnvelope(), _build, Cancel);
         if (change.Payload != row.Payload)
         {
             row = row with { Payload = change.Payload };
@@ -383,7 +426,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
                 var updated = entry with { Reason = reason, MissingDependencies = missing };
                 if (entry.Reason is BufferReason.ClockSkew or BufferReason.UnknownOperation)
                 {
-                    updated = updated with { ReceivedAt = now, BufferedRunTime = runTime };
+                    updated = updated with { ReceivedAt = _now, BufferedRunTime = _runTime };
                 }
 
                 await Data.Put(updated, Cancel);
@@ -408,7 +451,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         var missing = new List<EntityRef>();
         foreach (var entity in needed)
         {
-            if (!await Exists(entity) && await context.Find<PurgedEntityRow>(entity.Id) is null)
+            if (!await Exists(entity) && await _context.Find<PurgedEntityRow>(entity.Id) is null)
             {
                 missing.Add(entity);
             }
@@ -422,35 +465,38 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
     {
         var id = entity.Id;
         var kind = entity.Kind;
-        return kind == EntityKind.Project ? await context.Find<ProjectRow>(id) is not null
-            : kind == EntityKind.Page ? await context.Find<PageRow>(id) is not null
-            : kind == EntityKind.PageRevision ? await context.Find<PageRevisionRow>(id) is not null
-            : kind == EntityKind.Document ? await context.Find<DocumentRow>(id) is not null
-            : kind == EntityKind.DocumentVersion ? await context.Find<DocumentVersionRow>(id) is not null
-            : kind == EntityKind.Attachment ? await context.Find<AttachmentRow>(id) is not null
-            : kind == EntityKind.Label ? await context.Find<LabelRow>(id) is not null
-            : kind == EntityKind.LabelAssignment ? await context.Find<LabelAssignmentRow>(id) is not null
-            : kind == EntityKind.ProjectMembership ? await context.Find<ProjectMembershipRow>(id) is not null
-            : kind == EntityKind.LocalGroupMembership ? await context.Find<LocalGroupMembershipRow>(id) is not null
-            : kind == EntityKind.RoleAssignment ? await context.Find<RoleAssignmentRow>(id) is not null
-            : kind == EntityKind.Principal ? await context.Find<PrincipalRow>(id) is not null
-            : kind == EntityKind.LocalCredential ? await context.Find<LocalCredentialRow>(id) is not null
-            : kind == EntityKind.ModelProfile ? await context.Find<ModelProfileRow>(id) is not null
-            : kind == EntityKind.ProjectModelPolicy ? await context.Find<ProjectModelPolicyRow>(id) is not null
-            : kind == EntityKind.ProjectModelPolicyEntry ? await context.Find<ProjectModelPolicyEntryRow>(id) is not null
-            : kind == EntityKind.ModelProfileAccess ? await context.Find<ModelProfileAccessRow>(id) is not null
-            : kind == EntityKind.ModelProfileAccessEntry ? await context.Find<ModelProfileAccessEntryRow>(id) is not null
-            : kind == EntityKind.Conversation ? await context.Find<ConversationRow>(id) is not null
-            : kind == EntityKind.Message ? await context.Find<MessageRow>(id) is not null
-            : kind == EntityKind.AuditEvent ? await context.Find<AuditEventRow>(id) is not null
-            : kind == EntityKind.Setting ? await context.Find<GlobalSettingRow>(id) is not null
-            : kind == EntityKind.Site && await context.Find<SiteRow>(id) is not null;
+        return kind == EntityKind.Project ? await _context.Find<ProjectRow>(id) is not null
+            : kind == EntityKind.Page ? await _context.Find<PageRow>(id) is not null
+            : kind == EntityKind.PageRevision ? await _context.Find<PageRevisionRow>(id) is not null
+            : kind == EntityKind.Document ? await _context.Find<DocumentRow>(id) is not null
+            : kind == EntityKind.DocumentVersion ? await _context.Find<DocumentVersionRow>(id) is not null
+            : kind == EntityKind.Attachment ? await _context.Find<AttachmentRow>(id) is not null
+            : kind == EntityKind.Label ? await _context.Find<LabelRow>(id) is not null
+            : kind == EntityKind.LabelAssignment ? await _context.Find<LabelAssignmentRow>(id) is not null
+            : kind == EntityKind.ProjectMembership ? await _context.Find<ProjectMembershipRow>(id) is not null
+            : kind == EntityKind.LocalGroupMembership ? await _context.Find<LocalGroupMembershipRow>(id) is not null
+            : kind == EntityKind.RoleAssignment ? await _context.Find<RoleAssignmentRow>(id) is not null
+            : kind == EntityKind.Principal ? await _context.Find<PrincipalRow>(id) is not null
+            : kind == EntityKind.LocalCredential ? await _context.Find<LocalCredentialRow>(id) is not null
+            : kind == EntityKind.ModelProfile ? await _context.Find<ModelProfileRow>(id) is not null
+            : kind == EntityKind.ProjectModelPolicy ? await _context.Find<ProjectModelPolicyRow>(id) is not null
+            : kind == EntityKind.ProjectModelPolicyEntry ? await _context.Find<ProjectModelPolicyEntryRow>(id) is not null
+            : kind == EntityKind.ModelProfileAccess ? await _context.Find<ModelProfileAccessRow>(id) is not null
+            : kind == EntityKind.ModelProfileAccessEntry ? await _context.Find<ModelProfileAccessEntryRow>(id) is not null
+            : kind == EntityKind.Conversation ? await _context.Find<ConversationRow>(id) is not null
+            : kind == EntityKind.Message ? await _context.Find<MessageRow>(id) is not null
+            : kind == EntityKind.AuditEvent ? await _context.Find<AuditEventRow>(id) is not null
+            : kind == EntityKind.Setting ? await _context.Find<GlobalSettingRow>(id) is not null
+            : kind == EntityKind.ChunkingConfiguration ? await _context.Find<ChunkingConfigurationRow>(id) is not null
+            : kind == EntityKind.EmbeddingSpace ? await _context.Find<EmbeddingSpaceRow>(id) is not null
+            : kind == EntityKind.DerivationGeneration ? await _context.Find<DerivationGenerationRow>(id) is not null
+            : kind == EntityKind.Site && await _context.Find<SiteRow>(id) is not null;
     }
 
     /// <summary>Whether a change is of a retired incarnation of its site, above that incarnation's fence (I-2).</summary>
     private async Task<bool> IsAboveFence(ChangeEnvelope change)
     {
-        var site = await context.Find<SiteRow>(new EntityId(change.Coordinates.Origin.Value));
+        var site = await _context.Find<SiteRow>(new EntityId(change.Coordinates.Origin.Value));
         return site is not null
             && site.RetiredIncarnations.TryGetValue(change.Coordinates.Incarnation, out var fence)
             && change.Coordinates.Sequence > fence;
@@ -478,8 +524,8 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
                     Sequence = change.Coordinates.Sequence,
                     Reason = reason,
                     MissingDependencies = verdict.MissingDependencies,
-                    ReceivedAt = now,
-                    BufferedRunTime = runTime,
+                    ReceivedAt = _now,
+                    BufferedRunTime = _runTime,
                 },
                 Cancel);
         }
@@ -501,7 +547,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
                     EntityId = change.EntityId,
                     Operation = change.Operation,
                     Reason = rejection,
-                    RejectedAt = now,
+                    RejectedAt = _now,
                 },
                 Cancel);
         }

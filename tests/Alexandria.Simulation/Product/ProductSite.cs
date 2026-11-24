@@ -30,13 +30,18 @@ public sealed class ProductSite : ISiteProduct
     /// The replicated model as the product's EF Core model maps it, with the role declared for each
     /// column where it is mapped, the change types its handlers register with their rows of the X-9
     /// table, and the removals of replicated rows its handlers declare: those of the purges (X-5),
-    /// each a removal by purge (K-3). A table is named by the kind of row it holds.
+    /// each a removal by purge, and those of derived rows replaced under G-3 and D-4 or removed by the
+    /// jobs of G-5 and G-6, each a removal of derived rows (K-3). A table is named by the kind of row
+    /// it holds.
     /// </summary>
     public Task<ReplicatedModelDescription> Model() => Task.FromResult(new ReplicatedModelDescription(
         new ValueList<TableDescription>(SiteModel.Describe().Select(ProductSiteHost.Map)),
         new ValueList<ChangeTypeDescription>(ChangeRules.All.Select(r => new ChangeTypeDescription(r.Type, ProductSiteHost.Map(r.Scope)))),
         new ValueList<RowRemovalDescription>(ChangeRules.All.SelectMany(r => r.RemovesRowsOf.Select(kind =>
-            new RowRemovalDescription(r.Type.ToString(), kind.Name, RemovalKind.Purge))))));
+                new RowRemovalDescription(r.Type.ToString(), kind.Name, RemovalKind.Purge)))
+            .Concat(ChangeRules.All.SelectMany(r => r.ReplacesDerivedRowsOf.Select(kind =>
+                new RowRemovalDescription(r.Type.ToString(), kind.Name, RemovalKind.DerivedRows))))
+            .Concat(SiteService.JobRemovals.Select(r => new RowRemovalDescription(r.Job, r.Kind.Name, RemovalKind.DerivedRows))))));
 
     /// <summary>The seed's replicated rows as registers, read as the product reads its own rows, and its starting cursors.</summary>
     public Task<SeedContents> DescribeSeed(SeedFile seed)
@@ -140,6 +145,9 @@ public sealed partial class ProductSiteHost : ISiteHost
             sources.Random)
         {
             SkewBound = context.Settings.SkewBound,
+            MinimumAge = context.Settings.MinimumAge,
+            EmbeddingGracePeriod = context.Settings.EmbeddingGracePeriod,
+            OriginUnreachableTimeout = context.Settings.OriginUnreachableTimeout,
 
             // A mechanism, not a rule: the harness hashes passwords cheaply so that its worlds run fast.
             PasswordIterations = 1_000,
@@ -163,8 +171,27 @@ public sealed partial class ProductSiteHost : ISiteHost
         return new SiteBootstrap(bootstrap.Administrator, bootstrap.Jobs);
     }
 
-    public Task<JobReport> RunJob(SiteJob job) =>
-        throw Missing($"{nameof(RunJob)}({job})", job is SiteJob.ChunkCollection or SiteJob.EmbeddingReconciler ? "P0-15" : "P0-16");
+    /// <summary>One pass of a job: chunk collection (G-6) and the embedding reconciler (G-5, G-7); retention and pruning are P0-16's.</summary>
+    public async Task<JobReport> RunJob(SiteJob job)
+    {
+        switch (job)
+        {
+            case SiteJob.ChunkCollection:
+                var collected = await _site.CollectChunks();
+                return new JobReport(job) { GenerationsCollected = new ValueList<EntityRef>(collected.Collected) };
+            case SiteJob.EmbeddingReconciler:
+                var reconciled = await _site.ReconcileEmbeddings();
+                return new JobReport(job)
+                {
+                    VectorsRemoved = new ValueList<SourceInSpace>(reconciled.VectorsRemoved.Select(Map)),
+                    QueuedForLocalEmbedding = new ValueList<SourceInSpace>(reconciled.Queued.Select(Map)),
+                };
+            default:
+                throw Missing($"{nameof(RunJob)}({job})", "P0-16");
+        }
+    }
+
+    internal static SourceInSpace Map(SourceSpace pair) => new(pair.Source, new EntityRef(EntityKind.EmbeddingSpace, pair.Space));
 
     /// <summary>
     /// The build this instance runs from now on: its rule versions, the change types it does not

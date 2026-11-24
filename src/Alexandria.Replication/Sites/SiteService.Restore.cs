@@ -280,13 +280,19 @@ public sealed partial class SiteService
 
         await writer.Flush(cancellationToken);
         var retiredMap = new ValueMap<IncarnationId, Sequence>(retired);
+        // The spaces this instance serves are re-asserted with a fresh HLC from its own site-local
+        // roles (R-7, G-7): a restored site serves what its backup says it served, a seeded site,
+        // whose site-local tables start empty, none until it is told.
+        var served = (await writer.SpaceRoles(cancellationToken))
+            .Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming)
+            .Select(r => r.SpaceId);
         await LogOwnSite(stamped, own, new SitePayload(
             environment.Name,
             own?.CreatedAt ?? stamp.WallClock,
             adopted,
             stamped.Hlc,
             retiredMap,
-            own?.ServedEmbeddingSpaces ?? ValueSet<EntityId>.Empty));
+            new ValueSet<EntityId>(served)));
         await stamped.Audit(
             AuditClass.Administrative,
             AuditActions.IncarnationAdopted,

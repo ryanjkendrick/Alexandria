@@ -109,6 +109,19 @@ public sealed record SeedRows
 
     public IReadOnlyList<GlobalSettingRow> GlobalSettings { get; init; } = [];
 
+    public IReadOnlyList<ChunkingConfigurationRow> ChunkingConfigurations { get; init; } = [];
+
+    public IReadOnlyList<EmbeddingSpaceRow> EmbeddingSpaces { get; init; } = [];
+
+    /// <summary>Every generation row the exporter holds, kept until its source is purged (G-6).</summary>
+    public IReadOnlyList<DerivationGenerationRow> Generations { get; init; } = [];
+
+    /// <summary>The chunks of the lexically active generation of each current source, as the exporter holds them (G-6).</summary>
+    public IReadOnlyList<ChunkRow> Chunks { get; init; } = [];
+
+    /// <summary>The vectors the exporter holds on those chunks (G-6).</summary>
+    public IReadOnlyList<EmbeddingRow> Embeddings { get; init; } = [];
+
     /// <summary>The purge set, which travels in every seed and is never pruned (X-1).</summary>
     public IReadOnlyList<PurgedEntityRow> PurgedEntities { get; init; } = [];
 
@@ -119,7 +132,9 @@ public sealed record SeedRows
             .Concat(Pages).Concat(PageRevisions).Concat(Documents).Concat(DocumentVersions).Concat(Attachments)
             .Concat(Labels).Concat(LabelAssignments).Concat(ProjectMemberships).Concat(LocalGroupMemberships)
             .Concat(ModelProfiles).Concat(ProjectModelPolicies).Concat(ProjectModelPolicyEntries).Concat(ModelProfileAccess)
-            .Concat(ModelProfileAccessEntries).Concat(Conversations).Concat(Messages).Concat(GlobalSettings).Concat(PurgedEntities);
+            .Concat(ModelProfileAccessEntries).Concat(Conversations).Concat(Messages).Concat(GlobalSettings)
+            .Concat(ChunkingConfigurations).Concat(EmbeddingSpaces).Concat(Generations).Concat(Chunks).Concat(Embeddings)
+            .Concat(PurgedEntities);
 
     /// <summary>
     /// The rows sorted into their tables. A row of a table the seed format does not hold fails the
@@ -154,6 +169,11 @@ public sealed record SeedRows
             Conversations = [.. all.OfType<ConversationRow>()],
             Messages = [.. all.OfType<MessageRow>()],
             GlobalSettings = [.. all.OfType<GlobalSettingRow>()],
+            ChunkingConfigurations = [.. all.OfType<ChunkingConfigurationRow>()],
+            EmbeddingSpaces = [.. all.OfType<EmbeddingSpaceRow>()],
+            Generations = [.. all.OfType<DerivationGenerationRow>()],
+            Chunks = [.. all.OfType<ChunkRow>()],
+            Embeddings = [.. all.OfType<EmbeddingRow>()],
             PurgedEntities = [.. all.OfType<PurgedEntityRow>()],
         };
         var unknown = all.Except(seed.All()).FirstOrDefault();

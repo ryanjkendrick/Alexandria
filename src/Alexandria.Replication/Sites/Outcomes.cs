@@ -154,6 +154,21 @@ public enum SiteAlertKind
     /// peer reports a version this site replicates with.
     /// </summary>
     PeerBelowMinimumRuleVersion,
+
+    /// <summary>
+    /// G-3: two publications of one generation with different output hashes met at this site. It
+    /// names the source, and stands while that generation is its source's lexically active one, which
+    /// the remedy (the extraction fixed and the tool-chain version raised) ends.
+    /// </summary>
+    GenerationOutputDiffers,
+
+    /// <summary>
+    /// G-8: this site derived a generation with another hash than its row records, does not hold its
+    /// chunks, and its peer, asked for the chunk set, could not supply it under the recorded hash. It
+    /// names the source, and stands while the generation is its source's lexically active one and its
+    /// chunks are not held here.
+    /// </summary>
+    NoChunksWithRecordedHash,
 }
 
 /// <summary>A change an alert names, by its identifier, coordinates and HLC.</summary>

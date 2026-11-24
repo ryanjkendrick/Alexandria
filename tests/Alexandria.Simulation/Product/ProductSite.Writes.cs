@@ -1,3 +1,6 @@
+using System.Globalization;
+using System.Security.Cryptography;
+using System.Text;
 using Alexandria.Replication.Sites;
 using Stored = Alexandria.Core.Storage;
 
@@ -65,6 +68,23 @@ public sealed partial class ProductSiteHost
                 r => r),
             AddMessage m => Map(await _site.AddMessage(actor, RequestOf(m)), r => r),
             SetGlobalSetting g => Map(await _site.SetGlobalSetting(actor, g.Key, g.Value), Nothing),
+            CreateChunkingConfiguration c => Map(
+                await _site.CreateChunkingConfiguration(
+                    actor, new ChunkingSettingsRequest(c.Settings.Tokenizer, c.Settings.TargetTokens, c.Settings.TokenCap, c.Settings.Overlap)),
+                r => r),
+            CreateEmbeddingSpace c => Map(
+                await _site.CreateEmbeddingSpace(
+                    actor,
+                    new EmbeddingSpaceRequest(To<Stored.ModelBackend>(c.Space.Backend), c.Space.ModelIdentity, c.Space.Settings, c.Space.Dimensions),
+                    ProbesOf(c.Space)),
+                r => r),
+            SetEmbeddingRole r => Map(await _site.SetEmbeddingRole(actor, r.Space.Id, r.Profile.Id, To<Stored.EmbeddingSpaceRole>(r.Role)), Nothing),
+            PublishGeneration p => Map(
+                await _site.PublishGeneration(actor, p.Source, p.Root, p.ExtractorVersion, p.ChunkerVersion, p.Configuration.Id, [.. p.Chunks]),
+                r => new GenerationPublished(r.Generation, r.OutputHash, r.ChunksStored)),
+            PublishEmbeddings p => Map(
+                await _site.PublishEmbeddings(actor, p.Source, p.Root, p.Generation.Id, p.Space.Id, p.EmbeddedOutputHash, chunk => VectorOf(p.VectorSeed, chunk)),
+                Nothing),
             ConfigurePeer { Action: PeerAction.Register } peer =>
                 Map(await _site.RegisterPeer(actor, Context.Directory.IdOf(peer.Peer)), unreceived => new PeerResult(unreceived)),
             ConfigurePeer { Action: PeerAction.Enable or PeerAction.Disable } peer =>
@@ -93,6 +113,21 @@ public sealed partial class ProductSiteHost
     }
 
     private static Done Nothing<TProduct>(TProduct result) => default;
+
+    /// <summary>
+    /// The probe vectors this instance's web process would compute through the router when it creates
+    /// a space (the data model), standing in for the model: distinct per site, so that which site's
+    /// probes a space keeps is observable (N-2, ruling N4).
+    /// </summary>
+    private ContentHash ProbesOf(EmbeddingSpaceSpec space) =>
+        ContentHash.FromBytes(SHA256.HashData(Encoding.UTF8.GetBytes($"probes|{Context.Site}|{space.Backend}|{space.ModelIdentity}|{space.Settings}|{space.Dimensions}")));
+
+    /// <summary>
+    /// The vector the embedding model would give a chunk, standing in for it: generated from the
+    /// action's seed, so two sites' sets for one chunk differ.
+    /// </summary>
+    private static byte[] VectorOf(int seed, Stored.ChunkRow chunk) =>
+        SHA256.HashData(Encoding.UTF8.GetBytes(string.Create(CultureInfo.InvariantCulture, $"vector|{seed}|{chunk.Id}|{chunk.Text}")));
 
     private static FieldValue<T>? F<T>(Edit<T> edit) => edit.IsSet ? new FieldValue<T>(edit.Value!) : null;
 
@@ -189,7 +224,6 @@ public sealed partial class ProductSiteHost
     /// <summary>The package expected to provide a write's handler, as engine.md lists it.</summary>
     private static string PackageOf<T>(SiteWrite<T> write) => write switch
     {
-        CreateChunkingConfiguration or CreateEmbeddingSpace or SetEmbeddingRole or PublishGeneration or PublishEmbeddings => "P0-15",
         _ => "P0-9",
     };
 }

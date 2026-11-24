@@ -72,6 +72,7 @@ public sealed partial class SiteService
             }
 
             await receiver.UpdateWatermarks();
+            await receiver.RefreshActivity();
             var decision = Stamp.Decide(context.Counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
             if (decision.Stamp is not { } stamp)
             {

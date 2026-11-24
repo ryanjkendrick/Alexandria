@@ -2,6 +2,7 @@ using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
+using Alexandria.Replication.Derived;
 
 namespace Alexandria.Replication.Sites;
 
@@ -62,7 +63,7 @@ public sealed partial class SiteService
     /// creation time of the change at the watermark, never negative (T-7); from the rule
     /// versions the peers last reported, one alert per peer below this build's minimum and whether
     /// the claim of equal projections is suspended (P-9); and the conversations flagged for a
-    /// further request, each with the request that flags it (X-8).
+    /// further request, each with the request that flags it (X-8); and the alerts of G-3 and G-8.
     /// </summary>
     public Task<SiteReportObservation> ObserveReport(CancellationToken cancellationToken = default) =>
         _store.Read(
@@ -143,6 +144,7 @@ public sealed partial class SiteService
                     .Select(p => new SiteAlert(SiteAlertKind.PeerBelowMinimumRuleVersion) { Origin = p.Site }));
                 var differ = peers.Any(p => p.IsPeer && p.LastReportedRuleVersion is { } version && version != rules.Current.Value);
 
+                alerts.AddRange(await DerivedAlerts(reader, cancellationToken));
                 return new SiteReportObservation(alerts)
                 {
                     Lag = new ValueMap<OriginStream, TimeSpan>(lag),
@@ -152,6 +154,41 @@ public sealed partial class SiteService
                 };
             },
             cancellationToken);
+
+    /// <summary>
+    /// The alerts of derived data, each naming the source of a generation that is its source's
+    /// lexically active one: two publications of it with different output hashes met here (G-3); and
+    /// this site derived it with another hash, does not hold its chunks, and its peer could not supply
+    /// them under the recorded hash (G-8).
+    /// </summary>
+    private static async Task<IReadOnlyList<SiteAlert>> DerivedAlerts(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        var alerts = new List<SiteAlert>();
+        var configuration = await DerivedFacts.ActiveConfiguration(new ReaderReads(reader, cancellationToken));
+        foreach (var record in await reader.GenerationStores(cancellationToken))
+        {
+            var differed = record.OutputDiffered;
+            var unsupplied = !record.ChunksPresent && record.PeerLacksChunks && record.DerivedHash is not null;
+            if ((!differed && !unsupplied)
+                || await reader.Find<DerivationGenerationRow>(record.GenerationId, cancellationToken) is not { } row
+                || DerivedFacts.LexicallyActive(await reader.GenerationsOf(row.Source, cancellationToken), configuration)?.Id != row.Id)
+            {
+                continue;
+            }
+
+            if (differed)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.GenerationOutputDiffers) { Subjects = [row.Source] });
+            }
+
+            if (unsupplied && record.DerivedHash != row.OutputHash)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.NoChunksWithRecordedHash) { Subjects = [row.Source] });
+            }
+        }
+
+        return alerts;
+    }
 
     /// <summary>
     /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>): one alert while a restore stands

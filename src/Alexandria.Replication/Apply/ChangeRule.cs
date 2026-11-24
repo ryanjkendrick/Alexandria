@@ -48,9 +48,25 @@ public abstract class ChangeRule
     /// <summary>Whether the change creates its row at its origin; only a creation contests a row's coordinates (D-7).</summary>
     public virtual bool IsCreation(ChangeEnvelope change) => false;
 
+    /// <summary>
+    /// The kinds of derived row this change type replaces under G-3 or D-4 (K-3), each recorded as a
+    /// removal of derived rows: empty for every type but those of derived data.
+    /// </summary>
+    public virtual IReadOnlyList<EntityKind> ReplacesDerivedRowsOf => [];
+
+    /// <summary>
+    /// After the dependencies and before <see cref="Apply"/>: whether the change's own rule says it
+    /// waits (D-4 step 9), with the entities its wait is indexed by, so that it is judged again when
+    /// one of them has a generation published, embedded or collected. Null for every other rule.
+    /// </summary>
+    public virtual Task<RuleWait?> Waits(IRuleContext context, ChangeEnvelope change) => Task.FromResult<RuleWait?>(null);
+
     /// <summary>Alters the rows and says what is recorded: applied, replayed, superseded, or rejected with its reason.</summary>
     public abstract Task<ChangeDisposition> Apply(IRuleContext context, ChangeEnvelope change);
 }
+
+/// <summary>Why a change's own rule makes it wait, and the entities its wait is indexed by.</summary>
+public sealed record RuleWait(BufferReason Reason, ValueSet<EntityRef> On);
 
 /// <summary>The shapes a rule takes: creations of each kind of row, and writes to registers.</summary>
 internal static class RowRules

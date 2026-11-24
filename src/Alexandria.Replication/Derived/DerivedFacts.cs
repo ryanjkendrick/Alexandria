@@ -1,0 +1,213 @@
+using Alexandria.Core;
+using Alexandria.Core.Projections;
+using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
+using Alexandria.Replication.Changes;
+using Alexandria.Replication.Projections;
+
+namespace Alexandria.Replication.Derived;
+
+/// <summary>The name of the global setting whose register holds the active chunking configuration (G-2).</summary>
+public static class DerivedSettings
+{
+    public const string ActiveChunkingConfigurationId = "ActiveChunkingConfigurationId";
+}
+
+/// <summary>
+/// One source as D-4, G-5, G-6 and G-7 read it: the page or document it belongs to, the site where it
+/// was created (the origin of G-3 and G-4), its project, whether it is current (P-4; an attachment is
+/// its own current source while it is not deleted, P-7) and whether it is live (P-5, P-6, P-7). An
+/// orphan, whose project is purged, is live by its own liveness alone.
+/// </summary>
+public sealed record SourceFacts(EntityRef Source, EntityRef Root, SiteId Origin, EntityId? Project, bool IsCurrent, bool IsLive);
+
+/// <summary>
+/// The facts of derived data, computed from rows through the projection functions of
+/// <c>Alexandria.Core.Projections</c>, so that a rule, a job and an observation that read them read
+/// rows only, and agree with the stored projections wherever those equal their recomputation (P-1).
+/// </summary>
+internal static class DerivedFacts
+{
+    /// <summary>The facts of a source; null when this site holds no row of it, or only a purged revision's stub.</summary>
+    public static async Task<SourceFacts?> Source(IDerivedReads rows, EntityRef source)
+    {
+        if (source.Kind == EntityKind.PageRevision)
+        {
+            if (await rows.Find<PageRevisionRow>(source.Id) is not { IsStub: false } revision
+                || await rows.Find<PageRow>(revision.PageId) is not { } page)
+            {
+                return null;
+            }
+
+            var (graph, deleted) = await PageState(rows, page);
+            return new SourceFacts(source, page.Entity, revision.OriginSite, page.ProjectId, graph.Current == revision.Id, !deleted && !await ProjectDeleted(rows, page.ProjectId));
+        }
+
+        if (source.Kind == EntityKind.DocumentVersion)
+        {
+            if (await rows.Find<DocumentVersionRow>(source.Id) is not { IsStub: false } version
+                || await rows.Find<DocumentRow>(version.DocumentId) is not { } document)
+            {
+                return null;
+            }
+
+            var nodes = (await rows.VersionsOf(document.Id)).Select(ProjectionInputs.Node).ToList();
+            var graph = RevisionGraph.Project(nodes);
+            var liveness = ContentLiveness.Of(document.Deletes, document.RestoreHlc, nodes, graph.EffectiveHeads);
+            return new SourceFacts(
+                source, document.Entity, version.OriginSite, document.ProjectId, graph.Current == version.Id, !liveness.IsDeleted && !await ProjectDeleted(rows, document.ProjectId));
+        }
+
+        if (source.Kind == EntityKind.Attachment)
+        {
+            if (await rows.Find<AttachmentRow>(source.Id) is not { } attachment || await rows.Find<PageRow>(attachment.PageId) is not { } page)
+            {
+                return null;
+            }
+
+            var (_, pageDeleted) = await PageState(rows, page);
+            var deleted = AttachmentLiveness.IsDeleted(attachment.DeletedHlc, attachment.RestoreHlc, pageDeleted);
+            return new SourceFacts(source, page.Entity, attachment.OriginSite, page.ProjectId, !deleted, !deleted && !await ProjectDeleted(rows, page.ProjectId));
+        }
+
+        return null;
+    }
+
+    /// <summary>The active chunking configuration, as the replicated register holds it (G-2).</summary>
+    public static async Task<EntityId?> ActiveConfiguration(IDerivedReads rows) =>
+        LexicalSelection.ActiveConfiguration((await rows.Find<GlobalSettingRow>(DerivedIds.Setting(DerivedSettings.ActiveChunkingConfigurationId)))?.Value);
+
+    /// <summary>The policy of a project as G-5 reads it; a source with no project row held (an orphan) is unrestricted.</summary>
+    public static async Task<PolicyFacts> Policy(IDerivedReads rows, EntityId? project) =>
+        project is { } id ? PolicyFacts.Of(await rows.Find<ProjectModelPolicyRow>(id), await rows.PolicyEntriesOf(id)) : PolicyFacts.Unrestricted;
+
+    /// <summary>The profiles G-5 reads, as its facts.</summary>
+    public static async Task<IReadOnlyList<ProfileFacts>> Profiles(IDerivedReads rows) => [.. (await rows.Profiles()).Select(ProfileFacts.Of)];
+
+    /// <summary>The lexically active generation of a source (P-8) among the rows given; null when it has none.</summary>
+    public static DerivationGenerationRow? LexicallyActive(IReadOnlyList<DerivationGenerationRow> generations, EntityId? activeConfiguration)
+    {
+        var id = LexicalSelection.Active(generations.Select(GenerationKey.Of), activeConfiguration);
+        return generations.FirstOrDefault(g => g.Id == id);
+    }
+
+    /// <summary>
+    /// The spaces a source is embeddable in (G-5): current and live, its lexically active generation
+    /// with at least one chunk, and its project's policy allowing an eligible profile of the space.
+    /// </summary>
+    public static async Task<IReadOnlySet<EntityId>> EmbeddableIn(IDerivedReads rows, SourceFacts source, DerivationGenerationRow? lexicallyActive)
+    {
+        if (!source.IsCurrent || !source.IsLive || lexicallyActive is null || !GenerationOutput.HasChunks(lexicallyActive.OutputHash))
+        {
+            return new HashSet<EntityId>();
+        }
+
+        var profiles = await Profiles(rows);
+        var spaces = new HashSet<EntityId>();
+        foreach (var space in profiles.Select(p => p.Space).OfType<EntityId>().Distinct())
+        {
+            if (await rows.Find<EmbeddingSpaceRow>(space) is not null)
+            {
+                spaces.Add(space);
+            }
+        }
+
+        return Embeddability.Spaces(true, true, lexicallyActive.OutputHash, await Policy(rows, source.Project), profiles, spaces);
+    }
+
+    /// <summary>
+    /// Whether this site holds a generation fully embedded in a space: it holds the generation's
+    /// chunks, there is at least one, and every one has a vector in the space of the text the row
+    /// records (D-4 step 5; the semantically active generation of P-8).
+    /// </summary>
+    public static async Task<bool> FullyEmbedded(IDerivedReads rows, DerivationGenerationRow generation, EntityId space)
+    {
+        if (await rows.GenerationStore(generation.Id) is not { ChunksPresent: true })
+        {
+            return false;
+        }
+
+        var chunks = await rows.ChunksOf(generation.Id);
+        if (chunks.Count == 0)
+        {
+            return false;
+        }
+
+        var embedded = (await rows.EmbeddingsOf(generation.Id))
+            .Where(v => v.EmbeddingSpaceId == space && v.OutputHash == generation.OutputHash)
+            .Select(v => v.ChunkId)
+            .ToHashSet();
+        return chunks.All(c => embedded.Contains(c.Id));
+    }
+
+    /// <summary>
+    /// The semantically active generation of a source in each space at this site (P-8, G-6): the
+    /// highest ranked of its generations that are fully embedded there. It is site-local, and not
+    /// claimed to converge.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<EntityId, DerivationGenerationRow>> SemanticallyActive(
+        IDerivedReads rows, IReadOnlyList<DerivationGenerationRow> generations, EntityId? activeConfiguration)
+    {
+        var active = new Dictionary<EntityId, DerivationGenerationRow>();
+        foreach (var generation in generations)
+        {
+            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct().ToList();
+            foreach (var space in spaces)
+            {
+                if (!await FullyEmbedded(rows, generation, space))
+                {
+                    continue;
+                }
+
+                if (!active.TryGetValue(space, out var held)
+                    || LexicalSelection.Compare(GenerationKey.Of(generation), GenerationKey.Of(held), activeConfiguration) > 0)
+                {
+                    active[space] = generation;
+                }
+            }
+        }
+
+        return active;
+    }
+
+    /// <summary>A page's revision graph and whether the page is deleted (P-4, P-5), from its rows.</summary>
+    private static async Task<(GraphProjection Graph, bool Deleted)> PageState(IDerivedReads rows, PageRow page)
+    {
+        var nodes = (await rows.RevisionsOf(page.Id)).Select(ProjectionInputs.Node).ToList();
+        var graph = RevisionGraph.Project(nodes);
+        return (graph, ContentLiveness.Of(page.Deletes, page.RestoreHlc, nodes, graph.EffectiveHeads).IsDeleted);
+    }
+
+    /// <summary>Whether a project is deleted (P-6), from its row; a project this site holds no row of (purged) is not.</summary>
+    private static async Task<bool> ProjectDeleted(IDerivedReads rows, EntityId project) =>
+        await rows.Find<ProjectRow>(project) is { } row && ProjectLiveness.Standing(row.Deletes, row.RestoreHlc).Count != 0;
+}
+
+/// <summary>The reads of derived data over a reader, for a job, a local write or an observation.</summary>
+internal sealed class ReaderReads(ISiteReader reader, CancellationToken cancellationToken) : IDerivedReads
+{
+    public Task<T?> Find<T>(EntityId key)
+        where T : ReplicatedRow => reader.Find<T>(key, cancellationToken);
+
+    public Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page) => reader.RevisionsOf(page, cancellationToken);
+
+    public Task<IReadOnlyList<DocumentVersionRow>> VersionsOf(EntityId document) => reader.VersionsOf(document, cancellationToken);
+
+    public Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page) => reader.AttachmentsOf(page, cancellationToken);
+
+    public Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project) => reader.PolicyEntriesOf(project, cancellationToken);
+
+    public async Task<IReadOnlyList<ModelProfileRow>> Profiles() => await reader.All<ModelProfileRow>(cancellationToken);
+
+    public Task<IReadOnlyList<DerivationGenerationRow>> GenerationsOf(EntityRef source) => reader.GenerationsOf(source, cancellationToken);
+
+    public Task<IReadOnlyList<DerivationGenerationRow>> GenerationsUnder(EntityRef root) => reader.GenerationsUnder(root, cancellationToken);
+
+    public Task<IReadOnlyList<ChunkRow>> ChunksOf(EntityId generation) => reader.ChunksOf(generation, cancellationToken);
+
+    public Task<IReadOnlyList<EmbeddingRow>> EmbeddingsOf(EntityId generation) => reader.EmbeddingsOf(generation, cancellationToken);
+
+    public Task<GenerationStoreRow?> GenerationStore(EntityId generation) => reader.GenerationStore(generation, cancellationToken);
+
+    public Task<IReadOnlyList<EmbeddingSpaceStateRow>> SpaceRoles() => reader.SpaceRoles(cancellationToken);
+}

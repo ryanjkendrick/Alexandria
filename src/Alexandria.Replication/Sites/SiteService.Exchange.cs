@@ -46,6 +46,9 @@ public sealed record HandshakeResult(ExchangeOutcome Outcome)
 /// <summary>What a pull, or one batch of it, did; for a whole pull, whether either side fenced itself in its handshake (I-8).</summary>
 public sealed record PullResult(ExchangeOutcome Outcome, IReadOnlyList<ReceivedChange> Delivered, IReadOnlyList<ReceivedChange> FromBuffer)
 {
+    /// <summary>The generations whose chunk sets the exchange obtained under G-8.</summary>
+    public IReadOnlyList<EntityRef> ChunkSetsObtained { get; init; } = [];
+
     public bool ResponderFenced { get; init; }
 
     public bool PullerFenced { get; init; }
@@ -117,7 +120,7 @@ public sealed partial class SiteService
 
         var chunks = await PullChunkSets(peer, link, cancellationToken);
         fromBuffer.AddRange(chunks.FromBuffer);
-        return Result(chunks.Outcome);
+        return Result(chunks.Outcome) with { ChunkSetsObtained = chunks.ChunkSetsObtained };
     }
 
     /// <summary>
@@ -258,9 +261,31 @@ public sealed partial class SiteService
         public void Judged(int count, int inTransaction) => observer.Judged(offset + count, total);
     }
 
-    /// <summary>The last part of an exchange: the chunk sets asked for under G-8, which arrive with package P0-15.</summary>
-    public Task<PullResult> PullChunkSets(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default) =>
-        Task.FromResult(PullResult.Of(ExchangeOutcome.Completed));
+    /// <summary>
+    /// The last part of an exchange (G-8): this site asks its peer for the chunk sets it wants, and
+    /// stores those served under the hash its rows record, recording each the peer could not supply.
+    /// An exchange that wants none asks nothing.
+    /// </summary>
+    public async Task<PullResult> PullChunkSets(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(link);
+        var wanted = await _store.ReadConsistent(reader => WantedChunkSets(reader, cancellationToken), cancellationToken);
+        if (wanted.Count == 0)
+        {
+            return PullResult.Of(ExchangeOutcome.Completed);
+        }
+
+        switch (await Ask(link, new ChunkSetsRequest(_environment.WallClock.GetUtcNow(), wanted), cancellationToken))
+        {
+            case ChunkSetsAnswer answer:
+                var (obtained, fromBuffer) = await _store.Transactions.Run(new ObtainChunkSets(this, wanted, answer.Served), cancellationToken);
+                return new PullResult(ExchangeOutcome.Completed, [], fromBuffer) { ChunkSetsObtained = obtained };
+            case RefusedAnswer refused:
+                return PullResult.Of(await Refused(peer, refused, cancellationToken));
+            default:
+                return PullResult.Of(ExchangeOutcome.Unreachable);
+        }
+    }
 
     /// <summary>
     /// A change that came from no stream, as a faulty or hostile peer would send one: admitted and
@@ -378,6 +403,7 @@ public sealed partial class SiteService
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
             await receiver.UpdateWatermarks();
+            await receiver.RefreshActivity();
             return TransactionEnd<HandshakeResult>.Committed(
                 new HandshakeResult(ExchangeOutcome.Completed)
                 {
@@ -479,6 +505,7 @@ public sealed partial class SiteService
                 IncarnationsRequest => await _store.ReadConsistent(reader => ServeIncarnations(reader, caller, cancellationToken), cancellationToken),
                 PullRequest pull => await _store.Transactions.Run(new ResponderHandshake(this, caller, pull), cancellationToken),
                 ChangesRequest batch => await _store.ReadConsistent(reader => Serve(reader, caller, batch, cancellationToken), cancellationToken),
+                ChunkSetsRequest chunks => await _store.ReadConsistent(reader => ServeChunkSets(reader, caller, chunks, cancellationToken), cancellationToken),
                 _ => new RefusedAnswer(now, RefusalReason.Malformed),
             };
         return answer.ToBytes();

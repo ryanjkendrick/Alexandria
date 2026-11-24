@@ -49,6 +49,7 @@ public static class ChangeRules
             .. IdentityRules.All(),
             .. PortalRules.All(),
             .. AssistantRules.All(),
+            .. DerivedRules.All(),
             .. PurgeRules.All(),
         ];
         return rules.ToDictionary(r => r.Type);

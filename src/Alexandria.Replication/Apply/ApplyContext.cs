@@ -1,28 +1,21 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Derived;
 
 namespace Alexandria.Replication.Apply;
 
 /// <summary>
-/// What a change's own rule may do, and all it may read: rows. A rule reads and writes registers,
-/// sets and history through row records, which have no projected member, and it is given nothing
-/// that reads a projection; so no rule can make a register out of a projected value (P-1). A purge
-/// also removes rows (X-5), which only a purge does among the rules (K-3).
+/// The rows the rules of derived data read, and what this site holds of them: everything D-4, G-3,
+/// G-5, G-6 and G-7 decide from. The currency, liveness and lexically active generation of a
+/// source are computed from these rows by the projection functions, never read as stored
+/// projections, so a rule given them still reads rows only (P-1). What this site holds of a
+/// generation and the role a space has here are site-local (R-7): D-4 reads them because its verdict
+/// is about this site's derived rows, which are not claimed to converge (G-4, G-6).
 /// </summary>
-public interface IRuleContext
+public interface IDerivedReads
 {
-    /// <summary>Entities that came to exist in this transaction, for the buffer to be judged again by (D-1).</summary>
-    HashSet<EntityRef> Arrived { get; }
-
     Task<T?> Find<T>(EntityId key)
         where T : ReplicatedRow;
-
-    void Add(ReplicatedRow row);
-
-    void Replace(ReplicatedRow row);
-
-    /// <summary>Removes a row the purge of <paramref name="purged"/> takes away (X-5), recorded with the purge as its cause (K-3).</summary>
-    void Remove(ReplicatedRow row, EntityRef purged);
 
     /// <summary>The revisions of a page, stub rows included (X-6).</summary>
     Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page);
@@ -32,13 +25,73 @@ public interface IRuleContext
 
     Task<IReadOnlyList<AttachmentRow>> AttachmentsOf(EntityId page);
 
+    Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project);
+
+    /// <summary>Every model profile, which G-5 reads for the eligible profiles of a space.</summary>
+    Task<IReadOnlyList<ModelProfileRow>> Profiles();
+
+    /// <summary>The generation rows of one source.</summary>
+    Task<IReadOnlyList<DerivationGenerationRow>> GenerationsOf(EntityRef source);
+
+    /// <summary>The generation rows of the sources of one page or document.</summary>
+    Task<IReadOnlyList<DerivationGenerationRow>> GenerationsUnder(EntityRef root);
+
+    /// <summary>The chunks of a generation this site holds, in ordinal order.</summary>
+    Task<IReadOnlyList<ChunkRow>> ChunksOf(EntityId generation);
+
+    /// <summary>The vectors this site holds on a generation's chunks, in every space.</summary>
+    Task<IReadOnlyList<EmbeddingRow>> EmbeddingsOf(EntityId generation);
+
+    /// <summary>What this site holds of a generation (site-local).</summary>
+    Task<GenerationStoreRow?> GenerationStore(EntityId generation);
+
+    /// <summary>The role every space has at this site (site-local).</summary>
+    Task<IReadOnlyList<EmbeddingSpaceStateRow>> SpaceRoles();
+}
+
+/// <summary>
+/// What a change's own rule may do, and all it may read: rows. A rule reads and writes registers,
+/// sets and history through row records, which have no projected member, and it is given nothing
+/// that reads a projection; so no rule can make a register out of a projected value (P-1). A purge
+/// also removes rows (X-5), which only a purge does among the rules (K-3); the rules of derived data
+/// replace a losing text's chunks and vectors (G-3, G-4), which are derived rows (K-3), and keep this
+/// site's record of what it holds of them (G-6, R-7).
+/// </summary>
+public interface IRuleContext : IDerivedReads
+{
+    /// <summary>Entities that came to exist in this transaction, for the buffer to be judged again by (D-1).</summary>
+    HashSet<EntityRef> Arrived { get; }
+
+    /// <summary>
+    /// Sources a generation of which was published, embedded or collected at this site in this
+    /// transaction: every embedding set waiting for a generation of one of them is judged again (D-4).
+    /// </summary>
+    HashSet<EntityRef> GenerationEvents { get; }
+
+    /// <summary>The wall clock of the transaction, at which this site holds what it writes (G-6, G-7).</summary>
+    DateTimeOffset Now { get; }
+
+    void Add(ReplicatedRow row);
+
+    void Replace(ReplicatedRow row);
+
+    /// <summary>Removes a row the purge of <paramref name="purged"/> takes away (X-5), recorded with the purge as its cause (K-3).</summary>
+    void Remove(ReplicatedRow row, EntityRef purged);
+
+    /// <summary>Removes a derived row replaced under G-3 or D-4, recorded as a removal of derived rows (K-3).</summary>
+    void RemoveDerived(ReplicatedRow row);
+
+    /// <summary>Records what this site holds of a generation (site-local).</summary>
+    Task Hold(GenerationStoreRow store);
+
+    /// <summary>Forgets what this site held of a purged generation, and what it had queued for its source (X-5).</summary>
+    Task Forget(EntityId generation, EntityRef source);
+
     /// <summary>The label assignments of a page or document, whatever their register holds.</summary>
     Task<IReadOnlyList<LabelAssignmentRow>> LabelAssignmentsOf(EntityRef target);
 
     /// <summary>The memberships of a project, whatever their register holds.</summary>
     Task<IReadOnlyList<ProjectMembershipRow>> MembershipsOf(EntityId project);
-
-    Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project);
 
     /// <summary>
     /// The messages one of whose prompt sources or citations has the entity as its source or its
@@ -94,6 +147,18 @@ public sealed class ApplyContext : IRuleContext
     /// <summary>Entities that came to exist in this transaction, for the buffer to be judged again by (D-1).</summary>
     public HashSet<EntityRef> Arrived { get; } = [];
 
+    /// <inheritdoc/>
+    public HashSet<EntityRef> GenerationEvents { get; } = [];
+
+    /// <summary>What the rows written so far could have changed of the activity of generations (G-6).</summary>
+    public ActivityNotes Activity { get; } = new();
+
+    /// <summary>The wall clock of the transaction; its creator sets it.</summary>
+    public DateTimeOffset Now { get; set; }
+
+    /// <summary>The running time of the transaction (K-2); its creator sets it.</summary>
+    public RunningTime RunTime { get; set; }
+
     public CancellationToken CancellationToken => _cancellationToken;
 
     /// <summary>
@@ -137,6 +202,36 @@ public sealed class ApplyContext : IRuleContext
         Data.Remove(row, RemovalCause.Purge, purged);
         _written.Add(new RowWrite(_read.GetValueOrDefault(row.Entity) ?? row, null));
     }
+
+    /// <summary>Removes a derived row replaced under G-3 or D-4 (K-3), and lets the projections and the activity of generations see it.</summary>
+    public void RemoveDerived(ReplicatedRow row)
+    {
+        ArgumentNullException.ThrowIfNull(row);
+        Data.Remove(row, RemovalCause.DerivedRows, null);
+        _written.Add(new RowWrite(_read.GetValueOrDefault(row.Entity) ?? row, null));
+    }
+
+    public Task Hold(GenerationStoreRow store) => Data.Put(store, _cancellationToken);
+
+    public async Task Forget(EntityId generation, EntityRef source)
+    {
+        await Data.ForgetGeneration(generation, _cancellationToken);
+        await Data.RemoveDueEmbedding(source, null, _cancellationToken);
+    }
+
+    public async Task<IReadOnlyList<ModelProfileRow>> Profiles() => await Data.All<ModelProfileRow>(_cancellationToken);
+
+    public Task<IReadOnlyList<DerivationGenerationRow>> GenerationsOf(EntityRef source) => Kept(Data.GenerationsOf(source, _cancellationToken));
+
+    public Task<IReadOnlyList<DerivationGenerationRow>> GenerationsUnder(EntityRef root) => Kept(Data.GenerationsUnder(root, _cancellationToken));
+
+    public Task<IReadOnlyList<ChunkRow>> ChunksOf(EntityId generation) => Kept(Data.ChunksOf(generation, _cancellationToken));
+
+    public Task<IReadOnlyList<EmbeddingRow>> EmbeddingsOf(EntityId generation) => Kept(Data.EmbeddingsOf(generation, _cancellationToken));
+
+    public Task<GenerationStoreRow?> GenerationStore(EntityId generation) => Data.GenerationStore(generation, _cancellationToken);
+
+    public Task<IReadOnlyList<EmbeddingSpaceStateRow>> SpaceRoles() => Data.SpaceRoles(_cancellationToken);
 
     public Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page) => Kept(Data.RevisionsOf(page, _cancellationToken));
 

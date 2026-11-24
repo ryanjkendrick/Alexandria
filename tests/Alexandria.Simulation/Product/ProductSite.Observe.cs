@@ -11,8 +11,8 @@ public sealed partial class ProductSiteHost
 {
     /// <summary>
     /// The registers, sets, graphs and history this instance holds, the purge set and the stub rows
-    /// of purged revisions among them, and its projections as it keeps them. Derived rows and the
-    /// projections per source arrive with P0-15; until then those parts are empty.
+    /// of purged revisions among them, the generation rows, and its projections as it keeps them,
+    /// those per source among them.
     /// </summary>
     public async Task<ReplicatedState> State()
     {
@@ -23,7 +23,35 @@ public sealed partial class ProductSiteHost
     /// <summary>Every projection recomputed from scratch by the product's re-projection (P-1, P-9).</summary>
     public async Task<ProjectionState> RecomputedProjections() => ProjectionsOf(await _site.RecomputeProjections());
 
-    public Task<DerivedDataState> Derived() => throw Missing(nameof(Derived), "P0-15");
+    /// <summary>
+    /// The derived rows this instance keeps by its own predicate (G-6): per generation row whether it
+    /// holds the chunks, under which hash, and their full-text entries; its vectors, each shown by the
+    /// hash of its bytes; the semantically active generations; what the reconciler queued; and the role
+    /// each space has here.
+    /// </summary>
+    public async Task<DerivedDataState> Derived()
+    {
+        var seen = await _site.ObserveDerived();
+        return new DerivedDataState
+        {
+            Generations = new ValueMap<EntityId, HeldGeneration>(seen.Generations.Select(g => KeyValuePair.Create(
+                g.Generation.Id, new HeldGeneration(g.Generation, g.ChunksPresent, g.FullTextIndexed) { ChunksHash = g.ChunksHash }))),
+            Embeddings = new ValueMap<ChunkInSpace, EmbeddingView>(seen.Embeddings.Select(v => KeyValuePair.Create(
+                new ChunkInSpace(v.ChunkId, Ref(EntityKind.EmbeddingSpace, v.EmbeddingSpaceId)),
+                new EmbeddingView(
+                    v.ChunkId,
+                    Ref(EntityKind.EmbeddingSpace, v.EmbeddingSpaceId),
+                    v.OriginSite,
+                    v.OutputHash,
+                    ContentHash.FromBytes(System.Security.Cryptography.SHA256.HashData(v.Vector)),
+                    v.Origin)))),
+            SemanticallyActive = new ValueMap<SourceInSpace, EntityRef>(seen.SemanticallyActive.Select(s => KeyValuePair.Create(Map(s.Key), s.Generation))),
+            DueForLocalEmbedding = new ValueSet<SourceInSpace>(seen.Due.Select(d => Map(new SourceSpace(d.Source, d.SpaceId)))),
+            Spaces = new ValueMap<EntityId, SpaceAtSite>(seen.Spaces.Select(s => KeyValuePair.Create(
+                s.SpaceId,
+                new SpaceAtSite(Ref(EntityKind.EmbeddingSpace, s.SpaceId), Ref(EntityKind.ModelProfile, s.ProfileId), To<EmbeddingSpaceRole>(s.Role))))),
+        };
+    }
 
     public async Task<ReplicationState> Replication()
     {
@@ -53,7 +81,9 @@ public sealed partial class ProductSiteHost
             Buffer = new ValueList<BufferEntry>(seen.Buffer.Select(b =>
                 new BufferEntry(new ChangeRef(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc), b.Type, b.Entry.Reason, b.Entry.ReceivedAt, b.Entry.BufferedRunTime)
                 {
-                    MissingDependencies = b.Entry.MissingDependencies,
+                    // An embedding set awaiting a generation is indexed by its source, which it does
+                    // not miss: only a change missing its dependencies names them (D-1, D-4).
+                    MissingDependencies = b.Entry.Reason == BufferReason.MissingDependencies ? b.Entry.MissingDependencies : ValueSet<EntityRef>.Empty,
                 })),
             Peers = new ValueList<PeerView>(seen.Peers.Select(p =>
                 new PeerView(p.Site, !p.IsPeer ? PeerStatus.Deregistered : p.IsEnabled ? PeerStatus.Enabled : PeerStatus.Disabled)
@@ -120,6 +150,13 @@ public sealed partial class ProductSiteHost
             c.Value.IsDeleteConflicted,
             c.Value.IsOrphaned)))),
         AttachmentIsDeleted = snapshot.AttachmentIsDeleted,
+        Sources = new ValueMap<EntityId, SourceProjection>(snapshot.Sources.Select(s => KeyValuePair.Create(s.Key, new SourceProjection(
+            s.Value.Source,
+            s.Value.Root,
+            s.Value.IsCurrent,
+            s.Value.IsLive,
+            s.Value.LexicallyActive is { } generation ? Ref(EntityKind.DerivationGeneration, generation) : null,
+            new ValueSet<EntityRef>(s.Value.EmbeddableIn.Select(space => Ref(EntityKind.EmbeddingSpace, space))))))),
     };
 
     /// <summary>Every removal of a replicated row the storage recorded, with its cause (K-3).</summary>
@@ -271,6 +308,19 @@ public sealed partial class ProductSiteHost
             }),
             Settings = new ValueMap<string, Register<string>>(rows.OfType<GlobalSettingRow>().Select(s =>
                 KeyValuePair.Create(s.Key, new Register<string>(s.Value, s.UpdatedHlc)))),
+            ChunkingConfigurations = Map(rows.OfType<ChunkingConfigurationRow>(), c => c.Id, c => new ChunkingConfigurationView(
+                c.Entity, new ChunkingSettings(c.Tokenizer, c.TargetTokens, c.TokenCap, c.Overlap), c.Origin)),
+            EmbeddingSpaces = Map(rows.OfType<EmbeddingSpaceRow>(), s => s.Id, s => new EmbeddingSpaceView(
+                s.Entity, new EmbeddingSpaceSpec(To<ModelBackend>(s.Backend), s.ModelIdentity, s.Settings, s.Dimensions), s.Origin, s.ProbeSiteId, s.ProbeVectors)),
+            Generations = Map(rows.OfType<DerivationGenerationRow>(), g => g.Id, g => new GenerationView(
+                g.Entity,
+                g.Source,
+                g.ExtractorVersion,
+                g.ChunkerVersion,
+                Ref(EntityKind.ChunkingConfiguration, g.ConfigId),
+                g.OutputHash,
+                g.PublishedBySiteId,
+                g.Origin)),
             PurgeSet = Map(rows.OfType<PurgedEntityRow>(), p => p.EntityId, p => p.ToRecord()),
             SiteRows = new ValueMap<SiteId, SiteRowView>(rows.OfType<SiteRow>().Select(s => KeyValuePair.Create(s.Id, new SiteRowView(
                 s.Id,
@@ -340,6 +390,8 @@ public sealed partial class ProductSiteHost
         SiteAlertKind.SelfFenced => AlertKind.SelfFenced,
         SiteAlertKind.PrunedHistory => AlertKind.PrunedHistory,
         SiteAlertKind.PeerBelowMinimumRuleVersion => AlertKind.PeerBelowMinimumRuleVersion,
+        SiteAlertKind.GenerationOutputDiffers => AlertKind.GenerationOutputDiffers,
+        SiteAlertKind.NoChunksWithRecordedHash => AlertKind.NoChunksWithRecordedHash,
         _ => throw new ArgumentOutOfRangeException(nameof(alert), alert, null),
     };
 
