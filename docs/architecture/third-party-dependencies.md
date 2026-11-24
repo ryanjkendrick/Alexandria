@@ -82,7 +82,7 @@ exhaustive.
 
 | Model | Licence | Notes |
 |-------|---------|-------|
-| Gemma family (suggested default) | Gemma Terms of Use | Includes a prohibited-use policy and pass-through obligations; not a permissive open-source licence. Operators must confirm the terms fit their use. |
+| Gemma 4 family (suggested default) | Apache 2.0 | Permissive, as published for the Gemma 4 releases checked on 2026-11-24. Earlier Gemma releases are under the Gemma Terms of Use, which include a prohibited-use policy and pass-through obligations and are not a permissive open-source licence; check per model. |
 | Phi family | MIT | Permissive |
 | Qwen3 family | Apache 2.0 | Earlier Qwen releases include some models under a separate Qwen licence; check per model |
 | Mistral family | Varies per model | Some releases are Apache 2.0; others use research or non-production licences; check per model |
