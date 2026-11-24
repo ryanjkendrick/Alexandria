@@ -9,8 +9,9 @@ namespace Alexandria.Replication.Derived;
 /// pages whose revisions, liveness or attachments moved and the documents whose versions moved,
 /// which decide which of their sources is current (a page's liveness decides its attachments', P-7;
 /// a document's decides nothing of its versions' currency); the sources a generation of which was
-/// published, replaced, embedded, collected or had vectors removed; and, on a write of the active
-/// configuration (G-2), every source.
+/// published, replaced, embedded, collected or had vectors removed, noted from the generation events
+/// of the transaction (every write of a generation's row raises one, so the row itself is not noted
+/// here); and, on a write of the active configuration (G-2), every source.
 /// </summary>
 public sealed class ActivityNotes
 {
@@ -38,9 +39,6 @@ public sealed class ActivityNotes
                 break;
             case DocumentVersionRow version:
                 _documents.Add(version.DocumentId);
-                break;
-            case DerivationGenerationRow generation:
-                _sources.Add(generation.Source);
                 break;
             case GlobalSettingRow setting when setting.Key == DerivedSettings.ActiveChunkingConfigurationId:
                 _everySource = true;

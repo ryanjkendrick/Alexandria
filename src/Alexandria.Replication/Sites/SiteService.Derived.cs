@@ -281,18 +281,15 @@ public sealed partial class SiteService
 
     /// <summary>
     /// What ends a transaction of derived data: the sets waiting for a generation of a source one of
-    /// whose generations it published, embedded or collected are judged again, with the applied
+    /// whose generations it collected, or obtained the chunks of, are judged again, with the applied
     /// watermarks of what left the buffer (D-4, D-5), and the activity of what it touched is brought up
-    /// to date (G-6).
+    /// to date (G-6). Neither collecting a generation's chunks nor obtaining them moves the activity of
+    /// any generation: a generation collected was not active, so the one each space selects stays
+    /// selected without it; and chunks obtained come with no vector, so they make none fully embedded.
     /// </summary>
     private async Task<IReadOnlyList<ReceivedChange>> SettleDerived(ApplyContext context, Receiver receiver, CancellationToken cancellationToken)
     {
         await context.Data.Flush(cancellationToken);
-        foreach (var source in context.GenerationEvents)
-        {
-            context.Activity.Note(source);
-        }
-
         var fromBuffer = await receiver.JudgeWaitingAgain();
         await receiver.UpdateWatermarks();
         await receiver.RefreshActivity();
