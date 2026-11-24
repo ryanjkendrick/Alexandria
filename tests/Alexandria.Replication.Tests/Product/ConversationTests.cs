@@ -13,8 +13,9 @@ namespace Alexandria.Replication.Tests.Product;
 // at every step, so that a conversation created at the issuing site before its audit event is
 // purged by it; a request stopped part way, which keeps, audits and reports its purges as an
 // expunge does; a request that holds nothing, whose audit event still flags what arrives later; the
-// owner's delete of a conversation purged already, or never held; and a dismissal that names a
-// conversation the request does not concern.
+// owner's delete of a conversation purged already, or never held; a dismissal that names a
+// conversation the request does not concern, and one that clears the flag of its conversation only;
+// and a period whose bounds fall exactly on the time a message was written.
 public sealed class ConversationTests
 {
     private const string Reason = "every conversation of a departing user";
@@ -299,6 +300,91 @@ public sealed class ConversationTests
         await w.ActAssertCommitted(new DismissConversationFlag(w.A, w.Admin, ofU, requestEvent));
 
         Assert.Empty((await w.Report(w.A)).ConversationsFlaggedForFurtherRequest);
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // ---- The bounds of a period ----------------------------------------------------------------
+
+    // X-8: a conversation falls within a period when one of its messages was written in it, the bounds
+    // included. During a partition u's conversation c1 at A and c2 at B each get one message, written
+    // at the same moment of the two sites' clocks; A then requests u's conversations for a period that
+    // starts, or ends, exactly at that moment. c1 is purged at A, and c2, which A did not hold, is
+    // flagged at both sites once settled.
+    [Theory]
+    [InlineData("from")]
+    [InlineData("to")]
+    public async Task A_conversation_whose_message_was_written_exactly_at_a_bound_of_the_period_falls_within_it(string bound)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var owner = await CreateOwnerAssertCommitted(w);
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var c1 = (await w.ActAssertCommitted(new CreateConversation(w.A, owner, Simulation.ConversationKind.Documents))).Value;
+        var m1 = (await w.ActAssertCommitted(new AddMessage(w.A, owner, c1, Simulation.MessageRole.User, "a question at A"))).Last();
+        var c2 = (await w.ActAssertCommitted(new CreateConversation(w.B, owner, Simulation.ConversationKind.Documents))).Value;
+        var m2 = (await w.ActAssertCommitted(new AddMessage(w.B, owner, c2, Simulation.MessageRole.User, "a question at B"))).Last();
+        var at = (await w.StoredChange(w.A, m1))!.Envelope.CreatedAt;
+        Assert.Equal(at, (await w.StoredChange(w.B, m2))!.Envelope.CreatedAt);
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var target = bound == "from"
+            ? new ExpungeTarget.ConversationsOf(owner) { ActiveFrom = at }
+            : new ExpungeTarget.ConversationsOf(owner) { ActiveTo = at };
+
+        var outcome = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, target, Reason));
+
+        Assert.Equal(new ValueList<EntityRef>([c1]), outcome.Value.Purged);
+        var request = (await w.Registers(w.A)).AuditEvents.Values.Single(e => e.Hlc == outcome.Changes[^1].Hlc).AuditEvent;
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.True((await w.Registers(site)).PurgeSet.ContainsKey(c1.Id), $"X-8: c1 is purged, at {site}.");
+            Assert.Equal(
+                new ValueSet<FlaggedConversation>([new FlaggedConversation(c2, request)]),
+                (await w.Report(site)).ConversationsFlaggedForFurtherRequest);
+        }
+
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // ---- A dismissal clears the flag of its conversation only ----------------------------------
+
+    // During a partition B creates two conversations of u, c1 and c2; A then requests u's
+    // conversations. Once settled both are flagged by the request at both sites. A dismissal of c1's
+    // flag, made at B, clears c1's flag only: c2 stays flagged for the same request at both sites.
+    [Fact]
+    public async Task A_dismissal_clears_the_flag_of_its_conversation_only()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var owner = await CreateOwnerAssertCommitted(w);
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var c1 = (await w.ActAssertCommitted(new CreateConversation(w.B, owner, Simulation.ConversationKind.Documents))).Value;
+        var c2 = (await w.ActAssertCommitted(new CreateConversation(w.B, owner, Simulation.ConversationKind.Documents))).Value;
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var outcome = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, new ExpungeTarget.ConversationsOf(owner), Reason));
+        var request = (await w.Registers(w.A)).AuditEvents.Values.Single(e => e.Hlc == outcome.Changes[^1].Hlc).AuditEvent;
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.Equal(
+                new ValueSet<FlaggedConversation>([new FlaggedConversation(c1, request), new FlaggedConversation(c2, request)]),
+                (await w.Report(site)).ConversationsFlaggedForFurtherRequest);
+        }
+
+        await w.ActAssertCommitted(new DismissConversationFlag(w.B, w.Admin, c1, request));
+        await w.Settle();
+
+        foreach (var site in new[] { w.A, w.B })
+        {
+            Assert.Equal(
+                new ValueSet<FlaggedConversation>([new FlaggedConversation(c2, request)]),
+                (await w.Report(site)).ConversationsFlaggedForFurtherRequest);
+        }
+
         await w.AssertFreshOk(w.A, w.B);
     }
 

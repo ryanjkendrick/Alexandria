@@ -24,6 +24,8 @@ public sealed class RedactionTests
 {
     private static readonly SiteId Peer = new(Guid.Parse("0b000000-0000-0000-0000-0000000000eb"));
     private static readonly IncarnationId PeerIncarnation = new(Guid.Parse("1b000000-0000-0000-0000-0000000000eb"));
+    private static readonly SiteId OtherPeer = new(Guid.Parse("0c000000-0000-0000-0000-0000000000ec"));
+    private static readonly IncarnationId OtherIncarnation = new(Guid.Parse("1c000000-0000-0000-0000-0000000000ec"));
 
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
@@ -121,7 +123,8 @@ public sealed class RedactionTests
     // creation again. B then expunges p, and stores m's change redacted. A is rebuilt from the seed
     // and replays its old stream from B through m before B's purge reaches it: m's creation is a
     // replay of the row it holds, and the redacted form B sends is taken, so the row is redacted
-    // there and then, while p is still held. A redaction taken is never undone.
+    // there and then, while p is still held, and the change is recorded as applied, since it altered
+    // the row (D-7). A redaction taken is never undone.
     [Fact]
     public async Task A_seeded_site_that_holds_a_message_whole_and_replays_its_creation_received_redacted_stores_it_redacted_before_the_purge_arrives()
     {
@@ -149,7 +152,7 @@ public sealed class RedactionTests
         Assert.Equal(RestoreStep.Adopted, seeded.Step);
         var a2 = seeded.Instance;
         Assert.Equal(content, (await w.Registers(a2)).Messages[message.Value.Id].Content);
-        (await w.PullThrough(a2, w.B, message.Last())).Got(message.Last()).AssertDisposition(ChangeDisposition.Replayed, "m's creation at A#2, which holds its row");
+        (await w.PullThrough(a2, w.B, message.Last())).Got(message.Last()).AssertDisposition(ChangeDisposition.Applied, "m's creation at A#2, which holds its row whole and redacts it");
 
         var registers = await w.Registers(a2);
         Assert.True(registers.Pages.ContainsKey(page.Id), "Setup: B's purge has not reached A#2.");
@@ -370,6 +373,136 @@ public sealed class RedactionTests
         await w.AssertNoTextAnywhere(content);
     }
 
+    // ---- Every route that releases a change derives its form again -----------------------------
+
+    // The override of T-6 releasing a message A could not read when it arrived: A's build cannot read
+    // a message and B's clock runs 90 s ahead, so B's message m, which drew on page p, waits at A for
+    // skew, as it came. A expunges p, and the purge leaves m alone, unread. A's build then reads
+    // messages again, and before any exchange an administrator accepts B's skew at A: the override
+    // alone judges m again, derives its form from the purge set and applies it redacted, its change
+    // stored redacted; no content of it is stored at A.
+    [Fact]
+    public async Task A_message_held_for_skew_unread_when_its_source_is_expunged_is_applied_redacted_by_the_override_after_the_upgrade()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var content = Marker.Of("override-unread");
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, Simulation.ConversationKind.Documents))).Value;
+        await w.Settle();
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        await w.Skew(w.B, TimeSpan.FromSeconds(90));
+        var message = await w.ActAssertCommitted(new AddMessage(w.B, w.Admin, conversation, Simulation.MessageRole.Assistant, content)
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+        });
+        (await w.Pull(w.A, w.B)).Got(message.Last()).AssertBuffered(BufferReason.ClockSkew, "m at A, 90 s ahead");
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"));
+        Assert.Equal(StoredForm.Whole, (await w.StoredChange(w.A, message.Last()))?.Form);
+        await w.SetBuild(w.A, SiteBuild.Current);
+
+        var accepted = await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+
+        Assert.NotEmpty(accepted.Changes);
+        var row = (await w.Registers(w.A)).Messages[message.Value.Id];
+        Assert.True(row.IsRedacted, "X-7: m drew on the expunged page, and the override applies it redacted.");
+        Assert.Null(row.Content);
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.A, message.Last()))?.Form);
+        await w.AssertNoText(w.A, content);
+        await w.Elapse(TimeSpan.FromSeconds(120));
+        await w.AssertFreshOk(w.A, w.B);
+        await w.AssertNoTextAnywhere(content);
+    }
+
+    // A release by an arrival (D-1, D-5) of a message whose form was derived when it arrived and is
+    // stale by the time it is released: a site holds page p; m, a message in conversation c that drew
+    // on p, arrives from one peer stream before c, readable, and waits for c, whole. The site's build
+    // then goes back to one that cannot read a message, p is expunged, which leaves m alone, unread,
+    // and the build reads messages again. Before any exchange, c's creation is released into the
+    // site, as a change of another stream arriving, or as one held for skew that the override of T-6
+    // passes, and m leaves the buffer: its form is derived again on that route too, so it is applied
+    // redacted and its change stored redacted. No simulation reaches this history, since every
+    // exchange opens with a handshake that judges the whole buffer again; the peers here write what
+    // no correct site writes in that order.
+    [Theory]
+    [InlineData("arrival")]
+    [InlineData("override")]
+    public async Task A_message_released_by_its_conversations_arrival_after_an_unread_wait_is_applied_redacted(string release)
+    {
+        await using var a = await DirectSite.Create();
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var content = Marker.Of("released-by-arrival-" + release);
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        a.Clock.Advance(TimeSpan.FromSeconds(1));
+        var conversation = new EntityRef(EntityKind.Conversation, new EntityId(Guid.CreateVersion7()));
+        var ahead = release == "override" ? TimeSpan.FromSeconds(90) : TimeSpan.Zero;
+        var creation = FromPeer(
+            a, OtherPeer, OtherIncarnation, 1, ahead, conversation, OperationKind.Create, new PurgeScope([conversation]),
+            new ConversationPayload(admin.Id, StoredKind.Documents, "Conversation", null), ValueSet<EntityRef>.Empty, admin.Id);
+        var message = new EntityRef(EntityKind.Message, new EntityId(Guid.CreateVersion7()));
+        var change = FromPeer(
+            a, 1, message, OperationKind.Create, new PurgeScope([conversation]),
+            new MessagePayload(conversation.Id, StoredRole.Assistant, content, null, null, StoredOutcome.Complete, new ValueList<PromptSourceRecord>([new PromptSourceRecord(revision, page)]), ValueList<CitationRecord>.Empty),
+            new ValueSet<EntityRef>([conversation]), admin.Id);
+        if (release == "override")
+        {
+            Assert.Equal(BufferReason.ClockSkew, Assert.Single((await a.Site.ReceiveOutOfStream(creation, Cancel)).Received).Buffered);
+        }
+
+        Assert.Equal(BufferReason.MissingDependencies, Assert.Single((await a.Site.ReceiveOutOfStream(change, Cancel)).Received).Buffered);
+        a.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Message, OperationKind.Create)]) });
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+        Assert.Contains(content, (await ChangeRow(a, change)).Payload, StringComparison.Ordinal);
+        a.Site.SetBuild(BuildProfile.Current);
+
+        var released = release == "override"
+            ? (await a.Site.AcceptSkew(admin, OtherPeer, Cancel)).AssertCommitted().FromBuffer
+            : (await a.Site.ReceiveOutOfStream(creation, Cancel)).FromBuffer;
+
+        Assert.Equal(ChangeDisposition.Applied, released.Single(r => r.Id == change.Id).Disposition);
+        var row = await MessageRow(a, message);
+        Assert.True(row.IsRedacted, "X-7: m drew on the expunged page, and is applied redacted.");
+        Assert.Null(row.Content);
+        Assert.True(Payload(await ChangeRow(a, change)).IsRedacted, "X-7: m's change is stored redacted.");
+        Assert.Empty(await a.Store.FindText(content, Cancel));
+    }
+
+    // ---- The redacted form keeps everything else (X-7) -----------------------------------------
+
+    // An answer in reply to a question in conversation c drew on page p. During a partition A writes
+    // both and expunges p, so the answer is redacted at A in its row and in its change; B is sent the
+    // answer only afterwards, in the redacted form. B's row keeps the question the answer replies to,
+    // and equals A's field for field: the redacted form removes content and quoted text only.
+    [Fact]
+    public async Task A_redacted_answer_keeps_what_it_replies_to_at_a_site_sent_it_redacted()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, Simulation.ConversationKind.Documents))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var question = (await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, Simulation.MessageRole.User, "question"))).Value;
+        var answer = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, Simulation.MessageRole.Assistant, Marker.Of("redacted-reply"))
+        {
+            InReplyTo = question,
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+        });
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"));
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.A, answer.Last()))?.Form);
+        await w.Heal(w.A, w.B);
+
+        (await w.Pull(w.B, w.A)).Got(answer.Last()).AssertDisposition(ChangeDisposition.Applied, "the answer at B, sent redacted");
+
+        var atA = (await w.Registers(w.A)).Messages[answer.Value.Id];
+        var atB = (await w.Registers(w.B)).Messages[answer.Value.Id];
+        Assert.True(atB.IsRedacted);
+        Assert.Equal(question, atB.InReplyTo);
+        Assert.Equal(atA, atB);
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
     private static async Task<(EntityRef Message, ChangeEnvelope Change, MessageRow Row)> AddMessage(
         DirectSite a, EntityRef actor, string content, PromptSourceRecord source, string quote)
     {
@@ -391,14 +524,30 @@ public sealed class RedactionTests
 
     /// <summary>A change from a peer this site has never exchanged with, at the coordinates given, stamped now by the peer.</summary>
     private static ChangeEnvelope FromPeer(
-        DirectSite a, long sequence, EntityRef entity, OperationKind operation, PurgeScope scope, object payload, ValueSet<EntityRef> dependencies, EntityId? actor, EntityRef? purgeRoot = null)
+        DirectSite a, long sequence, EntityRef entity, OperationKind operation, PurgeScope scope, object payload, ValueSet<EntityRef> dependencies, EntityId? actor, EntityRef? purgeRoot = null) =>
+        FromPeer(a, Peer, PeerIncarnation, sequence, TimeSpan.Zero, entity, operation, scope, payload, dependencies, actor, purgeRoot);
+
+    /// <summary>A change from a stream of a peer this site has never exchanged with, stamped by its clock <paramref name="ahead"/> of this site's.</summary>
+    private static ChangeEnvelope FromPeer(
+        DirectSite a,
+        SiteId peer,
+        IncarnationId incarnation,
+        long sequence,
+        TimeSpan ahead,
+        EntityRef entity,
+        OperationKind operation,
+        PurgeScope scope,
+        object payload,
+        ValueSet<EntityRef> dependencies,
+        EntityId? actor,
+        EntityRef? purgeRoot = null)
     {
-        var now = a.Clock.GetUtcNow();
-        var hlc = new Hlc(HlcClock.PhysicalOf(now), (uint)sequence, Peer, PeerIncarnation);
+        var now = a.Clock.GetUtcNow() + ahead;
+        var hlc = new Hlc(HlcClock.PhysicalOf(now), (uint)sequence, peer, incarnation);
         var isPurge = operation == OperationKind.Purge;
         return new ChangeEnvelope(
             new ChangeId(Guid.CreateVersion7()),
-            new Coordinates(Peer, PeerIncarnation, new Sequence(sequence)),
+            new Coordinates(peer, incarnation, new Sequence(sequence)),
             hlc,
             now,
             entity.Kind,

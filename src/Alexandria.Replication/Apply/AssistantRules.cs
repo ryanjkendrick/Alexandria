@@ -189,7 +189,8 @@ internal static class AssistantRules
     /// redacted form, whether this site's purge set made it so or it was received so (X-7). The
     /// replay of its creation onto the row this site holds leaves the row as it is, but for the one
     /// thing a redacted payload says that no later change can undo: a redaction is taken, never
-    /// undone.
+    /// undone. A replay that redacts the row alters it, and is recorded as applied (D-7); one that
+    /// finds the row redacted already, or is not redacted itself, is recorded as replayed.
     /// </summary>
     private static async Task<ChangeDisposition> CreateMessage(IRuleContext context, ChangeEnvelope change)
     {
@@ -216,6 +217,7 @@ internal static class AssistantRules
             && await context.Find<MessageRow>(change.EntityId) is { IsRedacted: false } held)
         {
             context.Replace(held.AsRedacted());
+            return ChangeDisposition.Applied;
         }
 
         return disposition;
