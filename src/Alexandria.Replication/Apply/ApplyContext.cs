@@ -40,8 +40,14 @@ public interface IRuleContext
 
     Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project);
 
-    /// <summary>The messages one of whose citations has the entity as its source or its root (X-5).</summary>
-    Task<IReadOnlyList<MessageRow>> MessagesCiting(EntityRef entity);
+    /// <summary>
+    /// The messages one of whose prompt sources or citations has the entity as its source or its
+    /// root: those a purge of the entity blanks (X-5) or, as an expunge, redacts (X-7).
+    /// </summary>
+    Task<IReadOnlyList<MessageRow>> MessagesNaming(EntityRef entity);
+
+    /// <summary>The messages of a conversation, which its purge removes (X-8).</summary>
+    Task<IReadOnlyList<MessageRow>> MessagesOf(EntityId conversation);
 
     /// <summary>How far this site holds a stream (I-5).</summary>
     Task<Sequence> Received(OriginStream stream);
@@ -145,15 +151,18 @@ public sealed class ApplyContext : IRuleContext
     public Task<IReadOnlyList<ProjectModelPolicyEntryRow>> PolicyEntriesOf(EntityId project) => Kept(Data.PolicyEntriesOf(project, _cancellationToken));
 
     /// <summary>
-    /// The messages citing the entity. Messages are read whole and filtered here: a citation is a
-    /// member of a JSON column, which the storage does not index (a concern of P0-19 at scale).
+    /// The messages naming the entity as a prompt source or a citation. Messages are read whole and
+    /// filtered here: a source is a member of a JSON column, which the storage does not index (a
+    /// concern of P0-19 at scale).
     /// </summary>
-    public async Task<IReadOnlyList<MessageRow>> MessagesCiting(EntityRef entity)
+    public async Task<IReadOnlyList<MessageRow>> MessagesNaming(EntityRef entity)
     {
         var all = await Data.All<MessageRow>(_cancellationToken);
         return await Kept(Task.FromResult<IReadOnlyList<MessageRow>>(
-            [.. all.Where(m => m.Citations.Any(c => c.Source == entity || c.Root == entity))]));
+            [.. all.Where(m => Redaction.DrawsOn(m.PromptSources, entity) || m.Citations.Any(c => c.Source == entity || c.Root == entity))]));
     }
+
+    public Task<IReadOnlyList<MessageRow>> MessagesOf(EntityId conversation) => Kept(Data.MessagesOf(conversation, _cancellationToken));
 
     /// <summary>The rows written or removed since this was last called, each with what it held before; and forgets them.</summary>
     public IReadOnlyList<RowWrite> TakeWritten()

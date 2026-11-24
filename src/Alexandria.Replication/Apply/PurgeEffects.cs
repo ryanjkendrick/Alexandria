@@ -5,18 +5,21 @@ using Alexandria.Replication.Changes;
 namespace Alexandria.Replication.Apply;
 
 /// <summary>
-/// What a purge does to the change log and the buffer (X-5), in the transaction that applies it,
-/// after its rule has merged it into the purge set and removed the entity's rows. Every change row
-/// with the purged entity in its purge scope, the purge's own and every other purge excepted (X-2),
-/// is replaced by its stub, so that sequences stay gap-free (T-1) and neither a peer nor a seed is
-/// sent the content again; one that was buffered becomes a stub and leaves the buffer, recorded as
-/// a no-op of a purged entity since it arrived whole, so that the applied watermark of its stream is
-/// not held back (D-5). The payload of every message change with a citation of the entity loses
-/// that citation's quoted text.
+/// What a purge does to the change log and the buffer (X-5, X-7, X-8), in the transaction that
+/// applies it, after its rule has merged it into the purge set and removed the entity's rows. Every
+/// change row with the purged entity in its purge scope, the purge's own and every other purge
+/// excepted (X-2), is replaced by its stub, so that sequences stay gap-free (T-1) and neither a peer
+/// nor a seed is sent the content again; one that was buffered becomes a stub and leaves the buffer,
+/// recorded as a no-op of a purged entity since it arrived whole, so that the applied watermark of
+/// its stream is not held back (D-5). The payload of every message change with a citation of the
+/// entity loses that citation's quoted text; and once the entity's purge row carries the expunged
+/// flag, the payload of every message change with a prompt source that is the entity or belongs to
+/// it is replaced by its redacted form, a buffered one included, so that the site serves, seeds and
+/// applies the message redacted.
 /// </summary>
 internal static class PurgeLog
 {
-    /// <summary>Carries out X-5 on the log and the buffer for <paramref name="purge"/>; returns the buffered changes that left.</summary>
+    /// <summary>Carries out X-5 and X-7 on the log and the buffer for <paramref name="purge"/>; returns the buffered changes that left.</summary>
     public static async Task<IReadOnlyList<ReceivedChange>> Apply(ISiteWriter data, ChangeEnvelope purge, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(data);
@@ -50,11 +53,14 @@ internal static class PurgeLog
             data.ReplaceChange(stub);
         }
 
+        // The flag as the purge row holds it now, after the rule merged this purge in: whichever
+        // purge of the entity set it, its effects follow it (X-7).
+        var expunged = (await data.Find<PurgedEntityRow>(entity.Id, cancellationToken))?.Expunged == true;
         foreach (var row in await data.MessageChangesNaming(entity, cancellationToken))
         {
-            if (PurgeForms.BlankedPayload(row.ToEnvelope(), c => c.Source == entity || c.Root == entity) is { } blanked)
+            if (PurgeForms.RewrittenPayload(row.ToEnvelope(), entity, expunged) is { } rewritten)
             {
-                data.ReplaceChange(row with { Payload = blanked });
+                data.ReplaceChange(row with { Payload = rewritten });
             }
         }
 
@@ -64,11 +70,14 @@ internal static class PurgeLog
 }
 
 /// <summary>
-/// The form a change is stored in at a site, and applied from, under X-5: a message whose citation's
-/// source, or the page or document the source belongs to, is in the purge set here has that
-/// citation's quoted text blank, in its row and in the payload of its change, whenever it arrives.
-/// The form is decided under the exclusion, with the purge set as it stands, so no purge commits
-/// between the decision and the write (X-2).
+/// The form a message's change is stored in at a site, and applied from, whenever it arrives and
+/// whoever writes it. Under X-7, a message with a prompt source whose purge row here carries the
+/// expunged flag, or whose source's page or document does, is in the redacted form: no content and
+/// no quoted text, everything else kept; and a change received already in the redacted form, as a
+/// restored or seeded site receives one before the purge, is taken as it is and never undone. Under
+/// X-5, a message whose citation's source, or the page or document the source belongs to, is in the
+/// purge set here has that citation's quoted text blank. The form is decided under the exclusion,
+/// with the purge set as it stands, so no purge commits between the decision and the write (X-2).
 /// </summary>
 internal static class PurgeForms
 {
@@ -82,26 +91,32 @@ internal static class PurgeForms
             return change;
         }
 
-        var purged = new HashSet<EntityRef>();
-        foreach (var named in PayloadReader.Read<MessagePayload>(change).Citations.SelectMany(c => new[] { c.Source, c.Root }).Distinct())
+        var payload = PayloadReader.Read<MessagePayload>(change);
+        var purged = new Dictionary<EntityRef, bool>();
+        var named = payload.PromptSources.SelectMany(s => new[] { s.Source, s.Root })
+            .Concat(payload.Citations.SelectMany(c => new[] { c.Source, c.Root }))
+            .Distinct();
+        foreach (var entity in named)
         {
-            if (await reader.Find<PurgedEntityRow>(named.Id, cancellationToken) is not null)
+            if (await reader.Find<PurgedEntityRow>(entity.Id, cancellationToken) is { } row)
             {
-                purged.Add(named);
+                purged[entity] = row.Expunged;
             }
         }
 
-        return purged.Count != 0 && BlankedPayload(change, c => purged.Contains(c.Source) || purged.Contains(c.Root)) is { } blanked
-            ? change.WithPayload(blanked)
-            : change;
+        var stored = payload.IsRedacted || Redaction.DrawsOnAny(payload.PromptSources, e => purged.GetValueOrDefault(e))
+            ? payload.AsRedacted()
+            : payload with { Citations = Blank(payload.Citations, c => purged.ContainsKey(c.Source) || purged.ContainsKey(c.Root)) };
+        return stored.Equals(payload) ? change : change.WithPayload(CoreJson.Serialize(stored));
     }
 
     /// <summary>
-    /// The payload of a message change with the quoted text of the citations <paramref name="blank"/>
-    /// names made blank, or null when none of them has any quoted text left to lose or the payload
-    /// cannot be read as a message's.
+    /// The payload of a stored message change after a purge of <paramref name="purged"/>: the quoted
+    /// text of the citations of it blank (X-5) or, where the entity's purge row carries the expunged
+    /// flag and a prompt source is the entity or belongs to it, the redacted form (X-7); null when
+    /// nothing changes or the payload cannot be read as a message's.
     /// </summary>
-    public static string? BlankedPayload(ChangeEnvelope change, Func<CitationRecord, bool> blank)
+    public static string? RewrittenPayload(ChangeEnvelope change, EntityRef purged, bool expunged)
     {
         if (!IsMessage(change) || !PayloadReader.CanRead<MessagePayload>(change))
         {
@@ -109,8 +124,17 @@ internal static class PurgeForms
         }
 
         var payload = PayloadReader.Read<MessagePayload>(change);
-        var citations = Blank(payload.Citations, blank);
-        return citations.Equals(payload.Citations) ? null : CoreJson.Serialize(payload with { Citations = citations });
+        var rewritten = payload.IsRedacted || (expunged && Redaction.DrawsOn(payload.PromptSources, purged))
+            ? payload.AsRedacted()
+            : payload with { Citations = Blank(payload.Citations, c => c.Source == purged || c.Root == purged) };
+        return rewritten.Equals(payload) ? null : CoreJson.Serialize(rewritten);
+    }
+
+    /// <summary>Whether a stored message change is in the redacted form of X-7 (the form <c>Redacted</c> of the log's observation).</summary>
+    public static bool IsRedacted(ChangeEnvelope change)
+    {
+        ArgumentNullException.ThrowIfNull(change);
+        return IsMessage(change) && PayloadReader.CanRead<MessagePayload>(change) && PayloadReader.Read<MessagePayload>(change).IsRedacted;
     }
 
     /// <summary>The citations with the quoted text of those <paramref name="blank"/> names made blank.</summary>

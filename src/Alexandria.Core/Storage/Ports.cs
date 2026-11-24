@@ -75,6 +75,18 @@ public interface ISiteReader
     /// </summary>
     Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, SiteId site, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The audit events with one action, whichever site recorded them, read by a query on it, in
+    /// key order: for what is computed from events of both sites, such as the flags of X-8.
+    /// </summary>
+    Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, CancellationToken cancellationToken);
+
+    /// <summary>The conversations one principal owns, read by a query on the owner, in key order (X-8).</summary>
+    Task<IReadOnlyList<ConversationRow>> ConversationsOwnedBy(EntityId principal, CancellationToken cancellationToken);
+
+    /// <summary>The messages of one conversation, read by a query on it, in key order (X-8).</summary>
+    Task<IReadOnlyList<MessageRow>> MessagesOf(EntityId conversation, CancellationToken cancellationToken);
+
     /// <summary>The pages whose <c>ProjectId</c> register holds the project, read by a query, in key order.</summary>
     Task<IReadOnlyList<PageRow>> PagesIn(EntityId project, CancellationToken cancellationToken);
 
@@ -108,6 +120,8 @@ public interface ISiteReader
     /// <summary>
     /// The change rows of messages whose payload names the entity, as a prompt source or a citation,
     /// by origin, incarnation and sequence: read by a query, never by loading the log.
+    /// The payload is matched as text as a first filter, and the caller compares the sources and
+    /// citations it reads as values.
     /// </summary>
     Task<IReadOnlyList<ChangeRow>> MessageChangesNaming(EntityRef entity, CancellationToken cancellationToken);
 

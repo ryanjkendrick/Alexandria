@@ -127,6 +127,24 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(a => a.Id)];
     }
 
+    public async Task<IReadOnlyList<AuditEventRow>> AuditEvents(string action, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<AuditEventRow>().AsNoTracking().Where(a => a.Action == action).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(a => a.Id)];
+    }
+
+    public async Task<IReadOnlyList<ConversationRow>> ConversationsOwnedBy(EntityId principal, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<ConversationRow>().AsNoTracking().Where(c => c.OwnerId == principal).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
+    public async Task<IReadOnlyList<MessageRow>> MessagesOf(EntityId conversation, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<MessageRow>().AsNoTracking().Where(m => m.ConversationId == conversation).ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Id)];
+    }
+
     public async Task<IReadOnlyList<PageRow>> PagesIn(EntityId project, CancellationToken cancellationToken)
     {
         var rows = await context.Set<PageRow>().AsNoTracking().Where(p => p.ProjectId == project).ToListAsync(cancellationToken);

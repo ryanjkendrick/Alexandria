@@ -5,10 +5,9 @@ using Alexandria.Replication.Changes;
 namespace Alexandria.Replication.Apply;
 
 /// <summary>
-/// The rules of <c>Purge</c>, one per purgeable kind this build removes (X-1, X-5, X-6); a
-/// conversation's purge is that of package P0-14. A purge is never a no-op and never a stub (X-2):
-/// its scope is empty, so the purge check passes it, and it needs no row of its entity, which it may
-/// reach before the entity arrives or after its rows are gone (X-6, D-3).
+/// The rules of <c>Purge</c>, one per purgeable kind (X-1, X-5, X-6, X-8). A purge is never a no-op
+/// and never a stub (X-2): its scope is empty, so the purge check passes it, and it needs no row of
+/// its entity, which it may reach before the entity arrives or after its rows are gone (X-6, D-3).
 /// </summary>
 internal static class PurgeRules
 {
@@ -20,18 +19,22 @@ internal static class PurgeRules
         new PurgeRule(EntityKind.PageRevision),
         new PurgeRule(EntityKind.DocumentVersion),
         new PurgeRule(EntityKind.Attachment),
+        new PurgeRule(EntityKind.Conversation),
     ];
 }
 
 /// <summary>
 /// The rule of the purge of one kind of entity. Applied, it adds the entity to the purge set or
-/// merges into the row the set holds for it (X-1), and removes what X-5 lists under the entity, each
-/// removal recorded with the purge as its cause (K-3): a project's row, memberships, model policy and
-/// policy entries; a page's row, revisions and their stub rows, attachments and label assignments; a
-/// document's row, versions and label assignments; an attachment's row. A revision or version is
-/// reduced to its stub row, or the stub row is created where the revision has not arrived, while its
-/// page or document is not purged; and none is kept once it is (X-6). Every citation of the entity
-/// keeps its row and loses its quoted text (X-5). Derived data arrives with package P0-15. What the
+/// merges into the row the set holds for it (X-1), and removes what X-5 and X-8 list under the
+/// entity, each removal recorded with the purge as its cause (K-3): a project's row, memberships,
+/// model policy and policy entries; a page's row, revisions and their stub rows, attachments and
+/// label assignments; a document's row, versions and label assignments; an attachment's row; a
+/// conversation's row and every message of it, with their citations, and no stub row (X-8). A
+/// revision or version is reduced to its stub row, or the stub row is created where the revision has
+/// not arrived, while its page or document is not purged; and none is kept once it is (X-6). Every
+/// citation of the entity keeps its row and loses its quoted text (X-5); and once the entity's purge
+/// row carries the expunged flag, whichever purge set it, every message with a prompt source that is
+/// the entity or belongs to it is redacted (X-7). Derived data arrives with package P0-15. What the
 /// purge does to the log and the buffer is <see cref="PurgeLog"/>, in the same transaction.
 /// </summary>
 internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKind.Purge, ScopeRow.Purge)
@@ -67,15 +70,18 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         var record = RecordOf(change);
         var held = await context.Find<PurgedEntityRow>(change.EntityId);
         ChangeDisposition disposition;
+        PurgeRecord now;
         if (held is null)
         {
             context.Add(PurgedEntityRow.From(record));
             context.Arrived.Add(change.Entity);
             disposition = ChangeDisposition.Applied;
+            now = record;
         }
         else
         {
-            var merged = PurgedEntityRow.From(PurgeRecord.Merge(held.ToRecord(), record));
+            now = PurgeRecord.Merge(held.ToRecord(), record);
+            var merged = PurgedEntityRow.From(now);
             if (!merged.Equals(held))
             {
                 context.Replace(merged);
@@ -86,9 +92,11 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
 
         // What the purge removes is removed whether it was applied or merged: once the entity is in
         // the set nothing writes to it again (X-2), so a merge finds nothing left, and the removal of
-        // a set that is already empty is no write at all.
+        // a set that is already empty is no write at all. Likewise the messages: the flag the row now
+        // carries decides, whichever purge of the entity set it, so a purge that merges an expunge into
+        // a row a retention purge made redacts what that purge left (X-7).
         await Remove(context, change);
-        await BlankCitations(context, change.Entity);
+        await RewriteMessages(context, change.Entity, now.Expunged);
         return disposition;
     }
 
@@ -106,6 +114,7 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         kind == EntityKind.Project ? [EntityKind.Project, EntityKind.ProjectMembership, EntityKind.ProjectModelPolicy, EntityKind.ProjectModelPolicyEntry]
         : kind == EntityKind.Page ? [EntityKind.Page, EntityKind.PageRevision, EntityKind.Attachment, EntityKind.LabelAssignment]
         : kind == EntityKind.Document ? [EntityKind.Document, EntityKind.DocumentVersion, EntityKind.LabelAssignment]
+        : kind == EntityKind.Conversation ? [EntityKind.Conversation, EntityKind.Message]
         : [kind];
 
     private static async Task Remove(IRuleContext context, ChangeEnvelope change)
@@ -164,6 +173,17 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
         {
             await RemoveIfHeld<AttachmentRow>(context, id, entity);
         }
+        else if (entity.Kind == EntityKind.Conversation)
+        {
+            // X-8: every message of the conversation, its citations written in its row, and the
+            // conversation's row; nothing depends on a message's place in a graph, so no stub row.
+            foreach (var message in await context.MessagesOf(id))
+            {
+                context.Remove(message, entity);
+            }
+
+            await RemoveIfHeld<ConversationRow>(context, id, entity);
+        }
         else if (entity.Kind == EntityKind.PageRevision)
         {
             await Stub(context, change, PageRevisionRow.StubOf, r => r.IsStub, r => r.AsStub());
@@ -216,18 +236,23 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
     }
 
     /// <summary>
-    /// X-5: every citation whose source, or the page or document its source belongs to, is the purged
-    /// entity keeps its row and loses its quoted text. The payloads of the messages' changes lose it
-    /// too (<see cref="PurgeLog"/>).
+    /// The messages that name the purged entity, each rewritten once: X-5, every citation whose
+    /// source, or the page or document its source belongs to, is the entity keeps its row and loses
+    /// its quoted text; X-7, when the entity's purge row carries the expunged flag, a message with a
+    /// prompt source that is the entity or belongs to it is redacted, its content and every quoted
+    /// text gone, everything else kept. A message redacted already stays so. The payloads of the
+    /// messages' changes are rewritten alike (<see cref="PurgeLog"/>).
     /// </summary>
-    private static async Task BlankCitations(IRuleContext context, EntityRef purged)
+    private static async Task RewriteMessages(IRuleContext context, EntityRef purged, bool expunged)
     {
-        foreach (var message in await context.MessagesCiting(purged))
+        foreach (var message in await context.MessagesNaming(purged))
         {
-            var blanked = message with { Citations = PurgeForms.Blank(message.Citations, c => c.Source == purged || c.Root == purged) };
-            if (!blanked.Equals(message))
+            var rewritten = expunged && Redaction.DrawsOn(message.PromptSources, purged)
+                ? message.AsRedacted()
+                : message with { Citations = PurgeForms.Blank(message.Citations, c => c.Source == purged || c.Root == purged) };
+            if (!rewritten.Equals(message))
             {
-                context.Replace(blanked);
+                context.Replace(rewritten);
             }
         }
     }

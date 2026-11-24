@@ -180,7 +180,7 @@ public enum StoredChangeForm
     /// <summary>Its payload removed because an entity in its scope is purged (X-2, X-5).</summary>
     Stub,
 
-    /// <summary>A message's change in the redacted form of an expunge (X-7; package P0-14).</summary>
+    /// <summary>A message's change in the redacted form of an expunge (X-7): no content and no quoted text.</summary>
     Redacted,
 
     /// <summary>A message's change whose citations' quoted text is blank, its source purged (X-5).</summary>
@@ -210,6 +210,9 @@ public sealed record SiteReportObservation(IReadOnlyList<SiteAlert> Alerts)
     /// claim that the two sites' projections are equal is suspended, and the dashboard says so.
     /// </summary>
     public bool ProjectionsMayDiffer { get; init; }
+
+    /// <summary>X-8: the conversations flagged for a further request, each with the request's audit event that flags it.</summary>
+    public IReadOnlyList<ConversationFlag> ConversationFlags { get; init; } = [];
 }
 
 /// <summary>An instance's clocks as it reads them now, with the readings of the last corroboration.</summary>

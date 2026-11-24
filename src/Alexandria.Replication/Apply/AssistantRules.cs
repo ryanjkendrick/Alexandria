@@ -7,7 +7,9 @@ namespace Alexandria.Replication.Apply;
 
 /// <summary>
 /// The rules of model profiles, the policies that restrict them and their entries, conversations
-/// and messages. Purges of conversations and the redaction of messages arrive with package P0-14.
+/// and messages. A conversation's purge is a rule of <see cref="PurgeRules"/>; the redaction of a
+/// message is the form its change is stored in (<see cref="PurgeForms"/>), and what a purge does to
+/// the messages already held (<see cref="PurgeRule"/>).
 /// </summary>
 internal static class AssistantRules
 {
@@ -54,8 +56,16 @@ internal static class AssistantRules
             (held, written) => held with { IsAllowed = written.IsAllowed, UpdatedHlc = written.UpdatedHlc },
             (held, written) => held with { Origin = written.Origin, OriginHlc = written.OriginHlc }),
         Of<ConversationPayload>(EntityKind.Conversation, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateConversation),
-        Of<MessagePayload>(EntityKind.Message, OperationKind.Create, ScopeRow.ConversationOrMessage, CreateMessage),
+        new Rule(EntityKind.Message, OperationKind.Create, ScopeRow.ConversationOrMessage, CanReadMessage, CreateMessage),
     ];
+
+    /// <summary>
+    /// A message's payload reads when it is a message's, and its content is absent only in the
+    /// redacted form (X-7): a message with no content that is not marked redacted is none this build
+    /// knows how to store.
+    /// </summary>
+    private static bool CanReadMessage(ChangeEnvelope change) =>
+        PayloadReader.CanRead<MessagePayload>(change) && Payload<MessagePayload>(change) is var p && (p.IsRedacted || p.Content is not null);
 
     private static Task<ChangeDisposition> CreateProfile(IRuleContext context, ChangeEnvelope change)
     {
@@ -172,16 +182,25 @@ internal static class AssistantRules
         });
     }
 
-    /// <summary>A message: immutable history (R-5), with its citations, made at one site.</summary>
-    private static Task<ChangeDisposition> CreateMessage(IRuleContext context, ChangeEnvelope change)
+    /// <summary>
+    /// A message: immutable history (R-5), with its citations, made at one site. It is created in
+    /// the form its change is stored in at this site (<see cref="PurgeForms"/>): with blank quoted
+    /// text where a cited source is purged here (X-5), and redacted where its change is in the
+    /// redacted form, whether this site's purge set made it so or it was received so (X-7). The
+    /// replay of its creation onto the row this site holds leaves the row as it is, but for the one
+    /// thing a redacted payload says that no later change can undo: a redaction is taken, never
+    /// undone.
+    /// </summary>
+    private static async Task<ChangeDisposition> CreateMessage(IRuleContext context, ChangeEnvelope change)
     {
         var p = Payload<MessagePayload>(change);
-        return RowRules.CreateOnce(context, change.EntityId, change, () => new MessageRow
+        var row = new MessageRow
         {
             Id = change.EntityId,
             ConversationId = p.ConversationId,
             Role = p.Role,
             Content = p.Content,
+            IsRedacted = p.IsRedacted,
             CreatedAt = change.CreatedAt,
             Hlc = change.Hlc,
             AuthorId = change.ActorId,
@@ -191,6 +210,14 @@ internal static class AssistantRules
             PromptSources = p.PromptSources,
             Citations = p.Citations,
             Origin = change.Coordinates,
-        });
+        };
+        var disposition = await RowRules.CreateOnce(context, change.EntityId, change, () => row);
+        if (disposition.Kind == DispositionKind.Replayed && p.IsRedacted
+            && await context.Find<MessageRow>(change.EntityId) is { IsRedacted: false } held)
+        {
+            context.Replace(held.AsRedacted());
+        }
+
+        return disposition;
     }
 }

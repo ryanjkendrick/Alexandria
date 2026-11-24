@@ -71,11 +71,22 @@ public sealed partial class ProductSiteHost
                 Map(await _site.EnablePeer(actor, Context.Directory.IdOf(peer.Peer), peer.Action == PeerAction.Enable), unreceived => new PeerResult(unreceived)),
             ConfigurePeer peer => throw Missing($"{nameof(Write)}({nameof(ConfigurePeer)} {peer.Action})", "P0-16"),
             AcceptSkew s => Map(await _site.AcceptSkew(actor, Context.Directory.IdOf(s.Origin)), Nothing),
-            Expunge { Target: ExpungeTarget.Entities e } when e.Targets.Any(t => t.Kind == EntityKind.Conversation) =>
-                throw Missing($"{nameof(Write)}({nameof(Expunge)} of a conversation)", "P0-14"),
             Expunge { Target: ExpungeTarget.Entities e } x =>
                 Map(await _site.Expunge(actor, [.. e.Targets], x.Reason), purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
-            Expunge => throw Missing($"{nameof(Write)}({nameof(Expunge)} of a principal's conversations)", "P0-14"),
+            Expunge { Target: ExpungeTarget.ConversationsOf c } x =>
+                Map(
+                    await _site.ExpungeConversationsOf(
+                        actor,
+                        new ConversationRequest(c.Principal.Id)
+                        {
+                            Kind = c.Kind is { } kind ? To<Stored.ConversationKind>(kind) : null,
+                            ActiveFrom = c.ActiveFrom,
+                            ActiveTo = c.ActiveTo,
+                        },
+                        x.Reason),
+                    purged => new ExpungeResult(new ValueList<EntityRef>(purged))),
+            DeleteConversation d => Map(await _site.DeleteConversation(actor, d.Conversation.Id), Nothing),
+            DismissConversationFlag d => Map(await _site.DismissConversationFlag(actor, d.Conversation.Id, d.Request.Id), Nothing),
             _ => throw Missing($"{nameof(Write)}({write.GetType().Name})", PackageOf(write)),
         };
         return (WriteOutcome<T>)outcome;
@@ -135,8 +146,9 @@ public sealed partial class ProductSiteHost
 
     /// <summary>
     /// A write's outcome as the contract reports it. A refused write keeps nothing, with one exception:
-    /// an expunge stopped after some of its purges committed, each final in a transaction of its own,
-    /// reports the refusal that stopped it with those purges and the changes committed (X-4, X-7).
+    /// an expunge, of named entities or of a principal's conversations, stopped after some of its
+    /// purges committed, each final in a transaction of its own, reports the refusal that stopped it
+    /// with those purges and the changes committed (X-4, X-7, X-8).
     /// </summary>
     private static WriteOutcome<TContract> Map<TProduct, TContract>(LocalWriteOutcome<TProduct> outcome, Func<TProduct, TContract> result)
     {
@@ -177,7 +189,6 @@ public sealed partial class ProductSiteHost
     /// <summary>The package expected to provide a write's handler, as engine.md lists it.</summary>
     private static string PackageOf<T>(SiteWrite<T> write) => write switch
     {
-        DeleteConversation or DismissConversationFlag => "P0-14",
         CreateChunkingConfiguration or CreateEmbeddingSpace or SetEmbeddingRole or PublishGeneration or PublishEmbeddings => "P0-15",
         _ => "P0-9",
     };

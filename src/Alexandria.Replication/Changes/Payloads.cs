@@ -151,24 +151,34 @@ public sealed record ModelProfileAccessEntryPayload(EntityId ProfileId, EntityId
 /// <summary><c>Conversation.Create</c>: created empty; each message is a change of its own (X-9).</summary>
 public sealed record ConversationPayload(EntityId OwnerId, ConversationKind Kind, string Title, ValueList<EntityId>? ProjectScope);
 
-/// <summary><c>Message.Create</c>, its citations in its payload (X-8).</summary>
+/// <summary>
+/// <c>Message.Create</c>, its citations in its payload (X-8). In the redacted form of X-7
+/// <see cref="IsRedacted"/> is set, the content is null and no citation has quoted text, everything
+/// else as written; a site that stores the change in that form, or is sent it so, stores the message
+/// redacted. A payload whose content is null is in that form or is unreadable.
+/// </summary>
 public sealed record MessagePayload(
     EntityId ConversationId,
     MessageRole Role,
-    string Content,
+    string? Content,
     EntityId? ModelProfileId,
     EntityId? InReplyToId,
     MessageOutcome Outcome,
     ValueList<PromptSourceRecord> PromptSources,
-    ValueList<CitationRecord> Citations);
+    ValueList<CitationRecord> Citations,
+    bool IsRedacted = false)
+{
+    /// <summary>The payload in the redacted form of X-7: no content and no quoted text, everything else kept.</summary>
+    public MessagePayload AsRedacted() => this with { Content = null, Citations = Redaction.WithoutQuotedText(Citations), IsRedacted = true };
+}
 
 /// <summary><c>Setting.Create</c> and <c>Setting.Update</c>: a global setting's register (R-1).</summary>
 public sealed record SettingPayload(string Key, string Value);
 
 /// <summary>
-/// <c>Purge</c> of a project, page, document, revision, version or attachment (X-1): why it was
-/// purged and, for an expunge, the reason the administrator typed, the one free text an audit trail
-/// keeps (X-9). Its removal version, its root and, for a revision or version, its stub are on the
+/// <c>Purge</c> of a project, page, document, revision, version, attachment or conversation (X-1,
+/// X-8): why it was purged and, for an expunge, the reason the administrator typed, the one free
+/// text an audit trail keeps (X-9). An owner's delete of a conversation has no actor and no reason. Its removal version, its root and, for a revision or version, its stub are on the
 /// envelope (D-9, X-6). A purge keeps this payload for as long as its row is in the log (X-2).
 /// </summary>
 public sealed record PurgePayload(PurgeReason Reason, string? ExpungeReason);

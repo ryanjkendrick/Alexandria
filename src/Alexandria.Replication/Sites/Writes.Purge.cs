@@ -5,11 +5,12 @@ using Alexandria.Replication.Changes;
 
 namespace Alexandria.Replication.Sites;
 
-// The issuing of purges by an administrator: the expunge of named entities (X-7, X-4). What an
-// expunge does beyond the purge, the redaction of messages that drew on the source, and the purge of
-// conversations, arrive with package P0-14. Each purge is a transaction of its own (X-4), and a
-// purge's scope is empty (X-9), so the purge check never refuses one: a purge of an entity already in
-// the purge set is issued and merges (X-1), as when an administrator expunges what retention purged.
+// The issuing of purges by an administrator: the expunge of named entities (X-7, X-4), conversations
+// among them (X-8). What an expunge does beyond the purge, the redaction of the messages that drew on
+// the source, follows from the expunged flag of the purge row wherever the purge is applied
+// (PurgeRule, PurgeLog). Each purge is a transaction of its own (X-4), and a purge's scope is empty
+// (X-9), so the purge check never refuses one: a purge of an entity already in the purge set is
+// issued and merges (X-1), as when an administrator expunges what retention purged.
 
 /// <summary>One purge an expunge issued: the entity it purged, and whether the target it served is done.</summary>
 public sealed record PurgeStep(EntityRef Purged, bool TargetDone);
@@ -17,8 +18,9 @@ public sealed record PurgeStep(EntityRef Purged, bool TargetDone);
 /// <summary>
 /// The check that opens an expunge, under the exclusion and writing nothing: the site's own
 /// refusals and the clock guard come first, as for any write; then every named entity must be one
-/// this site can purge: a project, page, document, revision, version or attachment it holds, or one
-/// already in its purge set whose purge root it can still name; and the reason must be given (X-7).
+/// this site can purge: a project, page, document, revision, version, attachment or conversation it
+/// holds, or one already in its purge set whose purge root it can still name; and the reason must be
+/// given (X-7).
 /// So an expunge refused for what it names keeps nothing, though its purges are transactions of
 /// their own.
 /// </summary>
@@ -108,7 +110,8 @@ internal sealed class ExpungeAuditWrite(
 
 /// <summary>
 /// What a purge of an entity names besides it: the root whose purge lock it takes (the entity for a
-/// project, page or document, the page of an attachment, the owner of a revision or version) and,
+/// project, page, document or conversation, the page of an attachment, the owner of a revision or
+/// version) and,
 /// for a revision or version, the stub it carries (X-6). Read from the entity's row; where the row
 /// is gone, because the entity or its page or document is purged already, from its purge row or
 /// from its changes, which keep their scope, and for a revision or version its graph fields, HLC and
@@ -140,6 +143,11 @@ internal sealed record PurgeTarget(EntityRef Entity, EntityRef Root, RevisionStu
         if (target.Kind == EntityKind.Document)
         {
             return await reader.Find<DocumentRow>(id, cancellationToken) is not null || purged is not null ? new PurgeTarget(target, target, null) : null;
+        }
+
+        if (target.Kind == EntityKind.Conversation)
+        {
+            return await reader.Find<ConversationRow>(id, cancellationToken) is not null || purged is not null ? new PurgeTarget(target, target, null) : null;
         }
 
         if (target.Kind == EntityKind.Attachment)
