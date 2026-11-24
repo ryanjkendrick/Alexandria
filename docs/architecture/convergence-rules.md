@@ -1044,11 +1044,14 @@ than before: an acknowledgement can fall, what was pruned on the higher one stan
 assumes that acknowledgements only rise. An acknowledgement counts only while the incarnation of the
 peer that reported it is the peer's current one as this site knows it: once that incarnation is
 known to be retired, the peer has acknowledged nothing, for pruning or for X-3, until its current
-incarnation reports. The restored peer may never have seen what its earlier instance acknowledged.
-Until this site learns of the restore it reads the old report: what it prunes then is met by the
-pruned-history check, and what it purges then is the restore inside the freshness window that X-3
-accepts. A backup older than the minimum age may therefore need history its peer has pruned; it is
-then refused by the pruned-history check and the site is seeded.
+incarnation reports. The restored peer may never have seen what its earlier instance acknowledged. A
+site keeps one report for each peer, the last, with the incarnation that made it: a report from an
+instance that is not the peer's current incarnation counts nothing and replaces the one before, so
+that pruning and retention then wait for the current incarnation's next pull. Until this site learns
+of the restore it reads the old report: what it prunes then is met by the pruned-history check, and
+what it purges then is the restore inside the freshness window that X-3 accepts. A backup older than
+the minimum age may therefore need history its peer has pruned; it is then refused by the
+pruned-history check and the site is seeded.
 
 A row is kept, whatever its age, while something still reads it: while its change waits in the
 buffer, for any reason; while it is a stub that no purge accounts for; and while it is a message's
