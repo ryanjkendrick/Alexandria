@@ -212,7 +212,8 @@ public enum SiteAlertKind
     /// <summary>
     /// D-10: a message held in the redacted form, the bound past since it was stored, of which no
     /// prompt source, nor the page or document one belongs to, has a purge row with the expunged
-    /// flag. It names the message's change and its prompt sources.
+    /// flag. It names the message and its prompt sources as the message names them, not the page or
+    /// document a source belongs to, and the message's change where this site holds one.
     /// </summary>
     RedactionWithoutExpunge,
 

@@ -403,7 +403,7 @@ reported is never beyond the stream's head. An embedding set waiting under step 
 watermark, but its row is kept, and with it the rest of its stream; once the row is acknowledged by
 every peer and past the minimum age, `Report` raises the product's `PruningHeldByWaitingSet` with the
 set and its source until the set leaves the buffer (`Pruning.ReportHolds`; the review of P0-16, F2),
-which the contract has no kind for either, so the host leaves it out.
+which the host maps to the contract's `RowKeptForEmbeddingSet`.
 
 `RunJob(Retention)` (`SiteService.RunRetention`) issues purges one transaction at a time
 (`RetentionPurgeWrite`, a local write: the site's own refusals and the guard first), each deciding
@@ -442,9 +442,11 @@ buffered as unknown names what it misses, or joins the `ClockSkewDeferred` alert
 for skew that names it (the review of P0-16, F4); a stub of which no entity of its scope is purged
 here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming
 one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
-accounts for is the product's `RedactionWithoutExpunge`, measured from its change's storing or, for
-one a seed carried, from the import, and joining a waiting purge's alert as a stub does; the contract
-has no alert kind for it (decision 43 came after the contract's alerts), so the host leaves it out.
+accounts for is `RedactionWithoutExpunge`, measured from its change's storing or, for one a seed
+carried, from the import, naming the message and its prompt sources as the message names them (not
+the page or document a source belongs to) and its change where the site holds one; while a purge
+that would account for it waits as unknown or for skew, that purge's alert takes the message's change
+instead, or the message itself where the site holds no change of it.
 `Report` also fills `OldestHeldBackByPeer`,
 and `Replication` each peer's `IsCurrent`. An expunge of a revision, version or attachment whose row
 went with its owner's purge and whose changes were pruned is built from the record of that row's
