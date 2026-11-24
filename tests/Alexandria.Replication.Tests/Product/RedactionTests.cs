@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
 using Alexandria.Replication.Changes;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Spec.Support;
@@ -15,8 +16,10 @@ namespace Alexandria.Replication.Tests.Product;
 // expunged flag by a merge, after a purge that was no expunge (retention issues none before P0-16,
 // so that purge is received here from a peer that no simulation writes); a change received in the
 // redacted form, whatever else it carries, and a message with no content that claims no redaction;
-// a seeded site that replays the creation of a message it holds whole and is sent it redacted; and a
-// message buffered for its conversation when the expunge of its source is applied.
+// a seeded site that replays the creation of a message it holds whole and is sent it redacted; a
+// message buffered for its conversation when the expunge of its source is applied; and a message
+// waiting as a change its site's build cannot read when its cited source is purged, whose form is
+// derived when it is judged again, once the build reads it (D-9).
 public sealed class RedactionTests
 {
     private static readonly SiteId Peer = new(Guid.Parse("0b000000-0000-0000-0000-0000000000eb"));
@@ -199,6 +202,169 @@ public sealed class RedactionTests
         var row = (await w.Registers(b2)).Messages[written.Value.Id];
         Assert.True(row.IsRedacted);
         Assert.Null(row.Content);
+        await w.CompleteAssertOpen(b2, w.A);
+        await w.AssertFreshOk(w.A, b2);
+        await w.AssertNoTextAnywhere(content);
+    }
+
+    // ---- A message waiting as unknown (D-9, X-5, X-7) ------------------------------------------
+
+    // B's build cannot read a message, so A's message m, which cites p's revision r, waits at B as
+    // unknown: B cannot read its sources, and stores it as it came. A then expunges p, and B applies
+    // the purge while m waits. Once B's build reads messages, m is judged again: its form is derived
+    // from the purge set as it stands, so it is applied redacted and its change stored redacted, as A
+    // holds them; no content or quoted text of it is stored at either site.
+    [Fact]
+    public async Task A_message_waiting_as_unknown_when_a_source_it_cites_is_expunged_is_applied_redacted_once_the_build_reads_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var content = Marker.Of("unknown-expunged-content");
+        var quote = Marker.Of("unknown-expunged-quote");
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, Simulation.ConversationKind.Documents))).Value;
+        await w.Settle();
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        var message = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, Simulation.MessageRole.Assistant, content)
+        {
+            Citations = new ValueList<CitationSpec>([new CitationSpec(revision, page, new EntityRef(EntityKind.DerivationGeneration, revision.Id), 0, quote)]),
+        });
+        (await w.Pull(w.B, w.A)).Got(message.Last()).AssertBuffered(BufferReason.UnknownOperation, "m at B, whose build cannot read it");
+        var purge = (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"))).Changes[0];
+        (await w.Pull(w.B, w.A)).Got(purge).AssertDisposition(ChangeDisposition.Applied, "p's purge at B, while m waits");
+        Assert.Contains((await w.Replication(w.B)).Buffer, b => b.Change.Id == message.Last().Id);
+
+        await w.SetBuild(w.B, SiteBuild.Current);
+        (await w.Pull(w.B, w.A)).FromBufferOf(message.Last()).AssertDisposition(ChangeDisposition.Applied, "m at B, judged again by a build that reads it");
+
+        var atA = (await w.Registers(w.A)).Messages[message.Value.Id];
+        Assert.True(atA.IsRedacted, "X-7: m drew on the expunged page, and is redacted at A.");
+        Assert.Equal(atA, (await w.Registers(w.B)).Messages[message.Value.Id]);
+        var stored = new List<StoredChange?>();
+        foreach (var site in new[] { w.A, w.B })
+        {
+            stored.Add(await w.StoredChange(site, message.Last()));
+            Assert.Equal(StoredForm.Redacted, stored[^1]?.Form);
+        }
+
+        Assert.Equal(stored[0]!.Envelope.Payload, stored[1]!.Envelope.Payload);
+        await w.AssertNoTextAnywhere(content);
+        await w.AssertNoTextAnywhere(quote);
+        await w.AssertFreshOk(w.A, w.B);
+    }
+
+    // The same between two sites driven directly, for both purges: p's expunge at A, pulled by B, or
+    // a peer's retention purge of p, which no simulation writes before P0-16, received by both. In
+    // either case m waits at B as unknown while the purge is applied there, and once B's build reads
+    // messages m is applied in the form the purge gives it, the same at both sites: redacted after
+    // the expunge, its quoted text blank and its content kept after the retention purge.
+    [Theory]
+    [InlineData("expunge")]
+    [InlineData("retention")]
+    public async Task A_message_waiting_as_unknown_when_its_cited_source_is_purged_is_applied_in_the_form_the_purge_gives_it_once_the_build_reads_it(string purge)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var content = Marker.Of("waiting-" + purge + "-content");
+        var quote = Marker.Of("waiting-" + purge + "-quote");
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var conversation = (await a.Site.CreateConversation(admin, StoredKind.Documents, "Conversation", null, Cancel)).AssertCommitted();
+        await b.PullFrom(a);
+        await a.PullFrom(b);
+        b.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Message, OperationKind.Create)]) });
+        var written = await a.Site.AddMessage(
+            admin,
+            new MessageRequest(conversation.Id, StoredRole.Assistant, content)
+            {
+                Citations = [new CitationRecord(0, revision, page, new EntityRef(EntityKind.DerivationGeneration, revision.Id), 0, quote)],
+            },
+            Cancel);
+        var message = written.AssertCommitted();
+        var change = written.Changes.Single();
+        Assert.Equal(BufferReason.UnknownOperation, (await b.PullFrom(a)).Delivered.Single(d => d.Id == change.Id).Buffered);
+        a.Clock.Advance(TimeSpan.FromSeconds(1));
+        b.Clock.Advance(TimeSpan.FromSeconds(1));
+
+        if (purge == "expunge")
+        {
+            (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+            await b.PullFrom(a);
+        }
+        else
+        {
+            var retention = FromPeer(a, 1, page, OperationKind.Purge, PurgeScope.Empty, new PurgePayload(PurgeReason.Retention, null), ValueSet<EntityRef>.Empty, admin.Id, page);
+            foreach (var site in new[] { a, b })
+            {
+                Assert.Equal(ChangeDisposition.Applied, Assert.Single((await site.Site.ReceiveOutOfStream(retention, Cancel)).Received).Disposition);
+            }
+        }
+
+        Assert.NotNull(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)));
+        Assert.NotNull(await b.Read(r => r.BufferedEntry(change.Id, default)));
+        Assert.Equal(StoredChangeForm.Whole, await FormOf(b, change));
+
+        b.Site.SetBuild(BuildProfile.Current);
+        Assert.Equal(ChangeDisposition.Applied, (await b.PullFrom(a)).FromBuffer.Single(d => d.Id == change.Id).Disposition);
+
+        var row = await MessageRow(a, message);
+        Assert.Equal(row, await MessageRow(b, message));
+        Assert.Equal(string.Empty, Assert.Single(row.Citations).QuotedText);
+        Assert.Equal(purge == "expunge", row.IsRedacted);
+        Assert.Equal(purge == "expunge" ? null : content, row.Content);
+        Assert.Equal((await ChangeRow(a, change)).Payload, (await ChangeRow(b, change)).Payload);
+        var form = purge == "expunge" ? StoredChangeForm.Redacted : StoredChangeForm.QuotedTextBlanked;
+        Assert.Equal(form, await FormOf(a, change));
+        Assert.Equal(form, await FormOf(b, change));
+        foreach (var site in new[] { a, b })
+        {
+            Assert.Empty(await site.Store.FindText(quote, Cancel));
+            Assert.Equal(purge == "expunge", (await site.Store.FindText(content, Cancel)).Count == 0);
+        }
+    }
+
+    // A message judged again that waits on keeps the form derived: B#2, restored from a backup taken
+    // before B created conversation c, runs a build that cannot read a message, and replays A's
+    // stream through m, a message in c that drew on page p: m waits as unknown. A expunges p and B#2
+    // applies the purge. Once B#2's build reads messages, a handshake judges m again: it now waits
+    // for c, and its change is stored redacted meanwhile, so no content of it is stored at B#2 while
+    // it waits. When c arrives m is applied redacted.
+    [Fact]
+    public async Task A_message_judged_again_that_waits_on_for_its_conversation_keeps_the_form_derived_while_it_waits()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var content = Marker.Of("judged-again-waiting");
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.B, w.Admin, Simulation.ConversationKind.Documents))).Value;
+        await w.Settle();
+        var written = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, Simulation.MessageRole.Assistant, content)
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+        });
+        var message = written.Last();
+        await w.Settle();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        Assert.Equal(RestoreStep.Adopted, restored.Step);
+        var b2 = restored.Instance;
+        await w.SetBuild(b2, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        (await w.PullThrough(b2, w.A, message)).Got(message).AssertBuffered(BufferReason.UnknownOperation, "m at B#2, whose build cannot read it");
+        var purge = (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"))).Changes[0];
+        (await w.PullThrough(b2, w.A, purge)).Got(purge).AssertDisposition(ChangeDisposition.Applied, "p's purge at B#2, while m waits");
+
+        await w.SetBuild(b2, SiteBuild.Current);
+        (await w.Handshake(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+
+        var waiting = Assert.Single((await w.Replication(b2)).Buffer, e => e.Change.Id == message.Id);
+        Assert.Equal(BufferReason.MissingDependencies, waiting.Reason);
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(b2, message))?.Form);
+        await w.AssertNoText(b2, content);
+
+        (await w.Pull(b2, w.A)).FromBufferOf(message).AssertDisposition(ChangeDisposition.Applied, "m, once c arrived");
+        Assert.True((await w.Registers(b2)).Messages[written.Value.Id].IsRedacted);
         await w.CompleteAssertOpen(b2, w.A);
         await w.AssertFreshOk(w.A, b2);
         await w.AssertNoTextAnywhere(content);

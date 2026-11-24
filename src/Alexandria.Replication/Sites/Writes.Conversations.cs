@@ -192,7 +192,7 @@ public sealed class DeleteConversationWrite(SiteEnvironment environment, Func<Ru
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         await writer.RecordPurge(
-            Conversation, new PurgePayload(PurgeReason.OwnerDelete, null), null, build.RemovalVersionOf(EntityKind.Conversation), Conversation, null);
+            Conversation, new PurgePayload(PurgeReason.OwnerDelete, null), null, build, Conversation, null);
         await writer.Audit(AuditClass.Activity, AuditActions.ConversationDeleted, actor, Conversation, new { });
         return true;
     }
@@ -254,7 +254,7 @@ internal sealed class ConversationRequestWrite(
         if (_next is { } conversation)
         {
             await writer.RecordPurge(
-                conversation, new PurgePayload(PurgeReason.Expunge, reason), actor, build.RemovalVersionOf(EntityKind.Conversation), conversation, null);
+                conversation, new PurgePayload(PurgeReason.Expunge, reason), actor, build, conversation, null);
             return new ConversationRequestStep(conversation, null);
         }
 

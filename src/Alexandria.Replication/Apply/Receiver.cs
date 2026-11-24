@@ -81,10 +81,12 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
             await Data.RemoveRejection(change.Id, Cancel);
         }
 
-        // The form this site stores and applies the change in (X-5): a citation of a source purged
-        // here has blank quoted text, in the row and in the payload. A no-op of X-2 is stored as its
-        // stub, so that content purged before it arrived is not kept in the log.
-        var stored = await PurgeForms.Stored(Data, change, Cancel);
+        // The form this site stores and applies the change in (X-5, X-7), where this build can read
+        // it: a citation of a source purged here has blank quoted text, and a message that drew on an
+        // expunged source is redacted, in the row and in the payload. One this build cannot read is
+        // stored as it came and its form is derived when it is judged again (JudgeAgain). A no-op of
+        // X-2 is stored as its stub, so that content purged before it arrived is not kept in the log.
+        var stored = await PurgeForms.Stored(Data, change, build, Cancel);
         var verdict = await Judge(stored);
         var kept = verdict.Disposition?.Kind == DispositionKind.NoOpPurged ? stored.ToStub() : stored;
         Data.AddChange(ChangeRow.From(kept, now, runTime, verdict.Disposition));
@@ -320,7 +322,7 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
         await Data.Flush(Cancel);
         if (change.Operation == OperationKind.Purge)
         {
-            foreach (var left in await PurgeLog.Apply(Data, change, Cancel))
+            foreach (var left in await PurgeLog.Apply(Data, change, build, Cancel))
             {
                 _releasedByPurges.Add(left);
                 _touched.Add(left.Coordinates.Stream);
@@ -355,7 +357,19 @@ internal sealed class Receiver(ApplyContext context, BuildProfile build, TimeSpa
 
         var row = await Data.ChangeById(entry.ChangeId, Cancel)
             ?? throw new InvalidOperationException($"The buffered change {entry.ChangeId} has no row in the log.");
-        var change = row.ToEnvelope();
+
+        // The form it is stored and applied in, derived again from the purge set as it stands (X-5,
+        // X-7): a change this build could not read when it arrived, as one waiting as unknown (D-9),
+        // was never judged against the purge set, and a purge applied while it waited could not
+        // rewrite it. The log keeps the form derived, in this transaction, whatever the verdict.
+        var change = await PurgeForms.Stored(Data, row.ToEnvelope(), build, Cancel);
+        if (change.Payload != row.Payload)
+        {
+            row = row with { Payload = change.Payload };
+            Data.ReplaceChange(row);
+            await Data.Flush(Cancel);
+        }
+
         var verdict = await Judge(change, skewAccepted);
         if (verdict.Buffered is { } reason)
         {

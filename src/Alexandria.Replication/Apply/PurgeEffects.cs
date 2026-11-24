@@ -19,8 +19,13 @@ namespace Alexandria.Replication.Apply;
 /// </summary>
 internal static class PurgeLog
 {
-    /// <summary>Carries out X-5 and X-7 on the log and the buffer for <paramref name="purge"/>; returns the buffered changes that left.</summary>
-    public static async Task<IReadOnlyList<ReceivedChange>> Apply(ISiteWriter data, ChangeEnvelope purge, CancellationToken cancellationToken)
+    /// <summary>
+    /// Carries out X-5 and X-7 on the log and the buffer for <paramref name="purge"/>; returns the
+    /// buffered changes that left. A message change waiting in the buffer as one <paramref name="build"/>
+    /// cannot read (D-9) is not rewritten: its form is derived when it is judged again. Every other
+    /// message change is, its row having been rewritten by the purge's rule.
+    /// </summary>
+    public static async Task<IReadOnlyList<ReceivedChange>> Apply(ISiteWriter data, ChangeEnvelope purge, BuildProfile build, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(data);
         ArgumentNullException.ThrowIfNull(purge);
@@ -58,7 +63,15 @@ internal static class PurgeLog
         var expunged = (await data.Find<PurgedEntityRow>(entity.Id, cancellationToken))?.Expunged == true;
         foreach (var row in await data.MessageChangesNaming(entity, cancellationToken))
         {
-            if (PurgeForms.RewrittenPayload(row.ToEnvelope(), entity, expunged) is { } rewritten)
+            var change = row.ToEnvelope();
+            if (!PurgeForms.Readable(build, change) && await data.BufferedEntry(row.Id, cancellationToken) is not null)
+            {
+                // Waiting as a change this build cannot read: its form is derived when it is
+                // judged again by a build that can (D-9).
+                continue;
+            }
+
+            if (PurgeForms.RewrittenPayload(change, entity, expunged) is { } rewritten)
             {
                 data.ReplaceChange(row with { Payload = rewritten });
             }
@@ -78,15 +91,21 @@ internal static class PurgeLog
 /// X-5, a message whose citation's source, or the page or document the source belongs to, is in the
 /// purge set here has that citation's quoted text blank. The form is decided under the exclusion,
 /// with the purge set as it stands, so no purge commits between the decision and the write (X-2).
+/// Only a build that can read the change decides its form: one it cannot read (D-9) is kept as it
+/// came until it is judged again by a build that can, which derives its form then, from the purge
+/// set as it stands then.
 /// </summary>
 internal static class PurgeForms
 {
-    /// <summary>The change in the form this site stores and applies it.</summary>
-    public static async Task<ChangeEnvelope> Stored(ISiteReader reader, ChangeEnvelope change, CancellationToken cancellationToken)
+    /// <summary>
+    /// The change in the form this site stores and applies it. <paramref name="build"/> is the build
+    /// that judges it, null for a change this site writes itself, which its own build reads.
+    /// </summary>
+    public static async Task<ChangeEnvelope> Stored(ISiteReader reader, ChangeEnvelope change, BuildProfile? build, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(reader);
         ArgumentNullException.ThrowIfNull(change);
-        if (!IsMessage(change) || !PayloadReader.CanRead<MessagePayload>(change))
+        if (!IsMessage(change) || (build is not null && !Readable(build, change)) || !PayloadReader.CanRead<MessagePayload>(change))
         {
             return change;
         }
@@ -130,6 +149,17 @@ internal static class PurgeForms
         return rewritten.Equals(payload) ? null : CoreJson.Serialize(rewritten);
     }
 
+    /// <summary>
+    /// Whether <paramref name="build"/> can read the change as its rule needs it: it knows the change's
+    /// type and removal version, and the payload reads (D-9). Nothing else of the change is read by a
+    /// build that cannot.
+    /// </summary>
+    public static bool Readable(BuildProfile build, ChangeEnvelope change)
+    {
+        ArgumentNullException.ThrowIfNull(build);
+        return build.RuleOf(change) is { } rule && rule.CanRead(change);
+    }
+
     /// <summary>Whether a stored message change is in the redacted form of X-7 (the form <c>Redacted</c> of the log's observation).</summary>
     public static bool IsRedacted(ChangeEnvelope change)
     {
@@ -145,16 +175,22 @@ internal static class PurgeForms
     }
 
     /// <summary>
-    /// Whether some citation of a stored message change has a purged source or root, so that its
-    /// quoted text is blank by X-5 (the form <c>QuotedTextBlanked</c> of the log's observation).
+    /// Whether some citation of a stored message change has a purged source or root and every such
+    /// citation's quoted text is blank by X-5 (the form <c>QuotedTextBlanked</c> of the log's
+    /// observation). A change waiting as one this site's build cannot read keeps the quoted text it
+    /// came with until it is judged again (D-9), and is not in that form meanwhile.
     /// </summary>
     public static bool CitesPurged(ChangeEnvelope change, IReadOnlySet<EntityId> purgeSet)
     {
         ArgumentNullException.ThrowIfNull(change);
         ArgumentNullException.ThrowIfNull(purgeSet);
-        return IsMessage(change)
-            && PayloadReader.CanRead<MessagePayload>(change)
-            && PayloadReader.Read<MessagePayload>(change).Citations.Any(c => purgeSet.Contains(c.Source.Id) || purgeSet.Contains(c.Root.Id));
+        if (!IsMessage(change) || !PayloadReader.CanRead<MessagePayload>(change))
+        {
+            return false;
+        }
+
+        var cited = PayloadReader.Read<MessagePayload>(change).Citations.Where(c => purgeSet.Contains(c.Source.Id) || purgeSet.Contains(c.Root.Id)).ToList();
+        return cited.Count != 0 && cited.All(c => c.QuotedText.Length == 0);
     }
 
     private static bool IsMessage(ChangeEnvelope change) =>

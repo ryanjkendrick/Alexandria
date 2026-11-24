@@ -11,22 +11,25 @@ namespace Alexandria.Replication.Tests.Product;
 // single revisions and versions, attachments, conversations) at either site; with conversations of
 // three owners, and messages in them that drew on revisions, versions and attachments and quote
 // them in citations; with owners' deletes, requests for every conversation of an owner, with and
-// without limits, and dismissals of the flags they raise. Every text a write stores is a marker of
-// its own, recorded with the purge scope of the change that carries it, and a message's content and
-// quoted text also with the sources it drew on. The history is delivered in batches of one to three
-// changes from streams drawn from the seed, some delivered twice; site B is re-seeded part way, so
-// that it goes on as a seeded observer; and at the end a restored observer replays both streams
-// batch by batch. After every write and every batch, at every running instance: the incremental
-// projections equal their recomputation (P-1); no purged entity has a row, a purged revision's being
-// its stub while its page stands (X-5, X-6), and no message of a purged conversation is held (X-8);
-// no change of a purged entity is stored whole (X-5); no marker of purged content is held in a row
-// or a change; a message is redacted wherever a source it drew on has a purge row with the expunged
-// flag, and redacted only if some instance expunged such a source, since a peer may send a message
-// redacted before its purge (X-7); and no content or quoted text of a message redacted there, or due
-// to be, is held in a row or a change. After every round the database itself is searched for each
-// such marker (FindText). At the end the sites agree, a message is redacted exactly where a source
-// it drew on is expunged, and the conversations flagged for a further request are the same at every
-// instance.
+// without limits, and dismissals of the flags they raise; and with either site running, for a
+// while, a build that cannot read a message, so that messages wait there as unknown while what they
+// drew on is purged, and are applied once the build reads them (D-9). Every text a write stores is
+// a marker of its own, recorded with the purge scope of the change that carries it, and a message's
+// content and quoted text also with the sources it drew on. The history is delivered in batches of
+// one to three changes from streams drawn from the seed, some delivered twice; site B is re-seeded
+// part way, so that it goes on as a seeded observer; and at the end a restored observer replays
+// both streams batch by batch. After every write and every batch, at every running instance: the
+// incremental projections equal their recomputation (P-1); no purged entity has a row, a purged
+// revision's being its stub while its page stands (X-5, X-6), and no message of a purged
+// conversation is held (X-8); no change of a purged entity is stored whole (X-5); no marker of
+// purged content is held in a row or a change; a message is redacted wherever a source it drew on
+// has a purge row with the expunged flag, and redacted only if some instance expunged such a
+// source, since a peer may send a message redacted before its purge (X-7); and no content or quoted
+// text of a message redacted there, or due to be, is held in a row or a change, but in the payload
+// of a change waiting as one the site's build cannot read, whose form is derived when it is judged
+// again. After every round the database itself is searched for each such marker (FindText). At the
+// end the sites agree, a message is redacted exactly where a source it drew on is expunged, and the
+// conversations flagged for a further request are the same at every instance.
 public sealed class PurgeTests
 {
     private const int Rounds = 4;
@@ -72,16 +75,39 @@ public sealed class PurgeTests
 
         for (var round = 0; round < Rounds; round++)
         {
+            // In two rounds of three, one site runs for the round a build that cannot read a
+            // message (D-9). As the round opens the other writes a message that drew on what it
+            // holds, and the first pulls it, so that it waits there as unknown, whole; half way
+            // one of the two expunges a source of it, and the purge is applied at the first,
+            // locally or when it is pulled, while the message waits; the first's build reads
+            // messages again after the round, and a later exchange judges the message again. Each
+            // round also deletes a conversation as its owner, last; the rest is drawn at random,
+            // the build of either site among it.
+            var unaware = history.Random.Next(3) == 0 ? (SiteRef?)null : history.Random.Next(2) == 0 ? w.A : history.B;
+            var writer = unaware == w.A ? history.B : unaware == history.B ? w.A : history.Random.Next(2) == 0 ? w.A : history.B;
+            var expunger = unaware is { } other && history.Random.Next(2) == 0 ? other : writer;
+            if (unaware is { } unawareSite)
+            {
+                await w.SetBuild(unawareSite, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+            }
+
             await w.Cut(w.A, history.B);
             for (var step = 0; step < StepsPerRound; step++)
             {
-                // Each round writes, at a site drawn at random, a message that drew on what the site
-                // holds as it opens, and half way the expunge of what a message drew on, so that every
-                // history redacts; the rest is drawn at random.
                 await w.Elapse(TimeSpan.FromMilliseconds(100 + history.Random.Next(1500)));
-                var choice = step == 0 ? History.Message : step == StepsPerRound / 2 ? History.SourceExpunge : (int?)null;
-                await history.RandomWrite(history.Random.Next(2) == 0 ? w.A : history.B, choice);
+                var (at, choice) = step == 0 ? (writer, History.Message)
+                    : step == StepsPerRound / 2 ? (expunger, History.LatestSourceExpunge)
+                    : step == StepsPerRound - 1 ? (history.Random.Next(2) == 0 ? w.A : history.B, History.OwnerDelete)
+                    : (history.Random.Next(2) == 0 ? w.A : history.B, (int?)null);
+                await history.RandomWrite(at, choice);
                 await history.AssertInvariants();
+                if (step == 0 && unaware is { } puller)
+                {
+                    await w.Heal(w.A, history.B);
+                    await w.Pull(puller, writer);
+                    await w.Cut(w.A, history.B);
+                    await history.AssertInvariants();
+                }
             }
 
             await w.Heal(w.A, history.B);
@@ -89,12 +115,19 @@ public sealed class PurgeTests
             await history.Deliver(first, second, all: history.Random.Next(3) != 0);
             await history.Deliver(second, first, all: history.Random.Next(3) != 0);
             await history.AssertNoMarkerOfPurgedContentInAnyDatabase();
+            await history.ReadEveryChange(w.A);
+            await history.ReadEveryChange(history.B);
 
             if (round == reseedAfter)
             {
-                // B is rebuilt from a seed of A and goes on as a seeded observer: what A has not
-                // pulled of B is lost, and the seed carries the purge set and the stub rows.
-                await history.NoteExpungesLostWith(history.B);
+                // B is rebuilt from a seed of A and goes on as a seeded observer; the seed carries the
+                // purge set and the stub rows. A first pulls all of B: a purge of B's that A had not
+                // pulled would be lost with B's instance, and a change of B's that A holds waiting
+                // for what it purged (its stub already pulled) would wait for good, so the seeded
+                // instance could never open (D-10 reports such history as lost; P0-16).
+                await w.Pull(w.A, history.B);
+                await history.ReadEveryChange(w.A);
+                await history.ReadEveryChange(history.B);
                 var seeded = await w.SeedFrom(w.A, history.B);
                 if (seeded.Step != RestoreStep.Open)
                 {
@@ -102,11 +135,14 @@ public sealed class PurgeTests
                 }
 
                 history.B = seeded.Instance;
+                await history.ReadEveryChange(history.B);
                 await history.AssertInvariants();
                 backup = await w.TakeBackup(history.B);
             }
         }
 
+        await history.ReadEveryChange(w.A);
+        await history.ReadEveryChange(history.B);
         await w.AssertFreshOk(w.A, history.B);
         await history.AssertInvariants();
         await history.AssertRedactedExactlyWhereExpunged(w.A, history.B);
@@ -117,6 +153,7 @@ public sealed class PurgeTests
         // purges reach it before and after the changes of what they purge.
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         Assert.Equal(RestoreStep.Adopted, restored.Step);
+        await history.ReadEveryChange(restored.Instance);
         await history.Deliver(restored.Instance, w.A, all: true);
         await w.CompleteAssertOpen(restored.Instance, w.A);
         await w.AssertFreshOk(w.A, restored.Instance);
@@ -282,6 +319,12 @@ public sealed class PurgeTests
         /// <summary>The choice of <see cref="RandomWrite"/> that expunges a source a message the site holds drew on.</summary>
         public const int SourceExpunge = 37;
 
+        /// <summary>The choice of <see cref="RandomWrite"/> that deletes a conversation the site holds, as its owner.</summary>
+        public const int OwnerDelete = 33;
+
+        /// <summary>The choice of <see cref="RandomWrite"/>, made only as a choice, that expunges a source the latest message written drew on.</summary>
+        public const int LatestSourceExpunge = 48;
+
         private readonly List<(string Marker, ValueSet<EntityRef> Scope)> _markers = [];
 
         /// <summary>Each message written, with the markers of its content and quoted text and the sources it drew on, with their pages or documents (X-7).</summary>
@@ -290,8 +333,6 @@ public sealed class PurgeTests
         /// <summary>Every entity some instance has held with the expunged flag on its purge row, at any time.</summary>
         private readonly HashSet<EntityId> _expungedSomewhere = [];
 
-        /// <summary>The entities expunged at an instance of B that a re-seed replaced before A pulled their purges.</summary>
-        private readonly HashSet<EntityId> _lostExpunges = [];
         private int _next;
 
         public Random Random { get; } = random;
@@ -382,7 +423,7 @@ public sealed class PurgeTests
                         $"X-5: the {change.Envelope.Type} at {change.Envelope.Coordinates}, whose scope holds a purged entity, is stored {change.Form} at {instance}.");
                 }
 
-                var held = Texts(registers, log);
+                var held = Texts(registers, log, await WaitingAsUnknown(instance));
                 foreach (var (marker, scope) in _markers.Where(m => m.Scope.Any(e => purged.Contains(e.Id))))
                 {
                     Assert.False(held.Any(t => t.Contains(marker, StringComparison.Ordinal)), $"X-5: {marker} of purged content is held at {instance}.");
@@ -395,39 +436,20 @@ public sealed class PurgeTests
             }
         }
 
-        /// <summary>
-        /// At each instance named, settled, a message is redacted exactly when a source it drew on, or
-        /// its page or document, is expunged there (X-7), or else was expunged by an instance of B
-        /// that a re-seed replaced before A pulled the purge: A then holds the message as B sent it,
-        /// redacted, and a redaction is never undone, while the purge was lost with that instance.
-        /// </summary>
+        /// <summary>At each instance named, settled, a message is redacted exactly when a source it drew on, or its page or document, is expunged there (X-7).</summary>
         public async Task AssertRedactedExactlyWhereExpunged(params SiteRef[] instances)
         {
             foreach (var instance in instances)
             {
                 var registers = await w.Registers(instance);
                 var expunged = Expunged(registers);
-                var explained = expunged.Union(_lostExpunges).ToHashSet();
                 foreach (var message in registers.Messages.Values)
                 {
                     Assert.True(
-                        !DrewOn(message.PromptSources, expunged) || message.IsRedacted,
-                        $"X-7: {message.Message} drew on an expunged source and is held whole at {instance}, settled.");
-                    Assert.True(
-                        !message.IsRedacted || DrewOn(message.PromptSources, explained),
-                        $"X-7: {message.Message} is redacted at {instance}, settled, though no source it drew on is expunged there or was lost expunged.");
+                        message.IsRedacted == DrewOn(message.PromptSources, expunged),
+                        $"X-7: {message.Message} is {(message.IsRedacted ? string.Empty : "not ")}redacted at {instance}, settled.");
                 }
             }
-        }
-
-        /// <summary>
-        /// Before B's instance is replaced by a re-seed from A: the entities B expunged that A holds no
-        /// expunge of, whose purges are lost with B's instance.
-        /// </summary>
-        public async Task NoteExpungesLostWith(SiteRef replaced)
-        {
-            var kept = Expunged(await w.Registers(w.A));
-            _lostExpunges.UnionWith(Expunged(await w.Registers(replaced)).Where(e => !kept.Contains(e)));
         }
 
         /// <summary>How many of the markers written belong to content purged at the instance.</summary>
@@ -444,17 +466,25 @@ public sealed class PurgeTests
             {
                 var registers = await w.Registers(instance);
                 var purged = registers.PurgeSet.Keys.ToHashSet();
-                foreach (var (marker, _) in _markers.Where(m => m.Scope.Any(e => purged.Contains(e.Id))))
-                {
-                    await w.AssertNoText(instance, marker);
-                }
-
-                foreach (var marker in RedactedMarkers(registers))
+                var waiting = await WaitingAsUnknown(instance);
+                var unread = (await w.Log(instance)).Changes.Where(c => waiting.Contains(c.Ref.Id)).Select(c => c.Envelope.Payload ?? string.Empty).ToList();
+                var markers = _markers.Where(m => m.Scope.Any(e => purged.Contains(e.Id))).Select(m => m.Marker).Concat(RedactedMarkers(registers));
+                foreach (var marker in markers.Where(m => !unread.Any(p => p.Contains(m, StringComparison.Ordinal))))
                 {
                     await w.AssertNoText(instance, marker);
                 }
             }
         }
+
+        /// <summary>The instance runs, from now on, the build of this release, which reads every change.</summary>
+        public Task ReadEveryChange(SiteRef instance) => w.SetBuild(instance, SiteBuild.Current);
+
+        /// <summary>
+        /// The changes waiting at an instance as unknown (D-9): its build cannot read them, so it has not
+        /// judged their form against its purge set, which is done when they are judged again.
+        /// </summary>
+        private async Task<HashSet<ChangeId>> WaitingAsUnknown(SiteRef instance) =>
+            [.. (await w.Replication(instance)).Buffer.Where(b => b.Reason == BufferReason.UnknownOperation).Select(b => b.Change.Id)];
 
         private static HashSet<EntityId> Expunged(RegisterState registers) =>
             [.. registers.PurgeSet.Values.Where(p => p.Expunged).Select(p => p.Entity.Id)];
@@ -521,7 +551,7 @@ public sealed class PurgeTests
             var sources = revisions.Select(r => new PromptSource(r.Revision, r.Owner)).Concat(attachments.Select(a => new PromptSource(a.Attachment, a.Page))).ToList();
             T Pick<T>(IReadOnlyList<T> items) => items[Random.Next(items.Count)];
 
-            switch (choice ?? Random.Next(46))
+            switch (choice ?? Random.Next(48))
             {
                 case 0:
                     await CreateProject(site, Pick(Keys));
@@ -829,6 +859,26 @@ public sealed class PurgeTests
                         return;
                     }
 
+                case 46:
+                    await w.SetBuild(site, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+                    return;
+                case 47:
+                    await ReadEveryChange(site);
+                    return;
+                case LatestSourceExpunge when _messages.Count != 0:
+                    {
+                        var drawnOn = _messages[^1].Sources
+                            .Where(e => (registers.Revisions.TryGetValue(e.Id, out var r) && !r.IsStub)
+                                || registers.Attachments.ContainsKey(e.Id) || registers.Pages.ContainsKey(e.Id) || registers.Documents.ContainsKey(e.Id))
+                            .ToList();
+                        if (drawnOn.Count != 0)
+                        {
+                            await w.Act(new Expunge(site, w.Admin, ExpungeTarget.Of(Pick(drawnOn)), "latest source expunge"));
+                        }
+
+                        return;
+                    }
+
                 case 39 when conversations.Count != 0:
                     await w.Act(new Expunge(site, w.Admin, new ExpungeTarget.ConversationsOf(Pick(conversations).Owner), "random request"));
                     return;
@@ -871,7 +921,7 @@ public sealed class PurgeTests
         private static ValueSet<EntityRef> Of(params EntityRef[] scope) => new(scope);
 
         /// <summary>Every text a site holds in its rows and its change log, as the observations show them.</summary>
-        private static List<string> Texts(RegisterState registers, ChangeLogState log)
+        private static List<string> Texts(RegisterState registers, ChangeLogState log, IReadOnlySet<ChangeId> unread)
         {
             var texts = new List<string>();
             texts.AddRange(registers.Projects.Values.Select(p => p.Name.Value));
@@ -882,7 +932,7 @@ public sealed class PurgeTests
             texts.AddRange(registers.Messages.Values.SelectMany(m => m.Citations.Select(c => c.QuotedText)));
             texts.AddRange(registers.Messages.Values.Select(m => m.Content ?? string.Empty));
             texts.AddRange(registers.Conversations.Values.Select(c => c.Title.Value));
-            texts.AddRange(log.Changes.Select(c => c.Envelope.Payload ?? string.Empty));
+            texts.AddRange(log.Changes.Where(c => !unread.Contains(c.Ref.Id)).Select(c => c.Envelope.Payload ?? string.Empty));
             return texts;
         }
 

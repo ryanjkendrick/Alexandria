@@ -233,8 +233,14 @@ from a change received already in the redacted form, which is taken as it is
 merged and the row it leaves carries the flag, whichever purge of the entity arrived first
 (`PurgeRule.Apply` rewrites the rows, `PurgeLog.Apply` the payloads, buffered ones included); and
 when the creation of a message the site holds whole is replayed to it in the redacted form, as to a
-seeded site whose seed held the row (`AssistantRules.CreateMessage`, recorded `Replayed`). A
-redaction is never undone. `Log` reports a message change whose stored payload is in the redacted
+seeded site whose seed held the row (`AssistantRules.CreateMessage`, recorded `Replayed`). Only a
+build that reads a change decides its form: one waiting as unknown (D-9) is stored as it came and is
+left alone by the purges applied while it waits (`PurgeForms.Readable`; a site's own changes and
+those it applied are always rewritten), and whenever a buffered change is judged again (every
+exchange's handshake, the batches of its stream, a release by an arrival, the override of T-6),
+`Receiver.JudgeAgain` derives its form again from the purge set as it stands, under the exclusion,
+and the log keeps that form in the same transaction, whatever the verdict. A redaction is never
+undone. `Log` reports a message change whose stored payload is in the redacted
 form as `Redacted`, before `QuotedTextBlanked`; a site serves and seeds what it stores.
 
 A conversation's purge is a rule of `PurgeRules`: it removes the conversation's row and every

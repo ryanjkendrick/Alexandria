@@ -84,7 +84,7 @@ public sealed class PurgeWrite(
     protected override async Task<PurgeStep> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var purge = _purge!;
-        await writer.RecordPurge(purge.Entity, payload, actor, build.RemovalVersionOf(purge.Entity.Kind), purge.Root, purge.Stub);
+        await writer.RecordPurge(purge.Entity, payload, actor, build, purge.Root, purge.Stub);
         return new PurgeStep(purge.Entity, purge.Entity == target);
     }
 }

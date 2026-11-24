@@ -2,6 +2,7 @@ using System.Data.Common;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
@@ -17,6 +18,7 @@ namespace Alexandria.Replication.Tests.Product;
 internal sealed class DirectSite : IAsyncDisposable
 {
     public static readonly SiteId SiteA = new(Guid.Parse("0a000000-0000-0000-0000-0000000000ea"));
+    public static readonly SiteId SiteB = new(Guid.Parse("0b000000-0000-0000-0000-0000000000ea"));
     public static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
     private readonly SqliteConnection _keepAlive;
@@ -38,7 +40,29 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public TransactionHook Transactions { get; }
 
-    public static async Task<DirectSite> Create()
+    public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1);
+
+    /// <summary>
+    /// Two sites as a world starts: A initialised and registering B, B seeded from A and open, each
+    /// on a machine of its own whose clocks the test moves together.
+    /// </summary>
+    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair()
+    {
+        var a = await Create(SiteA, "A", machine: 1);
+        var b = await Create(SiteB, "B", machine: 2);
+        var cancel = TestContext.Current.CancellationToken;
+        var bootstrap = await a.Site.Initialise(cancel);
+        (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, cancel)).AssertCommitted();
+        await b.Site.LoadSeed(await a.Site.ExportSeed(cancel), new DirectLink(a.Site, SiteB), cancel);
+        Assert.Equal(RestorePhase.Open, (await b.Site.CompleteRestore(cancel)).Phase);
+        return (a, b, bootstrap.Administrator);
+    }
+
+    /// <summary>One pull of everything this site's peer <paramref name="from"/> holds, through the product's own loop.</summary>
+    public Task<PullResult> PullFrom(DirectSite from) =>
+        Site.Pull(from.Site.Environment.Site, new DirectLink(from.Site, Site.Environment.Site), TestContext.Current.CancellationToken);
+
+    private static async Task<DirectSite> Create(SiteId site, string name, int machine)
     {
         var connection = new SqliteConnectionStringBuilder
         {
@@ -51,9 +75,12 @@ internal sealed class DirectSite : IAsyncDisposable
         await keepAlive.OpenAsync();
         var hook = new TransactionHook();
         var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection) { Interceptors = [hook] });
-        var clock = new TestClock();
-        var random = new TestRandom(7);
-        var environment = new SiteEnvironment(SiteA, "A", clock, clock, clock, new Version7IdentifierSource(clock, random), random);
+        var clock = new TestClock(machine);
+        var random = new TestRandom(6 + machine);
+        var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
+        {
+            PasswordIterations = 1_000,
+        };
         return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook);
     }
 
@@ -94,13 +121,19 @@ internal sealed class TransactionHook : DbTransactionInterceptor
     }
 }
 
-/// <summary>A wall clock, one boot's monotonic readings and the flag, moved only by the test.</summary>
-internal sealed class TestClock : TimeProvider, IMonotonicClock, IClockSynchronisation
+/// <summary>The link of a puller to its peer: the peer answers the puller's site as the caller.</summary>
+internal sealed class DirectLink(SiteService peer, SiteId caller) : IPeerLink
+{
+    public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => await peer.Respond(caller, request, cancellationToken);
+}
+
+/// <summary>A wall clock, one boot's monotonic readings and the flag of one machine, moved only by the test.</summary>
+internal sealed class TestClock(int machine) : TimeProvider, IMonotonicClock, IClockSynchronisation
 {
     private DateTimeOffset _wall = DirectSite.Start;
     private TimeSpan _sinceBoot;
 
-    public BootId CurrentBoot { get; } = new(Guid.Parse("b0000000-0000-0000-0000-0000000000ea"));
+    public BootId CurrentBoot { get; } = new(new Guid(machine, 0, 1, [0xb0, 0, 0, 0, 0, 0, 0, 0xea]));
 
     public TimeSpan SinceBootIncludingSuspend => _sinceBoot;
 
