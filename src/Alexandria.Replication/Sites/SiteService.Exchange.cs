@@ -359,11 +359,14 @@ public sealed partial class SiteService
     private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
 
     /// <summary>
-    /// Whether a peer's report, in its pull request or its answer, is credited to the incarnation
-    /// this site knows as that peer's current one: the incarnation the reporting instance writes
-    /// under, as the message names it, read once what the message says of incarnations is merged.
-    /// A report from an incarnation this site knows to be retired, a stale instance's, fenced or not,
-    /// and one credited to no incarnation, are not kept and replace nothing (K-1, X-3).
+    /// Whether a peer's report, in its pull request or its answer, is kept: it is credited to the
+    /// incarnation the reporting instance writes under, as the message names it, and read once what
+    /// the message says of incarnations is merged. A report from an incarnation other than the one
+    /// this site knows as the peer's current one, a stale instance's, fenced or not, and one credited
+    /// to no incarnation, are not kept and replace nothing (K-1, X-3). Of a peer whose site row this
+    /// site does not hold yet, it knows no incarnation and none retired: the merge has nothing to
+    /// merge into until the row arrives with the peer's stream (I-9), so the report is kept, and an
+    /// acknowledgement in it counts for nothing until then (<see cref="RetentionFacts.ReportedApplied"/>).
     /// </summary>
     private static async Task<bool> CreditedToCurrent(ISiteReader reader, SiteId peer, IncarnationId? reporter, CancellationToken cancellationToken)
     {
@@ -373,7 +376,7 @@ public sealed partial class SiteService
         }
 
         var site = await reader.Find<SiteRow>(new EntityId(peer.Value), cancellationToken);
-        return site is not null && site.CurrentIncarnation == incarnation && !site.RetiredIncarnations.ContainsKey(incarnation);
+        return site is null || (site.CurrentIncarnation == incarnation && !site.RetiredIncarnations.ContainsKey(incarnation));
     }
 
     /// <summary>The handshake's answer evaluated by the puller, all under the exclusion.</summary>
