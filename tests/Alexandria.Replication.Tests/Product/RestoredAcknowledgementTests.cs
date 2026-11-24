@@ -354,6 +354,183 @@ public sealed class RestoredAcknowledgementTests
         Assert.Equal(0, (await w.Registers(w.A)).AuditEvents.Values.Count(a => a.Class == AuditClass.Activity));
     }
 
+    // X-3 (pins that a completed pull counts only while the incarnation that answered it is current;
+    // the last check's R2): A deletes p, B acknowledges it, and B is backed up; 91 days on, A
+    // completes a pull from B#1. B is then restored from the backup, rejoins and replays from A, so
+    // that A knows B#1 retired and B#2 current; B#2 restores p. A, which has pulled nothing from
+    // B#2, is not current with B on the pull B#1 answered, and purges nothing.
+    [Fact]
+    public async Task A_pull_answered_by_an_incarnation_since_known_retired_makes_no_peer_current()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, page));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"B#2 to rejoin and open ({restored.Step})");
+        var b2 = restored.Instance;
+        await w.ActAssertCommitted(new Restore(b2, w.Admin, page));
+
+        var siteB = (await w.Replication(b2)).Site;
+        Assert.False((await w.Replication(w.A)).PeerOf(siteB)!.IsCurrent, "X-3: the pull B#1 answered no longer counts.");
+        Assert.Empty((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
+        await w.Settle();
+        Assert.False((await w.Registers(b2)).PurgeSet.ContainsKey(page.Id));
+        Assert.False((await w.Projections(w.A)).Content[page.Id].IsDeleted, "B#2's restore of p reaches A.");
+    }
+
+    // X-3 and K-1 with two instances of the peer running (the last check's 24 orders): A deletes p and
+    // q, B#1 acknowledges both, and B is backed up; 91 days on, B is restored from the backup beside
+    // the running B#1, rejoins and replays from A, and B#2 restores p. The four exchanges, A from
+    // B#1, A from B#2, B#1 from A and B#2 from A, run in every order, with retention and pruning at A
+    // after each. A never purges p; once B#2 has reported and answered a pull, A purges q.
+    public static TheoryData<int> Orders()
+    {
+        var orders = new TheoryData<int>();
+        for (var order = 0; order < 24; order++)
+        {
+            orders.Add(order);
+        }
+
+        return orders;
+    }
+
+    [Theory]
+    [MemberData(nameof(Orders))]
+    public async Task Two_instances_of_the_peer_in_every_order_never_lose_the_current_ones_restore(int order)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (b2, p, q) = await TwoInstancesOfB(w);
+        var exchanges = new (SiteRef Puller, SiteRef Responder)[] { (w.A, w.B), (w.A, b2), (w.B, w.A), (b2, w.A) };
+        var purgedQ = false;
+        foreach (var index in Permutation(order, exchanges.Length))
+        {
+            await w.Pull(exchanges[index].Puller, exchanges[index].Responder);
+            var purged = (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued;
+            await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+            Assert.DoesNotContain(p, purged);
+            purgedQ |= purged.Contains(q);
+        }
+
+        await w.Cut(w.A, w.B);
+        await w.Pull(b2, w.A);
+        await w.Pull(w.A, b2);
+        await w.Handshake(b2, w.A);
+        var last = (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued;
+        Assert.DoesNotContain(p, last);
+        Assert.True(purgedQ || last.Contains(q), "X-3: retention goes on once B's current incarnation has reported and answered a pull.");
+        Assert.False((await w.Registers(b2)).PurgeSet.ContainsKey(p.Id));
+        Assert.False((await w.Projections(w.A)).Content[p.Id].IsDeleted, "B#2's restore of p reaches A.");
+    }
+
+    // X-3 (pins that a stale instance's answer refreshes no freshness; the last check's Q12): with two
+    // instances of B running, A pulls from B#2 and B#2 reports to A; ten minutes pass, so that pull is
+    // no longer fresh, and B#2 restores q. A pull answered by B#1 then refreshes nothing: A purges
+    // neither q nor p.
+    [Fact]
+    public async Task A_stale_instances_answer_refreshes_no_freshness()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (b2, p, q) = await TwoInstancesOfB(w);
+        await w.Pull(w.A, b2);
+        await w.Pull(b2, w.A);
+        await w.Handshake(b2, w.A);
+        await w.Elapse(TimeSpan.FromMinutes(10));
+        await w.ActAssertCommitted(new Restore(b2, w.Admin, q));
+
+        await w.Pull(w.A, w.B);
+        var purged = (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued;
+        Assert.DoesNotContain(q, purged);
+        Assert.DoesNotContain(p, purged);
+    }
+
+    // K-4 (pins that only the peer's current incarnation lifts a deregistered fence; the last check's
+    // Q13): with two instances of B running, B#2 deregisters A, and A's pull meets the refusal: A is
+    // fenced. B#2 registers A again. A pull answered by B#1, which never deregistered A, leaves the
+    // fence; one answered by B#2 lifts it.
+    [Fact]
+    public async Task Only_the_current_incarnations_answer_lifts_a_deregistered_fence()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (b2, _, _) = await TwoInstancesOfB(w);
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+        await w.Pull(w.A, b2);
+        AssertSetup((await w.Replication(w.A)).ReadOnly is not null, "A to be fenced by B#2's refusal");
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register));
+
+        await w.Pull(w.A, w.B);
+        Assert.NotNull((await w.Replication(w.A)).ReadOnly);
+        await w.Pull(w.A, b2);
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+    }
+
+    // K-1 (pins that a restored site counts no acknowledgement its loaded rows record): A's early rows
+    // age and B acknowledges them; A is backed up and restored at once, rejoining B, and its replay
+    // pulls from B. Until B has reported to A#2, A#2 prunes none of the rows of A's earlier stream on
+    // what its backup says B acknowledged; once B has pulled from A#2, it does.
+    [Fact]
+    public async Task A_restored_site_counts_no_acknowledgement_its_loaded_rows_record()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var earlier = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"A#2 to rejoin and open ({restored.Step})");
+        var a2 = restored.Instance;
+
+        Assert.DoesNotContain((await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Coordinates.Stream == earlier);
+        await w.Pull(w.B, a2);
+        Assert.Contains((await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Coordinates.Stream == earlier);
+    }
+
+    /// <summary>
+    /// A deletes p and q; B#1 acknowledges both, and B is backed up; 91 days on, B is restored from
+    /// the backup beside the running B#1, rejoins and replays from A, and opens; B#2 restores p.
+    /// </summary>
+    private static async Task<(SiteRef B2, EntityRef P, EntityRef Q)> TwoInstancesOfB(SpecWorld w)
+    {
+        await w.Settle();
+        var (project, p, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var q = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "q", "Text"))).Value.Page;
+        await w.Settle();
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, p));
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, q));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.Elapse(PastTheAge);
+        await w.Settle();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false });
+        AssertSetup(restored.Step == RestoreStep.Open, $"B#2 to rejoin and open ({restored.Step})");
+        await w.ActAssertCommitted(new Restore(restored.Instance, w.Admin, p));
+        return (restored.Instance, p, q);
+    }
+
+    /// <summary>The permutation of 0 to <paramref name="count"/> - 1 whose rank is <paramref name="rank"/>, in lexical order.</summary>
+    private static IEnumerable<int> Permutation(int rank, int count)
+    {
+        var left = Enumerable.Range(0, count).ToList();
+        var block = Enumerable.Range(1, count - 1).Aggregate(1, (a, b) => a * b);
+        for (var position = 0; position < count; position++)
+        {
+            var pick = rank / block;
+            rank %= block;
+            yield return left[pick];
+            left.RemoveAt(pick);
+            if (position < count - 1)
+            {
+                block /= count - 1 - position;
+            }
+        }
+    }
+
     /// <summary>
     /// B backed up; then A deletes p, B acknowledges the delete, and 91 days pass at both sites with
     /// the world settled: B#1's last report acknowledges the delete.

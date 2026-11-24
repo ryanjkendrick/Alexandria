@@ -383,7 +383,16 @@ recheck of P0-16, R1). Of a peer whose site row it does not hold yet, which the 
 merge into, it knows no incarnation retired and keeps the report, whose acknowledgement counts for
 nothing until the row arrives. The puller treats an answer alike (`PullAnswer.Reporter`): a pull answered by
 anything but the peer's current incarnation records no completed pull, no heads, no versions and
-lifts no refusal. Pruning only a prefix keeps what a site holds of a stream
+lifts no refusal. The completed pull keeps the incarnation of the peer that answered it
+(`ReplicationPeer.LastSuccessAnsweredBy`), and X-3 counts it only while that incarnation is the
+peer's current one as this site knows it, so that once this site learns it is retired the peer is
+not current until its current incarnation has answered a pull (the last check of P0-16, R2); and
+an acknowledgement keeps the incarnation of this site that took it
+(`ReplicationPeer.WatermarksRecordedUnder`), counting only while it is this site's current one, so
+that a restored site counts no acknowledgement its loaded rows record. The peer row states the
+invariant these close: every field a decision reads is tied, at decision time, to the incarnation
+of this site that recorded it and to the incarnation of the peer it came from, directly or behind a
+check that is; G-7's wait for an origin and the record of a refusal stand apart by ruling. Pruning only a prefix keeps what a site holds of a stream
 without a gap from its first row to its head, so the lowest sequence of P0-11's report is where the
 site can serve it from, and the pruned-history check answers from what was pruned: a restore or
 enable below it reports pruned history at its adoption, a running site never selects the stream, a

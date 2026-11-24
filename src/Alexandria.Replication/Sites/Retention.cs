@@ -91,15 +91,17 @@ internal sealed class RetentionFacts
     /// <summary>
     /// What <paramref name="peer"/> has acknowledged as applied of <paramref name="stream"/>, as K-1
     /// and X-3 count it: the watermark of its last report, only while the incarnation of the peer
-    /// that made the report is the peer's current one as this site knows it. Once that incarnation
-    /// is known to be retired, as after the peer was restored from a backup older than what it
-    /// reported, the peer has acknowledged nothing until its current incarnation reports; null then,
-    /// and null for a stream the report does not name.
+    /// that made the report is the peer's current one as this site knows it, and the incarnation of
+    /// this site that took it is this site's current one. Once the peer's is known to be retired, as
+    /// after the peer was restored from a backup older than what it reported, or once this site has
+    /// adopted another, as after a restore of this site, the peer has acknowledged nothing until it
+    /// reports again; null then, and null for a stream the report does not name.
     /// </summary>
     public Sequence? ReportedApplied(ReplicationPeerRow peer, OriginStream stream)
     {
         ArgumentNullException.ThrowIfNull(peer);
-        if (peer.WatermarksReportedBy is not { } reporter || !IsCurrentIncarnation(new OriginStream(peer.Site, reporter)))
+        if (peer.WatermarksReportedBy is not { } reporter || !IsCurrentIncarnation(new OriginStream(peer.Site, reporter))
+            || OwnStream is not { } own || peer.WatermarksRecordedUnder != own.Incarnation)
         {
             return null;
         }
@@ -129,7 +131,10 @@ internal sealed class RetentionFacts
     /// the freshness window, on both clocks of K-2, so that a wall clock set back or time spent
     /// switched off makes no stale pull look fresh, and by the incarnation now current here, so that
     /// a restored site counts no pull its loaded rows record (they record its backup's, and its
-    /// running-time counter resumes at the backup's reading); this site's applied watermarks cover
+    /// running-time counter resumes at the backup's reading), and answered by the peer's incarnation
+    /// that is current as this site knows it, so that once this site learns the incarnation that
+    /// answered is retired, the peer is not current until its current one has answered a pull (the
+    /// heads and rule versions are read only behind this check); this site's applied watermarks cover
     /// the head sequences it reported in that pull; and nothing waits in this site's buffer for a
     /// reason that holds a watermark, an embedding set waiting under step 9 of D-4 apart. In phase 0
     /// every buffered change came through this site's one peer.
@@ -143,7 +148,8 @@ internal sealed class RetentionFacts
         }
 
         if (peer.LastSuccessAt is not { } at || peer.LastSuccessRunTime is not { } atRunTime
-            || OwnStream is not { } own || peer.LastSuccessIncarnation != own.Incarnation)
+            || OwnStream is not { } own || peer.LastSuccessIncarnation != own.Incarnation
+            || peer.LastSuccessAnsweredBy is not { } answeredBy || !IsCurrentIncarnation(new OriginStream(peer.Site, answeredBy)))
         {
             return false;
         }

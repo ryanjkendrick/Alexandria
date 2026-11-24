@@ -427,6 +427,7 @@ public sealed partial class SiteService
                         LastSuccessAt = now.WallClock,
                         LastSuccessRunTime = site.CurrentRunTime(),
                         LastSuccessIncarnation = counter.Incarnation,
+                        LastSuccessAnsweredBy = answer.Reporter,
                         LastError = null,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
@@ -675,7 +676,7 @@ public sealed partial class SiteService
                 // P-9's refusal merges nothing: the report is kept or not by what this site knows now.
                 if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
                 {
-                    await writer.Put(WithReport(row, request), cancellationToken);
+                    await writer.Put(WithReport(row, request, counter?.Incarnation), cancellationToken);
                 }
 
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);
@@ -692,7 +693,7 @@ public sealed partial class SiteService
             await writer.Flush(cancellationToken);
             if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
             {
-                await writer.Put(WithReport(row, request), cancellationToken);
+                await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
             }
 
             var answer = new PullAnswer(
@@ -719,14 +720,16 @@ public sealed partial class SiteService
             CreditedToCurrent(reader, caller, request.Reporter, cancellationToken);
 
         /// <summary>
-        /// The peer row with the caller's report: its acknowledgement and the incarnation it is credited
-        /// to (K-1, X-3), the rule versions it states (P-9, X-3), and the incarnations it knows, kept
-        /// for the dashboard. They are one report, kept or not together.
+        /// The peer row with the caller's report: its acknowledgement, the incarnation of the caller it
+        /// is credited to and the incarnation of this site that took it (K-1, X-3), the rule versions
+        /// it states (P-9, X-3), and the incarnations it knows, kept for the dashboard. They are one
+        /// report, kept or not together.
         /// </summary>
-        private static ReplicationPeerRow WithReport(ReplicationPeerRow row, PullRequest request) => row with
+        private static ReplicationPeerRow WithReport(ReplicationPeerRow row, PullRequest request, IncarnationId? recordedUnder) => row with
         {
             LastReportedWatermarks = new ValueMap<OriginStream, Sequence>(request.Applied.Select(a => KeyValuePair.Create(a.Stream, a.Sequence))),
             WatermarksReportedBy = request.Reporter,
+            WatermarksRecordedUnder = recordedUnder,
             LastReportedRuleVersion = request.Rules.Current,
             LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible,
             LastReportedIncarnations = new ValueList<PeerIncarnation>(request.Incarnations.Select(i => i.ToKept())),
