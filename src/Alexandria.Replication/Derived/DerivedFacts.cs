@@ -164,16 +164,19 @@ internal static class DerivedFacts
     /// warming (P-8, G-6): the highest ranked of its generations that are fully embedded there. A space
     /// neither active nor warming here makes no generation semantically active, so the reconciler
     /// removes the vectors held in it and its generations' chunks go by the usual ages (decision 44).
-    /// It is site-local, and not claimed to converge.
+    /// But a site that serves no space at all has not yet been told what it serves, as a seeded site
+    /// until its roles are set: there every space counts, and the vectors its seed carried wait for
+    /// the role (decision 44). It is site-local, and not claimed to converge.
     /// </summary>
     public static async Task<IReadOnlyDictionary<EntityId, DerivationGenerationRow>> SemanticallyActive(
         IDerivedReads rows, IReadOnlyList<DerivationGenerationRow> generations, EntityId? activeConfiguration)
     {
         var served = (await rows.SpaceRoles()).Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming).Select(r => r.SpaceId).ToHashSet();
+        var told = served.Count != 0;
         var active = new Dictionary<EntityId, DerivationGenerationRow>();
         foreach (var generation in generations)
         {
-            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct().Where(served.Contains).ToList();
+            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct().Where(s => !told || served.Contains(s)).ToList();
             foreach (var space in spaces)
             {
                 if (!await FullyEmbedded(rows, generation, space))
