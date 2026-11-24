@@ -3,6 +3,7 @@ using System.Text;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 
 namespace Alexandria.Replication.Tests.Product;
@@ -67,14 +68,89 @@ public sealed class PruningHoldTests
         Assert.Contains((await a.Site.PruneChangeLog(Cancel)).Pruned, c => c.Id == set.Id);
     }
 
-    /// <summary>
-    /// The history of C-106, driven directly: a space both sites serve, a configuration, and a page
-    /// at A; g = "X" of its first revision r1, published at A; B embeds g (the set). Then, apart, r2
-    /// at A and r3 at B supersede r1, B's reconciler drops r1's vectors, and past the minimum age both
-    /// collect g's chunks; each expunges its own new revision, so that r1 is current again at both,
-    /// and neither holds g's chunks. A then takes B's changes, the set among them.
-    /// </summary>
+    // K-1 (pins the acknowledgement condition of the hold's report, the review's F2b): B's set waits
+    // at A; B is then restored from a backup taken before it wrote the set and opens degraded. A
+    // takes a handshake from B#2 only (a whole pull would fetch g's chunks from B#2 and end the wait)
+    // and learns that B#1 is retired, so the set's row, of B#1's stream, is acknowledged by B only as
+    // its current incarnation reports. Past the minimum age nothing is reported; once B#2 has
+    // replayed B#1's stream from A and reported its cursor past the set, the hold is.
+    [Fact]
+    public async Task The_hold_is_reported_only_once_the_peers_current_incarnation_has_acknowledged_the_sets_row()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var jobs = a.Jobs!.Value;
+        var derived = await Derive(a, b, admin, jobs);
+        await using var restored = await b.Backup();
+        var set = await SetCollectedAtBoth(a, b, admin, jobs, derived);
+        await a.PullFrom(b);
+        AssertSetup((await a.Read(r => r.Buffer(default))).Any(e => e.ChangeId == set.Id && e.Reason == BufferReason.AwaitingGeneration), "B's set of g to wait at A under step 9");
+
+        var unreachable = new NoAnswer();
+        await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: true, StopBeforeReplay: false), unreachable, Cancel);
+        AssertSetup((await restored.Site.CompleteRestore(unreachable, Cancel)).Mode == ServiceMode.OpenDegraded, "B#2 to open degraded");
+        await a.Site.OpenPull(DirectSite.SiteB, new DirectLink(restored.Site, DirectSite.SiteA), Cancel);
+        a.Clock.Advance(PastTheAge);
+        Assert.DoesNotContain((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet);
+
+        await restored.Site.Pull(DirectSite.SiteA, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        await restored.Site.Pull(DirectSite.SiteA, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        Assert.Contains((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet && x.Changes.Any(c => c.Id == set.Id));
+    }
+
+    // K-1 and K-2 (pins both clocks of the hold's age, from this site's storing; the review's F2d and
+    // F2e). Wall clock: A stores B's set while its wall clock is 30 days ahead, and the clock is put
+    // right; 91 days of running time later the row was stored only 61 days ago on the wall clock, so
+    // nothing is reported until 30 days more. Running time: A's wall clock jumps 91 days ahead just
+    // after it stores the set; on running time the row is new, so nothing is reported until 91 days
+    // of running time have passed.
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task The_holds_age_is_measured_on_both_clocks_from_this_sites_storing(bool jumpAfterStoring)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var jobs = a.Jobs!.Value;
+        var set = await SetCollectedAtBoth(a, b, admin, jobs, await Derive(a, b, admin, jobs));
+        if (jumpAfterStoring)
+        {
+            await a.PullFrom(b);
+            a.Clock.JumpWall(PastTheAge);
+            Assert.DoesNotContain((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet);
+            a.Clock.JumpWall(-PastTheAge);
+            Advance(PastTheAge, a, b);
+        }
+        else
+        {
+            a.Clock.JumpWall(TimeSpan.FromDays(30));
+            await a.PullFrom(b);
+            a.Clock.JumpWall(-TimeSpan.FromDays(30));
+            Advance(PastTheAge, a, b);
+            await b.PullFrom(a);
+            Assert.DoesNotContain((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet);
+            Advance(TimeSpan.FromDays(30), a, b);
+        }
+
+        AssertSetup((await a.Read(r => r.Buffer(default))).Any(e => e.ChangeId == set.Id && e.Reason == BufferReason.AwaitingGeneration), "B's set of g to wait at A under step 9");
+        await b.PullFrom(a);
+        Assert.Contains((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet);
+    }
+
+    /// <summary>The history of C-106 up to A's pull of B's set: <see cref="Derive"/>, then <see cref="SetCollectedAtBoth"/>.</summary>
     private static async Task<(ChangeEnvelope Set, EntityRef Source, EntityRef Root, EntityId Configuration)> SetWaitingAtA(DirectSite a, DirectSite b, EntityRef admin, EntityRef jobs)
+    {
+        var derived = await Derive(a, b, admin, jobs);
+        return (await SetCollectedAtBoth(a, b, admin, jobs, derived), derived.First, derived.Page, derived.Configuration);
+    }
+
+    /// <summary>
+    /// The start of the history of C-106, driven directly: a space both sites serve, a configuration,
+    /// and a page at A; g = "X" of its first revision r1, published at A, settled.
+    /// </summary>
+    private static async Task<Derived> Derive(DirectSite a, DirectSite b, EntityRef admin, EntityRef jobs)
     {
         var space = (await a.Site.CreateEmbeddingSpace(admin, new EmbeddingSpaceRequest(ModelBackend.Builtin, "model-file-hash", "mean-pooling", 4), Probes, Cancel)).AssertCommitted();
         var profile = (await a.Site.CreateModelProfile(admin, new ProfileRequest("Embedding", ModelRole.Embedding, ModelBackend.Builtin, "model-file-hash", space.Id, true), Cancel)).AssertCommitted();
@@ -88,20 +164,46 @@ public sealed class PruningHoldTests
         await Settle(a, b);
         var g = (await a.Site.PublishGeneration(jobs, first, page, 1, 1, configuration.Id, ["X"], Cancel)).AssertCommitted();
         await Settle(a, b);
-        var embedded = await b.Site.PublishEmbeddings(jobs, first, page, g.Generation.Id, space.Id, null, Vector, Cancel);
+        return new Derived(space, page, first, configuration.Id, g.Generation);
+    }
+
+    /// <summary>
+    /// The rest of the history of C-106: B embeds g (the set). Then, apart, r2 at A and r3 at B
+    /// supersede r1, B's reconciler drops r1's vectors, and past the minimum age both collect g's
+    /// chunks; each expunges its own new revision, so that r1 is current again at both, and neither
+    /// holds g's chunks. A has not yet taken B's changes.
+    /// </summary>
+    private static async Task<ChangeEnvelope> SetCollectedAtBoth(DirectSite a, DirectSite b, EntityRef admin, EntityRef jobs, Derived derived)
+    {
+        var embedded = await b.Site.PublishEmbeddings(jobs, derived.First, derived.Page, derived.Generation.Id, derived.Space.Id, null, Vector, Cancel);
         embedded.AssertCommitted();
         var set = embedded.Changes[^1];
 
-        var r2 = (await a.Site.AddRevision(admin, page, first.Id, ValueSet<EntityId>.Empty, "at A", null, Cancel)).AssertCommitted();
-        var r3 = (await b.Site.AddRevision(admin, page, first.Id, ValueSet<EntityId>.Empty, "at B", null, Cancel)).AssertCommitted();
+        var r2 = (await a.Site.AddRevision(admin, derived.Page, derived.First.Id, ValueSet<EntityId>.Empty, "at A", null, Cancel)).AssertCommitted();
+        var r3 = (await b.Site.AddRevision(admin, derived.Page, derived.First.Id, ValueSet<EntityId>.Empty, "at B", null, Cancel)).AssertCommitted();
         await b.Site.ReconcileEmbeddings(Cancel);
-        a.Clock.Advance(PastTheAge);
-        b.Clock.Advance(PastTheAge);
+        Advance(PastTheAge, a, b);
         await a.Site.CollectChunks(Cancel);
         await b.Site.CollectChunks(Cancel);
         (await a.Site.Expunge(admin, [r2], "removed at A", Cancel)).AssertCommitted();
         (await b.Site.Expunge(admin, [r3], "removed at B", Cancel)).AssertCommitted();
-        return (set, first, page, configuration.Id);
+        return set;
+    }
+
+    private static void Advance(TimeSpan duration, params DirectSite[] sites)
+    {
+        foreach (var site in sites)
+        {
+            site.Clock.Advance(duration);
+        }
+    }
+
+    private sealed record Derived(EntityRef Space, EntityRef Page, EntityRef First, EntityId Configuration, EntityRef Generation);
+
+    /// <summary>A peer out of reach: every call goes unanswered.</summary>
+    private sealed class NoAnswer : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
     }
 
     private static ContentHash Probes { get; } = ContentHash.FromBytes(SHA256.HashData(Encoding.UTF8.GetBytes("probes|direct|model-file-hash")));

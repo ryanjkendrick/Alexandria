@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Spec.Support;
@@ -252,6 +253,74 @@ public sealed class RetentionDirectTests
         var alert = Assert.Single((await seeded.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
         Assert.Equal(new HashSet<EntityRef> { message, revision, page }, alert.Subjects.ToHashSet());
         Assert.Empty(alert.Changes);
+    }
+
+    // K-1 (pins that the hold is reported only for a set waiting under step 9; the review's F2a): a
+    // change of B's, acknowledged and past the minimum age at A, is put in A's buffer for each reason
+    // in turn. Only a wait under step 9 of D-4 is reported as a hold on pruning; every other reason a
+    // change waits has a report of its own.
+    [Theory]
+    [InlineData(BufferReason.AwaitingGeneration, true)]
+    [InlineData(BufferReason.MissingDependencies, false)]
+    [InlineData(BufferReason.UnknownOperation, false)]
+    [InlineData(BufferReason.ClockSkew, false)]
+    public async Task Only_a_set_waiting_under_step_9_is_reported_as_a_hold_on_pruning(BufferReason reason, bool reported)
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await DeletedPageAcknowledgedAndAged(a, b, admin);
+        var ofB = (await a.Read(r => r.Changes(default))).First(c => c.OriginSite == DirectSite.SiteB);
+        await a.Store.Transactions.Run(new Rewrite(w => w.Put(BufferedAs(ofB, reason, a.Clock.GetUtcNow()), default)), Cancel);
+
+        var holds = (await a.Site.ObserveReport(Cancel)).Alerts.Where(x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet && x.Changes.Any(c => c.Id == ofB.Id));
+        Assert.Equal(reported, holds.Any());
+    }
+
+    // D-10 (pins that a message a seed carried redacted, with no change row, joins the alert of the
+    // purge that waits to account for it, and does not vanish from every alert; the review's F5d): as
+    // above, A is seeded again from B, which holds m redacted and not p's expunge, and its new
+    // instance runs a build that cannot apply a purge of a page. B then takes the expunge, and the
+    // new instance takes it from B and buffers it as unknown. Past the bound from the import, the
+    // alert of changes buffered as unknown names m, and no alert of its own is raised.
+    [Fact]
+    public async Task A_redaction_a_seed_carried_joins_the_alert_of_its_expunge_waiting_as_unknown()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        await Settle(a, b);
+        var conversation = (await a.Site.CreateConversation(admin, StoredKind.Documents, "Conversation", null, Cancel)).AssertCommitted();
+        var message = (await a.Site.AddMessage(
+            admin, new MessageRequest(conversation.Id, StoredRole.Assistant, "drew on p") { PromptSources = [new PromptSourceRecord(revision, page)] }, Cancel)).AssertCommitted();
+        var x = (await a.Site.CreateProject(admin, "after", "After", Cancel)).Changes[^1];
+        (await a.Site.Expunge(admin, [page], "removed", Cancel)).AssertCommitted();
+        var expunge = (await a.Read(r => r.Changes(default))).Single(c => c.Operation == OperationKind.Purge && c.EntityId == page.Id);
+        var link = new DirectLink(a.Site, DirectSite.SiteB);
+        await b.Site.OpenPull(DirectSite.SiteA, link, Cancel);
+        await b.Site.PullChanges(DirectSite.SiteA, link, x.Coordinates.Stream, x.Coordinates.Sequence, null, null, Cancel);
+        AssertSetup((await b.Read(r => r.Find<MessageRow>(message.Id, default)))?.IsRedacted == true, "m to be held redacted at B");
+
+        await using var seeded = await a.NewInstance();
+        seeded.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Page, OperationKind.Purge)]) });
+        await seeded.Site.LoadSeed(await b.Site.ExportSeed(Cancel), new DirectLink(b.Site, DirectSite.SiteA), Cancel);
+        AssertSetup((await seeded.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "A's new instance to open from B's seed");
+        await b.PullFrom(a);
+        await seeded.PullFrom(b);
+        AssertSetup((await seeded.Read(r => r.Buffer(default))).Any(e => e.ChangeId == expunge.Id && e.Reason == BufferReason.UnknownOperation), "p's expunge to wait at the seeded instance as unknown");
+
+        a.Clock.Advance(TimeSpan.FromHours(24) - Tick);
+        var before = (await seeded.Site.ObserveReport(Cancel)).Alerts;
+        Assert.DoesNotContain(before.Where(x => x.Kind == SiteAlertKind.BufferedUnknown).SelectMany(x => x.Subjects), s => s == message);
+
+        a.Clock.Advance(Tick + Tick);
+        var after = (await seeded.Site.ObserveReport(Cancel)).Alerts;
+        var unknown = Assert.Single(after, x => x.Kind == SiteAlertKind.BufferedUnknown);
+        Assert.Contains(message, unknown.Subjects);
+        Assert.Contains(unknown.Changes, c => c.Id == expunge.Id);
+        Assert.DoesNotContain(after, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
     }
 
     // K-2 (pins the readings a seed's receipts take at the import, on both clocks; the review's F6

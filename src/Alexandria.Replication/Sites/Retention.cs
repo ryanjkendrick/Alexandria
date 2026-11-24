@@ -73,7 +73,8 @@ internal sealed class RetentionFacts
     /// no cursor to report: a change of the incarnation this site knows as the peer's current one is
     /// acknowledged by the peer. Once that incarnation is known to be retired, the peer's report of
     /// its cursor for it is what counts, which after a restore of the peer may be lower: an
-    /// acknowledgement can fall, and nothing here assumes it only rises.
+    /// acknowledgement can fall, and nothing here assumes it only rises. And a report counts only
+    /// while the incarnation of the peer that made it is current (<see cref="ReportedApplied"/>).
     /// </summary>
     public bool Acknowledged(ReplicationPeerRow peer, Coordinates coordinates)
     {
@@ -84,7 +85,26 @@ internal sealed class RetentionFacts
             return true;
         }
 
-        return peer.LastReportedWatermarks.TryGetValue(stream, out var acknowledged) && acknowledged >= coordinates.Sequence;
+        return ReportedApplied(peer, stream) is { } acknowledged && acknowledged >= coordinates.Sequence;
+    }
+
+    /// <summary>
+    /// What <paramref name="peer"/> has acknowledged as applied of <paramref name="stream"/>, as K-1
+    /// and X-3 count it: the watermark of its last report, only while the incarnation of the peer
+    /// that made the report is the peer's current one as this site knows it. Once that incarnation
+    /// is known to be retired, as after the peer was restored from a backup older than what it
+    /// reported, the peer has acknowledged nothing until its current incarnation reports; null then,
+    /// and null for a stream the report does not name.
+    /// </summary>
+    public Sequence? ReportedApplied(ReplicationPeerRow peer, OriginStream stream)
+    {
+        ArgumentNullException.ThrowIfNull(peer);
+        if (peer.WatermarksReportedBy is not { } reporter || !IsCurrentIncarnation(new OriginStream(peer.Site, reporter)))
+        {
+            return null;
+        }
+
+        return peer.LastReportedWatermarks.TryGetValue(stream, out var applied) ? applied : null;
     }
 
     /// <summary>Every registered peer has acknowledged the change at <paramref name="coordinates"/>; true at a site with no peer (K-4).</summary>

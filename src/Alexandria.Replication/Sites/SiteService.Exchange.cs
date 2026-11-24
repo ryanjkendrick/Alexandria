@@ -615,7 +615,8 @@ public sealed partial class SiteService
 
     /// <summary>
     /// The responder's handshake, under the exclusion: the refusal of P-9; the caller's
-    /// acknowledgement and report, kept for retention (K-1, X-3); the incarnations and fences the
+    /// acknowledgement and report, kept for retention (K-1, X-3) with the incarnation of the caller
+    /// that made it, its own current one as it names it; the incarnations and fences the
     /// caller reported, merged into this site's rows as any incarnation update (I-3, I-5), which
     /// fences this instance before it answers if they retire its own incarnation, at what it has
     /// written (I-8), under the same exclusion that allocates sequences, so that no write of its own
@@ -644,6 +645,10 @@ public sealed partial class SiteService
                     row with
                     {
                         LastReportedWatermarks = new ValueMap<OriginStream, Sequence>(request.Applied.Select(a => KeyValuePair.Create(a.Stream, a.Sequence))),
+                        WatermarksReportedBy = request.Incarnations
+                            .Where(i => i.Site == caller && i.IsCurrent)
+                            .Select(i => (IncarnationId?)i.Incarnation)
+                            .FirstOrDefault(),
                         LastReportedRuleVersion = request.Rules.Current,
                         LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible,
                         LastReportedIncarnations = new ValueList<PeerIncarnation>(request.Incarnations.Select(i => i.ToKept())),

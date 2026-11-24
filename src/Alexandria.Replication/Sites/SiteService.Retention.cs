@@ -111,9 +111,9 @@ public sealed partial class SiteService
 
             // K-1: a copy of a retired incarnation of a peer is kept, all of it, until the peer's
             // cursor for that stream has reached the fence, because the peer replays its own retired
-            // streams from it.
+            // streams from it; a cursor its current incarnation reported.
             if (facts.RetiredStreamOfPeer(stream) is { } retired
-                && !(retired.Peer.LastReportedWatermarks.TryGetValue(stream, out var cursor) && cursor >= retired.Fence))
+                && !(facts.ReportedApplied(retired.Peer, stream) is { } cursor && cursor >= retired.Fence))
             {
                 return TransactionEnd<IReadOnlyList<ChangeKey>>.RolledBack([]);
             }

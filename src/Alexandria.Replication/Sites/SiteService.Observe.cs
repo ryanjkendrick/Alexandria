@@ -182,7 +182,7 @@ public sealed partial class SiteService
         {
             foreach (var (stream, lowest) in streams)
             {
-                var acknowledged = peer.LastReportedWatermarks.GetValueOrDefault(stream, Sequence.Zero);
+                var acknowledged = facts.ReportedApplied(peer, stream) ?? Sequence.Zero;
                 var first = new Sequence(Math.Max(lowest.Value, acknowledged.Value + 1));
                 if (facts.Acknowledged(peer, new Coordinates(stream.Site, stream.Incarnation, first))
                     || await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, first), cancellationToken) is not { } row)

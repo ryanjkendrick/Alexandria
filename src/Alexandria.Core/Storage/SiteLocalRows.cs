@@ -338,6 +338,14 @@ public sealed record ReplicationPeerRow
     /// <summary>What the peer last acknowledged as applied, from its own pull requests (K-1, X-3).</summary>
     public ValueMap<OriginStream, Sequence> LastReportedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
+    /// <summary>
+    /// The incarnation of the peer that made that report, as its request named its own current one.
+    /// An acknowledgement counts only while this incarnation is the peer's current one as this site
+    /// knows it: once it is known to be retired, the peer has acknowledged nothing until its current
+    /// incarnation reports (K-1, X-3).
+    /// </summary>
+    public IncarnationId? WatermarksReportedBy { get; init; }
+
     /// <summary>The head sequences the peer reported in the last completed pull from it (X-3, T-7).</summary>
     public ValueMap<OriginStream, Sequence> LastReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
