@@ -528,9 +528,11 @@ behind therefore ends at step 5 or step 8.
 A set buffered under step 9 does not hold the applied watermark (D-5), however long it waits. What
 it waits for is derived data, which converges by selection (G-6) and not by history. The set stays
 in the buffer, durably held, and is judged again as above; lag, acknowledgement (K-1), retention
-(X-3) and the replay of a restored site (I-7) go on as though it were not there. Otherwise a set
-waiting for chunks that no site can supply (G-8) would keep a restored site from opening, since a
-site that has not opened derives nothing, until the tool chain was raised at its peer.
+(X-3) and the replay of a restored site (I-7) go on as though it were not there. A seed's cursors
+and a pull's acknowledgement pass it too, so a seeded site may never receive the set and its origin
+may prune it; where it is missed, the reconciler supplies the vectors (G-7). Otherwise a set waiting
+for chunks that no site can supply (G-8) would keep a restored site from opening, since a site that
+has not opened derives nothing, until the tool chain was raised at its peer.
 
 **D-5. Buffering never stalls a stream.** Each origin incarnation has two cursors. The *received*
 cursor advances past every change that is durably stored, applied or buffered, and drives the next
@@ -962,8 +964,11 @@ current again (X-6) without chunks gets them back by G-8.
 A space that is neither active nor warming at a site is not served there. The site keeps no vectors
 in it: the reconciler removes any it holds, and such a space makes no generation semantically
 active, so the vectors of a space that was cut over from do not keep their chunks for ever. A site
-may keep more than this rule asks, as it keeps the chunks of a deleted page's current revision while
-it holds the page: what is kept beyond is never selected, and the claim is over selection.
+that serves no space at all, as a seeded site before it is told what it serves (R-7), removes
+nothing on this ground: the vectors its seed carried wait for the role, and go from every other
+space once it is given one. A site may keep more than this rule asks, as it keeps the chunks of a
+deleted page's current revision while it holds the page: what is kept beyond is never selected, and
+the claim is over selection.
 
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
 written by each site about itself (R-7). Whether a site waits for vectors from an origin or embeds
@@ -973,7 +978,9 @@ embedded locally after a grace period, so a set discarded under D-4 while its so
 embeddable is always replaced. The grace period, and the time after which an origin that cannot be
 reached is no longer waited for, are measured on the site's running-time counter (K-2), from when
 the site first held the source's lexically active generation and from when it last reached the
-origin: a wall clock that steps neither lengthens nor shortens the wait.
+origin: a wall clock that steps neither lengthens nor shortens the wait. The counter does not
+advance while a site is stopped, so after a stop a site waits up to one more such time before it
+treats its origin as out of reach.
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
