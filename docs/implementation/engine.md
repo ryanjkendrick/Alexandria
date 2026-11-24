@@ -379,7 +379,9 @@ site's current incarnation; and the responder keeps a report, with the rule vers
 incarnations it states, only once it has merged the request's incarnations and only if that
 incarnation is then the caller's current one (`CreditedToCurrent`): a stale instance's report, fenced
 or not, replaces nothing, and a request that names no incarnation is neither kept nor counted (the
-recheck of P0-16, R1). The puller treats an answer alike (`PullAnswer.Reporter`): a pull answered by
+recheck of P0-16, R1). Of a peer whose site row it does not hold yet, which the merge has nothing to
+merge into, it knows no incarnation retired and keeps the report, whose acknowledgement counts for
+nothing until the row arrives. The puller treats an answer alike (`PullAnswer.Reporter`): a pull answered by
 anything but the peer's current incarnation records no completed pull, no heads, no versions and
 lifts no refusal. Pruning only a prefix keeps what a site holds of a stream
 without a gap from its first row to its head, so the lowest sequence of P0-11's report is where the
