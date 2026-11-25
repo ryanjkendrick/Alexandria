@@ -241,17 +241,12 @@ internal static class Pruning
                 continue;
             }
 
+            // The set is named by its change; the subjects hold its source.
             var change = row.ToEnvelope();
-            List<EntityRef> subjects = [new EntityRef(change.EntityType, change.EntityId)];
-            if (PayloadReader.CanRead<EmbeddingSetPayload>(change))
-            {
-                subjects.Add(PayloadReader.Read<EmbeddingSetPayload>(change).Source);
-            }
-
             alerts.Add(new SiteAlert(SiteAlertKind.PruningHeldByWaitingSet)
             {
                 Origin = row.OriginSite,
-                Subjects = subjects,
+                Subjects = PayloadReader.CanRead<EmbeddingSetPayload>(change) ? [PayloadReader.Read<EmbeddingSetPayload>(change).Source] : [],
                 Changes = [new ChangeKey(row.Id, row.Coordinates, row.Hlc)],
             });
         }

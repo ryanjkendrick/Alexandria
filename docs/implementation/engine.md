@@ -359,7 +359,9 @@ besides for every message it carries redacted, which came with no change row for
 from; a conversation's purge forgets it.
 
 `RunJob(ChangeLogPruning)` (`SiteService.PruneChangeLog`) is one transaction per stream under the
-exclusion, which prunes the longest prefix of the stream's rows each of which every registered peer
+exclusion, at a site that has adopted an incarnation and is not in maintenance (decision 46: a site
+in maintenance prunes nothing, purges nothing by retention and removes no audit event), which
+prunes the longest prefix of the stream's rows each of which every registered peer
 has acknowledged (`RetentionFacts.Acknowledged`: its last reported applied watermark, or, for the
 peer's own current incarnation as this site knows it, the peer itself, which holds its own stream;
 a report counts only while the incarnation of the peer that made it, which the responder's handshake
@@ -401,9 +403,10 @@ nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedH
 responder asked for a batch that would start above the gap serves nothing. The lowest sequence
 reported is never beyond the stream's head. An embedding set waiting under step 9 of D-4 holds no
 watermark, but its row is kept, and with it the rest of its stream; once the row is acknowledged by
-every peer and past the minimum age, `Report` raises the product's `PruningHeldByWaitingSet` with the
-set and its source until the set leaves the buffer (`Pruning.ReportHolds`; the review of P0-16, F2),
-which the host maps to the contract's `RowKeptForEmbeddingSet`.
+every peer and past the minimum age, `Report` raises the product's `PruningHeldByWaitingSet`, the set's
+change in its changes and the set's source in its subjects, until the set leaves the buffer
+(`Pruning.ReportHolds`; the review of P0-16, F2), which the host maps to the contract's
+`RowKeptForEmbeddingSet`.
 
 `RunJob(Retention)` (`SiteService.RunRetention`) issues purges one transaction at a time
 (`RetentionPurgeWrite`, a local write: the site's own refusals and the guard first), each deciding

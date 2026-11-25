@@ -49,7 +49,7 @@ public sealed class PruningHoldTests
         a.Clock.Advance(Tick + Tick);
         var held = Assert.Single((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet);
         Assert.Equal(set.Id, Assert.Single(held.Changes).Id);
-        Assert.Equal(new HashSet<EntityRef> { new(EntityKind.EmbeddingSet, set.EntityId), source }, held.Subjects.ToHashSet());
+        Assert.Equal(new[] { source }, held.Subjects);
         Assert.Equal(DirectSite.SiteB, held.Origin);
 
         b.Clock.Advance(PastTheAge);

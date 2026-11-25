@@ -220,8 +220,9 @@ public enum SiteAlertKind
     /// <summary>
     /// K-1: a change row pruning would otherwise take, acknowledged by every registered peer and past
     /// the minimum age on both clocks of K-2, kept because an embedding set waits in it under step 9
-    /// of D-4. It names the set's change, the set and its source, and stands until the set leaves
-    /// the buffer. Pruning takes each stream from its start, so the rows above it are kept too.
+    /// of D-4. It names the set's change, and the set's source among its subjects, and stands until
+    /// the set leaves the buffer. Pruning takes each stream from its start, so the rows above it are
+    /// kept too.
     /// </summary>
     PruningHeldByWaitingSet,
 }
