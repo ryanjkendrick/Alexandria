@@ -503,9 +503,10 @@ is refused as invalid, a model profile that names an embedding space the site do
 them. An entity in the purge set is not one the site does not hold: a message's prompt sources and
 citations, and the page or document one belongs to, may be purged, and the message is then stored as
 X-5 and X-7 say; one the site never held and has not purged is refused like any other. An audit
-event may name any entity (X-9). Against that, the replicated creation of such a profile, arriving
-before its space, applies, and the reference is ineffective until the space arrives. A change with a
-purged entity in its purge scope (X-9) is not buffered: X-2 is checked first (D-7).
+event may name any entity (X-9), and the generation a citation names is not checked: it is derived
+data, which a site may hold or not (G-6). Against that, the replicated creation of such a profile,
+arriving before its space, applies, and the reference is ineffective until the space arrives. A
+change with a purged entity in its purge scope (X-9) is not buffered: X-2 is checked first (D-7).
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
@@ -1163,11 +1164,12 @@ it wrote before is pulled if the pruned-history check still passes. A seed load 
 read-only incarnation call meets this refusal treats the peer, for the load, as one it cannot reach
 (I-6), and is fenced by the refusal from the moment it opens, until it is registered again and an
 exchange completes. The other way round, a restore or a seed load asks nothing of a peer that its
-own loaded rows hold deregistered, and takes no mark from it: for the load that site is not a peer,
-since the loaded site will pull nothing from it and a mark taken from its answer could never be
-reached. A site so left with no peer restores as a site with no peer does. Registering a peer makes
-it enabled. A site with no peer has no acknowledgement to wait for, and only the age conditions
-apply.
+own loaded rows hold deregistered, and takes no mark from its answer: what the loaded rows
+themselves hold of a stream is its mark still (I-7), and is reached at once. For the load that site
+is not a peer, since the loaded site will pull nothing from it and a mark taken from its answer
+could never be reached. A site so left with no peer restores as a site with no peer does.
+Registering a peer makes it enabled. A site with no peer has no acknowledgement to wait for, and
+only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
