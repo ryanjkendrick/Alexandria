@@ -201,11 +201,13 @@ so a clock that gains a little at a time passes both while changes keep arriving
 ratchet each other's HLCs hours ahead of real time. A site therefore raises a non-blocking alert
 under either of two conditions.
 
-- **Its own HLC is ahead.** The physical component of the site's own HLC is ahead of its wall
-  clock by more than the skew bound. The alert names the origin of the received change that last
-  carried the site's clock ahead of its wall clock, which the site remembers, or the site itself
-  when its own stamping put it there. A change that never moved the clock raises nothing here: one
-  deferred for skew is reported by the alert of T-4, and a recorded no-op or a stub raises nothing.
+- **Its own HLC is ahead.** The physical component of the site's own HLC is ahead of its wall clock
+  by more than the skew bound. The alert names the origin of the received change that last carried
+  the site's clock ahead of its wall clock, which the site remembers, or the site itself when its
+  own stamping put it there. What counts is who carried the clock ahead in time: a received change
+  that raises only the logical counter, at a physical time the site's clock had already reached,
+  leaves the name as it was. A change that never moved the clock raises nothing here: one deferred
+  for skew is reported by the alert of T-4, and a recorded no-op or a stub raises nothing.
 - **Its wall clock has parted.** The wall clock has parted from the suspend-counting monotonic
   clock by more than the bound since the last corroboration (T-5), in either direction, whatever
   the operating system's flag says meanwhile. A wall clock that falls behind is drift too.
@@ -496,8 +498,11 @@ generation, the conversation of a message. The applier buffers a change whose de
 absent; it never fails the change and never applies it against a placeholder. The list holds those
 entities and no others. The row a change updates, deletes or restores is required without being
 listed: such a change at a site that does not hold the row waits for it, with the row named as
-missing. A change with a purged entity in its purge scope (X-9) is not buffered: X-2 is checked
-first (D-7).
+missing. Waiting is for received changes. A local write that names an entity the site does not hold
+is refused as invalid, a model profile that names an embedding space the site does not hold among
+them; the replicated creation of such a profile, arriving before its space, applies, and the
+reference is ineffective until the space arrives. A change with a purged entity in its purge scope
+(X-9) is not buffered: X-2 is checked first (D-7).
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
@@ -854,14 +859,16 @@ its purge adds it to the purge set and removes nothing (X-6), and carries the st
 stub of its own change kept. An entity already in the purge set may be expunged again, and the
 purge merges (X-1).
 
-An expunge of several entities, or of a project, is a series of transactions (X-4): it is checked
-as a whole before anything is written, so that an expunge naming something it cannot purge is
-refused with nothing kept, and then each purge commits on its own and is final. Its audit event
-is written after its purges and names them. An expunge that stops after some of its purges have
-committed, because the site began to refuse writes meanwhile, keeps those purges; it reports them
-with the refusal that stopped it, and still writes its audit event, naming the purges it issued,
-where the site accepts that write. Where it does not, the purge rows themselves record who
-expunged and why (X-1), and the expunge issued again purges the rest and is audited.
+An expunge of several entities, or of a project, is a series of transactions (X-4): it is checked as
+a whole before anything is written, so that an expunge naming something it cannot purge is refused
+with nothing kept, and then each purge commits on its own and is final. Its audit event is written
+after its purges and names them. It targets the entity the administrator named, where the expunge
+named one; an expunge that named several has no single target, and its details list them with the
+purges. An expunge that stops after some of its purges have committed, because the site began to
+refuse writes meanwhile, keeps those purges; it reports them with the refusal that stopped it, and
+still writes its audit event, naming the purges it issued, where the site accepts that write. Where
+it does not, the purge rows themselves record who expunged and why (X-1), and the expunge issued
+again purges the rest and is audited.
 
 An expunge sets `Expunged` on the entity's purge row (X-1). The following hold at every site
 **whenever that flag is set, whichever purge of the entity arrived first**:
@@ -1149,11 +1156,15 @@ wrote from then on would reach nobody: unlike a peer under I-8, the deregisterin
 more from it. That fence is not the retirement of I-8: the site's incarnation is not retired and
 nothing it wrote is above a fence. It lifts when the peer has registered the site again and an
 exchange with that peer completes; the site then writes again under the same incarnation, and what
-it wrote before is pulled if the pruned-history check still passes. A seed load or a restore
-whose read-only incarnation call meets this refusal treats the peer, for the load, as one it
-cannot reach (I-6), and is fenced by the refusal from the moment it opens, until it is registered
-again and an exchange completes. Registering a peer makes it enabled. A site with no peer has no
-acknowledgement to wait for, and only the age conditions apply.
+it wrote before is pulled if the pruned-history check still passes. A seed load or a restore whose
+read-only incarnation call meets this refusal treats the peer, for the load, as one it cannot reach
+(I-6), and is fenced by the refusal from the moment it opens, until it is registered again and an
+exchange completes. The other way round, a restore or a seed load asks nothing of a peer that its
+own loaded rows hold deregistered, and takes no mark from it: for the load that site is not a peer,
+since the loaded site will pull nothing from it and a mark taken from its answer could never be
+reached. A site so left with no peer restores as a site with no peer does. Registering a peer makes
+it enabled. A site with no peer has no acknowledgement to wait for, and only the age conditions
+apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
