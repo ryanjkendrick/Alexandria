@@ -53,10 +53,19 @@ public sealed class UpdateModelProfileWrite(
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // An update that sets no field changes nothing and writes nothing: it succeeds with no change
+        // (decision 47).
+        if (isRetired is null && identityVerified is null)
+        {
+            return true;
+        }
+
         await writer.Record(
             new EntityRef(EntityKind.ModelProfile, profile), OperationKind.Update, new ModelProfileUpdatePayload(isRetired, identityVerified), actor);
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>
@@ -86,6 +95,13 @@ public sealed class SetProjectPolicyWrite(
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // An update of the policy that sets no field changes nothing and writes nothing, its audit
+        // event included (decision 47); the first write creates the row.
+        if (_exists && isRestricted is null && defaultProfile is null)
+        {
+            return true;
+        }
+
         var entity = new EntityRef(EntityKind.ProjectModelPolicy, project);
         var projectRef = new EntityRef(EntityKind.Project, project);
         var dependencies = defaultProfile is { Value: { } profile }
@@ -98,6 +114,8 @@ public sealed class SetProjectPolicyWrite(
         await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Policy = project });
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>Writes a profile's access restriction, keyed by the profile (N-2), then an administrative audit event.</summary>

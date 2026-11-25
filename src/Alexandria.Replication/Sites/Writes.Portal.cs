@@ -153,6 +153,13 @@ public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<Running
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // An update that sets no field changes nothing and writes nothing: it succeeds with no change
+        // (decision 47).
+        if (edit is { RequestedKey: null, Name: null, Visibility: null, IsArchived: null })
+        {
+            return true;
+        }
+
         var entity = new EntityRef(EntityKind.Project, project);
         await writer.Record(
             entity,
@@ -166,6 +173,8 @@ public sealed class UpdateProjectWrite(SiteEnvironment environment, Func<Running
             actor);
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>
@@ -228,11 +237,20 @@ public sealed class UpdatePageWrite(SiteEnvironment environment, Func<RunningTim
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // An update that sets no field changes nothing and writes nothing: it succeeds with no change
+        // (decision 47).
+        if (edit is { Title: null, Position: null, RequestedParent: null })
+        {
+            return true;
+        }
+
         var entity = new EntityRef(EntityKind.Page, page);
         var dependencies = edit.RequestedParent is { Value: { } parent } ? new ValueSet<EntityRef>([new EntityRef(EntityKind.Page, parent)]) : null;
         await writer.Record(entity, OperationKind.Update, new PageUpdatePayload(edit.Title, edit.Position, edit.RequestedParent), actor, dependencies);
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>
@@ -461,10 +479,19 @@ public sealed class UpdateDocumentWrite(
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // An update that sets no field changes nothing and writes nothing: it succeeds with no change
+        // (decision 47).
+        if (title is null && folderPath is null)
+        {
+            return true;
+        }
+
         var entity = new EntityRef(EntityKind.Document, document);
         await writer.Record(entity, OperationKind.Update, new DocumentUpdatePayload(folderPath, title), actor);
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>

@@ -138,8 +138,8 @@ public enum SiteAlertKind
 
     /// <summary>
     /// The override was run here for an origin (T-6): its consequence stands, this site's clock
-    /// carried to the accepted changes, until the wall clock catches up with the HLC of its audit
-    /// event, which was stamped above every change it accepted.
+    /// carried to the accepted changes, until the wall clock has passed the HLC of its audit event,
+    /// which was stamped above every change it accepted (decision 47). It names the origin.
     /// </summary>
     SkewAccepted,
 

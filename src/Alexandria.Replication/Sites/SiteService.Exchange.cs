@@ -135,14 +135,17 @@ public sealed partial class SiteService
     /// each to its head, and none beyond the fence this site now holds for it (I-7), so that no
     /// batch of the pull meets a fence the handshake could have known. An instance that has adopted
     /// no incarnation yet takes part in no exchange (I-9), and nor does one opened isolated, whose
-    /// replication stays off until it is enabled.
+    /// replication stays off until it is enabled; and no site pulls from a peer it deregistered
+    /// (K-4), which is to it a peer out of reach.
     /// </summary>
     public async Task<HandshakeResult> OpenPull(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(link);
+        // K-4: unlike a peer under I-8, a peer this site deregistered is pulled from no more.
         var request = await _store.Read(
             async reader => await reader.Counter(cancellationToken) is not { Incarnation: { } writesUnder }
                 || (await reader.State(cancellationToken))?.Mode == ServiceMode.OpenIsolated
+                || (await reader.Peers(cancellationToken)).Any(p => p.Site == peer && !p.IsPeer)
                 ? null
                 : new PullRequest(
                     _environment.WallClock.GetUtcNow(),
