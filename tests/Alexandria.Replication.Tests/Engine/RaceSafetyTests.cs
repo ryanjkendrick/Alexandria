@@ -19,18 +19,54 @@ public class RaceSafetyTests
             Repetitions = repetitions,
         };
 
+    // The second yield is made in the parked action's own flow while the other action holds the turn.
+    // The scheduler runs one action at a time and resumes the parked one only when the running one
+    // parks or ends, so at that moment the first action is parked at its yield whatever the timing.
+    // (Two yields issued back to back by the action itself, as ParallelYields does, depend on the
+    // scheduler not resuming the first before the second is made, which load can upset: P0-16.)
+    // Which repetition first starts the second action while the first is parked depends on the seed
+    // alone; a repetition in which the first action ends before the second starts makes no second yield.
     [Fact]
     public async Task A_second_yield_from_one_action_while_it_is_parked_fails_the_race()
     {
         var (world, site) = await Create();
         await using var _ = world;
-        site[A].ParallelYields = true;
+        var host = site[A];
+        ExecutionContext? parked = null;
+        var firstEnded = false;
+        host.BeforeWrite = () =>
+        {
+            if (parked is null)
+            {
+                parked = ExecutionContext.Capture();
+                return Task.CompletedTask;
+            }
 
-        var error = await Assert.ThrowsAsync<RaceFailedException>(() => world.Race(TwoWrites(3)));
+            if (firstEnded)
+            {
+                return Task.CompletedTask;
+            }
+
+            ValueTask second = default;
+            ExecutionContext.Run(parked!, _ => second = host.Context.Interleaving.Yield(), null);
+            return second.AsTask();
+        };
+        host.AfterWrite = () => firstEnded = parked is not null;
+        var race = new RaceSpec<WriteOutcome<EntityRef>, WriteOutcome<EntityRef>>("two writes at A", (w, i) =>
+        {
+            (parked, firstEnded) = (null, false);
+            return Task.FromResult(new RacePair<WriteOutcome<EntityRef>, WriteOutcome<EntityRef>>(Project(w, A, $"first{i}"), Project(w, A, $"second{i}")));
+        })
+        {
+            Repetitions = 20,
+        };
+
+        var error = await Assert.ThrowsAsync<RaceFailedException>(() => world.Race(race));
 
         var inner = Assert.IsType<InvalidOperationException>(error.InnerException);
         Assert.Contains("Parallel work inside a race action", inner.Message, StringComparison.Ordinal);
-        Assert.Contains("at repetition 0 (seed 1)", error.Message, StringComparison.Ordinal);
+        Assert.Contains("yielded again while already parked", inner.Message, StringComparison.Ordinal);
+        Assert.Matches(@"at repetition \d+ \(seed \d+\)", error.Message);
     }
 
     [Fact]
