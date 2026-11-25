@@ -260,9 +260,11 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        var carriedAhead = Store.LastHlc is not { } before || received.PhysicalMilliseconds > before.PhysicalMilliseconds;
         Store.LastHlc = received;
-        if (received.PhysicalMilliseconds > WallMilliseconds)
+        if (received.PhysicalMilliseconds > WallMilliseconds && carriedAhead)
         {
+            // T-8: only an event that carried the clock ahead in time is named; a change that raises the logical counter alone, at a physical time the clock had reached, names no one new.
             Store.ClockAheadOrigin = received.Site; // T-8: the origin of the change that last carried the clock ahead.
         }
     }
@@ -371,7 +373,7 @@ internal sealed partial class SiteLogic
         // T-6: the override's event is stamped after everything it accepted; the alert stands until this site's wall clock has passed it, which is how long the clock runs ahead because of it.
         foreach (var audit in rows.AuditEvents.Values.Where(a => a.Action == AuditActions.SkewAccepted && a.Site == Site && a.Target is not null && WallMilliseconds <= a.Hlc.PhysicalMilliseconds))
         {
-            yield return new Alert(AlertKind.SkewAccepted, true) { Origin = new SiteId(audit.Target!.Value.Id.Value) };
+            yield return new Alert(AlertKind.SkewAccepted, true) { Origin = new SiteId(audit.Target!.Value.Id.Value), Subjects = new ValueSet<EntityRef>([audit.Target!.Value]) };
         }
 
         // T-8, first condition: the site's own HLC is ahead of its wall clock by more than the bound.

@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Derived;
 
 namespace Alexandria.Replication.Sites;
 
@@ -338,6 +339,14 @@ public sealed class SetGlobalSettingWrite(SiteEnvironment environment, Func<Runn
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {
         if (string.IsNullOrWhiteSpace(key) || value is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        // The one setting whose value names an entity: the active chunking configuration (G-2), one
+        // this site holds (decision 48).
+        if (key == DerivedSettings.ActiveChunkingConfigurationId && Guid.TryParse(value, out var configuration)
+            && await reader.Find<ChunkingConfigurationRow>(new EntityId(configuration), cancellationToken) is null)
         {
             return WriteRefusal.Invalid;
         }

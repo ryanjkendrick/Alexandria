@@ -84,6 +84,13 @@ internal sealed partial class SiteLogic
 
     private WriteOutcome<Done> SetGlobalSetting(SetGlobalSetting write)
     {
+        // D-1: the active chunking configuration must be one the site holds.
+        if (write.Key == SettingKeys.ActiveChunkingConfigurationId
+            && !(Guid.TryParse(write.Value, out var configuration) && Rows().ChunkingConfigurations.ContainsKey(new EntityId(configuration))))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
         var id = RowIds.Derived("Setting", write.Key);
         var exists = Rows().Settings.ContainsKey(write.Key);
         var tx = Begin(write.Actor);

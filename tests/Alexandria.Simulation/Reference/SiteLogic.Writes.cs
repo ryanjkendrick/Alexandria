@@ -26,6 +26,9 @@ internal sealed partial class SiteLogic
 
         public Hlc Hlc { get; } = hlc;
 
+        /// <summary>The changes of the transaction carry no actor (an initialisation).</summary>
+        public bool NoActor { get; init; }
+
         public IReadOnlyList<ChangeRef> Changes => _changes;
 
         public ChangeRef Add(
@@ -39,7 +42,7 @@ internal sealed partial class SiteLogic
             PurgeFields? purge = null,
             bool noActor = false)
         {
-            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], noActor ? null : actor.Id, graph, purge);
+            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], noActor || NoActor ? null : actor.Id, graph, purge);
             _changes.Add(change);
             return change;
         }
@@ -732,6 +735,14 @@ internal sealed partial class SiteLogic
 
     private WriteOutcome<EntityRef> CreateConversation(CreateConversation write)
     {
+        // D-1: a local write that names an entity the site does not hold, and has not purged, is refused as invalid.
+        var held = Recomputation.ExistingInRows(Rows());
+        var gone = PurgedNow();
+        if (write.ProjectScope is { } scope && scope.Any(p => !held.Contains(p) && !gone.Contains(p)))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
         var tx = Begin(write.Actor);
         var id = NewId();
         var conversation = new EntityRef(EntityKind.Conversation, id);
@@ -749,6 +760,15 @@ internal sealed partial class SiteLogic
         if (!Rows().Conversations.ContainsKey(write.Conversation.Id))
         {
             return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var known = Recomputation.ExistingInRows(Rows());
+        var purged = PurgedNow();
+        bool Held(EntityRef e) => known.Contains(e) || purged.Contains(e);
+        if ((write.ModelProfile is { } profile && !Held(profile)) // a citation's generation is derived data and is not checked (G-6, D-1).
+            || (write.InReplyTo is { } reply && !Held(reply)) || write.PromptSources.Any(p => !Held(p.Root) || !(Held(p.Source) || purged.Contains(p.Root))) || write.Citations.Any(c => !Held(c.Root) || !(Held(c.Source) || purged.Contains(c.Root))))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid); // a local write that names an entity the site does not hold is refused as invalid.
         }
 
         // The source of every citation is a prompt source too (data model).

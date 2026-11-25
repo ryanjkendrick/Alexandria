@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
+using Alexandria.Core.Retention;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Derived;
@@ -172,9 +173,12 @@ public sealed partial class SiteService
     /// K-4's figure for the dashboard (decision 47): per registered peer, the age on the wall clock,
     /// never negative, of the oldest change row in any stream that the peer has not acknowledged by
     /// K-1's rule (its own current stream counted as acknowledged, a report counted only while tied to
-    /// both current incarnations), whatever else may also be keeping the row. The oldest is by this
-    /// site's storing, among every row above the acknowledgement, a row beyond a gap and one stored
-    /// out of sequence order included; a peer that has acknowledged every row held is absent.
+    /// both current incarnations), whatever else may also be keeping the row. The age is K-2's
+    /// wall-clock age of the row (decision 48): the wall clock less the latest of its origin's
+    /// creation time, its HLC's physical time and this site's storing of it, so that a copy just
+    /// stored is not old, whatever its own times say. The oldest is taken among every row above the
+    /// acknowledgement, a row beyond a gap and one stored out of sequence order included; a peer that
+    /// has acknowledged every row held is absent.
     /// </summary>
     private static async Task<ValueMap<SiteId, TimeSpan>> OldestHeldBack(ISiteReader reader, DateTimeOffset wall, RunningTime runTime, CancellationToken cancellationToken)
     {
@@ -193,13 +197,14 @@ public sealed partial class SiteService
                 }
 
                 var after = facts.ReportedApplied(peer, stream) ?? Sequence.Zero;
-                DateTimeOffset? storedFirst = null;
+                DateTimeOffset? latestFirst = null;
                 while (true)
                 {
                     var rows = await reader.ChangesOfStream(stream, after, new Sequence(long.MaxValue), Batch, cancellationToken);
                     foreach (var row in rows.Where(r => !facts.Acknowledged(peer, r.Coordinates)))
                     {
-                        storedFirst = storedFirst is { } known && known <= row.StoredAt ? known : row.StoredAt;
+                        var latest = new RecordTimes(row.StoredAt, row.StoredRunTime) { CreatedAt = row.CreatedAt, Hlc = row.Hlc }.LatestWallClock;
+                        latestFirst = latestFirst is { } known && known <= latest ? known : latest;
                     }
 
                     if (rows.Count < Batch)
@@ -210,12 +215,12 @@ public sealed partial class SiteService
                     after = rows[^1].Sequence;
                 }
 
-                if (storedFirst is not { } stored)
+                if (latestFirst is not { } since)
                 {
                     continue;
                 }
 
-                var age = wall - stored;
+                var age = wall - since;
                 age = age < TimeSpan.Zero ? TimeSpan.Zero : age;
                 oldest[peer.Site] = oldest.TryGetValue(peer.Site, out var held) && held > age ? held : age;
             }

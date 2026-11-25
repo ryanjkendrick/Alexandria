@@ -149,7 +149,10 @@ public sealed record SiteReport(ValueList<Alert> Alerts)
     /// K-4: for each registered peer, the age of the oldest change row in any stream that the peer
     /// has not acknowledged by K-1's rule (its own current stream counted as acknowledged; a report
     /// counted only while tied to both current incarnations), whatever else may also be keeping the
-    /// row; a peer that has acknowledged every row held is absent (ruling of P0-17, finding 32).
+    /// row; a peer that has acknowledged every row held is absent. The age is K-2's wall-clock age
+    /// of the row: the site's wall clock less the latest of the row's creation time, its HLC's
+    /// physical time and this site's storing of it, so a forged copy just stored is not ninety-one
+    /// days old (ruling of P0-17, findings 32 and 38).
     /// </summary>
     public ValueMap<SiteId, TimeSpan> OldestHeldBackByPeer { get; init; } = ValueMap<SiteId, TimeSpan>.Empty;
 }
@@ -213,7 +216,8 @@ public enum AlertKind
     /// origin whose deferred changes were accepted. It stands until the site's wall clock has passed
     /// the HLC of the override's audit event, which is stamped after everything the override
     /// accepted: until then the site's clock runs ahead because of it. It does not depend on the
-    /// change log (ruling of P0-17, findings 12 and 23).
+    /// change log. <see cref="Alert.Subjects"/> holds that origin's site as well (ruling of P0-17,
+    /// findings 12, 23 and 34).
     /// </summary>
     SkewAccepted,
 

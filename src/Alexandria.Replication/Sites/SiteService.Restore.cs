@@ -69,12 +69,14 @@ public sealed partial class SiteService
     /// what was written while isolated travels as a retired stream (I-6, I-7); then the high-water
     /// mark captured and the site back in maintenance for the replay, which the open check ends. A
     /// site that is not opened isolated is refused as invalid; a peer that cannot be reached leaves
-    /// the site isolated, since steps 3 to 5 cannot run.
+    /// the site isolated, since steps 3 to 5 cannot run. A peer this site's rows hold deregistered is
+    /// asked nothing (K-4, decision 48): with no other peer, the site enables replication as a site
+    /// with no peer does, with nothing to replay.
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(peer);
-        var (call, deregistered) = await AskIncarnations(peer, cancellationToken);
+        var (call, deregistered) = await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
         if (deregistered)
         {
             await _transactions.Run(new DeregisteredRefusal(null), cancellationToken);
@@ -108,7 +110,8 @@ public sealed partial class SiteService
                 return adopted;
             }
         }
-        else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null)
+        else if (state is { MarkPending: true, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying } && peer is not null
+            && !await LeftWithNoPeer(cancellationToken))
         {
             var (call, deregistered) = await AskIncarnations(peer, cancellationToken);
             if (deregistered)
@@ -124,12 +127,25 @@ public sealed partial class SiteService
         return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);
     }
 
-    /// <summary>Step 2: the read-only incarnation call, when there is a peer to ask, then the adoption.</summary>
+    /// <summary>
+    /// Step 2: the read-only incarnation call, when there is a peer to ask, then the adoption. A load
+    /// asks nothing of a peer that its loaded rows hold deregistered and takes no mark from it: for
+    /// the load that site is not a peer (K-4, I-6, decision 48).
+    /// </summary>
     private async Task<RestoreProgress> Adopt(IPeerLink? peer, CancellationToken cancellationToken)
     {
-        var (call, deregistered) = peer is null ? (null, false) : await AskIncarnations(peer, cancellationToken);
+        var (call, deregistered) = peer is null || await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
         return await _transactions.Run(new AdoptTransaction(this, call, deregistered), cancellationToken);
     }
+
+    /// <summary>
+    /// Whether this site's rows leave it with no peer for a load or an enable: they hold a peer, and
+    /// hold every peer they hold deregistered (K-4). Phase 0 has one peer; a registered one is asked.
+    /// </summary>
+    private Task<bool> LeftWithNoPeer(CancellationToken cancellationToken) =>
+        _store.Read(async reader => NoPeerLeft(await reader.Peers(cancellationToken)), cancellationToken);
+
+    private static bool NoPeerLeft(IReadOnlyList<ReplicationPeerRow> peers) => peers.Count != 0 && peers.All(p => !p.IsPeer);
 
     /// <summary>
     /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
@@ -359,9 +375,11 @@ public sealed partial class SiteService
         // The high-water mark the replay drains to, captured now (step 4). A restore that rejoins
         // and could not reach its peer has none to capture; a seed whose exporter is out of reach
         // drains to what it loaded (I-6).
+        // A site whose rows hold its peer deregistered asked it nothing and waits for no mark from it:
+        // it restores as a site with no peer does, its mark what its loaded rows hold (decision 48).
         var newStream = new OriginStream(self, adopted);
         var rejoins = fresh || isSeed || state.Rejoin;
-        var pending = rejoins && !isSeed && call is null;
+        var pending = rejoins && !isSeed && call is null && !NoPeerLeft(await writer.Peers(cancellationToken));
         var mark = rejoins && !pending
             ? await CaptureMark(writer, reported, newStream, cancellationToken)
             : ValueMap<OriginStream, Sequence>.Empty;
@@ -533,14 +551,16 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = WriteRefusal.Invalid });
             }
 
-            if (call is null)
+            var reported = call?.Incarnations ?? [];
+            if (call is null && !NoPeerLeft(await writer.Peers(cancellationToken)))
             {
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
             }
 
             // Step 3: refused while the peer cannot serve a stream from where this site holds it.
-            // The site stays opened isolated, and the report of pruned history stands.
-            if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
+            // The site stays opened isolated, and the report of pruned history stands. A site whose
+            // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
+            if ((await Unservable(writer, reported, stream, cancellationToken)).Count != 0)
             {
                 var stopped = state with { PrunedHistory = true };
                 await writer.Put(stopped, cancellationToken);
@@ -550,12 +570,12 @@ public sealed partial class SiteService
             // Enabling as things stand would retire the isolated incarnation with a fence of zero
             // where the peer holds one of this site adopted above it; a fresh adoption retires it at
             // its own counter instead (I-6).
-            if (await Superseded(writer, self, stream, call.Incarnations, cancellationToken))
+            if (call is not null && await Superseded(writer, self, stream, call.Incarnations, cancellationToken))
             {
                 return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
             }
 
-            var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+            var mark = await CaptureMark(writer, reported, stream, cancellationToken);
             await writer.Put(
                 state with
                 {
