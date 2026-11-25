@@ -500,9 +500,12 @@ entities and no others. The row a change updates, deletes or restores is require
 listed: such a change at a site that does not hold the row waits for it, with the row named as
 missing. Waiting is for received changes. A local write that names an entity the site does not hold
 is refused as invalid, a model profile that names an embedding space the site does not hold among
-them; the replicated creation of such a profile, arriving before its space, applies, and the
-reference is ineffective until the space arrives. A change with a purged entity in its purge scope
-(X-9) is not buffered: X-2 is checked first (D-7).
+them. An entity in the purge set is not one the site does not hold: a message's prompt sources and
+citations, and the page or document one belongs to, may be purged, and the message is then stored as
+X-5 and X-7 say; one the site never held and has not purged is refused like any other. An audit
+event may name any entity (X-9). Against that, the replicated creation of such a profile, arriving
+before its space, applies, and the reference is ineffective until the space arrives. A change with a
+purged entity in its purge scope (X-9) is not buffered: X-2 is checked first (D-7).
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
