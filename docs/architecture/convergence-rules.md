@@ -179,12 +179,14 @@ the receiver, which the override brought up to it.
 The override passes only the changes deferred for skew, and is refused as invalid when the named
 origin has none, whatever else of that origin is buffered. It may run on an instance that has
 adopted its incarnation and is still replaying, since a catch-up that meets a change beyond the
-bound could otherwise not open until time passes; and it may name the site itself where the
-deferred changes belong to an incarnation of the site that is retired, whose stream is an
-ordinary stream (I-7). Its audit event is stamped after everything it accepted. The site's own
-next stamps then follow from that HLC, and the guard of T-5 measures from them, as it does after
-any applied change: the site never stamps further ahead than the HLC it already held plus the
-bound.
+bound could otherwise not open until time passes; and it may name the site itself where the deferred
+changes belong to an incarnation of the site that is retired, whose stream is an ordinary stream
+(I-7). Its audit event is stamped after everything it accepted. The alert that the override was run
+names the origin and stands until the site's wall clock has passed the HLC of that audit event,
+since until then the site's clock runs ahead because of it; it is worked out from the audit event,
+which is kept, and not from the change log, which is pruned. The site's own next stamps then follow
+from that HLC, and the guard of T-5 measures from them, as it does after any applied change: the
+site never stamps further ahead than the HLC it already held plus the bound.
 
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
@@ -315,12 +317,14 @@ at the first seed of a new site, and an update of that row otherwise.
 ## Registers and sets
 
 **R-1. A mutable row is a last-writer-wins register.** It stores `UpdatedHlc`. A write, local or
-replicated, is applied only when its HLC is higher than the stored one. A write whose HLC equals
-the one a field it writes holds is that same write arriving again, since no two transactions share
-an HLC (T-3), and is recorded as replayed. Otherwise it is recorded as superseded. A write that
-arrives again after a higher one has overwritten it cannot be told from a losing write, and is
-recorded as superseded too, so "replayed" is not a complete record of replays. The register
-therefore holds the requested value with the highest HLC whatever the arrival order.
+replicated, is applied only when its HLC is higher than the stored one. A write whose HLC equals the
+one a field it writes holds is that same write arriving again, since no two transactions share an
+HLC (T-3), and is recorded as replayed. Otherwise it is recorded as superseded. A write that arrives
+again after a higher one has overwritten it cannot be told from a losing write, and is recorded as
+superseded too, so "replayed" is not a complete record of replays. The register therefore holds the
+requested value with the highest HLC whatever the arrival order. A local update that sets no field
+changes nothing and writes no change: it succeeds, as creating a directory principal again under the
+name it has does (N-2).
 
 **R-2. Independent fields have independent clocks.** Where fields of a row are merged separately,
 each has its own HLC (`FieldHlcs`) and R-1 applies per field.
@@ -476,7 +480,9 @@ entities and reads no projection, and stays available. A release whose rule chan
 even so (anything access decisions read: project liveness, keys, tree placement across projects)
 sets its minimum compatible version above the old one, and a site refuses to replicate with a peer
 below its minimum, as for a protocol mismatch. The check is made in the handshake, not left to
-release notes.
+release notes. The alert that a peer is below the minimum stands whenever the peer's last report is
+below the minimum the site now runs, so it appears as soon as the site is upgraded and not only at
+the next exchange.
 
 ## Dependencies and apply
 
@@ -484,8 +490,11 @@ release notes.
 (`Dependencies`): the project of a new page, a requested parent, the page of a revision and its
 parents, the document of a version and its parents, the heads a delete observed, the source of a
 generation, the conversation of a message. The applier buffers a change whose dependencies are
-absent; it never fails the change and never applies it against a placeholder. A change with a
-purged entity in its purge scope (X-9) is not buffered: X-2 is checked first (D-7).
+absent; it never fails the change and never applies it against a placeholder. The list holds those
+entities and no others. The row a change updates, deletes or restores is required without being
+listed: such a change at a site that does not hold the row waits for it, with the row named as
+missing. A change with a purged entity in its purge scope (X-9) is not buffered: X-2 is checked
+first (D-7).
 
 **D-2. What satisfies a dependency.** An entity that exists live, exists as a tombstone, or is in
 the purge set.
@@ -764,22 +773,25 @@ The freshness window is measured on both clocks of K-2, the wall clock and the r
 and a pull stamped later than the deciding site's wall clock is not fresh: one clock alone must not
 make a stale pull look fresh. A pull has completed when the peer has answered it and this site has
 applied up to the heads the peer reported in it: an answer alone, or a pull stopped part-way, makes
-no peer current. A pull counts only if the incarnation now current at this site completed it, which
-the site records with the pull: a restored site counts no pull its loaded rows record, and a seeded
-site has none, so each purges nothing by retention until an exchange of its own has completed,
-however it opened. A pull counts, too, only if the peer's current incarnation answered it, as this
-site knows once it has merged the answer: an answer from any other instance of the peer, one that
-was not replaced at a restore or one that has fenced itself, still delivers its changes and records
-nothing of the peer, neither a completed pull nor heads nor a rule version, and the same holds for
-the rule version in a pull request (K-1). And a completed pull counts only while the incarnation of
-the peer that answered it is the peer's current one as this site knows it: once this site learns
-that incarnation is retired, the peer is not current until its current incarnation has answered a
-pull. A site opened isolated or in maintenance takes part in no exchange and treats no peer as
-current. The rule version is the peer's latest report: the one in the pull this site last completed
-from it, or the one in the peer's own pull request if that came later. While a site has one peer,
-everything in its buffer came through that peer, and any buffered change but the set named above
-stops the purge. Each retention purge is written with an administrative audit event that names the
-entity purged, in the purge's transaction.
+no peer current. What a site records of a peer is the last exchange the peer's current incarnation
+answered, with the heads it reported then, and whether that pull has completed is judged when a
+decision reads it: a later answer whose heads are not yet applied makes the peer not current, though
+an earlier pull completed inside the window. A pull counts only if the incarnation now current at
+this site completed it, which the site records with the pull: a restored site counts no pull its
+loaded rows record, and a seeded site has none, so each purges nothing by retention until an
+exchange of its own has completed, however it opened. A pull counts, too, only if the peer's current
+incarnation answered it, as this site knows once it has merged the answer: an answer from any other
+instance of the peer, one that was not replaced at a restore or one that has fenced itself, still
+delivers its changes and records nothing of the peer, neither a completed pull nor heads nor a rule
+version, and the same holds for the rule version in a pull request (K-1). And a completed pull
+counts only while the incarnation of the peer that answered it is the peer's current one as this
+site knows it: once this site learns that incarnation is retired, the peer is not current until its
+current incarnation has answered a pull. A site opened isolated or in maintenance takes part in no
+exchange and treats no peer as current. The rule version is the peer's latest report: the one in the
+pull this site last completed from it, or the one in the peer's own pull request if that came later.
+While a site has one peer, everything in its buffer came through that peer, and any buffered change
+but the set named above stops the purge. Each retention purge is written with an administrative
+audit event that names the entity purged, in the purge's transaction.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
 purge per page and document it holds, then the project, each applied in its own transaction. When
