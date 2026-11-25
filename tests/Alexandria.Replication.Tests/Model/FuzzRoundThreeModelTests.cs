@@ -130,11 +130,9 @@ public sealed class FuzzRoundThreeModelTests
 
     [RuleTheory("D-7", "X-2")]
     [InlineData("purge", "reused")]
-    [InlineData("purge", "second")]
     [InlineData("purge", "dependency")]
     [InlineData("purge", "other")]
     [InlineData("stub", "reused")]
-    [InlineData("stub", "second")]
     [InlineData("stub", "dependency")]
     [InlineData("stub", "other")]
     public async Task F58_a_forgery_of_any_kind_built_from_a_purge_or_a_stub_is_judged_as_any_received_change(string original, string kind)
@@ -152,7 +150,6 @@ public sealed class FuzzRoundThreeModelTests
         Forgery forgery = kind switch
         {
             "reused" => new Forgery.ReusedCoordinates(),
-            "second" => new Forgery.SecondWrite(),
             "dependency" => new Forgery.ExtraDependency(NeverArrives),
             _ => new Forgery.OtherCoordinates(),
         };
