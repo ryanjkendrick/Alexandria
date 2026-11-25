@@ -372,6 +372,10 @@ public static class Oracle
             if (result.Skipped is not null)
             {
                 coverage.Count("Skipped steps");
+                if (result.Skipped.Contains("F63", StringComparison.Ordinal))
+                {
+                    coverage.Count("Excluded F63: two restores would wait on each other");
+                }
             }
 
             coverage.Outcome(result.Outcome);

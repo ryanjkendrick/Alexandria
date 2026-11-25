@@ -147,7 +147,7 @@ public static partial class KnownDisagreements
         AdoptionRowWithoutActor,
         AdoptionRowWithoutActor);
 
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [AdoptionActor];
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
 
     private static string? AdoptionRowWithoutActor(string line) =>
         line.StartsWith('#') && line.Contains(" AuditEvent.Create ", StringComparison.Ordinal) && AdoptionCoordinates().IsMatch(line)

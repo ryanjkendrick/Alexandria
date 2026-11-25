@@ -160,7 +160,46 @@ public sealed class WorldRun : IAsyncDisposable
         var method = typeof(WorldRun).GetMethod(nameof(Act), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
             .MakeGenericMethod(resultType);
         var task = (Task<object?>)method.Invoke(this, [action])!;
-        return await task;
+        var result = await task;
+        if (result is RestoreReport report)
+        {
+            // Whether the instance has adopted an incarnation: ExportSeed is defined only then (decision 49).
+            _adopted[report.Instance] = report.Incarnation is not null;
+            if (action is RestoreBackup restore)
+            {
+                _isolated[report.Instance] = !restore.Rejoin;
+            }
+        }
+
+        return result;
+    }
+
+    private readonly Dictionary<SiteRef, bool> _adopted = [];
+    private readonly Dictionary<SiteRef, bool> _isolated = [];
+
+    /// <summary>Whether an instance has adopted an incarnation; one the world built has.</summary>
+    public bool HasAdopted(SiteRef site) => _adopted.GetValueOrDefault(site, true);
+
+    /// <summary>
+    /// Exclusion F63 (decision 49): a restore that would leave two sites restored at once, one isolated and
+    /// one rejoining, each waiting for the other (the backup document's known limit, for the restore tool of
+    /// phase 1A). True when the other site's newest instance is still restoring (in maintenance or opened
+    /// isolated) and one of the two restores is isolated.
+    /// </summary>
+    private async Task<bool> WouldWaitOnEachOther(SiteRef site, bool isolated)
+    {
+        if (Site(site.Name == "A" ? "B" : "A") is not { } other)
+        {
+            return false;
+        }
+
+        var mode = (await Observe.Replication(other)).Mode;
+        if (mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated))
+        {
+            return false;
+        }
+
+        return isolated || mode == SiteMode.OpenIsolated || _isolated.GetValueOrDefault(other);
     }
 
     private async Task<object?> Act<T>(SimulationAction<T> action) => await Sim.Act(action);
@@ -479,6 +518,14 @@ public sealed class WorldRun : IAsyncDisposable
                 return "stopped " + complete.Site;
             case ExportSeed export when !await IsRunning(export.Exporter):
                 return "stopped " + export.Exporter;
+            case ExportSeed export when !HasAdopted(export.Exporter) || (await Observe.Replication(export.Exporter)).RestoreStep == RestoreStep.PrunedHistory:
+                // Decision 49: exporting a seed is defined only for an instance that has adopted an incarnation.
+                return "not adopted " + export.Exporter;
+            case RestoreBackup restore when await WouldWaitOnEachOther(restore.Backup.Site, !restore.Rejoin):
+                return "excluded by F63: two restores would wait on each other";
+            case DeliverForged { Forgery: Forgery.SecondWrite } second when !await IsCreationOfHistory(second.Original):
+                // Decision 49: SecondWrite is defined only for a creation of a row of user history.
+                return "not a creation of user history";
             case Pull pull when pull.Puller.Name == pull.Responder.Name:
                 return "one site";
             case SetLink link when link.A.Name == link.B.Name:
@@ -497,6 +544,21 @@ public sealed class WorldRun : IAsyncDisposable
             default:
                 return null;
         }
+    }
+
+    private async Task<bool> IsCreationOfHistory(ChangeRef change)
+    {
+        foreach (var site in Sim.Sites)
+        {
+            if ((await Observe.Log(site)).Changes.FirstOrDefault(c => c.Envelope.Id == change.Id) is { } stored)
+            {
+                var type = stored.Envelope.Type;
+                return (type.Entity.IsRevisionKind && type.Operation == OperationKind.AddRevision)
+                    || (type.Operation == OperationKind.Create && (type.Entity == EntityKind.Message || type.Entity == EntityKind.AuditEvent));
+            }
+        }
+
+        return false;
     }
 
     private async Task<bool> AnyHolds(ChangeRef change)
