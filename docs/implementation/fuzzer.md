@@ -9,7 +9,7 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the fixed seeds of `FixedSeedRuns.Seeds`, each a test, run once per test run against both implementations with every comparison; the coverage floors over them; and `EntryPoints.Long_run` as a smoke run of one seed | about 90 s on SQLite (see "Budgets") |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 28 fixed seeds of `FixedSeedRuns.Seeds`, each a test, run once per test run against both implementations with every comparison; the coverage floors over them; and `EntryPoints.Long_run` as a smoke run of one seed | 110 s on SQLite, budget 150 s (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
 | `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: each patch of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, the fixed seeds run with the comparisons the fault names; it must be found | about 15 minutes for the ten faults |
 
@@ -143,7 +143,18 @@ cheaper second proof; it is proposed, not built.
 
 ## Budgets
 
-TO BE FILLED.
+Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
+
+- **Fixed seeds:** 28 histories of 40 drawn steps (about 45 to 60 performed with the macros), both
+  implementations in lockstep with every comparison after every step: 110 s alone. Budget: 150 s.
+  The smoke run of the long entry point adds one history (about 5 s).
+- **A history** costs 2 to 4 s with both implementations and every comparison, about a third of that
+  with the product alone; the first in a process pays for compilation (about 5 s more).
+- **The long run:** 1800 s by default, about 600 histories.
+- **The seeded faults:** a scratch copy restored and built once (about 1 minute), the baseline over the
+  fixed seeds, then per fault a build of the changed project (under a minute) and the fixed seeds until
+  the first finding. Measured times are under "Seeded faults found".
+- **The reducer:** at most 20 minutes per history; the reductions above took 1 to 20 minutes.
 
 ## Disagreements found
 
@@ -192,7 +203,52 @@ while it stands.
 
 ## Coverage counters
 
-TO BE FILLED.
+`Coverage.cs` counts, from the contract's observations only: what became of every delivered and
+released change (`D-7 <disposition>`, `D-7 buffered <reason>`), the step of D-4 at which each
+embedding set ended, the branches of X-2 (a whole change with a purged scope, a stub received, a
+buffered change made a stub, a local write refused as purged, a purge applied or merged), every
+refusal with its read-only reason, every alert kind standing after any step at any instance, every
+buffer reason entered and left (from the buffer before and after each step), every restore step,
+every exchange result and fence, what each job did, and every step performed. `Floors.cs` holds the
+floors; `FixedSeedTests.Every_counter_reaches_its_floor_over_the_fixed_seeds` fails below any.
+
+Over the 28 fixed seeds (the floor in brackets):
+
+| Counter | Value | Counter | Value |
+|---------|------:|---------|------:|
+| D-7 Applied | 776 (500) | Alert ChangeRejected | 207 (100) |
+| D-7 Applied from the buffer | 2 (1) | Alert ClockJumped | 64 (40) |
+| D-7 Merged | 18 (10) | Alert ClockSkewDeferred | 4 (2) |
+| D-7 Replayed | 4 (2) | Alert ClockUncorroborated | 6 (3) |
+| D-7 Superseded | 1 (1) | Alert HlcAheadOfWallClock | 19 (10) |
+| D-7 NoOpStub | 14 (8) | Alert SkewAccepted | 5 (3) |
+| D-7 Rejected(Fault) | 3 (2) | Alert WallClockParted | 95 (60) |
+| D-7 Rejected(CoordinatesReused) | 6 (3) | Refusal Invalid | 31 (20) |
+| D-7 buffered ClockSkew | 21 (12) | Refusal Purged | 11 (6) |
+| T-3 moved the clock | 800 (500) | Refusal ReadOnly/Stopped | 18 (10) |
+| D-4 step 6 applied | 1 (1) | Refusal ReadOnly/ClockJumped | 14 (8) |
+| Buffer entered / left ClockSkew | 2 / 2 (1 / 1) | Refusal ReadOnly/ClockUncorroborated | 1 (1) |
+| X-2 stub received | 14 (8) | Restore Open | 7 (4) |
+| X-2 local write refused as purged | 11 (6) | Exchange Completed | 874 (500) |
+| X-2 purge Applied / Merged | 18 / 18 (10 / 10) | Exchange Unreachable / PullerStopped | 18 / 1 (10 / 1) |
+| X-3 retention purged | 2 (1) | K-1 pruned | 34 (20) |
+
+**Not reached by the fixed seeds**, each with why. Where a survey of seeds 1 to 120 reached it, the
+histories that did met a disagreement first and are not fixed seeds; they come in as those are fixed.
+
+- Reached in the surveys only: `D-7 NoOpPurged` (a whole change with a purged scope),
+  `D-7 buffered MissingDependencies` and `UnknownOperation` with their buffer entered and left,
+  `Exchange RefusedRuleVersion`, `Alert BufferedUnknown`, `Alert PeerBelowMinimumRuleVersion`.
+- Not reached at all: the D-4 steps but 6 (1, 2, 3, 4, 5, 7, 8, 9: one embedding set was applied; the
+  generator's sets rarely meet a superseded, deleted or lower-ranked source, or a space not served);
+  `D-7 Rejected(SecondWrite)` and `Rejected(AboveFence)`, `I-8` fences, an expunge stopped part-way, `Exchange RefusedDeregistered` and `NotRegistered`;
+  every restore step but `Open` (no fixed seed restores or seeds, below); `X-2 buffered change became
+  a stub`; the alerts `SelfFenced`, `DeregisteredByPeer`, `PeerNotRegistered`, `LostHistory`,
+  `WaitingForUnknownPurge`, `StubWithoutPurge`, `RedactionWithoutExpunge`, `RowKeptForEmbeddingSet`,
+  `GenerationOutputDiffers`, `NoChunksWithRecordedHash`, `PrunedHistory`, `LogicalCounterExhausted`;
+  the refusals `NotAdopted` and `ReadOnly/IncarnationRetired`, `DeregisteredByPeer`, `Maintenance`.
+- Not observable through the contract (listed as gaps): which case of D-7 a `Replayed` is; a
+  `Forbidden` refusal and `WaitingForBreakGlassPasswords` (phase 1A).
 
 ## What the contract cannot express
 

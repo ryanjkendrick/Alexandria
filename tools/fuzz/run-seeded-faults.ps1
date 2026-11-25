@@ -19,8 +19,8 @@ param(
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
 
-$root = (git rev-parse --show-toplevel).Trim()
-$faults = Join-Path $root 'tools/fuzz/faults'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
+$faults = Join-Path $PSScriptRoot 'faults'
 $tree = Join-Path $Out 'tree'
 if (Test-Path $tree) { Remove-Item -Recurse -Force $tree }
 New-Item -ItemType Directory -Force $tree | Out-Null

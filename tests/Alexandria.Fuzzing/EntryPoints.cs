@@ -23,7 +23,7 @@ public sealed class EntryPoints
     public async Task Long_run()
     {
         var mode = Text("ALEXANDRIA_FUZZ_MODE") ?? "smoke";
-        var seeds = Seeds(mode == "smoke" ? "21+1" : "1+1000000");
+        var seeds = Seeds(mode == "smoke" ? FixedSeedRuns.Seeds[0].ToString(CultureInfo.InvariantCulture) + "+1" : "1+1000000");
         var seconds = Number("ALEXANDRIA_FUZZ_SECONDS") ?? 1800;
         var comparisons = ComparisonsFromEnvironment();
         var weights = Weights.FromEnvironment(mode is "smoke" or "fault" ? FixedSeedRuns.Weights : new Weights());
