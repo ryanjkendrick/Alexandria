@@ -99,7 +99,7 @@ public sealed partial class ExchangeTests
         await using var b = await Instance.Create(SiteB, "B", seed: 22);
         var bootstrap = await a.Site.Initialise(Cancel);
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, Cancel)).AssertCommitted();
-        await b.Site.LoadSeed(await a.Site.ExportSeed(Cancel), new Link(a.Site, SiteB), Cancel);
+        await b.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new Link(a.Site, SiteB), Cancel);
         var stranger = new SiteId(Guid.Parse("0c000000-0000-0000-0000-00000000000c"));
 
         Assert.Equal(RefusalReason.NotRegistered, Refusal(await b.Site.Respond(stranger, new IncarnationsRequest(Start).ToBytes(), Cancel)));
@@ -259,7 +259,7 @@ public sealed partial class ExchangeTests
         // B is rebuilt from a seed of A while its old incarnation goes on writing: the rebuilt site
         // retires the old one at what A held of it (I-2), and A learns the fence from it.
         await using var rebuilt = await Instance.Create(SiteB, "B", seed: 3);
-        await rebuilt.Site.LoadSeed(await pair.A.Site.ExportSeed(Cancel), new Link(pair.A.Site, SiteB), Cancel);
+        await rebuilt.Site.LoadSeed((await pair.A.Site.ExportSeed(Cancel)).Seed!, new Link(pair.A.Site, SiteB), Cancel);
         Assert.Equal(RestorePhase.Open, (await rebuilt.Site.CompleteRestore(Cancel)).Phase);
         var beyond = (await pair.B.Site.CreateProject(pair.Administrator, "old2", "Old 2", Cancel)).Changes.Single();
         (await pair.B.Site.CreateProject(pair.Administrator, "old3", "Old 3", Cancel)).AssertCommitted();
@@ -415,7 +415,7 @@ public sealed partial class ExchangeTests
             var b = await Instance.Create(SiteB, "B", seed: 2);
             var bootstrap = await a.Site.Initialise(Cancel);
             (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, Cancel)).AssertCommitted();
-            await b.Site.LoadSeed(await a.Site.ExportSeed(Cancel), new Link(a.Site, SiteB), Cancel);
+            await b.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new Link(a.Site, SiteB), Cancel);
             Assert.Equal(RestorePhase.Open, (await b.Site.CompleteRestore(Cancel)).Phase);
             return new Pair(a, b, bootstrap.Administrator);
         }
