@@ -30,6 +30,24 @@ public class IdentityAndTimeTests
             a.CompareTo(c) < 0);
     }
 
+    // Decision 50 (the fuzzer's 70): identifiers are ordered as RFC 9562 byte strings, never by a
+    // platform's in-memory layout. These two, the sites of a world, are ordered one way by their bytes
+    // and the other way by Guid's little-endian layout; every identifier type, and the tie between
+    // two HLCs equal in time and counter, follows the bytes.
+    [Fact]
+    public void Identifiers_order_by_their_byte_string_and_never_by_the_little_endian_layout()
+    {
+        var lower = Guid.Parse("2f02d3cf-87c0-493b-99bf-6fb3cb9cbe89");
+        var higher = Guid.Parse("82bb10c5-52a3-4e56-bf38-5217b1c92fd6");
+        Assert.True(lower.ToByteArray().AsSpan().SequenceCompareTo(higher.ToByteArray()) > 0, "Setup: the little-endian layout orders them the other way.");
+
+        Assert.True(new SiteId(lower) < new SiteId(higher));
+        Assert.True(new EntityId(lower) < new EntityId(higher));
+        Assert.True(new IncarnationId(lower).CompareTo(new IncarnationId(higher)) < 0);
+        Assert.True(new ChangeId(lower).CompareTo(new ChangeId(higher)) < 0);
+        Assert.True(Hlc(100, 3, new SiteId(lower)) < Hlc(100, 3, new SiteId(higher)));
+    }
+
     [Fact]
     public void An_incarnation_is_drawn_from_the_injected_random_source_and_never_empty()
     {

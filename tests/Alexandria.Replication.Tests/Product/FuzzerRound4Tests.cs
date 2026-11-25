@@ -300,6 +300,60 @@ public sealed class FuzzerRound4Tests
         Assert.False((await w.Report(w.A)).ProjectionsMayDiffer);
     }
 
+    // 71, the lag (T-7, K-4; decision 50): no lag is reported for a stream of a deregistered site,
+    // and its last report is not read. A learns B's head without taking B's last change, and an hour
+    // on B's stream lags at A; once A deregisters B the stream has no lag entry. Registered again and
+    // pulled from, its lag is reported again.
+    [Fact]
+    public async Task Finding_71_no_lag_is_reported_for_a_stream_of_a_deregistered_site()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var streamB = await w.CurrentStream(w.B);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "behind", "Not yet at A"));
+        await w.Handshake(w.A, w.B);
+        await w.Elapse(TimeSpan.FromHours(1));
+        AssertSetup((await w.Report(w.A)).Lag.TryGetValue(streamB, out var behind) && behind > TimeSpan.Zero, "B's stream to lag at A");
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+
+        Assert.False((await w.Report(w.A)).Lag.ContainsKey(streamB), "T-7, K-4: no lag for a stream of a deregistered site.");
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(TimeSpan.Zero, (await w.Report(w.A)).Lag[streamB]);
+    }
+
+    // 70 (T-3, N-2, N-3, R-1; decision 50): identifiers are ordered as RFC 9562 byte strings, which
+    // breaks the tie between two HLCs equal in time and counter. In this world B's identifier is the
+    // lower, so A's creation of a project's policy row is the higher write of the two: at B it is
+    // applied and the registers take its HLC; at A, B's creation is applied for its coordinates, the
+    // lowest site's (N-3), and the registers keep A's HLC. Both sites end with A's.
+    [Fact]
+    public async Task Finding_70_two_creations_equal_in_time_and_counter_are_ordered_by_the_sites_identifiers()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var siteB = (await w.Replication(w.B)).Site;
+        AssertSetup(siteB < siteA, "B's identifier to be the lower");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        await w.Settle();
+        var atA = await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
+        var atB = await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project)));
+        var hlcA = atA.Hlc!.Value;
+        var hlcB = atB.Hlc!.Value;
+        AssertSetup(hlcA.PhysicalMilliseconds == hlcB.PhysicalMilliseconds && hlcA.Logical == hlcB.Logical, "the two creations to be equal in time and counter");
+
+        Assert.Equal(ChangeDisposition.Applied, (await w.Pull(w.A, w.B)).Got(atB.Changes[0])!.Disposition);
+        Assert.Equal(ChangeDisposition.Applied, (await w.Pull(w.B, w.A)).Got(atA.Changes[0])!.Disposition);
+
+        Assert.True(hlcA > hlcB);
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var policy = (await w.Registers(site)).ProjectModelPolicies[project.Id];
+            Assert.Equal((hlcA, hlcA), (policy.IsRestricted.Hlc, policy.DefaultProfile.Hlc));
+        }
+    }
+
     // 73 (I-6; decision 50): a rejoining restore whose peer cannot be reached does not open without
     // the operator's acknowledgement given when it started, and opens degraded with it. B's own
     // restore was stopped by the pruned-history check, so B#2 has adopted nothing and takes part in
