@@ -44,9 +44,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         await context.Interleaving.Yield();
         var copy = _store.Clone();
         var logic = new SiteLogic(context, copy);
+        logic.Checkpoint();
         var result = work(logic);
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
+        logic.NoteWaiting();
         _store.CopyFrom(copy);
         return result;
     }
@@ -196,6 +198,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var wanted = Observe(l => l.Store.Want.OrderBy(w => w).ToList());
         if (wanted.Count == 0)
         {
+            await Transact(l => { l.CompletePull(PeerSite(responder.Peer)); return 0; });
             return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
         }
 
@@ -207,7 +210,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new ChunkSetOutcome(ValueList<EntityRef>.Empty);
         }
 
-        return await Transact(l => l.ObtainChunks(json, wanted));
+        return await Transact(l =>
+        {
+            var outcome = l.ObtainChunks(json, wanted);
+            l.CompletePull(PeerSite(responder.Peer));
+            return outcome;
+        });
     }
 
     public async Task<DeliveryReport> PullEverything(IPeerChannel responder)

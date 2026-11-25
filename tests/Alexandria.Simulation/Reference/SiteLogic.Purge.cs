@@ -21,6 +21,9 @@ internal sealed class ExpungeState
     public Hlc? Last { get; set; }
 
     public bool AuditDone { get; set; }
+
+    /// <summary>X-7: the refusal that stopped the expunge after some of its purges had committed.</summary>
+    public Refusal? Stopped { get; set; }
 }
 
 internal sealed partial class SiteLogic
@@ -28,6 +31,38 @@ internal sealed partial class SiteLogic
     /// <summary>X-1: the entities in the purge set now.</summary>
     public HashSet<EntityRef> PurgedNow() =>
         Recomputation.PurgedEntities(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
+
+    /// <summary>X-1, X-7: the entities in the purge set whose row carries the expunged flag.</summary>
+    public HashSet<EntityRef> ExpungedNow() =>
+        Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows).Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
+
+    /// <summary>
+    /// X-7, D-10: a message held in the redacted form, with its prompt sources and the pages or documents they belong to,
+    /// the change that created it where the log holds one, and when this site stored it, in running time (a seeded site: the import).
+    /// </summary>
+    private sealed record RedactedMessage(EntityId Message, List<EntityRef> Sources, List<EntityRef> Roots, ChangeRecord? Creation, RunningTime Since);
+
+    private List<RedactedMessage> RedactedMessages()
+    {
+        var found = new List<RedactedMessage>();
+        var seen = new HashSet<EntityId>();
+        foreach (var record in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && r.Form == StoredForm.Redacted && r.Envelope.Payload is not null)
+            .OrderBy(r => r.Arrival))
+        {
+            if (seen.Add(record.Envelope.EntityId))
+            {
+                found.Add(new RedactedMessage(
+                    record.Envelope.EntityId, Payload.References(record.Body, "PromptSources").ToList(), Payload.References(record.Body, "PromptRoots").ToList(), record, record.StoredRunTime));
+            }
+        }
+
+        foreach (var message in Rows().Messages.Values.Where(m => m.IsRedacted && !seen.Contains(m.Message.Id) && Store.SeededRedacted.ContainsKey(m.Message.Id)))
+        {
+            found.Add(new RedactedMessage(message.Message.Id, message.PromptSources.Select(p => p.Source).ToList(), message.PromptSources.Select(p => p.Root).ToList(), null, Store.SeededRedacted[message.Message.Id]));
+        }
+
+        return found;
+    }
 
     // ---- Refusals of local writes (X-2) --------------------------------------------------------------------
 
@@ -169,6 +204,7 @@ internal sealed partial class SiteLogic
             }
         }
 
+        var redactedMessages = Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Form == StoredForm.Redacted).Select(r => r.Envelope.EntityId).ToHashSet();
         var purges = Counted().Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var set = Recomputation.PurgeSet(purges, Store.BaseRows);
         if (set.Count == 0)
@@ -182,8 +218,10 @@ internal sealed partial class SiteLogic
         if (Store.Records.Any(r => r.Envelope.Operation != OperationKind.Purge && !r.Envelope.IsStub && r.Envelope.PurgeScope.Entities.Any(purged.Contains)))
         {
             var removals = new List<RowRemoval>();
-            Recomputation.Registers(Recomputation.Counted(Store.Records, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals);
+            var gone = new List<RemovedRow>();
+            Recomputation.Registers(Recomputation.Counted(Store.Records, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
+            Remember(gone);
         }
 
         foreach (var record in Store.Records)
@@ -207,14 +245,15 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            if (change.EntityType == EntityKind.Message && change.Payload is not null)
+            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again.
+            if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build))
             {
                 var body = record.Body;
 
                 var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
                 var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
                 var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
-                var redact = sources.Concat(cited).Any(expunged.Contains);
+                var redact = sources.Concat(cited).Any(expunged.Contains) || redactedMessages.Contains(change.EntityId);
                 var blank = cited.Any(purged.Contains);
                 if (redact && record.Form != StoredForm.Redacted)
                 {
@@ -249,10 +288,81 @@ internal sealed partial class SiteLogic
 
         if (Store.BaseRows is { } rows)
         {
-            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set });
+            var gone = new List<RemovedRow>();
+            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set }, null, gone);
+            Remember(gone);
         }
 
         return left;
+    }
+
+    /// <summary>X-6: keeps what an expunge of a removed row still needs, as the site recorded it when it removed the row.</summary>
+    private void Remember(IEnumerable<RemovedRow> gone)
+    {
+        foreach (var row in gone)
+        {
+            Store.RemovedRows.TryAdd(row.Id, row);
+        }
+    }
+
+    /// <summary>
+    /// X-6: the entity a revision, version or attachment belongs to and, for a revision or version, its stub fields, from the first of these the
+    /// site holds: the row; its purge row; a change that wrote it (a stub carries the same fields); the record of its removal. None: it never held it.
+    /// </summary>
+    private (EntityRef Root, RevisionStub? Stub)? HeldFacts(EntityRef entity, RegisterState rows, ValueMap<EntityId, PurgeRecord> set)
+    {
+        if (entity.Kind.IsRevisionKind)
+        {
+            if (rows.Revisions.TryGetValue(entity.Id, out var revision))
+            {
+                return (revision.Owner, new RevisionStub(entity, new RevisionGraphFields(revision.Owner, revision.Parent, revision.MergedFrom), revision.Hlc, revision.Origin));
+            }
+
+            if (set.TryGetValue(entity.Id, out var held) && held.Stub is { } kept)
+            {
+                return (kept.Graph.Owner, kept);
+            }
+
+            foreach (var change in Store.Records.Where(r => r.Envelope.EntityId == entity.Id && r.Envelope.EntityType == entity.Kind).OrderBy(r => r.Arrival).Select(r => r.Envelope))
+            {
+                if (change.PurgedRevision is { } stub)
+                {
+                    return (stub.Graph.Owner, stub);
+                }
+
+                if (change.RevisionGraph is { } graph)
+                {
+                    return (graph.Owner, new RevisionStub(entity, graph, change.Hlc, change.Coordinates));
+                }
+            }
+
+            return Store.RemovedRows.TryGetValue(entity.Id, out var removed) && removed.Stub is { } recorded ? (removed.Owner, recorded) : null;
+        }
+
+        if (rows.Attachments.TryGetValue(entity.Id, out var attachment))
+        {
+            return (attachment.Page, null);
+        }
+
+        foreach (var change in Store.Records.Where(r => r.Envelope.EntityId == entity.Id && r.Envelope.EntityType == EntityKind.Attachment).OrderBy(r => r.Arrival).Select(r => r.Envelope))
+        {
+            if (change.PurgeRoot is { } root)
+            {
+                return (root, null);
+            }
+
+            if (change.PurgeScope.Entities.Where(e => e.Kind == EntityKind.Page).Cast<EntityRef?>().FirstOrDefault() is { } page)
+            {
+                return (page, null);
+            }
+        }
+
+        if (Store.RemovedRows.TryGetValue(entity.Id, out var gone))
+        {
+            return (gone.Owner, null);
+        }
+
+        return set.ContainsKey(entity.Id) ? (entity, null) : null;
     }
 
     // ---- Writing a purge --------------------------------------------------------------------------------------------
@@ -262,31 +372,15 @@ internal sealed partial class SiteLogic
     {
         RevisionStub? stub = null;
         var root = entity;
-        if (entity.Kind.IsRevisionKind)
+        if (entity.Kind.IsRevisionKind || entity.Kind == EntityKind.Attachment)
         {
-            if (rows.Revisions.TryGetValue(entity.Id, out var revision))
-            {
-                stub = new RevisionStub(entity, new RevisionGraphFields(revision.Owner, revision.Parent, revision.MergedFrom), revision.Hlc, revision.Origin);
-            }
-            else if (set.TryGetValue(entity.Id, out var held) && held.Stub is { } kept)
-            {
-                stub = kept;
-            }
-            else
+            if (HeldFacts(entity, rows, set) is not { } facts)
             {
                 return null;
             }
 
-            root = stub.Graph.Owner;
-        }
-        else if (entity.Kind == EntityKind.Attachment)
-        {
-            if (!rows.Attachments.TryGetValue(entity.Id, out var attachment))
-            {
-                return null;
-            }
-
-            root = attachment.Page;
+            stub = facts.Stub;
+            root = facts.Root;
         }
 
         var body = new JsonObject { ["Reason"] = reason.ToString() };
@@ -324,7 +418,8 @@ internal sealed partial class SiteLogic
             var set = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
             if (write.Target is ExpungeTarget.Entities entities)
             {
-                bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e));
+                bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e)
+                    || ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) && HeldFacts(e, rows, set) is not null)); // X-6: a row gone with its page is still known by what the site recorded.
                 if (entities.Targets.Any(t => !Known(t)))
                 {
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
@@ -342,6 +437,13 @@ internal sealed partial class SiteLogic
             }
 
             state.Started = true;
+        }
+        else if (state.Stopped is null && state.Targets.Count > 0 && ReadOnlyRefusal() is { } stopped)
+        {
+            // X-7: the site began to refuse writes meanwhile: the purges that committed are kept and the rest are not issued.
+            state.Stopped = stopped;
+            state.Targets.Clear();
+            return null;
         }
 
         var current = Rows();
@@ -378,6 +480,11 @@ internal sealed partial class SiteLogic
             return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
         }
 
+        if (!state.AuditDone && state.Stopped is not null && ReadOnlyRefusal() is not null)
+        {
+            state.AuditDone = true; // X-7: the site does not accept that write either; the purge rows record who expunged and why, and the expunge issued again is audited.
+        }
+
         if (!state.AuditDone)
         {
             var tx = Begin(write.Actor);
@@ -411,7 +518,7 @@ internal sealed partial class SiteLogic
             state.AuditDone = true;
         }
 
-        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), null, new ValueList<ChangeRef>(state.Changes)) { Hlc = state.Last };
+        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), state.Stopped, new ValueList<ChangeRef>(state.Changes)) { Hlc = state.Last };
     }
 
     // ---- Conversations (X-8) -----------------------------------------------------------------------------------------

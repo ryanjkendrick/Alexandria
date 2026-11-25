@@ -130,8 +130,20 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>D-4 step 9: an embedding set waiting for its generation, judged again when a generation of its source is published, embedded or collected.</summary>
     public bool Awaiting { get; set; }
 
-    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting };
+    /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
+    public RunningTime? WaitingSince { get; set; }
+
+    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting, WaitingSince = WaitingSince };
 }
+
+/// <summary>X-6, K-3: what a site recorded when it removed a revision, version or attachment row with its page or document: the entity it belonged to and, for a revision or version, the stub fields.</summary>
+internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? Stub);
+
+/// <summary>P0-11: an adoption refused as uncorroborated (T-5) is attempted again when the restore is completed, with what it was given the first time.</summary>
+internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
+
+/// <summary>What a pull's answer reported, held until the pull has completed (X-3).</summary>
+internal sealed record PendingPull(IncarnationId By, IReadOnlyDictionary<OriginStream, Sequence> Heads, RuleVersions Rules);
 
 /// <summary>A registered peer (K-4): site-local.</summary>
 internal sealed class PeerRecord
@@ -139,6 +151,9 @@ internal sealed class PeerRecord
     public PeerStatus Status { get; set; } = PeerStatus.Enabled;
 
     public DateTimeOffset? LastSuccessAt { get; set; }
+
+    /// <summary>G-7: the running-time reading when this peer last answered a handshake: how long its origin has been out of reach is measured from it.</summary>
+    public RunningTime? LastReachedRun { get; set; }
 
     public Dictionary<OriginStream, Sequence> Acknowledged { get; set; } = [];
 
@@ -148,6 +163,26 @@ internal sealed class PeerRecord
 
     public bool RefusedAsNotRegistered { get; set; }
 
+    /// <summary>K-1: the incarnation of the peer that reported the acknowledgement above (credited to the one the reporting instance writes under), and the incarnation of this site that recorded it.</summary>
+    public IncarnationId? AcknowledgedBy { get; set; }
+
+    public IncarnationId? AcknowledgedUnder { get; set; }
+
+    /// <summary>X-3: the last completed pull: when (both clocks), under which incarnation of this site, answered by which of the peer, and the heads it reported then.</summary>
+    public RunningTime? PullDoneRun { get; set; }
+
+    public IncarnationId? PullDoneUnder { get; set; }
+
+    public IncarnationId? PullDoneBy { get; set; }
+
+    public Dictionary<OriginStream, Sequence> PullDoneHeads { get; set; } = [];
+
+    /// <summary>An answer of the peer's current incarnation that this site has not yet applied up to: it becomes a completed pull when it has.</summary>
+    public PendingPull? Pending { get; set; }
+
+    /// <summary>I-7: for each stream the peer's last handshake showed it serves only from above what this site holds, where it serves the stream from: this site is never sent changes across that gap.</summary>
+    public Dictionary<OriginStream, Sequence> Pruned { get; set; } = [];
+
     /// <summary>P-9: the peer's rule version is below this site's minimum compatible version; cleared when an exchange succeeds.</summary>
     public bool BelowMinimum { get; set; }
 
@@ -155,10 +190,19 @@ internal sealed class PeerRecord
     {
         Status = Status,
         LastSuccessAt = LastSuccessAt,
+        LastReachedRun = LastReachedRun,
         Acknowledged = new(Acknowledged),
         ReportedHeads = new(ReportedHeads),
         ReportedRules = ReportedRules,
         RefusedAsNotRegistered = RefusedAsNotRegistered,
+        AcknowledgedBy = AcknowledgedBy,
+        AcknowledgedUnder = AcknowledgedUnder,
+        PullDoneRun = PullDoneRun,
+        PullDoneUnder = PullDoneUnder,
+        PullDoneBy = PullDoneBy,
+        PullDoneHeads = new(PullDoneHeads),
+        Pending = Pending,
+        Pruned = new(Pruned),
         BelowMinimum = BelowMinimum,
     };
 }
@@ -217,6 +261,9 @@ internal sealed class ReferenceStore
     /// <summary>T-5: after a reboot, a restore or a seed, the time is further ahead than the bound and nothing has corroborated it.</summary>
     public bool Awaiting { get; set; }
 
+    /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
+    public RunningTime? WaitingSince { get; set; }
+
     /// <summary>T-8: the origin of the received change that last carried the HLC ahead of the wall clock, or this site.</summary>
     public SiteId? ClockAheadOrigin { get; set; }
 
@@ -249,6 +296,20 @@ internal sealed class ReferenceStore
 
     /// <summary>Site-local (K-2, Receipt): when this site stored each delete record, on both clocks, kept apart from the change row.</summary>
     public Dictionary<Coordinates, (DateTimeOffset Stored, RunningTime Run)> Receipts { get; private set; } = [];
+
+    /// <summary>Site-local (K-2): when, in running time, a seed was imported that holds each message in the redacted form; the age of a redaction there runs from the import.</summary>
+    public Dictionary<EntityId, RunningTime> SeededRedacted { get; private set; } = [];
+
+    /// <summary>X-6: the rows removed with their page or document, with what an expunge of them still needs; kept apart from the change rows, which pruning folds away.</summary>
+    public Dictionary<EntityId, RemovedRow> RemovedRows { get; private set; } = [];
+
+    public PendingAdoption? PendingAdoption { get; set; }
+
+    /// <summary>K-2, K-3 (b): for each audit event, the origin's CreatedAt and when this site stored it on both clocks (a seed's: the import), kept apart from the change row.</summary>
+    public Dictionary<Coordinates, (DateTimeOffset CreatedAt, DateTimeOffset Stored, RunningTime Run)> AuditStored { get; private set; } = [];
+
+    /// <summary>K-3 (b): the activity audit events this site has removed, on its own schedule; nothing replicates the removal.</summary>
+    public HashSet<EntityId> RemovedAudit { get; private set; } = [];
 
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
@@ -311,6 +372,11 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        AuditStored = new(AuditStored),
+        RemovedAudit = new(RemovedAudit),
+        RemovedRows = new(RemovedRows),
+        PendingAdoption = PendingAdoption,
+        SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
         RemovalLog = [.. RemovalLog],
         RunTimeBase = RunTimeBase,
@@ -360,6 +426,11 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        AuditStored = other.AuditStored;
+        RemovedAudit = other.RemovedAudit;
+        RemovedRows = other.RemovedRows;
+        PendingAdoption = other.PendingAdoption;
+        SeededRedacted = other.SeededRedacted;
         DeregisteredByPeer = other.DeregisteredByPeer;
         RemovalLog = other.RemovalLog;
         RunTimeBase = other.RunTimeBase;

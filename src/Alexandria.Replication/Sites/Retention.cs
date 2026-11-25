@@ -241,17 +241,12 @@ internal static class Pruning
                 continue;
             }
 
+            // The set is named by its change; the subjects hold its source.
             var change = row.ToEnvelope();
-            List<EntityRef> subjects = [new EntityRef(change.EntityType, change.EntityId)];
-            if (PayloadReader.CanRead<EmbeddingSetPayload>(change))
-            {
-                subjects.Add(PayloadReader.Read<EmbeddingSetPayload>(change).Source);
-            }
-
             alerts.Add(new SiteAlert(SiteAlertKind.PruningHeldByWaitingSet)
             {
                 Origin = row.OriginSite,
-                Subjects = subjects,
+                Subjects = PayloadReader.CanRead<EmbeddingSetPayload>(change) ? [PayloadReader.Read<EmbeddingSetPayload>(change).Source] : [],
                 Changes = [new ChangeKey(row.Id, row.Coordinates, row.Hlc)],
             });
         }
@@ -389,9 +384,13 @@ internal static class LostHistory
                 continue;
             }
 
-            var sources = message.PromptSources.SelectMany(s => new[] { s.Source, s.Root }).Distinct().ToList();
+            // A purge of a source, or of the page or document one belongs to, would account for the
+            // message; the report names the message and its prompt sources as the message names
+            // them, not the page or document a source belongs to.
+            var accountable = message.PromptSources.SelectMany(s => new[] { s.Source.Id, s.Root.Id }).Distinct();
+            var sources = message.PromptSources.Select(s => s.Source).Distinct().ToList();
             var key = row is null ? (ChangeKey?)null : new ChangeKey(row.Id, row.Coordinates, row.Hlc);
-            if (!WithWaitingPurge(alerts, waitingPurges, sources.Select(e => e.Id), key, message.Entity))
+            if (!WithWaitingPurge(alerts, waitingPurges, accountable, key, message.Entity))
             {
                 alerts.Add(new SiteAlert(SiteAlertKind.RedactionWithoutExpunge)
                 {

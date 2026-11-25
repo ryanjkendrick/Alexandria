@@ -16,23 +16,52 @@ internal sealed partial class SiteLogic
     private IEnumerable<KeyValuePair<SiteId, PeerRecord>> RegisteredPeers() => Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered);
 
     /// <summary>K-2: an age must have passed on both clocks: the wall clock from the latest of the origin's CreatedAt, this site's StoredAt and the HLC's physical component, and the running time since this site stored the record.</summary>
-    private bool AgedOnBothClocks(DateTimeOffset createdAt, DateTimeOffset storedAt, Hlc hlc, RunningTime storedRun)
+    private bool AgedOnBothClocks(DateTimeOffset createdAt, DateTimeOffset storedAt, Hlc hlc, RunningTime storedRun, TimeSpan? period = null)
     {
+        var age = period ?? Context.Settings.MinimumAge;
         var latest = new[] { createdAt, storedAt, DateTimeOffset.FromUnixTimeMilliseconds(hlc.PhysicalMilliseconds) }.Max();
-        return Now - latest >= Context.Settings.MinimumAge && RunTime - storedRun >= Context.Settings.MinimumAge;
+        return Now - latest >= age && RunTime - storedRun >= age;
     }
 
-    /// <summary>K-1: a peer holds a change until it has acknowledged it, its own changes counting as acknowledged.</summary>
-    private static bool Acknowledged(KeyValuePair<SiteId, PeerRecord> peer, ChangeEnvelope change, ReferenceStore store)
+    /// <summary>K-3 (b): the period after which an activity audit event is removed: two years, the default of the security design.</summary>
+    private static readonly TimeSpan AuditPeriod = TimeSpan.FromDays(730);
+
+    /// <summary>
+    /// K-3 (b), K-2, K-4: removes the activity audit events every registered peer has acknowledged once the period has passed on both clocks.
+    /// Administrative events are never removed. The removal is this site's own: nothing replicates it.
+    /// </summary>
+    private void RemoveActivityAudit()
     {
-        var stream = change.Coordinates.Stream;
-        var acknowledged = peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
-        if (store.Retired.TryGetValue(stream.Incarnation, out var retired))
+        var peers = RegisteredPeers().ToList();
+        foreach (var audit in Rows().AuditEvents.Values.Where(a => a.Class == AuditClass.Activity).OrderBy(a => a.Hlc).ToList())
         {
-            return acknowledged >= retired.Fence; // a retired stream is kept until the peer has reached its fence (K-1, I-7).
+            if (!Store.AuditStored.TryGetValue(audit.Origin, out var stored)
+                || !AgedOnBothClocks(stored.CreatedAt, stored.Stored, audit.Hlc, stored.Run, AuditPeriod)
+                || !peers.All(p => Acknowledged(p, audit.Origin.Stream, audit.Origin.Sequence)))
+            {
+                continue;
+            }
+
+            Store.RemovedAudit.Add(audit.AuditEvent.Id);
+            Store.AuditStored.Remove(audit.Origin);
+            Store.RemovalLog.Add(new RowRemoval("AuditEvent", RemovalKind.ActivityAuditRetention) { Row = audit.AuditEvent });
+        }
+    }
+
+    /// <summary>
+    /// K-1: a peer has acknowledged the changes of its own current incarnation; for any other stream only the cursor the peer reports
+    /// counts, while it counts (AcknowledgementCounts), and a retired stream is kept until the peer's cursor has reached its fence (I-7).
+    /// </summary>
+    private bool Acknowledged(KeyValuePair<SiteId, PeerRecord> peer, OriginStream stream, Sequence sequence)
+    {
+        var acknowledged = AcknowledgementCounts(peer.Key, peer.Value) && peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
+        if (Store.Retired.TryGetValue(stream.Incarnation, out var retired))
+        {
+            return acknowledged >= retired.Fence;
         }
 
-        return change.Coordinates.Origin == peer.Key || acknowledged >= change.Coordinates.Sequence;
+        return (stream.Site == peer.Key && Store.CurrentIncarnations.TryGetValue(peer.Key, out var current) && current.Incarnation == stream.Incarnation)
+            || acknowledged >= sequence;
     }
 
     /// <summary>
@@ -54,9 +83,7 @@ internal sealed partial class SiteLogic
         var latest = inForce.OrderBy(d => d.DeletedHlc).Last();
         foreach (var peer in RegisteredPeers())
         {
-            var stream = latest.Origin.Stream;
-            var passed = latest.Origin.Origin == peer.Key
-                || (peer.Value.Acknowledged.TryGetValue(stream, out var watermark) && watermark >= latest.Origin.Sequence);
+            var passed = Acknowledged(peer, latest.Origin.Stream, latest.Origin.Sequence);
             var view = PeerViewOf(peer.Key, peer.Value, buffered);
             if (!passed || !view.IsCurrent || peer.Value.ReportedRules?.Current != Build.Rules.Current)
             {
@@ -136,6 +163,7 @@ internal sealed partial class SiteLogic
 
         if (next is not { } entity)
         {
+            RemoveActivityAudit(); // K-3 (b): after its purges, never at a site in maintenance (decision 46).
             return new JobReport(SiteJob.Retention) { PurgesIssued = new ValueList<EntityRef>(state.Issued) };
         }
 
@@ -146,26 +174,63 @@ internal sealed partial class SiteLogic
         return null;
     }
 
+    /// <summary>K-1, K-2: every registered peer has acknowledged the change and the minimum age has passed on both clocks.</summary>
+    private bool AcknowledgedAndAged(ChangeRecord r, List<KeyValuePair<SiteId, PeerRecord>> peers) =>
+        peers.All(p => Acknowledged(p, r.Stream, r.Envelope.Coordinates.Sequence))
+        && AgedOnBothClocks(r.Envelope.CreatedAt, r.StoredAt, r.Envelope.Hlc, r.StoredRunTime);
+
+    /// <summary>K-1: the rows an embedding set waits in under step 9 of D-4 that pruning would take but for the set: acknowledged by every peer and past the minimum age.</summary>
+    private List<ChangeRecord> HeldForEmbeddingSets()
+    {
+        var peers = RegisteredPeers().ToList();
+        return [.. Store.Records.Where(r => r.Awaiting && !r.Deferred && !Recomputation.IsUnknown(r, Build) && AcknowledgedAndAged(r, peers)).OrderBy(r => r.Stream).ThenBy(r => r.Envelope.Coordinates.Sequence)];
+    }
+
     /// <summary>
-    /// K-1, K-2: prunes the change rows every peer has acknowledged once the minimum age has passed on both clocks.
-    /// What the pruned changes did is kept in the rows, so no register or projection changes (N-4); a change that
-    /// waits in the buffer is never pruned.
+    /// K-1, K-2: prunes the change rows every peer has acknowledged once the minimum age has passed on both clocks, taking each
+    /// stream from its start and stopping at the first row it keeps, so that a site holds each stream without a gap from its lowest
+    /// row to its head. A row is kept, whatever its age, while its change waits in the buffer, while it is a stub no purge accounts
+    /// for, and while it is a message's creation in the redacted form that no expunge accounts for (D-10). What the pruned changes did
+    /// is kept in the rows, so no register or projection changes (N-4).
     /// </summary>
     public JobReport PruneChangeLog()
     {
+        if (Store.Mode == SiteMode.Maintenance)
+        {
+            // K-1: a site in maintenance prunes nothing, as it purges nothing by retention (X-3) and removes no audit event (K-3): the jobs that remove wait until it has opened.
+            return new JobReport(SiteJob.ChangeLogPruning) { ChangesPruned = ValueList<ChangeRef>.Empty };
+        }
+
         var waiting = Buffered().ToHashSet();
         var peers = RegisteredPeers().ToList();
-        var pruned = Store.Records
-            .Where(r => !waiting.Contains(r) && !r.Deferred && !r.Awaiting)
-            .Where(r => peers.All(p => Acknowledged(p, r.Envelope, Store)))
-            .Where(r => AgedOnBothClocks(r.Envelope.CreatedAt, r.StoredAt, r.Envelope.Hlc, r.StoredRunTime))
-            .ToList();
+        var purged = PurgedNow();
+        var expunged = ExpungedNow();
+        var redacted = RedactedMessages().Where(m => m.Creation is not null && !m.Sources.Concat(m.Roots).Any(expunged.Contains)).Select(m => m.Creation!).ToHashSet();
+        var pruned = new List<ChangeRecord>();
+        foreach (var stream in Store.Records.Select(r => r.Stream).Distinct().OrderBy(s => s))
+        {
+            foreach (var record in Store.Records.Where(r => r.Stream == stream).OrderBy(r => r.Envelope.Coordinates.Sequence))
+            {
+                var kept = waiting.Contains(record) || record.Deferred || record.Awaiting
+                    || ((record.Form == StoredForm.Stub || record.Envelope.IsStub) && !record.Envelope.PurgeScope.Entities.Any(purged.Contains))
+                    || redacted.Contains(record);
+                if (kept || !AcknowledgedAndAged(record, peers))
+                {
+                    break;
+                }
+
+                pruned.Add(record);
+            }
+        }
+
         if (pruned.Count != 0)
         {
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.
             var removals = new List<RowRemoval>();
-            Recomputation.Registers(Counted(), Store.BaseRows, removals);
+            var gone = new List<RemovedRow>();
+            Recomputation.Registers(Counted(), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
+            Remember(gone);
             Store.BaseRows = Rows();
             foreach (var record in pruned)
             {
@@ -187,7 +252,7 @@ internal sealed partial class SiteLogic
         var held = new Dictionary<SiteId, TimeSpan>();
         foreach (var peer in RegisteredPeers())
         {
-            var oldest = Store.Records.Where(r => !Acknowledged(peer, r.Envelope, Store)).Select(r => r.Envelope.CreatedAt).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
+            var oldest = Store.Records.Where(r => !Acknowledged(peer, r.Stream, r.Envelope.Coordinates.Sequence)).Select(r => r.Envelope.CreatedAt).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
             if (oldest != DateTimeOffset.MaxValue)
             {
                 held[peer.Key] = Now > oldest ? Now - oldest : TimeSpan.Zero;

@@ -52,7 +52,8 @@ internal sealed partial class SiteLogic
     public WriteOutcome<T> Write<T>(SiteWrite<T> write)
     {
         ArgumentNullException.ThrowIfNull(write);
-        if (ReadOnlyRefusal() is { } refusal)
+        // T-6: the override may run on an instance that has adopted its incarnation and is still replaying.
+        if (ReadOnlyRefusal(replayingMayWrite: write is AcceptSkew) is { } refusal)
         {
             return new WriteOutcome<T>(default, refusal, ValueList<ChangeRef>.Empty);
         }
@@ -544,9 +545,18 @@ internal sealed partial class SiteLogic
             _ => throw new ArgumentOutOfRangeException(nameof(write)),
         };
         var principal = new EntityRef(EntityKind.Principal, id);
-        if (directory is not null && Rows().Principals.ContainsKey(id))
+        if (directory is not null && Rows().Principals.TryGetValue(id, out var held))
         {
-            return new WriteOutcome<EntityRef>(principal, null, ValueList<ChangeRef>.Empty); // N-2: idempotent.
+            // N-2: a local creation of a derived row the site holds writes what differs and nothing else:
+            // nothing where nothing differs, an update of the registers that differ where something does.
+            if (held.DisplayName.Value == displayName)
+            {
+                return new WriteOutcome<EntityRef>(principal, null, ValueList<ChangeRef>.Empty);
+            }
+
+            var update = Begin(write.Actor);
+            update.Add(EntityKind.Principal, id, OperationKind.Update, new JsonObject { ["DisplayName"] = displayName });
+            return update.Done(principal);
         }
 
         var body = new JsonObject { ["Kind"] = kind.ToString(), ["DisplayName"] = displayName };

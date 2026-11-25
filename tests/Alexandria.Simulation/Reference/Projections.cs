@@ -105,7 +105,7 @@ internal static class Projections
         foreach (var page in rows.Pages.Values.Where(p => p.ProjectId.Value == project && !content[p.Page.Id].IsDeleted))
         {
             yield return page.ProjectIdOrigin;
-            foreach (var revision in rows.Revisions.Values.Where(r => r.Owner == page.Page))
+            foreach (var revision in rows.Revisions.Values.Where(r => r.Owner == page.Page && !r.IsStub)) // P-6: a stub is not live content
             {
                 yield return revision.Origin;
             }
@@ -119,7 +119,7 @@ internal static class Projections
         foreach (var document in rows.Documents.Values.Where(d => d.ProjectId.Value == project && !content[d.Document.Id].IsDeleted))
         {
             yield return document.ProjectIdOrigin;
-            foreach (var version in rows.Revisions.Values.Where(r => r.Owner == document.Document))
+            foreach (var version in rows.Revisions.Values.Where(r => r.Owner == document.Document && !r.IsStub))
             {
                 yield return version.Origin;
             }

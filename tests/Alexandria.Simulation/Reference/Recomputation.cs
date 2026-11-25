@@ -200,7 +200,7 @@ internal static class Recomputation
     /// order of their HLCs, which only makes the result easy to read: each register is the maximum
     /// over all of them, each set a union, and each creation contest the lowest site id.
     /// </summary>
-    public static RegisterState Registers(IReadOnlyList<ChangeRecord> counted, RegisterState? baseRows, List<RowRemoval>? removals = null)
+    public static RegisterState Registers(IReadOnlyList<ChangeRecord> counted, RegisterState? baseRows, List<RowRemoval>? removals = null, List<RemovedRow>? gone = null)
     {
         var projects = Copy<ProjectView>(baseRows?.Projects);
         var pages = Copy<PageView>(baseRows?.Pages);
@@ -460,6 +460,22 @@ internal static class Recomputation
                         new(Payload.Str(body, "Title"), hlc)));
                     break;
                 case ("Message", "Create"):
+                    if (messages.TryGetValue(id, out var heldMessage))
+                    {
+                        // D-7, X-7: the creation received in its redacted form, onto a row held whole, redacts the row; a redaction is taken and never undone.
+                        if (body["Redacted"] is { } already && (bool)already && !heldMessage.IsRedacted)
+                        {
+                            messages[id] = heldMessage with
+                            {
+                                IsRedacted = true,
+                                Content = null,
+                                Citations = new ValueList<CitationView>(heldMessage.Citations.Select(c => c with { QuotedText = string.Empty })),
+                            };
+                        }
+
+                        break;
+                    }
+
                     messages.TryAdd(id, new MessageView(
                         change.Entity,
                         Payload.Reference(body, "Conversation"),
@@ -604,7 +620,7 @@ internal static class Recomputation
             ModelProfileAccess = new(access),
             Generations = ResolveGenerations(baseRows?.Generations, publications, revisions, attachments),
         };
-        return RemovePurged(state, removals);
+        return RemovePurged(state, removals, gone);
     }
 
     /// <summary>
@@ -670,7 +686,7 @@ internal static class Recomputation
     /// when its source or root is purged; a message that drew on an expunged entity is redacted. Content whose
     /// project is purged is not removed: it is orphaned.
     /// </summary>
-    public static RegisterState RemovePurged(RegisterState rows, List<RowRemoval>? removals = null)
+    public static RegisterState RemovePurged(RegisterState rows, List<RowRemoval>? removals = null, List<RemovedRow>? removed = null)
     {
         if (rows.PurgeSet.Count == 0)
         {
@@ -704,6 +720,14 @@ internal static class Recomputation
             rows.Revisions.TryGetValue(source.Id, out var revision)
                 ? !Gone(revision.Owner)
                 : rows.Attachments.TryGetValue(source.Id, out var attachment) && !Gone(attachment.Attachment) && !Gone(attachment.Page);
+        if (removed is not null)
+        {
+            // X-6: what an expunge of a row removed with its page or document will still need: the entity it belonged to and a revision's stub fields.
+            removed.AddRange(rows.Revisions.Values.Where(r => Gone(r.Owner))
+                .Select(r => new RemovedRow(r.Revision.Id, r.Owner, new RevisionStub(r.Revision, new RevisionGraphFields(r.Owner, r.Parent, r.MergedFrom), r.Hlc, r.Origin))));
+            removed.AddRange(rows.Attachments.Values.Where(a => Gone(a.Attachment) || Gone(a.Page)).Select(a => new RemovedRow(a.Attachment.Id, a.Page, null)));
+        }
+
         var revisions = Filter(rows.Revisions, "Revision", r => r.Revision, r => If(Gone(r.Owner), r.Owner));
         var revisionList = revisions.ToDictionary(e => e.Key, e => e.Value);
         foreach (var record in purged.Values.Where(p => p.Entity.Kind.IsRevisionKind && p.Stub is not null))

@@ -255,6 +255,36 @@ public enum AlertKind
     StubWithoutPurge,
 
     /// <summary>
+    /// D-10, X-7: messages held in the redacted form that no expunge accounts for. It starts when
+    /// the bound has passed in running time since the site stored the message's creation (at a
+    /// seeded site, since the import, K-2) and none of the message's prompt sources, nor the page
+    /// or document one belongs to, has a purge row with the expunged flag. <see cref="Alert.Subjects"/>
+    /// holds each such message itself and its prompt sources, as the message names them and not the
+    /// page or document one belongs to; <see cref="Alert.Changes"/> holds the creations the change
+    /// log has (a message that arrived in a seed has none, and is named only in the subjects). It stands while the condition holds and stops
+    /// when an expunge of one of those entities reaches the site, whose purge row then accounts for
+    /// the message. While a purge naming one of those entities waits in the buffer, as unknown or
+    /// for skew, the message is reported with that purge instead: its creation is in the
+    /// <see cref="Alert.Changes"/> of the <see cref="BufferedUnknown"/> or <see cref="ClockSkewDeferred"/>
+    /// alert of that purge, or, where the site holds none, the message is in its
+    /// <see cref="Alert.Subjects"/>. The
+    /// redaction is never undone, so nothing else stops it.
+    /// </summary>
+    RedactionWithoutExpunge,
+
+    /// <summary>
+    /// K-1, D-4: a row of the change log kept only because an embedding set waits in it under step 9
+    /// of D-4 (<see cref="BufferReason.AwaitingGeneration"/>). It starts once every registered peer has
+    /// acknowledged the row and the minimum age has passed on both clocks (K-2), which is when
+    /// pruning would otherwise take it. <see cref="Alert.Changes"/> holds the sets and
+    /// <see cref="Alert.Subjects"/> their sources. It stands while the set is in the buffer and the
+    /// row is acknowledged and aged, and stops when the set leaves the buffer (it is judged again
+    /// and ends at another step, or the site is upgraded and it is read as unknown, D-9), or when
+    /// an acknowledgement falls so that a peer no longer has acknowledged the row.
+    /// </summary>
+    RowKeptForEmbeddingSet,
+
+    /// <summary>
     /// A change rejected, whichever rule turned it away: above a fence (I-2), a second write to
     /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why.
     /// </summary>

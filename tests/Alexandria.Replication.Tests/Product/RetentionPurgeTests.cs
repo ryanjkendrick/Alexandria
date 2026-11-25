@@ -290,4 +290,47 @@ public sealed class RetentionPurgeTests
 
         Assert.DoesNotContain(page, (await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued);
     }
+
+    // K-1, X-3, K-3 and decision 46 (pins that a site in maintenance prunes nothing, purges nothing by
+    // retention and removes no audit event): p deleted and an activity audit event written at A,
+    // both acknowledged, and 731 days pass with the world settled; B is then backed up and restored,
+    // stopped before its replay, so that it is in maintenance, and replays from A, a pull of its own.
+    // There, though A's rows, its delete record and its event are acknowledged by their origin and
+    // past every age on both clocks, and B#2's own pull from A is fresh, pruning takes nothing,
+    // retention purges nothing and the event stays. Once B#2 has opened and exchanged with A, it
+    // prunes A's rows, purges p and removes the event.
+    [Fact]
+    public async Task A_site_in_maintenance_prunes_nothing_purges_nothing_and_removes_no_audit_event()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, page));
+        await w.ActAssertCommitted(new WriteAuditEvent(w.A, w.Admin, AuditClass.Activity, "viewed"));
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromDays(731));
+        await w.Settle();
+        var streamA = await w.CurrentStream(w.A);
+        var backup = await w.TakeBackup(w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        Assert.True(restored.Step == RestoreStep.Adopted, $"Setup: expected B#2 to stop before its replay, in maintenance ({restored.Step}).");
+        var b2 = restored.Instance;
+        await w.Pull(b2, w.A);
+        Assert.Equal(SiteMode.Maintenance, (await w.Replication(b2)).Mode);
+        var activity = await ActivityEvents(w, b2);
+        Assert.True(activity >= 1, "Setup: expected B#2 to hold A's activity event.");
+
+        Assert.Empty((await w.RunJob(b2, SiteJob.ChangeLogPruning)).ChangesPruned);
+        Assert.Empty((await w.RunJob(b2, SiteJob.Retention)).PurgesIssued);
+        Assert.Equal(activity, await ActivityEvents(w, b2));
+
+        await w.CompleteAssertOpen(b2, w.A);
+        await w.Settle();
+        Assert.Contains((await w.RunJob(b2, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Coordinates.Stream == streamA);
+        Assert.Contains(page, (await w.RunJob(b2, SiteJob.Retention)).PurgesIssued);
+        Assert.Equal(0, await ActivityEvents(w, b2));
+    }
+
+    private static async Task<int> ActivityEvents(SpecWorld w, SiteRef site) =>
+        (await w.Registers(site)).AuditEvents.Values.Count(a => a.Class == AuditClass.Activity);
 }

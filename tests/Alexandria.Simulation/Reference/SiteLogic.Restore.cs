@@ -50,12 +50,10 @@ internal sealed partial class SiteLogic
             return null;
         }
 
-        return Store.Retired.TryGetValue(stream.Incarnation, out var retired)
-            ? (retired.Site == Site ? retired.Fence : new Sequence(Math.Min(head.Value, retired.Fence.Value)))
-            : head;
+        return head; // I-7: the mark is what a holder in reach has received, never a fence.
     }
 
-    /// <summary>The high-water mark captured at the start of the replay (step 4): the peer's current sequences and fences, and the fences of this site's own retired streams.</summary>
+    /// <summary>The high-water mark captured at the start of the replay (step 4): what a holder in reach has received: the peer's current sequences (never a fence, I-7).</summary>
     private void CaptureHighWaterMark(IEnumerable<KeyValuePair<OriginStream, Sequence>> heads)
     {
         Store.HighWaterMark.Clear();
@@ -64,15 +62,6 @@ internal sealed partial class SiteLogic
             if (MarkFor(stream, head) is { } mark)
             {
                 Store.HighWaterMark[stream] = mark;
-            }
-        }
-
-        foreach (var (incarnation, retired) in Store.Retired.Where(r => r.Value.Site == Site))
-        {
-            var stream = new OriginStream(Site, incarnation);
-            if (!Store.HighWaterMark.ContainsKey(stream) && retired.Fence > Received(stream))
-            {
-                Store.HighWaterMark[stream] = retired.Fence;
             }
         }
     }
@@ -107,9 +96,9 @@ internal sealed partial class SiteLogic
         // I-6: merge what the peer reports before adopting.
         foreach (var entry in peer?.Entries ?? [])
         {
-            if (entry.Hlc is { } hlc)
+            if (entry.Hlc is { } hlc && entry.Site == Site)
             {
-                AdvanceTo(hlc);
+                AdvanceTo(hlc); // I-6: only the adoption HLCs of this site's own incarnations; another site's clock reaches this one only through changes that pass the skew check.
             }
         }
 
@@ -226,8 +215,23 @@ internal sealed partial class SiteLogic
             Store.Receipts[delete] = (Now, RunTime);
         }
 
+        foreach (var message in seed.Rows.Messages.Values.Where(m => m.IsRedacted))
+        {
+            Store.SeededRedacted[message.Message.Id] = RunTime;
+        }
+
+        foreach (var audit in seed.Rows.AuditEvents.Values)
+        {
+            Store.AuditStored[audit.Origin] = (DateTimeOffset.FromUnixTimeMilliseconds(audit.Hlc.PhysicalMilliseconds), Now, RunTime); // K-2: rows that arrived in a seed count as stored at the import.
+        }
+
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
+        if (refused is not null)
+        {
+            Store.PendingAdoption = new PendingAdoption(peer, MaxHlc(seed.Rows), true, seed.Exporter, null);
+        }
+
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
@@ -240,14 +244,25 @@ internal sealed partial class SiteLogic
     public RestoreReport Restore(RestoreBackup restore, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.Mode = SiteMode.Maintenance;
-        var refused = Adopt(peer, Store.LastHlc is { } held && Store.Incarnation is not null ? held : null, false, null);
+        var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
+        var refused = Adopt(peer, lastLoaded, false, null);
         if (refused is not null)
         {
+            Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore);
             return refused;
         }
 
         Store.DeregisteredByPeer |= refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         var incarnation = Store.Incarnation;
+
+        // Step 3, I-7: with a rejoin and the peer reachable, a peer that serves a stream only from above what this site holds, while it holds more than this site,
+        // no longer has the history the replay needs: the restore stops there, replays nothing, and the site is seeded.
+        if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Stream != CurrentStream && e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        {
+            Store.RestoreStep = RestoreStep.PrunedHistory;
+            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = incarnation };
+        }
+
         if (restore.StopBeforeReplay)
         {
             return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = incarnation };
@@ -325,8 +340,20 @@ internal sealed partial class SiteLogic
 
         if (Store.AdoptionRefused)
         {
-            // A load that was refused as uncorroborated and not adopted: completing it answers as the refused load did.
-            return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
+            // A load that was refused as uncorroborated and not adopted: completing it attempts the adoption again with what it was given,
+            // and answers as the refused load did while the time is still not corroborated (ruled in P0-11).
+            if (Store.PendingAdoption is not { } pending || Adopt(pending.Peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is not null)
+            {
+                return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
+            }
+
+            Store.PendingAdoption = null;
+            if (pending.Restore is { Rejoin: false })
+            {
+                Store.Mode = SiteMode.OpenIsolated;
+                Store.RestoreStep = RestoreStep.OpenIsolated;
+                return Report(RestoreStep.OpenIsolated);
+            }
         }
 
         if (IsFenced)
@@ -338,7 +365,7 @@ internal sealed partial class SiteLogic
         if (Store.HwmUnknown)
         {
             // The peer could not be reached when the replay began: its sequences are known from the first exchange since.
-            var peers = Store.Peers.Values.Where(p => p.LastSuccessAt is not null).ToList();
+            var peers = Store.Peers.Values.Where(p => p.LastReachedRun is not null).ToList();
             if (peers.Count == 0)
             {
                 Store.RestoreStep = RestoreStep.Replaying;
@@ -349,9 +376,22 @@ internal sealed partial class SiteLogic
             Store.HwmUnknown = false;
         }
 
+        if (Store.RestoreStep == RestoreStep.PrunedHistory)
+        {
+            return Report(RestoreStep.PrunedHistory); // I-7: it does not replay for good.
+        }
+
         var buffered = Buffered();
         if (!Store.HighWaterMark.All(mark => Applied(mark.Key, buffered) >= mark.Value))
         {
+            // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
+            if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
+                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var low) && Received(mark.Key).Value + 1 < low.Value)))
+            {
+                Store.RestoreStep = RestoreStep.PrunedHistory;
+                return Report(RestoreStep.PrunedHistory);
+            }
+
             Store.RestoreStep = RestoreStep.Replaying;
             return Report(RestoreStep.Replaying);
         }

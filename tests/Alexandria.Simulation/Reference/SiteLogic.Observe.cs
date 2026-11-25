@@ -18,6 +18,12 @@ internal sealed partial class SiteLogic
         var fromBuffer = new List<DeliveredChange>();
         var applied = 0;
         stopped = false;
+        var released = ReleaseDeferred(fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
+        if (released.Count != 0)
+        {
+            Rejudge(null, fromBuffer, released);
+        }
+
         foreach (var node in (JsonArray)answer["Changes"]!)
         {
             var change = Wire.ReadChange(node!);
@@ -26,8 +32,14 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            delivered.Add(Admit(change, true, fromBuffer));
+            var outcome = Admit(change, true, fromBuffer);
+            delivered.Add(outcome);
             applied++;
+            if (outcome.Disposition is { Rejection: RejectionReason.AboveFence })
+            {
+                break; // D-5: the batch that meets a change above a fence stops there.
+            }
+
             if (fetch.StopAfterApplying is { } most && applied >= most)
             {
                 stopped = true;
@@ -107,8 +119,32 @@ internal sealed partial class SiteLogic
         var waiting = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub }).ToList();
         var accounted = stubs.Where(s => s.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToHashSet();
-        var unknownPurges = waiting.Where(r => !r.Deferred).ToList();
+        var unknownPurges = waiting; // D-10: a purge that waits as unknown or deferred for skew.
         bool Names(ChangeRecord purge, ChangeRecord other) => other.Envelope.PurgeScope.Entities.Contains(purge.Envelope.Entity);
+
+        var expunged = ExpungedNow();
+        var waitingNames = waiting.Select(w => w.Envelope.Entity).ToHashSet();
+        var unaccounted = RedactedMessages()
+            .Where(m => !m.Sources.Concat(m.Roots).Any(expunged.Contains) && !m.Sources.Concat(m.Roots).Any(waitingNames.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound)
+            .ToList();
+        if (unaccounted.Count != 0)
+        {
+            yield return new Alert(AlertKind.RedactionWithoutExpunge, true)
+            {
+                Subjects = new ValueSet<EntityRef>(unaccounted.SelectMany(m => m.Sources.Prepend(new EntityRef(EntityKind.Message, m.Message)))),
+                Changes = new ValueSet<ChangeRef>(unaccounted.Where(m => m.Creation is not null).Select(m => Ref(m.Creation!))),
+            };
+        }
+
+        var kept = HeldForEmbeddingSets();
+        if (kept.Count != 0)
+        {
+            yield return new Alert(AlertKind.RowKeptForEmbeddingSet, true)
+            {
+                Subjects = new ValueSet<EntityRef>(kept.Select(r => Payload.Reference(r.Body, "Source"))),
+                Changes = new ValueSet<ChangeRef>(kept.Select(Ref)),
+            };
+        }
 
         var held = stubs.Where(s => !accounted.Contains(s) && !waiting.Any(w => Names(w, s)) && RunTime - s.StoredRunTime > Context.Settings.LostHistoryBound).ToList();
         if (held.Count != 0)
@@ -123,7 +159,7 @@ internal sealed partial class SiteLogic
         // A change waiting for an entity named by a purge buffered as unknown is reported with that purge, not as lost history.
         var existing = Recomputation.ExistingInRows(Rows());
         var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
-            && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
+            && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
             && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
         if (waiters.Count != 0)
         {
@@ -183,7 +219,21 @@ internal sealed partial class SiteLogic
         };
     }
 
-    /// <summary>X-3: a peer is current when replication with it is enabled, a pull completed within the freshness window, the applied watermarks cover its heads, and nothing from it is buffered.</summary>
+    /// <summary>
+    /// K-1: an acknowledgement counts only while the incarnation of the peer that reported it is the peer's current one as this site
+    /// knows it, and only while the incarnation of this site that recorded it is current. A site that holds no row yet for the peer's
+    /// site knows no incarnation of it to be retired and counts none until the row arrives.
+    /// </summary>
+    private bool AcknowledgementCounts(SiteId site, PeerRecord record) =>
+        record.AcknowledgedBy is { } by && record.AcknowledgedUnder == Store.Incarnation
+        && Store.CurrentIncarnations.TryGetValue(site, out var current) && current.Incarnation == by;
+
+    /// <summary>
+    /// X-3: a peer is current when replication with it is enabled, a pull has completed within the freshness window on both clocks (not
+    /// stamped later than this site's wall clock), by the incarnation now current at this site and answered by the peer's current one,
+    /// the applied watermarks cover the heads it reported, and nothing from it is buffered (an embedding set waiting under step 9 apart).
+    /// A site opened isolated or in maintenance treats no peer as current.
+    /// </summary>
     private PeerView PeerViewOf(SiteId peer, PeerRecord record, List<ChangeRecord> buffered) => new(peer, record.Status)
     {
         LastSuccessAt = record.LastSuccessAt,
@@ -191,9 +241,14 @@ internal sealed partial class SiteLogic
         ReportedHeads = new ValueMap<OriginStream, Sequence>(record.ReportedHeads),
         ReportedRules = record.ReportedRules,
         IsCurrent = record.Status == PeerStatus.Enabled
-            && record.LastSuccessAt is { } last && Now - last <= Context.Settings.FreshnessWindow
-            && record.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value)
-            && !buffered.Any(r => r.Envelope.Coordinates.Origin == peer),
+            && Store.Mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated)
+            && record.LastSuccessAt is { } last && last <= Now && Now - last <= Context.Settings.FreshnessWindow
+            && record.Pending is null // X-3: a pull answered and stopped part-way makes no peer current.
+            && record.PullDoneRun is { } run && RunTime - run <= Context.Settings.FreshnessWindow
+            && record.PullDoneUnder == Store.Incarnation
+            && Store.CurrentIncarnations.TryGetValue(peer, out var current) && current.Incarnation == record.PullDoneBy
+            && record.PullDoneHeads.All(h => Applied(h.Key, buffered) >= h.Value)
+            && !buffered.Any(r => HoldsWatermark(r) && r.Envelope.Coordinates.Origin == peer),
     };
 
     public SiteReport Report()
@@ -208,12 +263,17 @@ internal sealed partial class SiteLogic
             // X-2, D-10: a stub whose scope a purge buffered as unknown names is reported with that purge.
             var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).Select(r => r.Envelope.Entity).ToHashSet();
             var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(purgesWaiting.Contains));
-            alerts.Add(new Alert(AlertKind.BufferedUnknown, true) { Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Select(Ref)) });
+            var redacted = RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(purgesWaiting.Contains)).ToList(); // D-10: a redaction no expunge yet accounts for is reported with the purge that waits.
+            alerts.Add(new Alert(AlertKind.BufferedUnknown, true)
+            {
+                Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!)).Select(Ref)),
+                Subjects = new ValueSet<EntityRef>(redacted.Where(m => m.Creation is null).Select(m => new EntityRef(EntityKind.Message, m.Message))),
+            });
         }
 
         var existing = Recomputation.ExistingInRows(Rows());
         var lost = buffered
-            .Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build) && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound)
+            .Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build) && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound)
             .Where(r => !Recomputation.MissingDependencies(r.Envelope, existing).Any(m => buffered.Any(p => p.Envelope.Operation == OperationKind.Purge && p.Envelope.Entity == m))) // D-10: reported with the purge it waits for.
             .ToList();
         if (lost.Count != 0)
@@ -240,6 +300,11 @@ internal sealed partial class SiteLogic
         if (rejected.Count != 0)
         {
             alerts.Add(new Alert(AlertKind.ChangeRejected, true) { Changes = new ValueSet<ChangeRef>(rejected) });
+        }
+
+        if (Store.RestoreStep == RestoreStep.PrunedHistory)
+        {
+            alerts.Add(new Alert(AlertKind.PrunedHistory, true)); // Restore step 3: stands while the restore is stopped there.
         }
 
         foreach (var (peer, record) in Store.Peers.Where(p => p.Value.RefusedAsNotRegistered))

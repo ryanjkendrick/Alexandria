@@ -12,7 +12,7 @@ namespace Alexandria.Replication.Tests.Product;
 // watermark and raises no alert of D-10, but its change row is kept, and pruning, which takes each
 // stream from its start, keeps every row above it too. The hold is reported, with the set and its
 // source, once the row is acknowledged by every peer and past the minimum age on both clocks, until
-// the set leaves the buffer. The report has no kind in the contract, so the site is driven directly.
+// the set leaves the buffer. The site is driven directly, to measure the report to the tick.
 public sealed class PruningHoldTests
 {
     private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
@@ -49,7 +49,7 @@ public sealed class PruningHoldTests
         a.Clock.Advance(Tick + Tick);
         var held = Assert.Single((await a.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.PruningHeldByWaitingSet);
         Assert.Equal(set.Id, Assert.Single(held.Changes).Id);
-        Assert.Equal(new HashSet<EntityRef> { new(EntityKind.EmbeddingSet, set.EntityId), source }, held.Subjects.ToHashSet());
+        Assert.Equal(new[] { source }, held.Subjects);
         Assert.Equal(DirectSite.SiteB, held.Origin);
 
         b.Clock.Advance(PastTheAge);

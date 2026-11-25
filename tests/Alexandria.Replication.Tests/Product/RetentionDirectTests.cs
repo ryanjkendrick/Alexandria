@@ -11,9 +11,9 @@ namespace Alexandria.Replication.Tests.Product;
 
 // Retention between two sites driven directly, for what the contract cannot express: which buffered
 // changes hold a peer back from being current (X-3, decision 44); a retention pass stopped part way
-// (X-7); the retention of activity audit events, which has no job or setting in the contract (K-3);
-// the report of a redaction no expunge accounts for, which has no alert there (D-10, decision 43);
-// and a responder that will not serve across what it pruned (K-1, restore step 3).
+// (X-7); the retention of activity audit events, which has no setting for its period in the contract
+// (K-3); the report of a redaction no expunge accounts for, at the tick (D-10, decision 43); and a
+// responder that will not serve across what it pruned (K-1, restore step 3).
 public sealed class RetentionDirectTests
 {
     private static readonly TimeSpan PastTheAge = TimeSpan.FromDays(91);
@@ -192,7 +192,8 @@ public sealed class RetentionDirectTests
     // that pruning keeps its change while the report reads it, and stops there): m drew on p; A
     // writes x after it and then expunges p, which redacts m's change; B takes m redacted and x, and
     // not the purge. One tick short of the bound nothing is reported; one tick past, the redaction
-    // is, with m's sources. 91 days on, pruning at B takes the stream's rows before m and keeps m and
+    // is, naming m and its prompt source, not the page the source belongs to. 91 days on, pruning
+    // at B takes the stream's rows before m and keeps m and
     // x after it; once the purge arrives the report clears and m goes.
     [Fact]
     public async Task A_redaction_no_expunge_accounts_for_is_reported_past_the_bound_and_its_change_is_kept_until_the_expunge_arrives()
@@ -222,8 +223,7 @@ public sealed class RetentionDirectTests
         b.Clock.Advance(Tick + Tick);
         var alert = Assert.Single((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
         Assert.Equal(m.Id, Assert.Single(alert.Changes).Id);
-        Assert.Contains(revision, alert.Subjects);
-        Assert.Contains(page, alert.Subjects);
+        Assert.Equal(new HashSet<EntityRef> { message, revision }, alert.Subjects.ToHashSet());
 
         b.Clock.Advance(PastTheAge);
         var pruned = (await b.Site.PruneChangeLog(Cancel)).Pruned;
@@ -273,7 +273,7 @@ public sealed class RetentionDirectTests
         Assert.DoesNotContain((await seeded.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
         a.Clock.Advance(Tick + Tick);
         var alert = Assert.Single((await seeded.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.RedactionWithoutExpunge);
-        Assert.Equal(new HashSet<EntityRef> { message, revision, page }, alert.Subjects.ToHashSet());
+        Assert.Equal(new HashSet<EntityRef> { message, revision }, alert.Subjects.ToHashSet());
         Assert.Empty(alert.Changes);
     }
 

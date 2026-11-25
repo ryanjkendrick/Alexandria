@@ -10,6 +10,9 @@ namespace Alexandria.Simulation.Reference;
 /// <summary>One incarnation a site reports: current with its adoption HLC, or retired with its fence, and the head it holds.</summary>
 internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, bool IsCurrent, Hlc? Hlc, Sequence? Fence, Sequence Head)
 {
+    /// <summary>I-7, K-1: where the reporting site serves the stream from: its lowest row, or the sequence after its head when it holds no row.</summary>
+    public Sequence Low { get; init; } = new(1);
+
     public OriginStream Stream => new(Site, Incarnation);
 
     public JsonObject ToJson()
@@ -20,6 +23,7 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
             ["I"] = Incarnation.Value.ToString("D", CultureInfo.InvariantCulture),
             ["C"] = IsCurrent,
             ["Head"] = Head.Value,
+            ["Low"] = Low.Value,
         };
         if (Hlc is { } hlc)
         {
@@ -40,7 +44,10 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
         (bool)node["C"]!,
         node["Hlc"] is { } hlc ? Payload.ReadHlc(hlc) : null,
         node["Fence"] is { } fence ? new Sequence((long)fence) : null,
-        new Sequence((long)node["Head"]!));
+        new Sequence((long)node["Head"]!))
+    {
+        Low = node["Low"] is { } low ? new Sequence((long)low) : new Sequence(1),
+    };
 }
 
 /// <summary>What a seed export carries: replicated rows, the cursors to start from, and what the exporter knows of incarnations.</summary>
@@ -132,9 +139,16 @@ internal sealed partial class SiteLogic
     /// <summary>What this site knows of incarnations, with the heads it holds.</summary>
     public List<IncarnationEntry> Entries() =>
     [
-        .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation)))),
-        .. Store.Retired.OrderBy(e => e.Value.Site).ThenBy(e => e.Key).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key)))),
+        .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)) }),
+        .. Store.Retired.OrderBy(e => e.Value.Site).ThenBy(e => e.Key).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)) }),
     ];
+
+    /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
+    private Sequence ServedFrom(OriginStream stream)
+    {
+        var rows = Store.Records.Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected }).Select(r => r.Envelope.Coordinates.Sequence.Value).ToList();
+        return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
+    }
 
     /// <summary>
     /// I-5, in its fixed order: (1) merge the incoming retired map into the local one, each fence the
@@ -193,6 +207,7 @@ internal sealed partial class SiteLogic
             ["Kind"] = kind,
             ["Wall"] = Now.UtcTicks,
             ["Rules"] = RulesJson(),
+            ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture), // K-1: a report is credited to the incarnation the reporting instance writes under.
             ["Acks"] = Payload.WriteMap(Streams().Select(s => KeyValuePair.Create(s, Applied(s, buffered)))),
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
@@ -246,9 +261,18 @@ internal sealed partial class SiteLogic
 
             peer.BelowMinimum = false;
 
-            peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
             fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
+
+            // K-1: a report is kept only from the incarnation this site knows as the peer's current one, once it has merged what the request says of incarnations.
+            var by = request["By"] is { } named ? new IncarnationId(Guid.Parse((string)named!)) : (IncarnationId?)null;
+            if (by is { } reporter && (!Store.CurrentIncarnations.TryGetValue(caller, out var known) || known.Incarnation == reporter))
+            {
+                peer.Acknowledged = Payload.ReadMap((JsonObject)request["Acks"]!).ToDictionary(e => e.Key, e => e.Value);
+                peer.AcknowledgedBy = reporter;
+                peer.AcknowledgedUnder = Store.Incarnation;
+                peer.ReportedRules = theirs; // X-3: the rule version is the peer's latest report, the one in its own request if that came later.
+            }
         }
 
         return new JsonObject
@@ -257,8 +281,33 @@ internal sealed partial class SiteLogic
             ["Wall"] = Now.UtcTicks,
             ["Rules"] = RulesJson(),
             ["Fenced"] = fenced,
+            ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture),
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
+    }
+
+    /// <summary>
+    /// X-3: a pull has completed when the peer has answered it and this site has applied up to the heads the peer reported in it;
+    /// it is recorded with the incarnation of this site that completed it and the peer's that answered, on both clocks.
+    /// </summary>
+    public void CompletePull(SiteId peerSite)
+    {
+        if (!Store.Peers.TryGetValue(peerSite, out var peer) || peer.Pending is not { } pending)
+        {
+            return;
+        }
+
+        var buffered = Buffered();
+        if (pending.Heads.All(h => Applied(h.Key, buffered) >= h.Value))
+        {
+            peer.LastSuccessAt = Now;
+            peer.PullDoneRun = RunTime;
+            peer.PullDoneUnder = Store.Incarnation;
+            peer.PullDoneBy = pending.By;
+            peer.PullDoneHeads = new Dictionary<OriginStream, Sequence>(pending.Heads);
+            peer.ReportedRules = pending.Rules;
+            peer.Pending = null;
+        }
     }
 
     /// <summary>I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds.</summary>
@@ -268,7 +317,11 @@ internal sealed partial class SiteLogic
         var after = (long)request["After"]!;
         var through = Math.Min((long)request["Through"]!, Received(stream).Value);
         var limit = (int)(long)request["Limit"]!;
+
+        // I-7, K-1: a request from below the lowest row is answered with nothing: no batch crosses a gap.
+        var gap = after + 1 < ServedFrom(stream).Value;
         var changes = Store.Records
+            .Where(r => !gap)
             .Where(r => r.Stream == stream && r.Disposition is not { Kind: DispositionKind.Rejected })
             .Where(r => r.Envelope.Coordinates.Sequence.Value > after && r.Envelope.Coordinates.Sequence.Value <= through)
             .OrderBy(r => r.Envelope.Coordinates.Sequence)
@@ -319,9 +372,20 @@ internal sealed partial class SiteLogic
             peer.RefusedAsNotRegistered = false;
             peer.BelowMinimum = false;
             Store.DeregisteredByPeer = false;
-            peer.LastSuccessAt = Now;
-            peer.ReportedRules = ReadRules(answer["Rules"]!);
-            peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+            peer.LastReachedRun = RunTime;
+
+            // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
+            // an answer from any other instance delivers its changes and records nothing of the peer.
+            var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
+            if (answeredBy is { } incarnation && Store.CurrentIncarnations.TryGetValue(peerSite, out var current) && current.Incarnation == incarnation)
+            {
+                peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+                peer.Pending = new PendingPull(incarnation, peer.ReportedHeads, ReadRules(answer["Rules"]!));
+            }
+            else
+            {
+                peer.Pending = null;
+            }
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.
@@ -334,6 +398,7 @@ internal sealed partial class SiteLogic
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
+        peer?.Pruned.Clear();
         foreach (var entry in entries.OrderBy(e => e.Stream))
         {
             if (entry.Stream == CurrentStream)
@@ -345,6 +410,12 @@ internal sealed partial class SiteLogic
             var after = Received(entry.Stream);
             if (after < through)
             {
+                if (after.Value + 1 < entry.Low.Value)
+                {
+                    peer?.Pruned[entry.Stream] = entry.Low; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
+                    continue;
+                }
+
                 streams.Add(new StreamExtent(entry.Stream, after, through));
             }
         }
