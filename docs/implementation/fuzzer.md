@@ -186,6 +186,9 @@ while it stands.
 | 27 | `SetCredential(A, user, password)` | a salted PBKDF2 hash | an unsalted SHA-256 | none: each implementation's encoding | none | E7 |
 | 28 | `CreatePage(B)`, `Converge`, `AddRevision(B)`, forged second write of it delivered to A before A holds the revision | buffered for the missing revision | rejected as a second write | D-7 order: dependencies (step 4) before the change's own rule (R-5) | model | not excused |
 | 29 | `ExportSeed(B)`, `SeedSite(seed, rebuild A)` | B, the responder of A's catch-up, learns A's new incarnation and retires the old | B still shows A's old incarnation | I-8 "every pull request carries the puller's current incarnation and its retired map ... which the responder merges" | model | not excused |
+| 30 | the age-and-jobs macro: 91 days, settle, prune | A prunes its `SiteInitialised` row | has no such row | disagreement 2 again | model | E3 (the pruned build row) |
+| 31 | the derived set-up: `CreateModelProfile(A, embedding, space s)`; `SetEmbeddingRole` | the profile's creation lists no dependency; the site's update of its own row lists none and no actor | lists the space; lists the site row and the administrator | D-1 (the list); the actor of a site's own row (not said) | to rule | excuse D31 |
+| 32 | `CreateProject(A)`, `Settle`, `CreatePage(B)`, `Settle`, forged lost history of the page at B | B's `OldestHeldBackByPeer` is empty | A at 00:00:00 | the contract: "per peer, the age of the oldest change it is holding back" | contract silent | excuse D32 (the whole figure) |
 
 ## Coverage counters
 
@@ -214,7 +217,7 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 
 What this package did not reach, said plainly:
 
-- **Most disagreements are found, not excused.** Twelve of the twenty-nine are excused or guarded so
+- **Most disagreements are found, not excused.** Fifteen of the thirty-two are excused or guarded so
   that the search could go on; the others are reported and their seeds are left out of the fixed set.
   The comparison of product and model stops, in each history, at its first disagreement that no
   excuse covers, so a history that meets one early compares little after it.

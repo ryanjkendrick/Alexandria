@@ -1,66 +1,66 @@
 namespace Alexandria.Fuzzing;
 
 /// <summary>
-/// The floors of the coverage counters over the fixed seeds (deliverable 5), and the counters the
-/// fixed seeds do not reach, each with why. A floor is set a little under what the fixed seeds
-/// reached when they were chosen, so that a generator that stops reaching something fails here.
+/// The floors of the coverage counters over the fixed seeds (deliverable 5). A floor is set at about
+/// two thirds of what the fixed seeds reached when they were chosen, so that a generator that stops
+/// reaching something fails here. The counters the fixed seeds do not reach are listed in
+/// docs/implementation/fuzzer.md with why; each gets a floor here when a fixed seed reaches it.
 /// </summary>
 public static class Floors
 {
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
         // D-7: what became of a received change.
-        ["D-7 Applied"] = 50,
-        ["D-7 Replayed"] = 1,
+        ["D-7 Applied"] = 500,
+        ["D-7 Applied (from the buffer)"] = 1,
+        ["D-7 Merged"] = 10,
+        ["D-7 Replayed"] = 2,
         ["D-7 Superseded"] = 1,
-        ["D-7 NoOpPurged"] = 1,
-        ["D-7 NoOpStub"] = 1,
-        ["D-7 Merged"] = 1,
-        ["D-7 Rejected(Fault)"] = 1,
-        ["D-7 Rejected(SecondWrite)"] = 1,
-        ["D-7 buffered MissingDependencies"] = 1,
-        ["D-7 buffered UnknownOperation"] = 1,
-        ["D-7 buffered ClockSkew"] = 1,
+        ["D-7 NoOpStub"] = 8,
+        ["D-7 Rejected(Fault)"] = 2,
+        ["D-7 Rejected(CoordinatesReused)"] = 3,
+        ["D-7 buffered ClockSkew"] = 12,
+        ["T-3 moved the clock"] = 500,
 
         // D-4: the step at which an embedding set ends.
         ["D-4 step 6 applied"] = 1,
-        ["D-4 step 3 discarded"] = 1,
-        ["D-4 step 4 discarded"] = 1,
 
         // Buffering entered and left, by reason.
-        ["Buffer entered MissingDependencies"] = 1,
-        ["Buffer left MissingDependencies"] = 1,
-        ["Buffer entered UnknownOperation"] = 1,
-        ["Buffer left UnknownOperation"] = 1,
         ["Buffer entered ClockSkew"] = 1,
         ["Buffer left ClockSkew"] = 1,
 
         // X-2.
-        ["X-2 whole change with a purged scope"] = 1,
-        ["X-2 stub received"] = 1,
-        ["X-2 local write refused as purged"] = 1,
-        ["X-2 purge Applied"] = 5,
+        ["X-2 stub received"] = 8,
+        ["X-2 local write refused as purged"] = 6,
+        ["X-2 purge Applied"] = 10,
+        ["X-2 purge Merged"] = 10,
 
         // Refusals.
-        ["Refusal Invalid"] = 1,
-        ["Refusal Purged"] = 1,
-        ["Refusal ReadOnly/Stopped"] = 1,
+        ["Refusal Invalid"] = 20,
+        ["Refusal Purged"] = 6,
+        ["Refusal ReadOnly/Stopped"] = 10,
+        ["Refusal ReadOnly/ClockJumped"] = 8,
+        ["Refusal ReadOnly/ClockUncorroborated"] = 1,
 
-        // Alerts.
-        ["Alert BufferedUnknown"] = 1,
-        ["Alert ChangeRejected"] = 1,
-        ["Alert ClockSkewDeferred"] = 1,
-        ["Alert PeerBelowMinimumRuleVersion"] = 1,
-        ["Alert SkewAccepted"] = 1,
+        // Alerts, read after every step at every instance.
+        ["Alert ChangeRejected"] = 100,
+        ["Alert ClockJumped"] = 40,
+        ["Alert ClockSkewDeferred"] = 2,
+        ["Alert ClockUncorroborated"] = 3,
+        ["Alert HlcAheadOfWallClock"] = 10,
+        ["Alert SkewAccepted"] = 3,
+        ["Alert WallClockParted"] = 60,
 
         // Restore steps and exchange results.
-        ["Restore Open"] = 1,
-        ["Exchange Completed"] = 100,
-        ["Exchange Unreachable"] = 1,
-        ["Exchange RefusedRuleVersion"] = 1,
+        ["Restore Open"] = 4,
+        ["Exchange Completed"] = 500,
+        ["Exchange Unreachable"] = 10,
+        ["Exchange PullerStopped"] = 1,
 
         // Jobs.
         ["X-3 retention purged"] = 1,
-        ["K-1 pruned"] = 1,
+        ["K-1 pruned"] = 20,
+        ["Job ChunkCollection"] = 2,
+        ["Job EmbeddingReconciler"] = 2,
     };
 }

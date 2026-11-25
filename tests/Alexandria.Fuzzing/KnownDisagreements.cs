@@ -184,8 +184,8 @@ public static partial class KnownDisagreements
     /// <summary>
     /// Disagreement 14 (R-1, N-2 rows keyed by their owner): a project's model policy created by a write
     /// of one of its registers. The product stamps every register of the new row with the write's HLC and
-    /// names the policy as the target of its audit event; the model leaves the register not written with
-    /// a zero HLC and names the project. Covers a policy row or its audit event differing only so.
+    /// names the policy (or a profile's access row) as the target of its audit event; the model leaves the
+    /// register not written with a zero HLC and names the project (or the profile). Covers a policy row or its audit event differing only so.
     /// </summary>
     public static KnownDisagreement PolicyCreation { get; } = new(
         "D14-policy-row-created-by-one-register",
@@ -264,8 +264,22 @@ public static partial class KnownDisagreements
         line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null,
         line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null);
 
+    /// <summary>
+    /// Disagreement 26 (P-9): when a site's build raises its minimum compatible rule version above what
+    /// its peer last reported, the product raises PeerBelowMinimumRuleVersion at once, from that report;
+    /// the model at the next exchange. Covers that alert standing in the product alone.
+    /// </summary>
+    public static KnownDisagreement BelowMinimumAtOnce { get; } = new(
+        "D26-below-minimum-alert-at-once",
+        _ => null,
+        _ => null)
+    {
+        ProductAlone = line => line.StartsWith("Report.Alerts[]", StringComparison.Ordinal) && line.Contains("Kind=PeerBelowMinimumRuleVersion,", StringComparison.Ordinal),
+    };
+
     public static IReadOnlyList<KnownDisagreement> All { get; } =
     [
+        BelowMinimumAtOnce,
         OldestHeldBack,
         DerivedRowDependencies,
         OutputHashEncoding,
@@ -326,9 +340,11 @@ public static partial class KnownDisagreements
             return RegisterClock().Replace(line, string.Empty);
         }
 
-        if (line.Contains("Action=\"PermissionChanged\"", StringComparison.Ordinal) && line.Contains("Target=ProjectModelPolicy:", StringComparison.Ordinal) == product)
+        var keyedByOwner = line.Contains("Target=ProjectModelPolicy:", StringComparison.Ordinal) || line.Contains("Target=ModelProfileAccess:", StringComparison.Ordinal);
+        if (line.Contains("Action=\"PermissionChanged\"", StringComparison.Ordinal) && keyedByOwner == product)
         {
-            return line.Replace("Target=ProjectModelPolicy:", "Target=Project:", StringComparison.Ordinal);
+            return line.Replace("Target=ProjectModelPolicy:", "Target=Project:", StringComparison.Ordinal)
+                .Replace("Target=ModelProfileAccess:", "Target=ModelProfile:", StringComparison.Ordinal);
         }
 
         return null;

@@ -26,9 +26,9 @@ if (Test-Path $tree) { Remove-Item -Recurse -Force $tree }
 New-Item -ItemType Directory -Force $tree | Out-Null
 
 # The committed tree, without the repository: the copy is built and patched, never committed.
-$archive = Join-Path $Out 'tree.tar'
-git -C $root archive --format=tar -o $archive HEAD
-tar -xf $archive -C $tree
+$archive = Join-Path $Out 'tree.zip'
+git -C $root archive --format=zip -o $archive HEAD
+Expand-Archive -Path $archive -DestinationPath $tree
 Remove-Item $archive
 
 function Invoke-Fuzzer([string] $name, [string] $comparisons, [string] $seeds) {
