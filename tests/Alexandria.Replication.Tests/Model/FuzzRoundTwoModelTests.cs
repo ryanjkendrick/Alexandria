@@ -354,6 +354,79 @@ public sealed class FuzzRoundTwoModelTests
         Assert.True((await w.Registers(w.B)).ModelProfiles.ContainsKey(profile.Value.Id));
     }
 
+    // ---- D-1: a local write naming an entity the site neither holds nor has purged ---------------------
+
+    [RuleFact("D-1")]
+    public async Task D1_a_conversation_whose_project_scope_names_a_project_the_site_does_not_hold_is_refused_as_invalid()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var unheld = new EntityRef(EntityKind.Project, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000017c1")));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "held", "Held"))).Value;
+
+        (await w.Act(new CreateConversation(w.A, w.Admin, ConversationKind.Documents) { ProjectScope = new ValueList<EntityRef>([unheld]) })).AssertRefused(RefusalKind.Invalid);
+
+        await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.Documents) { ProjectScope = new ValueList<EntityRef>([project]) });
+    }
+
+    [RuleFact("D-1")]
+    public async Task D1_a_message_naming_a_model_profile_the_site_does_not_hold_is_refused_as_invalid()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.General))).Value;
+        var unheld = new EntityRef(EntityKind.ModelProfile, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000017c2")));
+
+        (await w.Act(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "answer") { ModelProfile = unheld })).AssertRefused(RefusalKind.Invalid);
+
+        var held = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat-model")))).Value;
+        await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "answer") { ModelProfile = held });
+    }
+
+    // A prompt source, a citation or the page of one that the site never held and has not purged is
+    // refused; once the page is purged the same message is stored.
+    [RuleFact("D-1", "X-7")]
+    public async Task D1_a_message_naming_a_source_or_a_citation_the_site_neither_holds_nor_has_purged_is_refused_and_its_purged_twin_is_stored()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.Documents))).Value;
+        var unheldPage = new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000017c3")));
+        var unheldRevision = new EntityRef(EntityKind.PageRevision, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000017c4")));
+        var unheldGeneration = new EntityRef(EntityKind.DerivationGeneration, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000017c5")));
+
+        (await w.Act(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "a")
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(unheldRevision, unheldPage)]),
+        })).AssertRefused(RefusalKind.Invalid);
+        (await w.Act(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "b")
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, unheldPage)]),
+        })).AssertRefused(RefusalKind.Invalid);
+        (await w.Act(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "c")
+        {
+            Citations = new ValueList<CitationSpec>([new CitationSpec(revision, page, unheldGeneration, 0, "quoted")]),
+        })).AssertRefused(RefusalKind.Invalid);
+
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"));
+
+        var twin = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "twin")
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+        });
+        Assert.True((await w.Registers(w.A)).Messages[twin.Value.Id].IsRedacted, "X-7: a message drawn on an expunged page is stored redacted.");
+    }
+
+    [RuleFact("D-1", "G-2")]
+    public async Task D1_setting_the_active_chunking_configuration_to_one_the_site_does_not_hold_is_refused_as_invalid()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var unheld = new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000017c6"));
+
+        (await w.Act(new SetGlobalSetting(w.A, w.Admin, SettingKeys.ActiveChunkingConfigurationId, unheld.ToString()))).AssertRefused(RefusalKind.Invalid);
+
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)))).Value;
+        await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, SettingKeys.ActiveChunkingConfigurationId, configuration.Id.ToString()));
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 }

@@ -735,6 +735,14 @@ internal sealed partial class SiteLogic
 
     private WriteOutcome<EntityRef> CreateConversation(CreateConversation write)
     {
+        // D-1: a local write that names an entity the site does not hold, and has not purged, is refused as invalid.
+        var held = Recomputation.ExistingInRows(Rows());
+        var gone = PurgedNow();
+        if (write.ProjectScope is { } scope && scope.Any(p => !held.Contains(p) && !gone.Contains(p)))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
         var tx = Begin(write.Actor);
         var id = NewId();
         var conversation = new EntityRef(EntityKind.Conversation, id);
@@ -757,7 +765,10 @@ internal sealed partial class SiteLogic
         var known = Recomputation.ExistingInRows(Rows());
         var purged = PurgedNow();
         bool Held(EntityRef e) => known.Contains(e) || purged.Contains(e);
-        if ((write.InReplyTo is { } reply && !Held(reply)) || write.PromptSources.Any(p => !Held(p.Root) || !(Held(p.Source) || purged.Contains(p.Root))) || write.Citations.Any(c => !Held(c.Root) || !(Held(c.Source) || purged.Contains(c.Root))))
+        var generations = Rows().Generations;
+        if ((write.ModelProfile is { } profile && !Held(profile))
+            || write.Citations.Any(c => !generations.ContainsKey(c.Generation.Id) && !purged.Contains(c.Generation) && !purged.Contains(c.Source) && !purged.Contains(c.Root))
+            || (write.InReplyTo is { } reply && !Held(reply)) || write.PromptSources.Any(p => !Held(p.Root) || !(Held(p.Source) || purged.Contains(p.Root))) || write.Citations.Any(c => !Held(c.Root) || !(Held(c.Source) || purged.Contains(c.Root))))
         {
             return Refused<EntityRef>(RefusalKind.Invalid); // a local write that names an entity the site does not hold is refused as invalid.
         }
