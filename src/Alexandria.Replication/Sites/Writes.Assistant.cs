@@ -24,12 +24,20 @@ public sealed record MessageRequest(EntityId Conversation, MessageRole Role, str
     public EntityId? ModelProfile { get; init; }
 }
 
-/// <summary>Creates a model profile (replicated; retired, never deleted, R-3).</summary>
+/// <summary>
+/// Creates a model profile (replicated; retired, never deleted, R-3). An embedding profile names
+/// a space this site holds: a local write that names an entity the site does not hold is refused as
+/// invalid (decision 48). A replicated creation naming a space not yet arrived still applies (D-1
+/// lists no space), its reference ineffective until the space arrives.
+/// </summary>
 public sealed class CreateModelProfileWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, ProfileRequest request)
     : LocalWrite<EntityRef>(environment, runTime)
 {
-    protected override Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
-        Task.FromResult(request.Name is null || request.ModelIdentity is null ? WriteRefusal.Invalid : null);
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+        request.Name is null || request.ModelIdentity is null
+            || (request.EmbeddingSpace is { } space && await reader.Find<EmbeddingSpaceRow>(space, cancellationToken) is null)
+            ? WriteRefusal.Invalid
+            : null;
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
@@ -154,8 +162,24 @@ public sealed class CreateConversationWrite(
     SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, ConversationKind kind, string title, ValueList<EntityId>? projectScope)
     : LocalWrite<EntityRef>(environment, runTime)
 {
-    protected override Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
-        Task.FromResult(title is null ? WriteRefusal.Invalid : null);
+    /// <summary>Its project scope names projects this site holds (decision 48).</summary>
+    protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+    {
+        if (title is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        foreach (var project in projectScope ?? ValueList<EntityId>.Empty)
+        {
+            if (await reader.Find<ProjectRow>(project, cancellationToken) is null)
+            {
+                return WriteRefusal.Invalid;
+            }
+        }
+
+        return null;
+    }
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
@@ -186,9 +210,20 @@ public sealed class AddMessageWrite(SiteEnvironment environment, Func<RunningTim
             return WriteRefusal.Invalid;
         }
 
-        return request.InReplyTo is { } question && (await reader.Find<MessageRow>(question, cancellationToken))?.ConversationId != request.Conversation
-            ? WriteRefusal.Invalid
-            : null;
+        if (request.InReplyTo is { } question && (await reader.Find<MessageRow>(question, cancellationToken))?.ConversationId != request.Conversation)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        // Its model profile is one this site holds (decision 48). Its prompt sources and citations are
+        // not checked: a message may draw on a source purged here meanwhile, and is then stored
+        // redacted or with its quoted text blanked (X-5, X-7).
+        if (request.ModelProfile is { } profile && await reader.Find<ModelProfileRow>(profile, cancellationToken) is null)
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        return null;
     }
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)

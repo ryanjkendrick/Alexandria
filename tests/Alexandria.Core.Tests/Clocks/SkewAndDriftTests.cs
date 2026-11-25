@@ -56,6 +56,21 @@ public class SkewAndDriftTests
         Assert.Equal(counter.Evidence, carried.Evidence);
     }
 
+    // T-8 (decision 48, the fuzzer's 13): the origin named is that of the event that last carried the
+    // clock ahead in time. This site's own stamp, made while its wall clock was ahead, put its clock
+    // where it is, and its wall clock is now behind; a received change at that same physical time,
+    // one logical step higher, moves the clock and leaves this site named.
+    [Fact]
+    public void A_received_change_that_raises_only_the_logical_counter_leaves_this_site_named_when_its_own_stamp_carried_the_clock()
+    {
+        var ownStamp = Counter(Hlc(WallMs + 90_000, site: SiteLow)) with { ClockAheadOrigin = SiteLow };
+
+        var received = ownStamp.Observed(Hlc(WallMs + 90_000, 1, SiteHigh), Wall);
+
+        Assert.Equal(Hlc(WallMs + 90_000, 1, SiteHigh), received.LastHlc);
+        Assert.Equal(SiteLow, received.ClockAheadOrigin);
+    }
+
     [Fact]
     public void A_stamp_from_the_wall_clock_makes_this_site_the_origin_and_a_stamp_on_the_logical_counter_does_not()
     {
