@@ -73,10 +73,15 @@ public sealed partial class ExchangeTests
         pair.B.Clock.Advance(Ninety - TimeSpan.FromMilliseconds(1));
         Assert.Contains((await pair.B.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.SkewAccepted);
 
+        // Decision 47: it stands until the wall clock has passed the audit event's HLC, so through
+        // the millisecond of that HLC, and is gone a millisecond later.
         pair.B.Clock.Advance(TimeSpan.FromMilliseconds(1));
         report = await pair.B.Site.ObserveReport(Cancel);
-        Assert.DoesNotContain(report.Alerts, a => a.Kind == SiteAlertKind.SkewAccepted);
+        Assert.Contains(report.Alerts, a => a.Kind == SiteAlertKind.SkewAccepted);
         Assert.Equal(TimeSpan.Zero, report.HlcAheadOfWallClock);
+
+        pair.B.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        Assert.DoesNotContain((await pair.B.Site.ObserveReport(Cancel)).Alerts, a => a.Kind == SiteAlertKind.SkewAccepted);
     }
 
     [Fact]

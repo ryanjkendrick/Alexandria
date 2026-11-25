@@ -638,6 +638,11 @@ internal sealed partial class SiteLogic
         return tx.Done(default(Done));
     }
 
+    /// <summary>N-2: whether a principal is a directory principal, from a creation this site holds or held.</summary>
+    private bool IsDirectoryPrincipal(EntityId id) =>
+        Store.DirectoryPrincipals.Contains(id)
+        || Store.Records.Any(r => r.Envelope.EntityType == EntityKind.Principal && r.Envelope.EntityId == id && r.Envelope.Payload is not null && Payload.Has(r.Body, "Provider"));
+
     private WriteOutcome<EntityRef> SetMember(SetMember write)
     {
         var seen = See();
@@ -648,7 +653,7 @@ internal sealed partial class SiteLogic
         {
             Relation.ProjectMembership r when Has(r.Project) && Has(r.Principal) =>
                 (EntityKind.ProjectMembership, RowIds.Relation("ProjectMembership", Payload.Ref(r.Project), Payload.Ref(r.Principal)), r.Project, r.Principal, "Role", r.Role.ToString(), [r.Project]),
-            Relation.LocalGroupMembership r when Has(r.Group) && Has(r.Member) =>
+            Relation.LocalGroupMembership r when Has(r.Group) && Has(r.Member) && !IsDirectoryPrincipal(r.Group.Id) =>
                 (EntityKind.LocalGroupMembership, RowIds.Relation("LocalGroupMembership", Payload.Ref(r.Group), Payload.Ref(r.Member)), r.Group, r.Member, "Flag", r.IsMember, []),
             Relation.LabelAssignment r when Has(r.Label) && Has(r.Target) && ProjectOf(seen, r.Target) is not null =>
                 (EntityKind.LabelAssignment, RowIds.Relation("LabelAssignment", Payload.Ref(r.Label), Payload.Ref(r.Target)), r.Label, r.Target, "Flag", r.IsAssigned, [r.Target]),

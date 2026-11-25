@@ -334,7 +334,7 @@ internal static class Projections
         var sources = new Dictionary<EntityId, SourceProjection>();
         bool ProjectIsLive(EntityRef project) => projects.TryGetValue(project.Id, out var p) && !p.IsDeleted;
 
-        foreach (var revision in rows.Revisions.Values)
+        foreach (var revision in rows.Revisions.Values.Where(r => !r.IsStub)) // X-6: a stub is transparent: it is no source.
         {
             var owner = revision.Owner;
             var project = owner.Kind == EntityKind.Page ? rows.Pages[owner.Id].ProjectId.Value : rows.Documents[owner.Id].ProjectId.Value;

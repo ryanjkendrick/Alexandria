@@ -223,6 +223,11 @@ internal sealed partial class SiteLogic
             }
         }
 
+        foreach (var record in pruned.Where(r => r.Envelope.EntityType == EntityKind.Principal && r.Envelope.Payload is not null && Payload.Has(r.Body, "Provider")))
+        {
+            Store.DirectoryPrincipals.Add(record.Envelope.EntityId);
+        }
+
         if (pruned.Count != 0)
         {
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.

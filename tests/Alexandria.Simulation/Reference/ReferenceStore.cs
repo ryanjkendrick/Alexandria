@@ -142,8 +142,8 @@ internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? St
 /// <summary>P0-11: an adoption refused as uncorroborated (T-5) is attempted again when the restore is completed, with what it was given the first time.</summary>
 internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
 
-/// <summary>What a pull's answer reported, held until the pull has completed (X-3).</summary>
-internal sealed record PendingPull(IncarnationId By, IReadOnlyDictionary<OriginStream, Sequence> Heads, RuleVersions Rules);
+/// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
+internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
 
 /// <summary>A registered peer (K-4): site-local.</summary>
 internal sealed class PeerRecord
@@ -168,17 +168,15 @@ internal sealed class PeerRecord
 
     public IncarnationId? AcknowledgedUnder { get; set; }
 
-    /// <summary>X-3: the last completed pull: when (both clocks), under which incarnation of this site, answered by which of the peer, and the heads it reported then.</summary>
-    public RunningTime? PullDoneRun { get; set; }
+    /// <summary>X-3: the last exchange the peer's current incarnation answered: when (both clocks), under which incarnation of this site, answered by which of the peer. The heads it reported then are <see cref="ReportedHeads"/>; whether the pull has completed is judged when a decision reads it.</summary>
+    public RunningTime? LastSuccessRun { get; set; }
 
-    public IncarnationId? PullDoneUnder { get; set; }
+    public IncarnationId? LastSuccessUnder { get; set; }
 
-    public IncarnationId? PullDoneBy { get; set; }
+    public IncarnationId? LastSuccessBy { get; set; }
 
-    public Dictionary<OriginStream, Sequence> PullDoneHeads { get; set; } = [];
-
-    /// <summary>An answer of the peer's current incarnation that this site has not yet applied up to: it becomes a completed pull when it has.</summary>
-    public PendingPull? Pending { get; set; }
+    /// <summary>P-9: the rule version of the peer's last report, in an answer or in its own request, even when it was refused.</summary>
+    public RuleVersions? LastRules { get; set; }
 
     /// <summary>I-7: for each stream the peer's last handshake showed it serves only from above what this site holds, where it serves the stream from: this site is never sent changes across that gap.</summary>
     public Dictionary<OriginStream, Sequence> Pruned { get; set; } = [];
@@ -197,18 +195,17 @@ internal sealed class PeerRecord
         RefusedAsNotRegistered = RefusedAsNotRegistered,
         AcknowledgedBy = AcknowledgedBy,
         AcknowledgedUnder = AcknowledgedUnder,
-        PullDoneRun = PullDoneRun,
-        PullDoneUnder = PullDoneUnder,
-        PullDoneBy = PullDoneBy,
-        PullDoneHeads = new(PullDoneHeads),
-        Pending = Pending,
+        LastSuccessRun = LastSuccessRun,
+        LastSuccessUnder = LastSuccessUnder,
+        LastSuccessBy = LastSuccessBy,
+        LastRules = LastRules,
         Pruned = new(Pruned),
         BelowMinimum = BelowMinimum,
     };
 }
 
 /// <summary>The received cursor of one stream (D-5). The applied watermark is not stored: it is read from the set.</summary>
-internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCreatedAtOfSeed);
+internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCreatedAt);
 
 /// <summary>The chunks a site holds of one generation, with the output hash they were stored under (G-6, G-8).</summary>
 internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<string> Texts);
@@ -311,6 +308,12 @@ internal sealed class ReferenceStore
     /// <summary>K-3 (b): the activity audit events this site has removed, on its own schedule; nothing replicates the removal.</summary>
     public HashSet<EntityId> RemovedAudit { get; private set; } = [];
 
+    /// <summary>N-2: the identifiers of the directory principals this site has held a creation of, kept apart from the change rows pruning folds away.</summary>
+    public HashSet<EntityId> DirectoryPrincipals { get; private set; } = [];
+
+    /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
+    public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -334,7 +337,7 @@ internal sealed class ReferenceStore
     public Dictionary<OriginStream, Sequence> HighWaterMark { get; private set; } = [];
 
     /// <summary>Changes turned away at admission: they leave no log row, and the report names them.</summary>
-    public List<ChangeRef> AdmissionRejections { get; private set; } = [];
+    public List<AdmissionRejection> AdmissionRejections { get; private set; } = [];
 
     public SiteBuild? Build { get; set; }
 
@@ -372,6 +375,8 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        PendingIncarnations = [.. PendingIncarnations],
+        DirectoryPrincipals = new(DirectoryPrincipals),
         AuditStored = new(AuditStored),
         RemovedAudit = new(RemovedAudit),
         RemovedRows = new(RemovedRows),
@@ -426,6 +431,8 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        PendingIncarnations = other.PendingIncarnations;
+        DirectoryPrincipals = other.DirectoryPrincipals;
         AuditStored = other.AuditStored;
         RemovedAudit = other.RemovedAudit;
         RemovedRows = other.RemovedRows;

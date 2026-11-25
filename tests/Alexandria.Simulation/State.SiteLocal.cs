@@ -108,18 +108,26 @@ public sealed record BufferEntry(ChangeRef Change, ChangeType Type, BufferReason
 /// <summary>A registered peer as this site sees it (K-4, X-3).</summary>
 public sealed record PeerView(SiteId Peer, PeerStatus Status)
 {
+    /// <summary>
+    /// X-3: when this site last had an exchange that the peer's current incarnation answered; an
+    /// answer from any other instance records nothing. <see cref="ReportedHeads"/> and
+    /// <see cref="ReportedRules"/> are those of that exchange. Whether that pull has completed is
+    /// judged when a decision reads it: the peer is current only if this site has applied up to
+    /// those heads, so a later answer whose heads are not yet applied makes the peer not current,
+    /// though an earlier pull completed inside the window (ruling of P0-17, findings 11 and 22).
+    /// </summary>
     public DateTimeOffset? LastSuccessAt { get; init; }
 
     /// <summary>What the peer last acknowledged as applied (<c>LastReportedWatermarks</c>).</summary>
     public ValueMap<OriginStream, Sequence> AcknowledgedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The head sequences the peer reported in the last completed pull (ruling M15).</summary>
+    /// <summary>The head sequences the peer reported in its last answered exchange, <see cref="LastSuccessAt"/> (ruling M15).</summary>
     public ValueMap<OriginStream, Sequence> ReportedHeads { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
-    /// <summary>The rule versions the peer reported in the last completed pull (rulings N9, M15).</summary>
+    /// <summary>The rule versions the peer reported in its last answered exchange, <see cref="LastSuccessAt"/> (rulings N9, M15).</summary>
     public RuleVersions? ReportedRules { get; init; }
 
-    /// <summary>X-3's "current" condition as this site evaluates it now.</summary>
+    /// <summary>X-3's "current" condition as this site evaluates it now. A stopped instance takes part in no exchange and counts no peer as current (ruling of P0-17, finding 9).</summary>
     public bool IsCurrent { get; init; }
 }
 

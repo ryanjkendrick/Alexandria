@@ -217,6 +217,10 @@ public sealed record RevisionView(
     Coordinates Origin,
     bool IsStub)
 {
+    /// <summary>
+    /// The text of a page revision. A document version's view carries no content in phase 0: the
+    /// bytes belong to the blob store, which arrives in phase 1A (ruling of P0-17, finding 5).
+    /// </summary>
     public string? Content { get; init; }
 
     public EntityRef? Author { get; init; }

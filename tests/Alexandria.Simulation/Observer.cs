@@ -145,7 +145,12 @@ public sealed record SiteReport(ValueList<Alert> Alerts)
     /// <summary>X-8: conversations flagged for a further request, each with the request that flags it.</summary>
     public ValueSet<FlaggedConversation> ConversationsFlaggedForFurtherRequest { get; init; } = ValueSet<FlaggedConversation>.Empty;
 
-    /// <summary>K-4: per peer, the age of the oldest change it is holding back.</summary>
+    /// <summary>
+    /// K-4: for each registered peer, the age of the oldest change row in any stream that the peer
+    /// has not acknowledged by K-1's rule (its own current stream counted as acknowledged; a report
+    /// counted only while tied to both current incarnations), whatever else may also be keeping the
+    /// row; a peer that has acknowledged every row held is absent (ruling of P0-17, finding 32).
+    /// </summary>
     public ValueMap<SiteId, TimeSpan> OldestHeldBackByPeer { get; init; } = ValueMap<SiteId, TimeSpan>.Empty;
 }
 
@@ -203,7 +208,13 @@ public enum AlertKind
     /// <summary>T-5: the logical counter would overflow.</summary>
     LogicalCounterExhausted,
 
-    /// <summary>T-6: the override was run, and its consequence explained.</summary>
+    /// <summary>
+    /// T-6: the override was run, and its consequence explained. <see cref="Alert.Origin"/> names the
+    /// origin whose deferred changes were accepted. It stands until the site's wall clock has passed
+    /// the HLC of the override's audit event, which is stamped after everything the override
+    /// accepted: until then the site's clock runs ahead because of it. It does not depend on the
+    /// change log (ruling of P0-17, findings 12 and 23).
+    /// </summary>
     SkewAccepted,
 
     /// <summary>
@@ -286,7 +297,10 @@ public enum AlertKind
 
     /// <summary>
     /// A change rejected, whichever rule turned it away: above a fence (I-2), a second write to
-    /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why.
+    /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why. One
+    /// alert stands for each rejected change: <see cref="Alert.Origin"/> names its origin,
+    /// <see cref="Alert.Subjects"/> the entity it concerned and <see cref="Alert.Changes"/> the change
+    /// (ruling of P0-17, finding 17).
     /// </summary>
     ChangeRejected,
 
@@ -296,7 +310,12 @@ public enum AlertKind
     /// <summary>G-8: no site can supply chunks with the recorded hash.</summary>
     NoChunksWithRecordedHash,
 
-    /// <summary>P-9: a peer's rule version is below this site's minimum compatible version.</summary>
+    /// <summary>
+    /// P-9: a peer's rule version is below this site's minimum compatible version. It stands
+    /// whenever the peer's last report is below the minimum the site now runs, so it appears as soon
+    /// as the site is upgraded; the refusal is made in the handshake. <see cref="Alert.Origin"/> names the peer
+    /// (ruling of P0-17, finding 26).
+    /// </summary>
     PeerBelowMinimumRuleVersion,
 
     /// <summary>Restore step 3: the peer no longer holds history this site needs.</summary>

@@ -237,6 +237,21 @@ internal sealed partial class SiteLogic
         return hlc;
     }
 
+    /// <summary>T-7: the cursor keeps the creation time of the change at the applied watermark, because the log is pruned.</summary>
+    public void SyncCursorTimes()
+    {
+        var buffered = Buffered();
+        foreach (var stream in Store.Cursors.Keys.ToList())
+        {
+            var applied = Applied(stream, buffered);
+            if (applied != Sequence.Zero && Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == applied) is { } row
+                && Store.Cursors[stream].AppliedCreatedAt != row.Envelope.CreatedAt)
+            {
+                Store.Cursors[stream] = Store.Cursors[stream] with { AppliedCreatedAt = row.Envelope.CreatedAt };
+            }
+        }
+    }
+
     /// <summary>T-3: the site's clock advances to every received change that passed the skew check.</summary>
     private void AdvanceTo(Hlc received)
     {
@@ -353,7 +368,8 @@ internal sealed partial class SiteLogic
             };
         }
 
-        foreach (var audit in rows.AuditEvents.Values.Where(a => a.Action == AuditActions.SkewAccepted && a.Site == Site && a.Target is not null))
+        // T-6: the override's event is stamped after everything it accepted; the alert stands until this site's wall clock has passed it, which is how long the clock runs ahead because of it.
+        foreach (var audit in rows.AuditEvents.Values.Where(a => a.Action == AuditActions.SkewAccepted && a.Site == Site && a.Target is not null && WallMilliseconds <= a.Hlc.PhysicalMilliseconds))
         {
             yield return new Alert(AlertKind.SkewAccepted, true) { Origin = new SiteId(audit.Target!.Value.Id.Value) };
         }

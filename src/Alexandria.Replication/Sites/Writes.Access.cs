@@ -114,10 +114,19 @@ public sealed class UpdatePrincipalWrite(
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // An update that sets no field changes nothing and writes nothing: it succeeds with no change
+        // (decision 47).
+        if (displayName is null && isDisabled is null)
+        {
+            return true;
+        }
+
         await writer.Record(
             new EntityRef(EntityKind.Principal, principal), OperationKind.Update, new PrincipalUpdatePayload(displayName, isDisabled), actor);
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>
@@ -147,6 +156,12 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
         var entity = new EntityRef(EntityKind.LocalCredential, principal);
+        if (_exists && _hash is null && edit is { IsEnabled: null, IsBreakGlass: null, MustChangePassword: null })
+        {
+            // An update that sets no field changes nothing and writes nothing (decision 47).
+            return true;
+        }
+
         if (_exists)
         {
             await writer.Record(
@@ -168,6 +183,8 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
 
         return true;
     }
+
+    protected override bool ShouldCommit(StampedWriter writer) => writer.Logged.Count != 0;
 }
 
 /// <summary>
