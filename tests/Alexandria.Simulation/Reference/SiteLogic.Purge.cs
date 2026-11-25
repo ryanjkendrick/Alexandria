@@ -510,7 +510,14 @@ internal sealed partial class SiteLogic
             }
             else
             {
-                AddAudit(tx, AuditClass.Administrative, AuditActions.Expunge, state.Purged.Cast<EntityRef?>().FirstOrDefault(), new JsonObject { ["Text"] = write.Reason });
+                // X-7: the audit event targets the entity the administrator named and names the purges in its details.
+                var named = (write.Target as ExpungeTarget.Entities)?.Targets.Cast<EntityRef?>().FirstOrDefault() ?? state.Purged.Cast<EntityRef?>().FirstOrDefault();
+                AddAudit(
+                    tx,
+                    AuditClass.Administrative,
+                    AuditActions.Expunge,
+                    named,
+                    new JsonObject { ["Text"] = write.Reason, ["Purges"] = new JsonArray([.. state.Purged.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]) });
             }
 
             state.Changes.AddRange(tx.Changes);

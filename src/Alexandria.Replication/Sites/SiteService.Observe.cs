@@ -169,30 +169,55 @@ public sealed partial class SiteService
             cancellationToken);
 
     /// <summary>
-    /// K-4's figure for the dashboard: per registered peer, the age on the wall clock, never
-    /// negative, of the oldest change row this site keeps because that peer has not acknowledged it:
-    /// in each stream this site holds rows of, the first row above what the peer last acknowledged.
+    /// K-4's figure for the dashboard (decision 47): per registered peer, the age on the wall clock,
+    /// never negative, of the oldest change row in any stream that the peer has not acknowledged by
+    /// K-1's rule (its own current stream counted as acknowledged, a report counted only while tied to
+    /// both current incarnations), whatever else may also be keeping the row. The oldest is by this
+    /// site's storing, among every row above the acknowledgement, a row beyond a gap and one stored
+    /// out of sequence order included; a peer that has acknowledged every row held is absent.
     /// </summary>
     private static async Task<ValueMap<SiteId, TimeSpan>> OldestHeldBack(ISiteReader reader, DateTimeOffset wall, RunningTime runTime, CancellationToken cancellationToken)
     {
+        const int Batch = 500;
         var facts = await RetentionFacts.Read(reader, wall, runTime, cancellationToken);
         var streams = await reader.LowestChanges(cancellationToken);
         var oldest = new Dictionary<SiteId, TimeSpan>();
         foreach (var peer in facts.Peers)
         {
-            foreach (var (stream, lowest) in streams)
+            foreach (var stream in streams.Keys)
             {
-                var acknowledged = facts.ReportedApplied(peer, stream) ?? Sequence.Zero;
-                var first = new Sequence(Math.Max(lowest.Value, acknowledged.Value + 1));
-                if (facts.Acknowledged(peer, new Coordinates(stream.Site, stream.Incarnation, first))
-                    || await reader.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, first), cancellationToken) is not { } row)
+                if (facts.Acknowledged(peer, new Coordinates(stream.Site, stream.Incarnation, new Sequence(long.MaxValue))))
+                {
+                    // Every row of it acknowledged: the peer's own current stream, which it holds.
+                    continue;
+                }
+
+                var after = facts.ReportedApplied(peer, stream) ?? Sequence.Zero;
+                DateTimeOffset? storedFirst = null;
+                while (true)
+                {
+                    var rows = await reader.ChangesOfStream(stream, after, new Sequence(long.MaxValue), Batch, cancellationToken);
+                    foreach (var row in rows.Where(r => !facts.Acknowledged(peer, r.Coordinates)))
+                    {
+                        storedFirst = storedFirst is { } known && known <= row.StoredAt ? known : row.StoredAt;
+                    }
+
+                    if (rows.Count < Batch)
+                    {
+                        break;
+                    }
+
+                    after = rows[^1].Sequence;
+                }
+
+                if (storedFirst is not { } stored)
                 {
                     continue;
                 }
 
-                var age = wall - row.StoredAt;
+                var age = wall - stored;
                 age = age < TimeSpan.Zero ? TimeSpan.Zero : age;
-                oldest[peer.Site] = oldest.TryGetValue(peer.Site, out var known) && known > age ? known : age;
+                oldest[peer.Site] = oldest.TryGetValue(peer.Site, out var held) && held > age ? held : age;
             }
         }
 
@@ -264,15 +289,16 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// One alert for each override run here whose consequence stands (T-6): the clock it carried this
-    /// site to is still ahead of the wall clock, read from its audit event's HLC, stamped above every
-    /// change it accepted. It names the origin whose stream it accepted, the audit event's target.
+    /// One alert for each override run here whose consequence stands (T-6): until the wall clock has
+    /// passed the HLC of its audit event, stamped above every change it accepted, the clock it carried
+    /// this site to is ahead of the wall clock. It reads the audit event's row, kept whatever is pruned
+    /// of the log (decision 47). It names the origin whose stream it accepted, the audit event's target.
     /// </summary>
     private async Task<IEnumerable<SiteAlert>> SkewAcceptedAlerts(ISiteReader reader, DateTimeOffset wallClock, CancellationToken cancellationToken)
     {
         var wall = HlcClock.PhysicalOf(wallClock);
         return (await reader.AuditEvents(AuditActions.SkewAccepted, _environment.Site, cancellationToken))
-            .Where(a => a.Hlc.PhysicalMilliseconds > wall)
+            .Where(a => a.Hlc.PhysicalMilliseconds >= wall)
             .Select(a => new SiteAlert(SiteAlertKind.SkewAccepted)
             {
                 Origin = a.TargetId is { } origin ? new SiteId(origin.Value) : null,

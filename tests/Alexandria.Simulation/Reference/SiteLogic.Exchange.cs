@@ -95,7 +95,7 @@ internal sealed partial class SiteLogic
         var administrator = new EntityRef(EntityKind.Principal, NewId());
         var jobs = new EntityRef(EntityKind.Principal, NewId());
         var tx = new Transaction(this, hlc, administrator);
-        tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []));
+        tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []), noActor: true); // R-7: a change to a site's own row carries no actor.
         tx.Add(EntityKind.Principal, administrator.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Administrator" });
         tx.Add(
             EntityKind.LocalCredential,
@@ -124,6 +124,7 @@ internal sealed partial class SiteLogic
             },
             [administrator]);
         tx.Add(EntityKind.Principal, jobs.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Jobs" });
+        AddAudit(tx, AuditClass.Administrative, AuditActions.SiteInitialised, new EntityRef(EntityKind.Site, new EntityId(Site.Value))); // I-1: the first start is audited.
         return new SiteBootstrap(administrator, jobs);
     }
 
@@ -150,16 +151,44 @@ internal sealed partial class SiteLogic
         return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
     }
 
+    /// <summary>I-9: merges what was said of the incarnations of a site whose row has arrived since.</summary>
+    public void LearnPending()
+    {
+        if (Store.PendingIncarnations.Count == 0)
+        {
+            return;
+        }
+
+        var held = Rows().SiteRows.Keys.ToHashSet();
+        var ready = Store.PendingIncarnations.Where(p => held.Contains(p.Site)).ToList();
+        if (ready.Count != 0)
+        {
+            Store.PendingIncarnations.RemoveAll(ready.Contains);
+            Learn(ready);
+        }
+    }
+
     /// <summary>
     /// I-5, in its fixed order: (1) merge the incoming retired map into the local one, each fence the
     /// maximum of the reported one and this site's received sequence (I-3); (2) remove every retired key
     /// from the candidates; (3) the highest remaining candidate is current, and every other is retired
     /// with a fence equal to this site's received sequence for it.
     /// </summary>
-    public bool Learn(IEnumerable<IncarnationEntry> entries)
+    public bool Learn(IEnumerable<IncarnationEntry> entries, bool responding = false)
     {
         var wasFenced = IsFenced;
-        var incoming = entries.ToList();
+
+        // I-9: a responder learns the incarnations of the puller's site only once it holds that site's row, which arrives with the site's own stream;
+        // what the request says of the others waits, and is merged when the row arrives.
+        var withRows = Rows().SiteRows.Keys.ToHashSet();
+        var all = entries.ToList();
+        foreach (var waiting in all.Where(e => responding && e.Site != Site && !withRows.Contains(e.Site)))
+        {
+            Store.PendingIncarnations.RemoveAll(p => p.Incarnation == waiting.Incarnation);
+            Store.PendingIncarnations.Add(waiting);
+        }
+
+        var incoming = all.Where(e => !responding || e.Site == Site || withRows.Contains(e.Site)).ToList();
         foreach (var entry in incoming.Where(e => e.Fence is not null))
         {
             var fence = entry.Fence!.Value;
@@ -251,6 +280,7 @@ internal sealed partial class SiteLogic
         if (kind == "Pull")
         {
             var theirs = ReadRules(request["Rules"]!);
+            peer.LastRules = theirs;
             if (RulesRefused(theirs))
             {
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
@@ -261,7 +291,7 @@ internal sealed partial class SiteLogic
 
             peer.BelowMinimum = false;
 
-            fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
+            fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)), responding: true);
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
 
             // K-1: a report is kept only from the incarnation this site knows as the peer's current one, once it has merged what the request says of incarnations.
@@ -284,30 +314,6 @@ internal sealed partial class SiteLogic
             ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture),
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
-    }
-
-    /// <summary>
-    /// X-3: a pull has completed when the peer has answered it and this site has applied up to the heads the peer reported in it;
-    /// it is recorded with the incarnation of this site that completed it and the peer's that answered, on both clocks.
-    /// </summary>
-    public void CompletePull(SiteId peerSite)
-    {
-        if (!Store.Peers.TryGetValue(peerSite, out var peer) || peer.Pending is not { } pending)
-        {
-            return;
-        }
-
-        var buffered = Buffered();
-        if (pending.Heads.All(h => Applied(h.Key, buffered) >= h.Value))
-        {
-            peer.LastSuccessAt = Now;
-            peer.PullDoneRun = RunTime;
-            peer.PullDoneUnder = Store.Incarnation;
-            peer.PullDoneBy = pending.By;
-            peer.PullDoneHeads = new Dictionary<OriginStream, Sequence>(pending.Heads);
-            peer.ReportedRules = pending.Rules;
-            peer.Pending = null;
-        }
     }
 
     /// <summary>I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds.</summary>
@@ -359,6 +365,7 @@ internal sealed partial class SiteLogic
             if (peer is not null && answer["Rules"] is { } theirs)
             {
                 peer.BelowMinimum = ReadRules(theirs).Current < Build.Rules.MinimumCompatible;
+                peer.LastRules = ReadRules(theirs);
             }
 
             return new PullHandshake(ExchangeResult.RefusedRuleVersion);
@@ -379,13 +386,17 @@ internal sealed partial class SiteLogic
             var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
             if (answeredBy is { } incarnation && Store.CurrentIncarnations.TryGetValue(peerSite, out var current) && current.Incarnation == incarnation)
             {
+                // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then;
+                // whether that pull has completed is judged when a decision reads it.
                 peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
-                peer.Pending = new PendingPull(incarnation, peer.ReportedHeads, ReadRules(answer["Rules"]!));
+                peer.ReportedRules = ReadRules(answer["Rules"]!);
+                peer.LastSuccessAt = Now;
+                peer.LastSuccessRun = RunTime;
+                peer.LastSuccessUnder = Store.Incarnation;
+                peer.LastSuccessBy = incarnation;
             }
-            else
-            {
-                peer.Pending = null;
-            }
+
+            peer.LastRules = ReadRules(answer["Rules"]!);
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.

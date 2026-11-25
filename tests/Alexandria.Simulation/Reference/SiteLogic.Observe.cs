@@ -213,7 +213,7 @@ internal sealed partial class SiteLogic
             {
                 MissingDependencies = Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))),
             })),
-            Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered))),
+            Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
             HighWaterMark = new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
         };
@@ -243,11 +243,10 @@ internal sealed partial class SiteLogic
         IsCurrent = record.Status == PeerStatus.Enabled
             && Store.Mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated)
             && record.LastSuccessAt is { } last && last <= Now && Now - last <= Context.Settings.FreshnessWindow
-            && record.Pending is null // X-3: a pull answered and stopped part-way makes no peer current.
-            && record.PullDoneRun is { } run && RunTime - run <= Context.Settings.FreshnessWindow
-            && record.PullDoneUnder == Store.Incarnation
-            && Store.CurrentIncarnations.TryGetValue(peer, out var current) && current.Incarnation == record.PullDoneBy
-            && record.PullDoneHeads.All(h => Applied(h.Key, buffered) >= h.Value)
+            && record.LastSuccessRun is { } run && RunTime - run <= Context.Settings.FreshnessWindow
+            && record.LastSuccessUnder == Store.Incarnation
+            && Store.CurrentIncarnations.TryGetValue(peer, out var current) && current.Incarnation == record.LastSuccessBy
+            && record.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value)
             && !buffered.Any(r => HoldsWatermark(r) && r.Envelope.Coordinates.Origin == peer),
     };
 
@@ -296,10 +295,16 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));
         }
 
-        var rejected = Store.AdmissionRejections.Concat(Store.Records.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }).Select(Ref)).ToList();
-        if (rejected.Count != 0)
+        // D-7, I-2: one alert for each rejected change, naming its origin and its entity.
+        foreach (var (rejection, entity) in Store.AdmissionRejections.Select(r => (r.Change, r.Entity))
+            .Concat(Store.Records.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }).Select(r => (Ref(r), r.Envelope.Entity))))
         {
-            alerts.Add(new Alert(AlertKind.ChangeRejected, true) { Changes = new ValueSet<ChangeRef>(rejected) });
+            alerts.Add(new Alert(AlertKind.ChangeRejected, true)
+            {
+                Origin = rejection.Coordinates.Origin,
+                Subjects = new ValueSet<EntityRef>([entity]),
+                Changes = new ValueSet<ChangeRef>([rejection]),
+            });
         }
 
         if (Store.RestoreStep == RestoreStep.PrunedHistory)
@@ -312,12 +317,13 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.PeerNotRegistered, true) { Origin = peer });
         }
 
-        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.BelowMinimum))
+        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.LastRules is { } last && last.Current < Build.Rules.MinimumCompatible))
         {
             alerts.Add(new Alert(AlertKind.PeerBelowMinimumRuleVersion, true) { Origin = peer });
         }
 
-        // T-7: lag is zero when the applied watermark has reached the head the peer reported; otherwise the wall clock less the creation time of the change at the watermark.
+        // T-7: lag is zero when the applied watermark has reached a head the peer reported; otherwise it is the wall clock less the creation time
+        // at the watermark, which the cursor keeps; a stream of which nothing is applied has none.
         var lag = new Dictionary<OriginStream, TimeSpan>();
         foreach (var stream in Streams())
         {
@@ -327,14 +333,14 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            var head = Store.Peers.Values.Select(p => p.ReportedHeads.TryGetValue(stream, out var h) ? h : Sequence.Zero).DefaultIfEmpty(Sequence.Zero).Max();
-            if (applied >= head)
+            var heads = Store.Peers.Values.Where(p => p.ReportedHeads.ContainsKey(stream)).Select(p => p.ReportedHeads[stream]).ToList();
+            if (heads.Count != 0 && applied >= heads.Max())
             {
                 lag[stream] = TimeSpan.Zero;
             }
-            else if (Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == applied) is { } at)
+            else if ((Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == applied)?.Envelope.CreatedAt ?? Store.Cursors[stream].AppliedCreatedAt) is { } created)
             {
-                lag[stream] = TimeSpan.FromTicks(Math.Max(0, (Now - at.Envelope.CreatedAt).Ticks));
+                lag[stream] = TimeSpan.FromTicks(Math.Max(0, (Now - created).Ticks));
             }
         }
 

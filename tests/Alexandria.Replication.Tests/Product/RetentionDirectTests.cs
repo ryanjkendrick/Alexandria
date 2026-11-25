@@ -400,6 +400,34 @@ public sealed class RetentionDirectTests
         Assert.Equal(later.Id, fromLowest.Changes[^1].Id);
     }
 
+    // K-4's dashboard figure (decision 47; the fuzzer's 32): the age of the oldest change row the peer
+    // has not acknowledged by K-1's rule, wherever it lies in its stream. B has acknowledged A's
+    // stream to its head. A row of A's stream held beyond the head, past a gap, as only a forgery
+    // leaves one, is a row B has not acknowledged: an hour on, B holds back a row an hour old.
+    [Fact]
+    public async Task The_dashboard_counts_an_unacknowledged_row_beyond_a_gap_in_its_stream()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        AssertSetup(!(await a.Site.ObserveReport(Cancel)).OldestHeldBackByPeer.ContainsKey(DirectSite.SiteB), "B to hold back nothing of A's once settled");
+
+        var head = (await a.Read(r => r.Changes(default))).Where(c => c.OriginSite == DirectSite.SiteA).MaxBy(c => c.Sequence)!;
+        var beyond = head with
+        {
+            Id = new ChangeId(Guid.Parse("0190a000-0000-7000-8000-0000000000f2")),
+            Sequence = new Sequence(head.Sequence.Value + 5),
+            StoredAt = a.Clock.GetUtcNow(),
+        };
+        await a.Store.Transactions.Run(new Rewrite(w => { w.AddChange(beyond); return Task.CompletedTask; }), Cancel);
+        a.Clock.Advance(TimeSpan.FromHours(1));
+
+        var held = (await a.Site.ObserveReport(Cancel)).OldestHeldBackByPeer;
+        Assert.True(held.TryGetValue(DirectSite.SiteB, out var age) && age == TimeSpan.FromHours(1), $"K-4: B holds back a row an hour old, but the figure is {age}.");
+    }
+
     // ---- helpers -------------------------------------------------------------------------------
 
     private static async Task<ChangesAnswer> Ask(DirectSite responder, ChangesRequest request) =>
