@@ -437,6 +437,8 @@ or restore's load, records it on its peer row, and that record is the fence: eve
 `ReadOnly` (`DeregisteredByPeer`) and its alert raised until an exchange with that peer completes,
 which the peer allows only once it has registered the site again. A seed or restore whose call met
 the refusal treats the peer as out of reach for the load and is fenced from the moment it opens.
+The deregistering site pulls nothing more from the peer it deregistered: its pull is a peer out of
+reach (`OpenPull`; P0-17, the fuzzer's 21).
 
 `Report` raises the alerts of D-10 (`LostHistory.Report`), each measured in running time against the
 bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
@@ -450,11 +452,20 @@ carried, from the import, naming the message and its prompt sources as the messa
 the page or document a source belongs to) and its change where the site holds one; while a purge
 that would account for it waits as unknown or for skew, that purge's alert takes the message's change
 instead, or the message itself where the site holds no change of it.
-`Report` also fills `OldestHeldBackByPeer`,
+`Report` also fills `OldestHeldBackByPeer`: per registered peer, the age of the oldest change row,
+by this site's storing, among every row of any stream that the peer has not acknowledged by K-1's
+rule, a row beyond a gap included, whatever else may also be keeping it (P0-17, the fuzzer's 32);
 and `Replication` each peer's `IsCurrent`. An expunge of a revision, version or attachment whose row
 went with its owner's purge and whose changes were pruned is built from the record of that row's
 removal, which now keeps the owner and, of a revision or version, its stub fields (`RowRemovalRow`).
 The settings of the harness give the freshness window and the bound of lost history.
+
+**As built in P0-17 (the fuzzer's findings, decision 47).** An update that sets no field, of a
+project, a page, a document, a principal, a local credential, a model profile or a project's model
+policy, writes nothing and succeeds with no change: its handler logs nothing and the write commits
+only what it logged. The `SkewAccepted` alert, which names the origin whose deferred changes were
+accepted, is read from the override's audit event row, not from the log, and stands until the wall
+clock has passed that event's HLC, through its last millisecond.
 
 ## What must exist before a test can run
 
