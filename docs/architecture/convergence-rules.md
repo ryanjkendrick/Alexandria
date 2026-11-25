@@ -365,7 +365,9 @@ which profile a site offers by default, what a site has indexed: such facts live
 tables, or on that site's own `Site` row, which only that site writes. A change to a site's own row
 carries no actor, whatever caused it: the row re-asserts the site's own facts, and most of its
 writes (the first start, an adoption) have no principal behind them. Where an administrator's action
-changed it, the audit event of the same transaction says who.
+changed it, the audit event of the same transaction says who. The other changes of a site's first
+start and of an adoption, their audit events included, carry no actor either: the site starts and
+adopts, not a principal.
 
 **R-8. A collection that grants is rows, not a list.** A replicated collection whose members each
 grant an access or permit a flow (the profiles a restricted project allows, the principals a
