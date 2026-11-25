@@ -124,8 +124,23 @@ internal static class Recomputation
     }
 
     /// <summary>D-1: the entities a change requires that do not exist.</summary>
-    public static ValueSet<EntityRef> MissingDependencies(ChangeEnvelope change, HashSet<EntityRef> existing) =>
-        new(change.Dependencies.Where(d => !existing.Contains(d)));
+    public static ValueSet<EntityRef> MissingDependencies(ChangeEnvelope change, HashSet<EntityRef> existing)
+    {
+        // D-1: a change lists the entities it names and no others; the row an update, a delete or a restore writes is required without being listed.
+        var required = change.Dependencies.AsEnumerable();
+        if (!CreatesRow(change.Operation) && change.Operation != OperationKind.Purge && s_requiredWhenWritten.Contains(change.EntityType.Name))
+        {
+            required = required.Append(change.Entity);
+        }
+
+        return new(required.Where(d => !existing.Contains(d)).Distinct());
+    }
+
+    private static readonly HashSet<string> s_requiredWhenWritten =
+    [
+        "Project", "Page", "Document", "PageRevision", "DocumentVersion", "Attachment", "Label", "Principal", "Conversation", "Message",
+        "AuditEvent", "ModelProfile", "ChunkingConfiguration", "EmbeddingSpace", "LocalCredential", "Site",
+    ];
 
     /// <summary>What a change brings into existence: the row a creation, a revision or a relation write names.</summary>
     public static IEnumerable<EntityRef> Creates(ChangeEnvelope change) => CreatesRow(change.Operation) ? [change.Entity] : [];
@@ -347,7 +362,7 @@ internal static class Recomputation
                         var graph = change.RevisionGraph!;
                         revisions[id] = new RevisionView(change.Entity, graph.Owner, graph.Parent, graph.MergedFrom, hlc, change.Coordinates, false)
                         {
-                            Content = Payload.Str(body, "Content"),
+                            Content = change.EntityType == EntityKind.DocumentVersion ? null : Payload.Str(body, "Content"), // phase 0: the bytes of a version belong to the blob store.
                             Author = change.ActorId is { } actor ? new EntityRef(EntityKind.Principal, actor) : null,
                             FileName = body["FileName"] is { } fileName ? (string)fileName! : null,
                         };
@@ -565,12 +580,13 @@ internal static class Recomputation
                 case ("ProjectModelPolicy", "Create"):
                 case ("ProjectModelPolicy", "Update"):
                     {
-                        var blankPolicy = new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default));
-                        var policy = policies.TryGetValue(id, out var heldPolicy) ? heldPolicy : blankPolicy;
+                        // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
+                        var isNew = !policies.TryGetValue(id, out var heldPolicy);
+                        var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) : heldPolicy!;
                         policies[id] = policy with
                         {
-                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : policy.IsRestricted,
-                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : policy.DefaultProfile,
+                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : isNew ? new(false, hlc) : policy.IsRestricted,
+                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : isNew ? new(null, hlc) : policy.DefaultProfile,
                         };
                         break;
                     }

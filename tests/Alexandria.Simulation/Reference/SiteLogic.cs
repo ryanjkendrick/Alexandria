@@ -94,11 +94,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         PurgeFields? purge = null)
     {
         var entity = new EntityRef(kind, id);
-        var dependsOn = dependencies.ToList();
-        if (!Recomputation.CreatesRow(operation) && operation != OperationKind.Purge)
-        {
-            dependsOn.Add(entity);
-        }
+        var dependsOn = dependencies.ToList(); // D-1: the entities the change names and no others; the row an update writes is required without being listed.
 
         var coordinates = new Coordinates(Site, CurrentStream.Incarnation, new Sequence(++Store.OwnSequence));
         var envelope = new ChangeEnvelope(
@@ -150,7 +146,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         {
             if (reported)
             {
-                Store.AdmissionRejections.Add(reference);
+                Store.AdmissionRejections.Add(new AdmissionRejection(reference, change.Entity));
             }
 
             return new DeliveredChange(reference, change.Type) { Disposition = disposition };
@@ -173,7 +169,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         {
             if (moveCursor && stream != CurrentStream && change.Coordinates.Sequence > Received(stream))
             {
-                Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var passed) ? passed.AppliedCreatedAtOfSeed : null);
+                Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var passed) ? passed.AppliedCreatedAt : null);
             }
 
             return Turned(ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), true); // D-5: recorded as rejected; the cursor may pass it.
@@ -185,7 +181,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             return Turned(ChangeDisposition.Replayed, false);
         }
 
-        Store.AdmissionRejections.RemoveAll(r => r.Id == change.Id); // D-5: the record of a rejection above a fence goes when the change is admitted under the raised fence.
+        Store.AdmissionRejections.RemoveAll(r => r.Change.Id == change.Id); // D-5: the record of a rejection above a fence goes when the change is admitted under the raised fence.
         var record = new ChangeRecord(change, false, Store.NextArrival++, Now, RunTime) { JudgedUnder = Build };
         Store.Records.Add(record);
         if (change.Operation == OperationKind.Delete && !change.IsStub)
@@ -200,7 +196,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
         if (moveCursor && stream != CurrentStream)
         {
-            Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var held) ? held.AppliedCreatedAtOfSeed : null);
+            Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var held) ? held.AppliedCreatedAt : null);
         }
 
         // D-7 step 1: the purge check. A stub is a recorded no-op; a purge is stage 3.
@@ -357,6 +353,22 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         if (!before.Equals(after))
         {
             return (ChangeDisposition.Applied, after);
+        }
+
+        // D-7: the archived flag of a project is a register of the row that the contract's view does not show: an update that wins it alters the row.
+        if (change.EntityType == EntityKind.Project && change.Operation == OperationKind.Update && Payload.Has(record.Body, "IsArchived"))
+        {
+            var held = prefix.Where(r => r.Envelope.EntityType == EntityKind.Project && r.Envelope.EntityId == change.EntityId && r.Envelope.Operation == OperationKind.Update && Payload.Has(r.Body, "IsArchived"))
+                .Select(r => r.Envelope.Hlc).ToList();
+            if (held.Contains(change.Hlc))
+            {
+                return (ChangeDisposition.Replayed, after);
+            }
+
+            if (!held.Any(h => h > change.Hlc))
+            {
+                return (ChangeDisposition.Applied, after);
+            }
         }
 
         return (HoldsHlc(after, change) ? ChangeDisposition.Replayed : ChangeDisposition.Superseded, after);

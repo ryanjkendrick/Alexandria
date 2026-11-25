@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using System.Globalization;
 using System.Security.Cryptography;
 using System.Text;
@@ -41,8 +42,11 @@ internal sealed partial class SiteLogic
         for (var i = 0; i < chunks.Count; i++)
         {
             var bytes = Encoding.UTF8.GetBytes(chunks[i]);
-            stream.Write(BitConverter.GetBytes(i));
-            stream.Write(BitConverter.GetBytes(bytes.Length));
+            var number = new byte[4];
+            BinaryPrimitives.WriteInt32BigEndian(number, i); // G-1: ordinals and lengths are 32-bit big-endian integers.
+            stream.Write(number);
+            BinaryPrimitives.WriteInt32BigEndian(number, bytes.Length);
+            stream.Write(number);
             stream.Write(bytes);
         }
 
@@ -142,7 +146,7 @@ internal sealed partial class SiteLogic
                 ["EmbeddingSpace"] = Payload.RefOrNull(spec.EmbeddingSpace),
                 ["IdentityVerified"] = spec.IdentityVerified,
             },
-            spec.EmbeddingSpace is { } s ? [s] : []);
+            []); // D-1: the profile's creation lists no embedding space.
         return tx.Done(new EntityRef(EntityKind.ModelProfile, id));
     }
 
@@ -202,7 +206,7 @@ internal sealed partial class SiteLogic
                 body,
                 [project.Project, .. project.DefaultProfile is { IsSet: true, Value: { } p } ? [p] : Array.Empty<EntityRef>()],
                 [project.Project]);
-            AddAudit(tx, AuditClass.Administrative, AuditActions.PermissionChanged, project.Project);
+            AddAudit(tx, AuditClass.Administrative, AuditActions.PermissionChanged, new EntityRef(EntityKind.ProjectModelPolicy, project.Project.Id)); // the policy row.
             return tx.Done(default(Done));
         }
 
@@ -219,7 +223,7 @@ internal sealed partial class SiteLogic
             rows.ModelProfileAccess.ContainsKey(access.Profile.Id) ? OperationKind.Update : OperationKind.Create,
             new JsonObject { ["Profile"] = Payload.Ref(access.Profile), ["IsRestricted"] = access.IsRestricted },
             [access.Profile]);
-        AddAudit(accessTx, AuditClass.Administrative, AuditActions.PermissionChanged, access.Profile);
+        AddAudit(accessTx, AuditClass.Administrative, AuditActions.PermissionChanged, new EntityRef(EntityKind.ModelProfileAccess, access.Profile.Id)); // the policy row.
         return accessTx.Done(default(Done));
     }
 

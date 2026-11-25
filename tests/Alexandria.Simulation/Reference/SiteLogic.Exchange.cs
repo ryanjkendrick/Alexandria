@@ -124,6 +124,7 @@ internal sealed partial class SiteLogic
             },
             [administrator]);
         tx.Add(EntityKind.Principal, jobs.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Jobs" });
+        AddAudit(tx, AuditClass.Administrative, AuditActions.SiteInitialised, new EntityRef(EntityKind.Site, new EntityId(Site.Value))); // I-1: the first start is audited.
         return new SiteBootstrap(administrator, jobs);
     }
 
@@ -251,6 +252,7 @@ internal sealed partial class SiteLogic
         if (kind == "Pull")
         {
             var theirs = ReadRules(request["Rules"]!);
+            peer.LastRules = theirs;
             if (RulesRefused(theirs))
             {
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
@@ -284,30 +286,6 @@ internal sealed partial class SiteLogic
             ["By"] = Store.Incarnation?.Value.ToString("D", CultureInfo.InvariantCulture),
             ["Incs"] = new JsonArray([.. Entries().Select(e => (JsonNode?)e.ToJson())]),
         };
-    }
-
-    /// <summary>
-    /// X-3: a pull has completed when the peer has answered it and this site has applied up to the heads the peer reported in it;
-    /// it is recorded with the incarnation of this site that completed it and the peer's that answered, on both clocks.
-    /// </summary>
-    public void CompletePull(SiteId peerSite)
-    {
-        if (!Store.Peers.TryGetValue(peerSite, out var peer) || peer.Pending is not { } pending)
-        {
-            return;
-        }
-
-        var buffered = Buffered();
-        if (pending.Heads.All(h => Applied(h.Key, buffered) >= h.Value))
-        {
-            peer.LastSuccessAt = Now;
-            peer.PullDoneRun = RunTime;
-            peer.PullDoneUnder = Store.Incarnation;
-            peer.PullDoneBy = pending.By;
-            peer.PullDoneHeads = new Dictionary<OriginStream, Sequence>(pending.Heads);
-            peer.ReportedRules = pending.Rules;
-            peer.Pending = null;
-        }
     }
 
     /// <summary>I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds.</summary>
@@ -359,6 +337,7 @@ internal sealed partial class SiteLogic
             if (peer is not null && answer["Rules"] is { } theirs)
             {
                 peer.BelowMinimum = ReadRules(theirs).Current < Build.Rules.MinimumCompatible;
+                peer.LastRules = ReadRules(theirs);
             }
 
             return new PullHandshake(ExchangeResult.RefusedRuleVersion);
@@ -379,13 +358,17 @@ internal sealed partial class SiteLogic
             var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
             if (answeredBy is { } incarnation && Store.CurrentIncarnations.TryGetValue(peerSite, out var current) && current.Incarnation == incarnation)
             {
+                // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then;
+                // whether that pull has completed is judged when a decision reads it.
                 peer.ReportedHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
-                peer.Pending = new PendingPull(incarnation, peer.ReportedHeads, ReadRules(answer["Rules"]!));
+                peer.ReportedRules = ReadRules(answer["Rules"]!);
+                peer.LastSuccessAt = Now;
+                peer.LastSuccessRun = RunTime;
+                peer.LastSuccessUnder = Store.Incarnation;
+                peer.LastSuccessBy = incarnation;
             }
-            else
-            {
-                peer.Pending = null;
-            }
+
+            peer.LastRules = ReadRules(answer["Rules"]!);
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.

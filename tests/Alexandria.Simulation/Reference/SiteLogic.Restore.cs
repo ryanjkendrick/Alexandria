@@ -92,6 +92,10 @@ internal sealed partial class SiteLogic
         }
 
         Store.AdoptionRefused = false;
+        if (lastLoaded is { } loaded)
+        {
+            AdvanceTo(loaded); // T-5, R-1: the adoption is stamped above every HLC the loaded rows hold.
+        }
 
         // I-6: merge what the peer reports before adopting.
         foreach (var entry in peer?.Entries ?? [])
@@ -182,7 +186,7 @@ internal sealed partial class SiteLogic
         Store.BaseRows = seed.Rows;
         foreach (var (stream, sequence) in seed.Cursors)
         {
-            Store.Cursors[stream] = new CursorRecord(sequence, null);
+            Store.Cursors[stream] = new CursorRecord(sequence, sequence > Sequence.Zero ? Now : null); // T-7: a seed carries no creation time; the import is the time the cursor keeps.
         }
 
         foreach (var (site, incarnation, hlc) in seed.Current)
@@ -298,6 +302,12 @@ internal sealed partial class SiteLogic
     /// </summary>
     public RestoreReport EnableReplication(PeerAnswer? peer)
     {
+        if (Store.Mode != SiteMode.OpenIsolated)
+        {
+            // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid.
+            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
+        }
+
         if (peer is null)
         {
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
