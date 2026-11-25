@@ -69,7 +69,9 @@ public sealed record PublishGeneration(
 /// the output hash of the text it embedded: by default the
 /// hash of the chunks this site holds for the generation; a test may name another to stand for a
 /// set computed before the site learned its text lost (G-3, D-4). Vectors are generated from
-/// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ.
+/// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ. It is what the site's embedding
+/// job would do, and the job embeds only in a space the site serves, active or warming (G-6): into
+/// any other space it is refused as invalid (ruling of P0-17, finding 68).
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
 public sealed record PublishEmbeddings(
@@ -174,7 +176,8 @@ public enum MessageOutcome
 /// pages, documents and projects; of single revisions, versions and attachments (X-6); of
 /// conversations (X-8); or of every conversation of a principal that this site holds (X-8, X-4).
 /// A project's expunge issues one expunge per page and document it holds, then the project's own
-/// (X-4). The result lists every purge issued, in order. Retention purges are issued by
+/// (X-4): the pages it holds, then the documents, each kind in ascending order of identifier, then the
+/// project (ruling of P0-17, finding 75). The result lists every purge issued, in order. Retention purges are issued by
 /// <see cref="RunJob"/> with <see cref="SiteJob.Retention"/>.
 /// Logs, each in a transaction of its own (X-4): for named entities, one purge per entity, a
 /// project's pages and documents before the project, then an administrative audit event

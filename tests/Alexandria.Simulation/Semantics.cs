@@ -254,6 +254,9 @@
 // ## Restore and seed steps in phase 0
 //
 // 1. **Load.** The harness loads the backup's database (or the seed's rows) into a fresh database.
+//    A restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an
+//    isolated restore included (it captures no mark and replays nothing); what the answer says of a
+//    site whose row the loaded rows do not hold is learned when the row arrives (I-9; findings 65, 78).
 //    A restore or a seed load asks nothing of a peer that its loaded rows hold deregistered and
 //    takes no mark from it: for the load that site is not a peer, and a site so left with no peer
 //    restores as a site with no peer does (K-4, I-6; ruling of P0-17, round two).

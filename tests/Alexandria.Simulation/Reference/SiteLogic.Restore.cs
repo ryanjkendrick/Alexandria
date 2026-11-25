@@ -143,7 +143,7 @@ internal sealed partial class SiteLogic
 
         if (peer is not null)
         {
-            Learn(peer.Entries);
+            Learn(peer.Entries, responding: true); // I-9: nothing is learned of a site whose row the loaded rows do not hold, until the row arrives.
         }
 
         var oldIncarnation = Store.Incarnation;
@@ -210,6 +210,14 @@ internal sealed partial class SiteLogic
         Accept(); // T-5: the accepted time is the second reference; the adoption is a corroboration.
         CaptureHighWaterMark(peer?.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) ?? []);
         AddLoadedMarks();
+        if (peer is null && !seeded)
+        {
+            foreach (var held in Store.Peers.Values)
+            {
+                held.LastReachedRun = null; // I-6: what the backup records of reaching the peer is not the peer answering now.
+            }
+        }
+
         Store.HwmUnknown = peer is null && !seeded && HasPeer(); // K-4, I-6: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
@@ -288,6 +296,8 @@ internal sealed partial class SiteLogic
     public RestoreReport Restore(RestoreBackup restore, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.Mode = SiteMode.Maintenance;
+        Store.IsolatedRestore = false;
+        Store.EnableRefusedAsPruned = false;
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
@@ -369,6 +379,14 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
         }
 
+        // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
+        if (peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        {
+            Store.EnableRefusedAsPruned = true;
+            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = Store.Incarnation };
+        }
+
+        Store.EnableRefusedAsPruned = false;
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         var mineHlc = Store.CurrentIncarnations.TryGetValue(Site, out var current) ? current.Hlc : default;
@@ -382,7 +400,7 @@ internal sealed partial class SiteLogic
         }
         else
         {
-            Learn(peer.Entries);
+            Learn(peer.Entries, responding: true);
             CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
             AddLoadedMarks();
             Store.RestoreStep = RestoreStep.Adopted;
@@ -440,7 +458,7 @@ internal sealed partial class SiteLogic
         if (Store.HwmUnknown)
         {
             // The peer could not be reached when the replay began: its sequences are known from the first exchange since.
-            var peers = Store.Peers.Values.Where(p => p.LastReachedRun is not null).ToList();
+            var peers = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList();
             if (peers.Count == 0)
             {
                 Store.RestoreStep = RestoreStep.Replaying;

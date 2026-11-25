@@ -352,6 +352,7 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         if ((!rows.Revisions.ContainsKey(write.Source.Id) && !rows.Attachments.ContainsKey(write.Source.Id))
             || !rows.EmbeddingSpaces.ContainsKey(write.Space.Id)
+            || !(Store.Spaces.TryGetValue(write.Space.Id, out var served) && Serves(served)) // G-6: the job embeds only in a space the site serves, active or warming.
             || !Store.Chunks.TryGetValue(write.Generation.Id, out var chunks))
         {
             return Refused<Done>(RefusalKind.Invalid);
@@ -866,9 +867,13 @@ internal sealed partial class SiteLogic
     public IEnumerable<Alert> DerivedAlerts(RegisterState rows)
     {
         var counted = Counted();
+        var sources = Projections.Of(rows).Sources;
         foreach (var group in counted.Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
         {
-            if (group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
+            // G-3: the alert stands while the contested generation is the lexically active one of its source; a newer generation ends it.
+            var source = Payload.Reference(group.First().Body, "Source");
+            if (sources.TryGetValue(source.Id, out var projection) && projection.LexicallyActiveGeneration is { } active && active.Id == group.Key
+                && group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
             {
                 yield return new Alert(AlertKind.GenerationOutputDiffers, true)
                 {

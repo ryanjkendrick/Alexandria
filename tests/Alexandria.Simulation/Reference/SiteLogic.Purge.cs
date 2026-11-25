@@ -456,8 +456,8 @@ internal sealed partial class SiteLogic
             EntityRef next = target;
             if (target.Kind == EntityKind.Project && write.Target is ExpungeTarget.Entities)
             {
-                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Origin).Select(p => p.Page)
-                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Origin).Select(d => d.Document))
+                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Page.Id).Select(p => p.Page)
+                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Document.Id).Select(d => d.Document))
                     .ToList();
                 if (held.Count > 0)
                 {

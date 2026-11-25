@@ -43,7 +43,11 @@ public sealed record ReplicationState(
     /// <summary>Where a restore or seed state machine stands, while one is in progress or after it ended.</summary>
     public RestoreStep? RestoreStep { get; init; }
 
-    /// <summary>The high-water mark a restore's replay drains to, captured when the replay began.</summary>
+    /// <summary>
+    /// The high-water mark a restore's replay drains to, captured when the replay began. While the mark
+    /// is pending because the peer was out of reach (I-6) it shows nothing; it shows the mark once
+    /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66).
+    /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
 
