@@ -73,6 +73,15 @@ public sealed class EntryPoints
             ran++;
             coverage.Add(report.Coverage);
             log.AppendLine(report.Summary());
+            if (mode == "survey")
+            {
+                // What the history reached of the restore family and the jobs, for choosing fixed seeds.
+                log.AppendLine("  reached: " + string.Join(", ", report.Coverage.Counts.Keys.Where(k =>
+                    k.StartsWith("Restore ", StringComparison.Ordinal) || k is "Step SeedSite" or "Step RestoreBackup" or "Step TakeBackup" or "Step EnableReplication"
+                    or "X-3 retention purged" or "K-1 pruned" or "Mode OpenIsolated" or "Mode OpenDegraded" or "Alert SelfFenced" or "D-4 step 6 applied"
+                    || k.StartsWith("Excluded", StringComparison.Ordinal))));
+            }
+
             if (report.Failed)
             {
                 failed ??= report;
