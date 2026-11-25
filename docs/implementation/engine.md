@@ -479,11 +479,14 @@ clock has passed that event's HLC, through its last millisecond.
 **As built in P0-17 (the fuzzer's second round, decision 48).** A local write that names an entity
 this site does not hold is refused as invalid; the writes that did not check are now checked: an
 embedding profile's space, a conversation's project scope, a message's model profile, and the active
-chunking configuration set as a global setting. A replicated change naming them still applies (D-1),
-its reference ineffective until the entity arrives. Two references stay unchecked by rule: a
-message's prompt sources and citations, which may name a source already purged (X-7, C-065: the
-message is then stored redacted), and an audit event's target, which may name an entity gone or
-purged (X-9). The restore rule and the held-back age are above.
+chunking configuration set as a global setting, and a message's prompt sources and citations with
+the page or document each belongs to. A replicated change naming them still applies (D-1), its
+reference ineffective until the entity arrives. An entity in the purge set is not one the site does
+not hold: a message may name a source, or the page or document of one, purged here (and a source
+whose page or document is purged went with it), and is then stored as X-5 and X-7 say (C-065,
+C-105); one never held and not purged is refused. A citation's generation is not checked. An audit
+event's target stays unchecked: it may name any entity (X-9). The restore rule and the held-back age
+are above.
 
 ## What must exist before a test can run
 

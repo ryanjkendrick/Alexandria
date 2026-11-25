@@ -41,6 +41,51 @@ public sealed class FuzzerRound2Tests
         Assert.Equal(RefusalKind.Invalid, outcome?.Kind);
     }
 
+    // 45 (D-1, decision 48): a message naming a prompt source, a citation, or the page or document one
+    // belongs to, that this site neither holds nor has in its purge set is refused as invalid; its
+    // twin naming one purged here is accepted, stored as X-5 and X-7 say. A shares a page and a
+    // conversation with B and is cut off; B then adds a revision to the shared page and creates a
+    // page of its own, which A does not hold, while A expunges a revision of the shared page and a
+    // second page whole.
+    [Theory]
+    [InlineData("prompt source")]
+    [InlineData("citation")]
+    [InlineData("root")]
+    public async Task Finding_45_a_message_naming_what_the_site_neither_holds_nor_has_purged_is_refused_and_its_purged_twin_accepted(string named)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "Ops"))).Value;
+        var shared = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Shared", "Text"))).Value;
+        var expunged = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, shared.Page, shared.Revision, "second"))).Value;
+        var gone = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Gone", "Text"))).Value;
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.Documents))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var unheldRevision = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, shared.Page, shared.Revision, "at B"))).Value;
+        var unheldPage = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "At B", "Text"))).Value.Page;
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(expunged), "removed"));
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(gone.Page), "removed"));
+
+        var message = new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "answer");
+        var (unheld, purged) = named switch
+        {
+            "prompt source" => (message with { PromptSources = Drawn(unheldRevision, shared.Page) }, message with { PromptSources = Drawn(expunged, shared.Page) }),
+            "citation" => (message with { Citations = Cited(unheldRevision, shared.Page) }, message with { Citations = Cited(expunged, shared.Page) }),
+
+            // A revision this site holds, named as belonging to a page it does not hold; and a revision
+            // whose page is purged, gone with it.
+            _ => (message with { PromptSources = Drawn(shared.Revision, unheldPage) }, message with { PromptSources = Drawn(gone.Revision, gone.Page) }),
+        };
+
+        (await w.Act(unheld)).AssertRefused(RefusalKind.Invalid);
+        (await w.Act(purged)).AssertCommitted($"the message naming the purged {named}");
+    }
+
+    private static ValueList<PromptSource> Drawn(EntityRef source, EntityRef root) => new([new PromptSource(source, root)]);
+
+    private static ValueList<CitationSpec> Cited(EntityRef source, EntityRef root) =>
+        new([new CitationSpec(source, root, new EntityRef(EntityKind.DerivationGeneration, source.Id), 0, "quoted")]);
+
     // 45 (decision 48, D-1): a replicated creation of an embedding profile that arrives before its
     // space still applies, its reference ineffective until the space arrives. A creates a space; B
     // creates a profile of it. A, restored from a backup taken before the space, replays B's stream

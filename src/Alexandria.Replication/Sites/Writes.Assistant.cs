@@ -215,15 +215,47 @@ public sealed class AddMessageWrite(SiteEnvironment environment, Func<RunningTim
             return WriteRefusal.Invalid;
         }
 
-        // Its model profile is one this site holds (decision 48). Its prompt sources and citations are
-        // not checked: a message may draw on a source purged here meanwhile, and is then stored
-        // redacted or with its quoted text blanked (X-5, X-7).
+        // Its model profile is one this site holds (decision 48).
         if (request.ModelProfile is { } profile && await reader.Find<ModelProfileRow>(profile, cancellationToken) is null)
         {
             return WriteRefusal.Invalid;
         }
 
+        // Its prompt sources and citations, and the page or document each belongs to, are ones this
+        // site holds or has in its purge set (D-1, decision 48): a message may draw on what was purged
+        // here, and is then stored redacted or with its quoted text blanked (X-5, X-7). A source
+        // whose page or document is in the purge set went with it.
+        var named = request.PromptSources.Select(s => (s.Source, s.Root)).Concat(request.Citations.Select(c => (c.Source, c.Root))).Distinct();
+        foreach (var (source, root) in named)
+        {
+            if (await InPurgeSet(reader, root, cancellationToken))
+            {
+                continue;
+            }
+
+            if (!await Holds(reader, root, cancellationToken)
+                || (!await Holds(reader, source, cancellationToken) && !await InPurgeSet(reader, source, cancellationToken)))
+            {
+                return WriteRefusal.Invalid;
+            }
+        }
+
         return null;
+    }
+
+    private static async Task<bool> InPurgeSet(ISiteReader reader, EntityRef entity, CancellationToken cancellationToken) =>
+        await reader.Find<PurgedEntityRow>(entity.Id, cancellationToken) is not null;
+
+    /// <summary>Whether this site holds the row of a source or of the page or document it belongs to; an entity of another kind is neither.</summary>
+    private static async Task<bool> Holds(ISiteReader reader, EntityRef entity, CancellationToken cancellationToken)
+    {
+        var id = entity.Id;
+        var kind = entity.Kind;
+        return kind == EntityKind.Page ? await reader.Find<PageRow>(id, cancellationToken) is not null
+            : kind == EntityKind.Document ? await reader.Find<DocumentRow>(id, cancellationToken) is not null
+            : kind == EntityKind.PageRevision ? await reader.Find<PageRevisionRow>(id, cancellationToken) is not null
+            : kind == EntityKind.DocumentVersion ? await reader.Find<DocumentVersionRow>(id, cancellationToken) is not null
+            : kind == EntityKind.Attachment && await reader.Find<AttachmentRow>(id, cancellationToken) is not null;
     }
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
