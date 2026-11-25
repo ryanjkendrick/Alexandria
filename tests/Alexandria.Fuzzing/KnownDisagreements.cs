@@ -135,7 +135,26 @@ public static partial class KnownDisagreements
         line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null,
         line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null);
 
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [BuildActor, SkewAcceptedSubjects, ExpungeOfARevisionTarget, OldestHeldBack];
+    /// <summary>Round three lifted F33, F34, F37 and F38; the definitions stay for the record until the fixes are confirmed.</summary>
+    /// <summary>
+    /// Finding 47 (round three): the actor of the audit events an adoption writes (IncarnationAdopted, and
+    /// at a seed the exporter's registration), the second and third changes of a new incarnation. The
+    /// product records none; the model records a principal. Decision 48 ruled only the initialisation's
+    /// changes (finding 33). Covers those two rows differing only by their actor.
+    /// </summary>
+    public static KnownDisagreement AdoptionActor { get; } = new(
+        "F47-actor-of-the-adoption-audit-events",
+        AdoptionRowWithoutActor,
+        AdoptionRowWithoutActor);
+
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [AdoptionActor];
+
+    private static string? AdoptionRowWithoutActor(string line) =>
+        line.StartsWith('#') && line.Contains(" AuditEvent.Create ", StringComparison.Ordinal) && AdoptionCoordinates().IsMatch(line)
+            ? Actor().Replace(line, "actor * graph") : null;
+
+    [GeneratedRegex(@"^#\S+ \S+/\S+#[23] ")]
+    private static partial Regex AdoptionCoordinates();
 
     private static string? BuildRowWithoutActor(string line) =>
         line.StartsWith('#') && line.Contains(BuildMillisecond, StringComparison.Ordinal) ? Actor().Replace(line, "actor * graph") : null;

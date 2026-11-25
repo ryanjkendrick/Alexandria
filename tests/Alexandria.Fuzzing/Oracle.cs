@@ -539,6 +539,11 @@ public static class Oracle
             for (var round = 0; round < 3; round++)
             {
                 var acted = false;
+
+                // A restore that opened since may hold its peer deregistered or disabled in its loaded rows.
+                var before = actions.Count;
+                await RegisterPeers(world, Do);
+                acted |= actions.Count > before;
                 foreach (var (site, state) in await Running())
                 {
                     var report = await world.Observe.Report(site);
