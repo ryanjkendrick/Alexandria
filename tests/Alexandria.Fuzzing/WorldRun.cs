@@ -428,6 +428,11 @@ public sealed class WorldRun : IAsyncDisposable
             return Built.Skip(missing);
         }
 
+        if (KnownDisagreements.EmptyUpdatesExcluded && IsEmptyUpdate(step))
+        {
+            return Built.Skip("excused by D20: an update that sets no field");
+        }
+
         if (action is null)
         {
             return Built.Skip("unresolved reference");
@@ -435,6 +440,19 @@ public sealed class WorldRun : IAsyncDisposable
 
         return await Guard(action) is { } why ? Built.Skip(why) : Built.Of(action);
     }
+
+    /// <summary>An update that sets no field at all (known disagreement D20).</summary>
+    private static bool IsEmptyUpdate(Step step) => step switch
+    {
+        UpdateProjectStep s => s.Key is null && s.Name is null && s.Visibility is null && s.Archived is null,
+        UpdatePageStep s => s.Title is null && s.Position is null && s.Parent is null,
+        UpdateDocumentStep s => s.Title is null && s.Folder is null,
+        UpdatePrincipalStep s => s.DisplayName is null && s.Disabled is null,
+        SetCredentialStep s => s.Password is null && s.Enabled is null && s.BreakGlass is null && s.MustChange is null,
+        UpdateModelProfileStep s => s.Retired is null && s.Verified is null,
+        SetProjectPolicyStep s => s.Restricted is null && s.DefaultProfile is null,
+        _ => false,
+    };
 
     /// <summary>
     /// What the contract says a test must not ask (the harness would throw, which is no rule's
@@ -468,6 +486,11 @@ public sealed class WorldRun : IAsyncDisposable
                 return "seed of itself";
             case DeliverForged forged when !await AnyHolds(forged.Original):
                 return "no instance holds the original";
+            case DeliverForged forged when !(await Observe.Log(forged.Receiver)).Changes.Any(c => c.Envelope.Id == forged.Original.Id):
+                // A forgery of a change its receiver has not received yet creates the row there under
+                // the forged coordinates, and the genuine creation is then the fault: the two sites
+                // differ by design of the attack. The fuzzer forges only changes the receiver holds.
+                return "the receiver does not hold the original";
             default:
                 return null;
         }

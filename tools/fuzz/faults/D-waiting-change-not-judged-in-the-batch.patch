@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/ReceiveTransaction.cs b/src/Alexandria.Replication/Apply/ReceiveTransaction.cs
+index 57c3334..8cc1d0d 100644
+--- a/src/Alexandria.Replication/Apply/ReceiveTransaction.cs
++++ b/src/Alexandria.Replication/Apply/ReceiveTransaction.cs
+@@ -76,7 +76,7 @@ internal sealed class ReceiveTransaction(
+             await receiver.AdvanceReceived(fetched, passed);
+         }
+ 
+-        var fromBuffer = await receiver.JudgeWaitingAgain();
++        IReadOnlyList<ReceivedChange> fromBuffer = [];
+         await receiver.UpdateWatermarks();
+         await receiver.RefreshActivity();
+         return TransactionEnd<BatchResult>.Committed(new BatchResult(received, [.. released, .. fromBuffer]), context.Counter);

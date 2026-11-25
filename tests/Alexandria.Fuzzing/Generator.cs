@@ -25,7 +25,7 @@ public sealed record Weights
 
     public int Clocks { get; init; } = 6;
 
-    public int Builds { get; init; } = 3;
+    public int Builds { get; init; } = 4;
 
     public int Restore { get; init; } = 5;
 
@@ -125,7 +125,9 @@ public sealed class Generator
     private readonly List<(string Profile, string? Space)> _profiles = [];
     private readonly List<string> _spaces = [];
     private readonly List<string> _configurations = [];
-    private readonly List<(string Generation, string Source, string Root)> _generations = [];
+    private readonly List<(string Generation, string Source, string Root, string Publisher)> _generations = [];
+    private bool _derivedSetUp;
+    private string? _activeConfiguration;
     private readonly List<(string Conversation, string? Owner)> _conversations = [];
     private readonly List<string> _messages = [];
     private readonly List<int> _conversationRequests = [];
@@ -414,12 +416,48 @@ public sealed class Generator
         return sources.Count == 0 ? null : Pick(sources);
     }
 
+    /// <summary>
+    /// The first draw of the family sets up what an embedding set needs to be applied anywhere (D-4
+    /// step 6): an active chunking configuration, a built-in space with an embedding profile, the space
+    /// active at both sites, and the profile allowed by the first project's policy. Random draws alone
+    /// almost never line all of these up, and the counters showed it.
+    /// </summary>
+    private void SetUpDerived()
+    {
+        _derivedSetUp = true;
+        var configuration = new CreateChunkingConfigurationStep(_next, "A", Sym("k"), 0);
+        Add(configuration);
+        _configurations.Add(configuration.Sym);
+        _activeConfiguration = configuration.Sym;
+        Add(new SetActiveConfigurationStep(_next, "A", configuration.Sym));
+        var space = new CreateEmbeddingSpaceStep(_next, "A", Sym("s"), ModelBackend.Builtin, "model-0", 8);
+        Add(space);
+        _spaces.Add(space.Sym);
+        var profile = new CreateModelProfileStep(_next, "A", Sym("f"), "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", space.Sym);
+        Add(profile);
+        _profiles.Add((profile.Sym, space.Sym));
+        Add(new SetMemberStep(_next, "A", Sym("m"), "ProjectModelPolicyEntry", _projects[0], profile.Sym, null, true, null));
+        Add(new SetEmbeddingRoleStep(_next, "A", space.Sym, profile.Sym, EmbeddingSpaceRole.Active));
+        Add(new SettleStep(_next, 20));
+        Add(new SetEmbeddingRoleStep(_next, "B", space.Sym, profile.Sym, EmbeddingSpaceRole.Active));
+    }
+
     private Step? DrawDerived()
     {
+        if (!_derivedSetUp)
+        {
+            SetUpDerived();
+            return null;
+        }
+
         var site = AnyInstance();
         var id = _next;
-        switch (N(10))
+        switch (N(12))
         {
+            case 10 or 11 when _generations.Count > 0 && _spaces.Count > 0:
+                // An embedding set of a generation in the space set up, by the site that published it.
+                var (generation, source, root, publisher) = _generations[_generations.Count - 1 - N(Math.Min(3, _generations.Count))];
+                return new PublishEmbeddingsStep(id, Chance(4) ? Other(publisher) : publisher, source, root, generation, _spaces[0], Chance(8), N(4));
             case 0 when _configurations.Count < 3:
                 var configuration = new CreateChunkingConfigurationStep(id, site, Sym("k"), N(3));
                 _configurations.Add(configuration.Sym);
@@ -435,7 +473,7 @@ public sealed class Generator
             case 4 when _profiles.Any(p => p.Space is not null):
                 var served = Pick(_profiles.Where(p => p.Space is not null).ToList());
                 return new SetEmbeddingRoleStep(id, site, served.Space!, served.Profile, Chance(4) ? EmbeddingSpaceRole.Retired : Chance(2) ? EmbeddingSpaceRole.Warming : EmbeddingSpaceRole.Active);
-            case 5 or 6 when _configurations.Count > 0 && AnySource() is { } source:
+            case 5 or 6 when _configurations.Count > 0 && AnySource() is { } chosen:
                 var chunks = N(4) switch
                 {
                     0 => Array.Empty<string>(),
@@ -443,9 +481,10 @@ public sealed class Generator
                     2 => ["chunk one", "other two"],
                     _ => ["chunk " + id.ToString(CultureInfo.InvariantCulture)],
                 };
-                var generation = new PublishGenerationStep(id, site, Sym("n"), source.Source, source.Root, 1 + N(2), 1 + N(2), Pick(_configurations), chunks);
-                _generations.Add((generation.Sym, source.Source, source.Root));
-                return generation;
+                var published = new PublishGenerationStep(id, site, Sym("n"), chosen.Source, chosen.Root, 1 + N(2), 1 + N(2),
+                    _activeConfiguration is { } active && !Chance(4) ? active : Pick(_configurations), chunks.Length == 0 && !Chance(3) ? ["chunk " + id.ToString(CultureInfo.InvariantCulture)] : chunks);
+                _generations.Add((published.Sym, chosen.Source, chosen.Root, site.Split('#')[0]));
+                return published;
             case 7 or 8 when _generations.Count > 0 && _spaces.Count > 0:
                 var embedded = Pick(_generations);
                 return new PublishEmbeddingsStep(id, site, embedded.Source, embedded.Root, embedded.Generation, Pick(_spaces), Chance(5), N(4));
@@ -543,8 +582,30 @@ public sealed class Generator
 
     // ---- Retention, peers -----------------------------------------------------------------------
 
+    /// <summary>
+    /// The minimum age passes; the sites settle so that each is current with the other; then both run
+    /// retention and prune, in an order drawn (as RetentionHistoryTests does). Without it the counters
+    /// showed no retention purge and no pruning over the fixed seeds.
+    /// </summary>
+    private void AgeAndRunJobs()
+    {
+        Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+        Add(new SettleStep(_next, 20));
+        var (first, second) = Chance(2) ? ("A", "B") : ("B", "A");
+        Add(new RunJobStep(_next, first, SiteJob.Retention));
+        Add(new RunJobStep(_next, second, SiteJob.Retention));
+        Add(new RunJobStep(_next, first, SiteJob.ChangeLogPruning));
+        Add(new RunJobStep(_next, second, SiteJob.ChangeLogPruning));
+    }
+
     private Step? DrawRetention()
     {
+        if (Chance(3))
+        {
+            AgeAndRunJobs();
+            return null;
+        }
+
         var site = AnyInstance();
         var id = _next;
         switch (N(8))
@@ -659,9 +720,9 @@ public sealed class Generator
         var id = _next;
         var puller = AnyInstance();
         var responder = Chance(4) ? Other(puller) + (_instances[puller.StartsWith('A') ? 1 : 0] > 1 && Chance(2) ? "#1" : string.Empty) : Other(puller);
-        switch (N(14))
+        switch (N(15))
         {
-            case 0 or 1 or 2 or 3:
+            case 0 or 1 or 2:
                 return new PullStep(id, puller, responder, "Everything", [], 0, 0, null, false, null);
             case 4:
                 return new PullStep(id, puller, responder, "Everything", [], 0, 0, 1 + N(3), Chance(3), Chance(6) ? 1 + N(2) : null);
@@ -679,6 +740,9 @@ public sealed class Generator
                 return new SettleStep(id, 20);
             case 12:
                 return new LinkStep(id, puller, responder, Chance(2));
+            case 13:
+                // A late change first: another stream's change in front of whatever it may depend on (D-1, D-5).
+                return new PullStep(id, puller, responder, "InOrder", [AnyChange(), AnyChange(), AnyChange()], 0, 0, null, false, null);
             default:
                 var forgery = Pick(new[] { "Reused", "Other", "Second", "Extra" });
                 return (forgery == "Second" ? HistoryChange() : AnyChange()) is { } original ? new ForgeStep(id, puller, original, forgery) : null;

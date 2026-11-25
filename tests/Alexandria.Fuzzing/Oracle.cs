@@ -187,6 +187,8 @@ public static class Oracle
         /// <summary>One step in every world, then every comparison it allows. False stops the run.</summary>
         public async Task<bool> Step(Step step)
         {
+            var beforeP = Compare(Comparisons.Invariants) ? await BeforeRetention(product, step) : null;
+            var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
             var p = await Perform(product, step, report.Coverage);
             var m = model is null ? null : await Perform(model, step, report.ModelCoverage);
             if (p.Skipped is null)
@@ -225,9 +227,11 @@ public static class Oracle
             if (Compare(Comparisons.Invariants))
             {
                 await CheckInvariants(product, step, p);
+                CheckRetention(product, step.Id, beforeP, p.Outcome);
                 if (model is not null)
                 {
                     await CheckInvariants(model, step, m!);
+                    CheckRetention(model, step.Id, beforeM, m!.Outcome);
                 }
             }
 
@@ -268,26 +272,21 @@ public static class Oracle
             return true;
         }
 
-        /// <summary>The differing lines of product and model left once every known disagreement has cancelled what it covers.</summary>
+        /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
         private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
         {
-            foreach (var excuse in options.Excuses)
+            if (product.Count == 0 && model.Count == 0)
             {
-                if (product.Count == 0 && model.Count == 0)
-                {
-                    break;
-                }
-
-                var (p, m, excused) = excuse.Apply(product, model);
-                if (excused > 0)
-                {
-                    report.Excused[excuse.Name] = report.Excused.GetValueOrDefault(excuse.Name) + excused;
-                }
-
-                (product, model) = (p, m);
+                return (product, model);
             }
 
-            return (product, model);
+            var (p, m, excused) = KnownDisagreement.Apply(options.Excuses, product, model);
+            foreach (var (name, count) in excused)
+            {
+                report.Excused[name] = report.Excused.GetValueOrDefault(name) + count;
+            }
+
+            return (p, m);
         }
 
         private void Add(Finding finding)
@@ -676,6 +675,11 @@ public static class Oracle
                 {
                     EmbeddingSpaces = new ValueMap<EntityId, EmbeddingSpaceView>(state.Registers.EmbeddingSpaces.Select(s =>
                         KeyValuePair.Create(s.Key, s.Value with { ProbeVectors = GenerationOutput.EmptyOutputHash }))),
+
+                    // Exclusion E7: a password hash is each implementation's encoding (a salted hash in
+                    // the product); its clock, and whether two sites hold the same one, are compared.
+                    Credentials = new ValueMap<EntityId, CredentialView>(state.Registers.Credentials.Select(c =>
+                        KeyValuePair.Create(c.Key, c.Value with { PasswordHash = c.Value.PasswordHash with { Value = c.Value.PasswordHash.Value.Length == 0 ? string.Empty : "set" } }))),
                 },
             };
 
@@ -803,6 +807,7 @@ public static class Oracle
         private bool IsBuildDetail(string line) =>
             line.Contains(AuditActions.SiteInitialised, StringComparison.Ordinal)
             || (_initialisedAt is { } at && line.StartsWith($"build change {Canon.Render(at, _pairing.Product)} ", StringComparison.Ordinal))
+            || (_initialisedAt is { } pruned && line.Contains($" {Canon.Render(pruned, _pairing.Product)} t0@", StringComparison.Ordinal))
             || line.Contains("Credentials[admin]", StringComparison.Ordinal)
             || line.Contains("Principals[jobs]", StringComparison.Ordinal)
             || (line.Contains("EntityId=admin", StringComparison.Ordinal) && line.Contains("EntityType=LocalCredential", StringComparison.Ordinal))
@@ -896,6 +901,63 @@ public static class Oracle
         }
 
         private static bool IsForged(long sequence) => sequence > 1_000_000;
+
+        private static async Task<(ReplicatedState State, ReplicationState Replication)?> BeforeRetention(WorldRun world, Step step) =>
+            step is RunJobStep { Job: SiteJob.Retention } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
+                ? (await world.Observe.State(site), await world.Observe.Replication(site))
+                : null;
+
+        /// <summary>
+        /// X-3 around a retention run: nothing is purged while a registered peer is not current as the
+        /// site itself reported just before, and what is purged was, just before, a deleted page or
+        /// document that is neither delete-conflicted nor orphaned, a deleted project without unseen
+        /// content, or the content of a project purged in the same run (so never what a current peer
+        /// restored and this site applied).
+        /// </summary>
+        private void CheckRetention(WorldRun world, int step, (ReplicatedState State, ReplicationState Replication)? before, object? outcome)
+        {
+            if (before is not { } held || outcome is not JobReport { PurgesIssued.Count: > 0 } job)
+            {
+                return;
+            }
+
+            foreach (var peer in held.Replication.Peers.Where(p => p.Status != PeerStatus.Deregistered && !p.IsCurrent))
+            {
+                Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged while a peer was not current", step,
+                    $"{held.Replication.Instance} purged {string.Join(", ", job.PurgesIssued)} while it reported {peer.Peer} not current"));
+            }
+
+            var projects = job.PurgesIssued.Where(e => e.Kind == EntityKind.Project).Select(e => e.Id).ToHashSet();
+            foreach (var entity in job.PurgesIssued)
+            {
+                if (!WasDue(held.State, entity, projects))
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged what was not due", step,
+                        $"{held.Replication.Instance} purged {entity}, which was not a deleted page, document or project retention may purge"));
+                }
+            }
+        }
+
+        private static bool WasDue(ReplicatedState before, EntityRef entity, IReadOnlySet<EntityId> purgedProjects)
+        {
+            var registers = before.Registers;
+            var projections = before.Projections;
+            if (entity.Kind == EntityKind.Project)
+            {
+                return projections.Projects.TryGetValue(entity.Id, out var project) && project is { IsDeleted: true, HasUnseenContent: false };
+            }
+
+            var projectOf = entity.Kind == EntityKind.Page
+                ? registers.Pages.TryGetValue(entity.Id, out var page) ? page.ProjectId.Value.Id : (EntityId?)null
+                : registers.Documents.TryGetValue(entity.Id, out var document) ? document.ProjectId.Value.Id : null;
+            if (projectOf is not { } projectId || registers.PurgeSet.ContainsKey(projectId))
+            {
+                return false;
+            }
+
+            return purgedProjects.Contains(projectId)
+                || (projections.Content.TryGetValue(entity.Id, out var content) && content is { IsDeleted: true, IsDeleteConflicted: false });
+        }
 
         /// <summary>Invariants at rest, after a convergence point.</summary>
         private async Task CheckAtRest(WorldRun world, int step)

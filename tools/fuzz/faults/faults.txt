@@ -1,0 +1,18 @@
+# The seeded faults of P0-17 (deliverable 4; docs/implementation/fuzzer.md). Each line:
+#
+#   patch name | comparisons the run makes | seeds | what it breaks
+#
+# The patch, <name>.patch beside this file, is applied to a scratch copy of the committed tree and
+# the fuzzer built and run there; nothing in src carries a hook. A patch that no longer applies
+# fails the run. "fixed" is the fixed seeds of the suite, which find nothing without a fault; the
+# fault must be found within them, each history stopping at its first finding.
+T-receiver-clock-does-not-advance        | ProductAgainstModel           | fixed | T-3: a receiver's HLC does not advance with a received change
+I-fence-merged-by-minimum                | ProductAgainstModel           | fixed | I-3: retired maps merge by the lower fence
+R-higher-write-loses-a-field             | ProductAgainstModel           | fixed | R-1, R-2: a field keeps the lower HLC's value
+P-key-suffix-starts-at-3                 | ProductAgainstModel           | fixed | P-3: the first suffix of a taken key is -3
+D-waiting-change-not-judged-in-the-batch | ProductAgainstModel           | fixed | D-5: a change waiting for a dependency waits for the next exchange
+X-attachment-purge-keeps-its-row         | ProductAgainstModel           | fixed | X-5, X-6: a purged attachment's row is kept
+G-lower-extractor-ranks-higher           | ProductAgainstModel           | fixed | P-8, G-6: the lower extractor version is lexically active
+K-pruning-check-dropped                  | ProductAgainstModel           | fixed | K-1: change rows pruned without acknowledgement or age
+C1-incremental-tree-ignores-a-reparent   | IncrementalAgainstRecomputed  | fixed | comparison 1 (P-1, P-2): a re-parent leaves the incremental tree as it was
+C3-replicated-page-title-ignored         | SiteAgainstSite               | fixed | comparison 3 (R-1): a replicated page title is not applied

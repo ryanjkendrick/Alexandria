@@ -23,10 +23,10 @@ public sealed class EntryPoints
     public async Task Long_run()
     {
         var mode = Text("ALEXANDRIA_FUZZ_MODE") ?? "smoke";
-        var (first, count) = Seeds(mode == "smoke" ? "9001+1" : "1+1000000");
-        var seconds = Number("ALEXANDRIA_FUZZ_SECONDS") ?? (mode == "smoke" ? 600 : 1800);
+        var seeds = Seeds(mode == "smoke" ? "21+1" : "1+1000000");
+        var seconds = Number("ALEXANDRIA_FUZZ_SECONDS") ?? 1800;
         var comparisons = ComparisonsFromEnvironment();
-        var weights = Weights.FromEnvironment(mode == "smoke" ? new Weights { Steps = 15, ConvergeEvery = 0 } : new Weights());
+        var weights = Weights.FromEnvironment(mode is "smoke" or "fault" ? FixedSeedRuns.Weights : new Weights());
         var output = Text("ALEXANDRIA_FUZZ_OUT");
         var replay = Text("ALEXANDRIA_FUZZ_HISTORY");
 
@@ -35,8 +35,13 @@ public sealed class EntryPoints
         var coverage = new Coverage();
         RunReport? failed = null;
         var ran = 0;
-        for (var seed = first; seed < first + count && clock.Elapsed.TotalSeconds < seconds; seed++)
+        foreach (var seed in seeds)
         {
+            if (clock.Elapsed.TotalSeconds >= seconds)
+            {
+                break;
+            }
+
             var history = replay is not null ? History.FromJson(await File.ReadAllTextAsync(replay, TestContext.Current.CancellationToken)) : Generator.Draw(seed, weights);
             var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault" });
             ran++;
@@ -84,11 +89,32 @@ public sealed class EntryPoints
         Assert.True(failed is null, log.ToString());
     }
 
-    internal static (ulong First, ulong Count) Seeds(string fallback)
+    /// <summary>The seeds: <c>first+count</c>, <c>fixed</c> for the fixed seeds, or a comma-separated list.</summary>
+    internal static IEnumerable<ulong> Seeds(string fallback)
     {
         var text = Text("ALEXANDRIA_FUZZ_SEEDS") ?? fallback;
+        if (text == "fixed")
+        {
+            return FixedSeedRuns.Seeds;
+        }
+
+        if (text.Contains(',', StringComparison.Ordinal))
+        {
+            return text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(s => ulong.Parse(s, CultureInfo.InvariantCulture)).ToList();
+        }
+
         var parts = text.Split('+');
-        return (ulong.Parse(parts[0], CultureInfo.InvariantCulture), parts.Length > 1 ? ulong.Parse(parts[1], CultureInfo.InvariantCulture) : 1);
+        var first = ulong.Parse(parts[0], CultureInfo.InvariantCulture);
+        var count = parts.Length > 1 ? ulong.Parse(parts[1], CultureInfo.InvariantCulture) : 1;
+        return Range(first, count);
+    }
+
+    private static IEnumerable<ulong> Range(ulong first, ulong count)
+    {
+        for (var i = 0UL; i < count; i++)
+        {
+            yield return first + i;
+        }
     }
 
     internal static string? Text(string variable) => Environment.GetEnvironmentVariable(variable) is { Length: > 0 } text ? text : null;

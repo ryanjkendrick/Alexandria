@@ -70,7 +70,10 @@ public static class Reducer
         text.AppendLine("    // Reduced by the fuzzer's reducer (tests/Alexandria.Fuzzing/Reducer.cs).");
         if (finding is not null)
         {
-            text.AppendLine(CultureInfo.InvariantCulture, $"    // [{finding.Comparison}] {finding.Signature}");
+            foreach (var line in finding.ToString().Split(Environment.NewLine).Take(24))
+            {
+                text.AppendLine("    // " + line);
+            }
         }
 
         text.AppendLine("    [Fact]");

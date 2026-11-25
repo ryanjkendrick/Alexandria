@@ -7,76 +7,77 @@ namespace Alexandria.Fuzzing;
 /// search can go on past it while the lead rules and the owner of the wrong side fixes it. Each is in
 /// docs/implementation/fuzzer.md with its reduced history, the rule sentence and the side thought
 /// wrong; each comes out when its fix lands. It excuses differing lines only of the exact shape it
-/// was reduced to: a product line and a model line cancel when the excuse maps both to the same
-/// text, and a line on one side alone is dropped only where the excuse says that side may stand
-/// alone. Every other line of a finding is still reported.
+/// was reduced to: it maps a product line and a model line of that shape to one text (the excuses
+/// compose, so a line showing two known disagreements is mapped by both), and a line on one side
+/// alone is dropped only where the excuse says that side may stand alone. Every other line of a
+/// finding is still reported.
 /// </summary>
 public sealed record KnownDisagreement(string Name, Func<string, string?> Product, Func<string, string?> Model)
 {
-    public bool ProductAlone { get; init; }
+    /// <summary>A product line that may stand without a model line, once every excuse has mapped it.</summary>
+    public Func<string, bool>? ProductAlone { get; init; }
 
-    public bool ModelAlone { get; init; }
-
-    /// <summary>The lines left once this excuse has cancelled what it covers, and how many it cancelled.</summary>
-    public (List<string> Product, List<string> Model, int Excused) Apply(IReadOnlyList<string> product, IReadOnlyList<string> model)
+    /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
+    public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
+        IReadOnlyList<KnownDisagreement> excuses, IReadOnlyList<string> product, IReadOnlyList<string> model)
     {
+        var excused = new Dictionary<string, int>(StringComparer.Ordinal);
+        (string Original, string Mapped, List<string> By) Map(string line, bool isProduct)
+        {
+            var by = new List<string>();
+            var current = line;
+            foreach (var excuse in excuses)
+            {
+                if ((isProduct ? excuse.Product(current) : excuse.Model(current)) is { } mapped)
+                {
+                    current = mapped;
+                    by.Add(excuse.Name);
+                }
+            }
+
+            return (line, current, by);
+        }
+
+        var pending = new Dictionary<string, Queue<(string Original, List<string> By)>>(StringComparer.Ordinal);
+        foreach (var (original, mapped, by) in model.Select(l => Map(l, false)))
+        {
+            if (!pending.TryGetValue(mapped, out var queue))
+            {
+                pending[mapped] = queue = new Queue<(string, List<string>)>();
+            }
+
+            queue.Enqueue((original, by));
+        }
+
+        void Count(IEnumerable<string> names)
+        {
+            foreach (var name in names.Distinct())
+            {
+                excused[name] = excused.GetValueOrDefault(name) + 1;
+            }
+        }
+
         var leftP = new List<string>();
-        var leftM = new List<string>();
-        var pending = new Dictionary<string, Queue<string>>(StringComparer.Ordinal);
-        var excused = 0;
-        foreach (var line in model)
+        foreach (var (original, mapped, by) in product.Select(l => Map(l, true)))
         {
-            if (Model(line) is { } key)
+            if (by.Count > 0 && pending.TryGetValue(mapped, out var queue) && queue.Count > 0)
             {
-                if (!pending.TryGetValue(key, out var queue))
-                {
-                    pending[key] = queue = new Queue<string>();
-                }
-
-                queue.Enqueue(line);
+                Count(by.Concat(queue.Dequeue().By));
+            }
+            else if (excuses.FirstOrDefault(e => e.ProductAlone?.Invoke(mapped) == true) is { } alone)
+            {
+                Count([alone.Name]);
             }
             else
             {
-                leftM.Add(line);
+                leftP.Add(original);
             }
         }
 
-        foreach (var line in product)
-        {
-            if (Product(line) is { } key && pending.TryGetValue(key, out var queue) && queue.Count > 0)
-            {
-                queue.Dequeue();
-                excused++;
-            }
-            else if (ProductAlone && Product(line) is not null)
-            {
-                excused++;
-            }
-            else
-            {
-                leftP.Add(line);
-            }
-        }
-
-        foreach (var queue in pending.Values)
-        {
-            foreach (var line in queue)
-            {
-                if (ModelAlone)
-                {
-                    excused++;
-                }
-                else
-                {
-                    leftM.Add(line);
-                }
-            }
-        }
-
+        var leftM = pending.Values.SelectMany(q => q).Select(e => e.Original).ToList();
         return (leftP, leftM, excused);
     }
 }
-
 /// <summary>The list of known disagreements. Empty means every finding fails the fixed seeds.</summary>
 public static partial class KnownDisagreements
 {
@@ -88,8 +89,8 @@ public static partial class KnownDisagreements
     /// </summary>
     public static KnownDisagreement LagWithNoReportedHead { get; } = new(
         "D3-lag-with-no-reported-head",
-        line => LagKey(line),
-        line => line.EndsWith("= 00:00:00", StringComparison.Ordinal) ? LagKey(line) : null);
+        line => LagKey(line) is { } key ? key + "= *" : null,
+        line => line.EndsWith("= 00:00:00", StringComparison.Ordinal) && LagKey(line) is { } key ? key + "= *" : null);
 
     /// <summary>
     /// Disagreement 4 (T-7): a stream whose change at the applied watermark has no log row at the
@@ -98,10 +99,10 @@ public static partial class KnownDisagreements
     /// </summary>
     public static KnownDisagreement LagWithNoLogRow { get; } = new(
         "D4-lag-with-no-log-row",
-        line => LagKey(line),
+        _ => null,
         _ => null)
     {
-        ProductAlone = true,
+        ProductAlone = line => LagKey(line) is not null,
     };
 
     /// <summary>
@@ -220,8 +221,54 @@ public static partial class KnownDisagreements
     /// </summary>
     public static bool EnableOnlyWhenIsolated => true;
 
+    /// <summary>
+    /// Disagreement 20 (an exception is no outcome): an update that sets no field (UpdateProject with
+    /// every edit unchanged). The product throws "A site's own Project.Update ... was Superseded: its
+    /// handler validated it, so it alters its rows"; the model commits it. While it stands the fuzzer
+    /// performs no update that sets no field.
+    /// </summary>
+    public static bool EmptyUpdatesExcluded => true;
+
+    /// <summary>
+    /// Disagreement 25 (G-1, the output hash): the model hashes a generation's chunks with its ordinals
+    /// and lengths little-endian, where the encoding GenerationOutput commits to (and the product uses)
+    /// is big-endian, so every output hash but the empty one differs. Covers lines that differ only by
+    /// an output or chunk hash.
+    /// </summary>
+    public static KnownDisagreement OutputHashEncoding { get; } = new(
+        "D25-output-hash-byte-order",
+        line => OutputHashes().IsMatch(line) ? OutputHashes().Replace(line, "$1$2*") : null,
+        line => OutputHashes().IsMatch(line) ? OutputHashes().Replace(line, "$1$2*") : null);
+
+    /// <summary>
+    /// Disagreement 31 (D-1, and the actor of a site's own row): a model profile's creation lists its
+    /// embedding space as a dependency in the model and nothing in the product; a site's update of its
+    /// own row (a role of a space, G-7) lists the row and the administrator as actor in the model, and
+    /// neither in the product. Covers log rows of those two types that differ only so.
+    /// </summary>
+    public static KnownDisagreement DerivedRowDependencies { get; } = new(
+        "D31-profile-and-site-row-dependencies",
+        line => SiteOrProfileRow(line),
+        line => SiteOrProfileRow(line));
+
+    /// <summary>
+    /// Disagreement 32 (K-4, the dashboard): the figure OldestHeldBackByPeer. With a change of a site's
+    /// own stream buffered for a dependency that never arrives (a forged lost history), the model shows
+    /// its peer holding back a change of age zero and the product shows nothing; after a first narrowed
+    /// pull at the world's start the product shows one and the model none. The contract says only "per
+    /// peer, the age of the oldest change it is holding back". Covers the whole figure, as one shape,
+    /// until the lead rules what it counts.
+    /// </summary>
+    public static KnownDisagreement OldestHeldBack { get; } = new(
+        "D32-oldest-held-back-by-peer",
+        line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null,
+        line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null);
+
     public static IReadOnlyList<KnownDisagreement> All { get; } =
     [
+        OldestHeldBack,
+        DerivedRowDependencies,
+        OutputHashEncoding,
         CurrentAfterHandshake,
         PolicyCreation,
         RejectedAlertNames,
@@ -290,8 +337,29 @@ public static partial class KnownDisagreements
     [GeneratedRegex(@"@[0-9t][^,}]*")]
     private static partial Regex RegisterClock();
 
+    [GeneratedRegex(@"(OutputHash|ChunksHash|EmbeddedOutputHash)( = |=)h:[0-9a-f]+")]
+    private static partial Regex OutputHashes();
+
+    private static string? SiteOrProfileRow(string line)
+    {
+        if (line.Contains(" ModelProfile.Create stub ", StringComparison.Ordinal))
+        {
+            return Dependencies().Replace(line, "deps * actor");
+        }
+
+        if (line.Contains(" Site.Update stub ", StringComparison.Ordinal))
+        {
+            return Actor().Replace(Dependencies().Replace(line, "deps * actor"), "actor * graph");
+        }
+
+        return null;
+    }
+
+    [GeneratedRegex(@"actor \S+ graph")]
+    private static partial Regex Actor();
+
     private static string? LagKey(string line) =>
-        line.StartsWith("Report.Lag[", StringComparison.Ordinal) ? line[..line.IndexOf('=', StringComparison.Ordinal)] : null;
+        line.StartsWith("Report.Lag[", StringComparison.Ordinal) && line.IndexOf('=', StringComparison.Ordinal) is var at and > 0 ? line[..at] : null;
 
     [GeneratedRegex("Content=\"[^\"]*\"")]
     private static partial Regex QuotedContent();

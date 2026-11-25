@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Apply/PurgeRules.cs b/src/Alexandria.Replication/Apply/PurgeRules.cs
+index aa71283..2978cf8 100644
+--- a/src/Alexandria.Replication/Apply/PurgeRules.cs
++++ b/src/Alexandria.Replication/Apply/PurgeRules.cs
+@@ -216,7 +216,6 @@ internal sealed class PurgeRule(EntityKind kind) : ChangeRule(kind, OperationKin
+         else if (entity.Kind == EntityKind.Attachment)
+         {
+             await RemoveDerived(context, await context.GenerationsOf(entity), entity);
+-            await RemoveIfHeld<AttachmentRow>(context, id, entity);
+         }
+         else if (entity.Kind == EntityKind.Conversation)
+         {

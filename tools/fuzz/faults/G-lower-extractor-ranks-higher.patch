@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Projections/DerivedSelection.cs b/src/Alexandria.Core/Projections/DerivedSelection.cs
+index 40742c3..030d5a9 100644
+--- a/src/Alexandria.Core/Projections/DerivedSelection.cs
++++ b/src/Alexandria.Core/Projections/DerivedSelection.cs
+@@ -36,7 +36,7 @@ public static class LexicalSelection
+             return byActive;
+         }
+ 
+-        var byExtractor = a.ExtractorVersion.CompareTo(b.ExtractorVersion);
++        var byExtractor = b.ExtractorVersion.CompareTo(a.ExtractorVersion);
+         if (byExtractor != 0)
+         {
+             return byExtractor;

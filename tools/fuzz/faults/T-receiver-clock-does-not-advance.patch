@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Clocks/HlcClock.cs b/src/Alexandria.Core/Clocks/HlcClock.cs
+index 6732c11..8130a8a 100644
+--- a/src/Alexandria.Core/Clocks/HlcClock.cs
++++ b/src/Alexandria.Core/Clocks/HlcClock.cs
+@@ -36,7 +36,7 @@ public static class HlcClock
+     /// The clock after observing another HLC, received or reported (T-3, I-6): the higher of the two.
+     /// The observed HLC itself is never altered.
+     /// </summary>
+-    public static Hlc Observe(Hlc? last, Hlc observed) => last is { } previous ? Hlc.Max(previous, observed) : observed;
++    public static Hlc Observe(Hlc? last, Hlc observed) => last is { } previous ? previous : observed;
+ 
+     /// <summary>The wall clock as the physical component of an HLC: Unix milliseconds, truncated.</summary>
+     public static long PhysicalOf(DateTimeOffset wallClock)
