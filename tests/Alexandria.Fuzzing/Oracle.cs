@@ -760,15 +760,23 @@ public static class Oracle
 
         /// <summary>
         /// Derived rows as compared (exclusion E8): of the generations, only those lexically active for a
-        /// source; a site may keep the chunks of others longer, as G-6 allows ("A site may keep more than this
+        /// current and live source, which G-6 says a site keeps; a site may keep the chunks of others longer, as G-6 allows ("A site may keep more than this
         /// rule asks"), and the claim is over selection.
         /// </summary>
         private static async Task<DerivedDataState> DerivedView(WorldRun world, SiteRef site)
         {
             var derived = await world.Observe.Derived(site);
             var active = (await world.Observe.State(site)).Projections.Sources.Values
-                .Where(s => s.LexicallyActiveGeneration is not null).Select(s => s.LexicallyActiveGeneration!.Value.Id).ToHashSet();
-            return derived with { Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Where(g => active.Contains(g.Key))) };
+                .Where(s => s.IsCurrent && s.IsLive && s.LexicallyActiveGeneration is not null).Select(s => s.LexicallyActiveGeneration!.Value.Id).ToHashSet();
+            // Exclusion E9: a vector's content, which each implementation generates as its own from the set's
+            // seed (the contract: "Vectors are generated from VectorSeed"); which vectors, of what text and
+            // origin, are compared.
+            return derived with
+            {
+                Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Where(g => active.Contains(g.Key))),
+                Embeddings = new ValueMap<ChunkInSpace, EmbeddingView>(derived.Embeddings.Select(e =>
+                    KeyValuePair.Create(e.Key, e.Value with { Vector = GenerationOutput.EmptyOutputHash }))),
+            };
         }
 
         /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>

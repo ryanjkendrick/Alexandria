@@ -93,37 +93,46 @@ What is left out, and why. None was added to make a run pass; each is listed her
   what it carries is compared where it lands, in `State`. Its blob hashes (blobs are phase 1A).
 - A race whose two worlds' outcomes differ stops the comparison for the rest of the history: each
   implementation yields at its own transactions, so the seeded schedule interleaves them differently.
-- E1: the model's build of site A logs one change fewer than the product's (the SiteInitialised audit
-  event, disagreement 2), so the model's later sequences of that stream are compared one higher.
-- E2: an HLC stamped in the millisecond the world was built is compared without its logical counter
-  (disagreement 1 makes the two builds stamp different counters); every history lets time pass first.
-- E3: what the world's initialisation writes beyond what the contract fixes of it (the
-  administrator's credential, the jobs principal's registers, the SiteInitialised event); the build's
-  change rows are compared by place and type only.
+- E1, E2 and the SiteInitialised part of E3 (the build's extra row, HLCs in the build's millisecond):
+  lifted in the second round, once findings 1, 2 and 30 were fixed; they remain in code, off, as
+  `OracleOptions.ExcludeBuildDetails`.
+- E3: what the world's initialisation writes beyond what the contract fixes of it (a bootstrap
+  administrator that is a local principal with a local credential that is not break-glass, and a
+  principal for the jobs): the administrator's other credential registers and the jobs principal's
+  registers, in rows and in their change rows.
 - E4: the coordinates of a forged change, "beyond any its origin will reach", are each
   implementation's choice and compare as `forged`.
 - E5: the table named in a row removal.
 - E6: an embedding space's probe vectors, which each implementation computes as its own (ruling N4);
   which site's probes were kept is compared.
-- The known disagreements below, each cancelling only lines of the exact shape it was reduced to.
+- E7: a password hash, each implementation's encoding (finding 27).
+- E8: in `Derived`, only generations lexically active for a current and live source: a site may keep
+  more chunks than G-6 asks, and the claim is over selection (finding 41, ruled so).
+- E9: in `Derived`, a vector's content, which each implementation generates as its own from the set's
+  seed; which vectors, of what text and origin, are compared.
+- The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
+  was reduced to (round three: F47 only).
 
 **3. Site against site.** At each convergence point (`ConvergeStep`) a world is brought to rest by fixed
-rules, from what it observes: the newest instance of each site started; builds back to the current
-one; every wall clock set to the earliest among running instances (a backward jump needs no guard);
-every link up; the other site registered and enabled at the newest instance of each; every restore or
-seed in maintenance pulled from its peer and completed (twice), every isolated one enabled; settled; a
-site the pruned-history check refused seeded again from its peer; the skew deferred anywhere accepted;
-settled again. Then every open instance (open or degraded, not fenced as retired) of each world agrees
-with every other on `State`: every register, projection, purge set and selection. Left out: the
-activity audit events either site removed on its own schedule (K-3 b).
+rules, from what it observes: the newest instance of each site started; every build put on the current
+one with the highest removal versions any instance ran (a purge issued under a higher version waits as
+unknown at a lower one, D-9); every wall clock set to the earliest among running instances (a backward
+jump needs no guard); every link up; the other site registered and enabled at the newest instance of
+each; every restore or seed in maintenance pulled from its peer and completed (twice), every isolated
+one enabled; settled; a site the pruned-history check refused seeded again from its peer; then, until
+nothing changes and at most three times, peers registered again (a restore that opened may hold its
+peer deregistered), the skew deferred anywhere accepted (T-6, also at an instance still replaying),
+every instance still in maintenance replayed and completed, and settled. Then every open instance
+(open or degraded, not fenced as retired) of each world agrees with every other on `State`: every
+register, projection, purge set and selection. Left out: the activity audit events either site
+removed on its own schedule (K-3 b).
 
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
 lowest row to its highest (T-1, K-1). Around every retention run: nothing is purged while the site
 reported a registered peer not current, and what is purged was due (X-3; so never what a current peer
-restored and this site applied). At every convergence point: nothing is buffered for skew or as
-unknown, and no newest instance is left in maintenance unless refused (pruned history,
-uncorroborated, fenced).
-
+restored and this site applied). At every convergence point: nothing is buffered as unknown, nor for
+skew at an instance that could run the override (one fenced as retired cannot, I-8), and no newest
+instance is left in maintenance unless refused (pruned history, uncorroborated, fenced).
 ## The reducer (deliverable 3)
 
 `Reducer.Reduce` removes steps by halves, quarters and so on down to single steps, keeping a removal
@@ -185,7 +194,50 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   the first finding. Measured times are under "Seeded faults found".
 - **The reducer:** at most 20 minutes per history; the reductions above took 1 to 20 minutes.
 
-## Disagreements found
+## Rounds
+
+- **Round one** found the thirty-two differences of the table below. The lead ruled on each
+  (decision 47) and both sides changed: `reviews/P0-17-findings-1.md`.
+- **Round two** lifted every excuse of round one. Most were closed; it reported new and returning
+  differences (13, 29, 33 to 46, the model's exception on a forgery from a stub) and one defect of both
+  implementations: a restored site whose loaded rows hold its peer deregistered stayed replaying for
+  good. Three of the four findings both implementations showed were the oracle's own mistakes, fixed
+  in the oracle: the convergence point completed no restore after accepting skew, lowered the removal
+  version below a purge that had been issued, and counted skew held at a fenced old instance. The lead
+  ruled (decision 48) and both sides changed: `reviews/P0-17-findings-2.md`.
+- **Round three** lifted round two's excuses. The shared defect's history now opens in both. What
+  still differs is in "Round three: what still differs"; it is more than a handful of shapes, so no
+  fixed seeds were chosen around it, and the fixed seeds of round one stand only as a smoke run.
+## Round three: what still differs
+
+Seeds 1 to 150 with the review macros, every excuse of round two lifted (one new one, F47, kept so
+that the survey could see past it). Each is reduced; "wrong" is the fuzzer's view.
+
+| No. | Reduced history | Product | Model | Rule sentence | Wrong |
+|-----|-----------------|---------|-------|---------------|-------|
+| 47 | the world's build; any adoption | the adoption's audit events carry no actor | they carry a principal | decision 48 ruled the initialisation only (33) | to rule |
+| 48 | space, profile, role active at A; backup A; restore it rejoining, stopped (seeds 1, 4, 51) | the restored site's own row keeps the spaces served | serves none | the contract says both: `SetEmbeddingRole`: "A restored or seeded site serves no space until this is done"; `DerivedDataState.Spaces`: "a restored site serves what its backup says it served" | the contract |
+| 49 | settle; A on rules 2, minimum 2; A deregisters B (seed 3) | no below-minimum alert for B | the alert stands | K-4 terms: "A peer is a registered site that has not been deregistered" | model |
+| 50 | B backed up, a page at B, B restored beside its old instance; A pulls from B#1 (seeds 5, 131) | B's `OldestHeldBackByPeer` for A: 0 | 1 s | decision 48, K-2's wall-clock age | to check |
+| 51 | `CreateProject(A)`, settle, `UpdateProject(B)` with no field (seed 10) | writes nothing | logs a change | decision 47 (20): such a write changes nothing and writes nothing | model |
+| 52 | page r6, revision r8, expunge r8, settle, `Delete(B, page)` (seed 14) | the delete records the expunged r8 as an observed head | records r6 | P-5: the heads the deleting site could see are the effective heads of P-4 (a stub is transparent) | product |
+| 53 | `CreateProject(A)`, `Delete(A, project)`, space, profile, `SetMember(A, policy entry, project, profile)` (seed 20) | refused as invalid | committed | P-6: a local write to a project the site sees as deleted, or to anything in it, is invalid | model |
+| 54 | configuration at A; forged lost history of it at A; convergence (seed 31) | A counts B not current | current | X-3: "any buffered change but the set named above stops the purge" | model |
+| 55 | A deregisters B; 91 days; A prunes; convergence (seed 40) | B is refused by the pruned-history check and seeded again | catches up | I-7, K-1: a responder serves a stream only from where it holds it without a gap | model, to check |
+| 56 | project at A, settle; forged copy at other coordinates of its creation at B, then forged lost history of it (seed 52) | the second forgery waits for its dependency | rejected, coordinates reused (the model gave both forgeries one place) | the contract: forged coordinates are "beyond any its origin will reach" | contract silent |
+| 57 | `SetProjectPolicy(A, restricted false)`, `SetProjectPolicy(B)` with no field, settle (seed 54) | B's creation of the policy row applied at A (it raises the registers' HLCs) | superseded | D-7 "A change that alters anything at the receiver is recorded as applied"; and both log a creation for a policy write with no field, which decision 47's sentence on empty writes does not name | model; to rule on the empty creation |
+| 58 | page, attachment at B, expunge it, settle; forged reused-coordinates copy of the purge at A (seed 36) | judged | throws ArgumentException ("A purge carries its removal version") | an exception is never an answer (decision 48) | model |
+| 59 | backup A; 91 days; settle; B prunes; restore A rejoining (seed 68) | the report carries no incarnation; a later `ExportSeed(A#2)` throws ("A site exports a seed only once it has an incarnation") | adopts and reports its incarnation | restore steps 2 then 3 (Semantics.cs): the adoption precedes the pruned-history check; an exception is never an answer | product |
+| 60 | backup B; restore it isolated, beside its old instance (seeds 4, 145) | the high-water mark is empty | `{A/#1: 7, B/#3: 3}` | an isolated restore runs steps 1 and 2 and opens isolated: it captures no mark | model |
+| 61 | a page with two generations at B, expunge the page at B (seed 111) | records the removals of the chunks and of the generations, all for the page's purge | no chunk removals; the generations' removals for the revision | K-3, the contract's `RowRemoval` ("every removal of a replicated row ... with its cause") | model, to rule |
+
+| 62 | B restored isolated and stopped; A restored rejoining and stopped; convergence (seed 37) | completing B#2 opens it isolated | opens it **open**, not isolated | Semantics.cs, restore steps: "An isolated restore runs steps 1 and 2 and opens isolated" | model |
+| 63 | the same history | A#2 is left replaying: its peer B#2 is isolated, and B#2's `replication enable` cannot reach A#2, in maintenance; each waits for the other | does not arise, because of 62 | I-6: a restore that cannot reach its peer opens degraded "only on the operator's acknowledgement", which the contract offers only when the restore is started, not when it is completed | the contract (the known gap "completing a restore with a peer that answers only later") |
+
+Derived embeddings (seed 19) differed only in the vectors' content, which each implementation
+generates as its own from the set's seed: an oracle mistake, now exclusion E9. The chunks held at seed
+34 were another: E8 now keeps only generations lexically active for a current and live source.
+## Disagreements found (round one)
 
 Every one is between the product and the reference model unless it says otherwise; each was reduced
 (the reduced history is given as the steps of `tests/Alexandria.Fuzzing/Steps.cs`; every history also
