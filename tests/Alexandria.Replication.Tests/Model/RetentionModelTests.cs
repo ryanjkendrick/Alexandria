@@ -129,8 +129,8 @@ public sealed class RetentionModelTests
 
     // ---- D-4, D-5, K-1: an embedding set waiting under step 9 -------------------------------------
 
-    // A is restored and replays B's stream before its own old stream, so B's set e finds no
-    // generation row and waits under step 9; B's later change x applies. The set holds nothing: the
+    // A is restored while B is out of reach and opens degraded; it then pulls B's stream and not its
+    // own old stream, so B's set e finds no generation row and waits under step 9, at an open site; B's later change x applies. The set holds nothing: the
     // applied watermark of B's stream passes it (D-5). It holds the pruning of its stream at its row
     // and nothing else: the rows before it are pruned, x and e are kept, and once e is acknowledged
     // and aged the site reports the row kept for the set, with the set and its source. When the
@@ -148,7 +148,11 @@ public sealed class RetentionModelTests
         await w.Settle();
         var streamB = await w.CurrentStream(w.B);
 
-        var a2 = await RestoreAssertStoppedBeforeReplay(w, backup);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, "the restore to open degraded, its peer out of reach");
+        var a2 = restored.Instance;
+        await w.Heal(a2, w.B);
         var report = await w.PullThrough(a2, w.B, x);
         report.Got(e).AssertBuffered(BufferReason.AwaitingGeneration, "B's set at A#2, which holds no generation row yet (step 9)");
         report.Got(x).AssertDisposition(ChangeDisposition.Applied, "B's later change at A#2");
@@ -173,6 +177,32 @@ public sealed class RetentionModelTests
         var prunedLater = (await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned;
         Assert.Contains(prunedLater, c => c.Id == e.Id);
         Assert.Contains(prunedLater, c => c.Id == x.Id);
+    }
+
+    // ---- K-1: a site in maintenance prunes nothing ------------------------------------------------
+
+    // A is restored and stopped before its replay, in maintenance, and 91 days pass. B's rows it holds
+    // are acknowledged by B and past the age, but a site in maintenance prunes nothing, as it purges
+    // nothing by retention (X-3) and removes no audit event (K-3): the jobs that remove wait until it
+    // has opened. Once it has opened, the same job prunes them.
+    [RuleFact("K-1", "X-3")]
+    public async Task K1_a_site_in_maintenance_prunes_nothing_until_it_has_opened()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var y = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "y", "Y"))).Last();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted, "the restore to stop before its replay");
+        var a2 = restored.Instance;
+        await w.Elapse(PastTheAge);
+
+        Assert.Empty((await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned);
+        Assert.NotNull(await w.StoredChange(a2, y));
+
+        await w.CompleteAssertOpen(a2, w.B);
+        Assert.Contains((await w.RunJob(a2, SiteJob.ChangeLogPruning)).ChangesPruned, c => c.Id == y.Id);
     }
 
     private static void AssertSetup(bool holds, string what) =>

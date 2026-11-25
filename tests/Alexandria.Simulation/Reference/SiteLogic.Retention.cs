@@ -168,6 +168,12 @@ internal sealed partial class SiteLogic
     /// </summary>
     public JobReport PruneChangeLog()
     {
+        if (Store.Mode == SiteMode.Maintenance)
+        {
+            // K-1: a site in maintenance prunes nothing, as it purges nothing by retention (X-3) and removes no audit event (K-3): the jobs that remove wait until it has opened.
+            return new JobReport(SiteJob.ChangeLogPruning) { ChangesPruned = ValueList<ChangeRef>.Empty };
+        }
+
         var waiting = Buffered().ToHashSet();
         var peers = RegisteredPeers().ToList();
         var purged = PurgedNow();
