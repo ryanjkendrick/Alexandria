@@ -11,7 +11,7 @@ scripts `tools/fuzz/`.
 |-------------|------|--------|
 | `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 28 fixed seeds of `FixedSeedRuns.Seeds`, each a test, run once per test run against both implementations with every comparison; the coverage floors over them; and `EntryPoints.Long_run` as a smoke run of one seed | 110 s on SQLite, budget 150 s (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: each patch of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, the fixed seeds run with the comparisons the fault names; it must be found | about 15 minutes for the ten faults; it exits non-zero today, four faults not being found |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: each patch of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, the fixed seeds run with the comparisons the fault names; it must be found | about 15 minutes for the first ten faults; it exits non-zero today: four of those were not found in round one, and the nine added since (the second of each family and `C3`) have not been run against the fixes of rounds two to four |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -111,7 +111,16 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - E9: in `Derived`, a vector's content, which each implementation generates as its own from the set's
   seed; which vectors, of what text and origin, are compared.
 - The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
-  was reduced to (round three: F47 only).
+  was reduced to (round three: F47 only; round four: none).
+- F63, a shape left out of histories rather than of comparison: the executor skips a restore that
+  would leave two restores of the two sites waiting on each other, one isolated and one rejoining,
+  while the other site's newest instance is in maintenance or open isolated (finding 63, a known
+  limit kept for gate 0: completing a restore whose peer answers only later). The skip is counted as
+  the coverage key `Excluded F63: two restores would wait on each other`: drawn 9 times in the 150
+  histories of round four's survey.
+- Also skipped, as the contract defines them only so (rulings of round three): `ExportSeed` from an
+  instance that has adopted no incarnation or was refused by the pruned-history check (59), and
+  `Forgery.SecondWrite` of anything but a creation of a row of user history.
 
 **3. Site against site.** At each convergence point (`ConvergeStep`) a world is brought to rest by fixed
 rules, from what it observes: the newest instance of each site started; every build put on the current
@@ -208,6 +217,59 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Round three** lifted round two's excuses. The shared defect's history now opens in both. What
   still differs is in "Round three: what still differs"; it is more than a handful of shapes, so no
   fixed seeds were chosen around it, and the fixed seeds of round one stand only as a smoke run.
+- **Round four** lifted round three's excuse (F47); `KnownDisagreements.All` is empty. Following the
+  rulings, the executor exports a seed only from an instance that has adopted an incarnation and was
+  not refused by the pruned-history check (59), forges a second write only from a creation of a row
+  of user history (`Forgery.SecondWrite`), and leaves finding 63's shape out by name (below, under
+  "Exclusions"). 62 of the 150 survey histories are clean; what still differs is in "Round four: what
+  still differs". It is more than eight shapes, so again no fixed seeds were chosen, no seeded fault
+  was run, and the floors stand at round one's.
+
+## Round four: what still differs
+
+Seeds 1 to 150 with the review macros (`Steps=40,ConvergeEvery=20`), no excuse. 62 clean. Each
+shape is reduced (the reduced histories are in `Steps.cs` terms); "wrong" is the fuzzer's view.
+
+| No. | Reduced history | Product | Model | Rule sentence | Wrong |
+|-----|-----------------|---------|-------|---------------|-------|
+| 64 | page r at A, settle; generation (extractor 1) at A, the same generation with other chunks at B, generation (extractor 2) at A; settle (seeds 17, 51; 66 survey seeds) | no alert at A | `GenerationOutputDiffers` for r | G-3 "an alert names the source", which says nothing of when it ends; the product ends it once the contested generation is no longer lexically active | to rule |
+| 65 | backup B; restore it rejoining beside; converge; restore the same backup isolated (seed 37; also 11, 89) | the isolated restore reaches the peer: adopts above B#2 (HLC .4), knows B#2 retired, takes the fence of B's old stream from the peer's head (7) | does not: adopts at .3, knows no B#2, fence from the loaded rows (5) | `RestoreBackup`: "adopts a fresh incarnation ... merging the peer's HLCs first if it is reachable (I-6)"; I-7 "The fence of that incarnation is the highest sequence known (the loaded rows' own, the peer's head and its fence)" | model. The survey's retired entries with fence 0, cursors at 0 for retired incarnations and the adoption audit events held at the peer (seeds 4, 5, 10, 33, 39, 40, 61, 83, 94) reduce to this |
+| 66 | link B-A down; backup A; restore it rejoining, stopped (seed 7; also 8, 15, 81, 90, 103, 104, 122) | high-water mark `{}` | `{A/#1: 7}` | I-6 "a restore whose mark was pending because its peer was out of reach"; I-7 the mark is "what the loaded rows hold and the head the peer reports"; the contract does not say what a pending mark shows | to rule |
+| 67 | settle; principal at B; backup A; 91 days; settle; B prunes; restore A rejoining, stopped (seed 65; also 10, 33, 40, 63, 68, 71, 82) | `Lag[A/#1] = 0` and `OldestHeldBackByPeer[B] = 91 days` at A#2 | neither | ruling 50 (only rows the peer's report has not reached) against K-1 "a restored site counts no acknowledgement its loaded rows record" | to check |
+| 68 | project, settle; chunking configuration and embedding space at A; page at B, settle; generation at B; `PublishEmbeddings(B)` into the space, which B does not serve (seed 21; also 36, 74, 86, 92, 108, 119) | refused, invalid | committed | `PublishEmbeddings` "as this site's embedding job would", which runs only for a space the site serves; nothing says a publication into another is invalid | to rule |
+| 69 | write at A; backup B; restore it isolated beside; 91 days; settle; A prunes; convergence (seed 4; also 10, 33, 40) | `replication enable` refused by the pruned-history check leaves B#2 at `OpenIsolated` | leaves it at `PrunedHistory` (the convergence then completes and pulls, where the product enables again) | `EnableReplication` runs "the pruned-history check, then the replay"; nothing says where a refusal leaves an isolated instance | to rule |
+| 70 | `SetProjectPolicy(A, restricted false)`, `SetProjectPolicy(B)` with no field, settle (seed 54; also 123, 132): finding 57, unchanged | A's creation of the policy row, delivered to B, applied | superseded | D-7 "A change that alters anything at the receiver is recorded as applied"; detail below | model, to rule on the empty creation |
+| 71 | settle; A on rules 2, minimum 2; A deregisters B (seeds 3, 95) | `ProjectionsMayDiffer` false | true (the model counts the deregistered peer's reported rules) | ruling 49, K-4 terms: "A peer is a registered site that has not been deregistered" | model |
+| 72 | B reboots; 25 hours; an audit event at B; backup B; restore it isolated beside, stopped (seed 109; also 80) | running time at B#2: 0 | 25 hours, the backup's | K-2: "a backup never holds a reading that its restored site has yet to reach" | product |
+| 73 | B backed up early; 91 days; settle; A prunes; restore B rejoining (refused, pruned history); backup A; restore it rejoining, stopped; convergence (seed 63, invariants) | A#2 left replaying: its replay waits on B, which waits for a seed | opens | finding 63's kind: two restores at once, one waiting on the other; the exclusion covers only an isolated and a rejoining restore | to rule whether 63's exclusion covers it |
+| 74 | page r21, revision r23, expunge r21, settle (seed 125; also 73) | r23 buffered for its dependency, then released with `MovedClock` true | released with `MovedClock` false | T-3, `DeliveredChange.MovedClock`: a change moves the clock when it passes the skew check, which it did at its receipt (both say true there) | product |
+| 75 | project, settle; page at B; 25 hours; page at A; settle; expunge the project at A (seed 12) | the purge of B's page first (.1), then A's (.2) | the other order | no rule orders the purges of one expunge; if the order is free, the oracle must compare without it | to rule |
+| 76 | project, settle; forged copy of its creation at other coordinates at A; backup A; restore it rejoining; complete; 91 days; settle; A prunes (seed 102) | the forged row is kept | pruned | K-1: "A change row is pruned only when every peer has acknowledged it"; the forged coordinates are beyond anything the peer acknowledges | model, to check |
+| 77 | backup B; restore it isolated; backup B (of B#2); restore it rejoining beside, stopped; complete (seed 145) | opens | opens isolated | `RestoreBackup`: with `Rejoin` it replays and opens | model |
+| 78 | backup A; A on removal version Page 2; restore A rejoining, stopped, replacing (seed 100) | A#2 keeps the removal version, and knows no incarnation of B | no removal version; knows B#3 | the contract does not say which build a restored instance runs | to rule |
+| 79 | space, profile, role at A; settle; role at B; page; generations at A and B with one text and at B with a second extractor; embeddings at A; attachment at B; settle; expunge the attachment at A; B pulls; expunge the page at B (seed 52; also 111) | B records the removals of two embedding rows of A's set | records none | the contract's `RowRemoval`; E8 hides which side holds a set for a generation not lexically active | to check |
+| 80 | settle; backup A; restore it rejoining, stopped; A#2 reboots synchronised after an hour (seed 85; also 44, 33, 65, 68) | `LastCorroboratedWallClock` stays 00:00 | 01:00 | T-5: a time after a reboot is accepted on the operating system's flag | product, to check |
+
+**Finding 57 (row 70) in detail.** Both creations of the policy row carry the same HLC but for the
+site, 1767225600000.3@A/#1 and 1767225600000.3@B/#3. At the settle B's creation reaches A first and
+is applied on both sides; then A's creation reaches B: the product applies it, the model supersedes
+it, and both deliver A's audit event applied. At that step, on both sides alike: A holds cursor
+`{B/#3: applied 5, received 5}`, B `{A/#1: applied 10, received 10}`; nothing was pruned, so the
+lowest row held of each stream is its first (A/#1 rows 1 to 10, B/#3 rows 1 to 5); A's peer view
+acknowledges `A/#1: 10`, B's `B/#3: 5`; no buffer, no alert. The only difference is the disposition
+of `ch(A/#1 #9)`, `ProjectModelPolicy.Create`.
+
+**Finding 55** did not recur in a form the survey could tell apart.
+
+**Content projections differing after settling** (seeds 51, 81, 95) follow from earlier
+differences. Seed 81's is the model's alone, at a restored instance the model holds deregistered
+(row 66's mark), and the site-against-site comparison over the product alone passes. Seed 95's,
+reduced on that comparison alone, is the oracle's: a stale instance running beside a rejoining
+restore, which had itself deregistered its peer, never exchanges again and so never learns that it
+is retired (I-8), and the convergence point re-registers peers only at the newest instances. Both
+implementations do the same. The convergence point is to register the peer at every running instance
+in the next round; that is not done here.
+
 ## Round three: what still differs
 
 Seeds 1 to 150 with the review macros, every excuse of round two lifted (one new one, F47, kept so
@@ -353,6 +415,13 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 ## Not reached, and next
 
 What this package did not reach, said plainly:
+
+- **After round four** (more than eight shapes still differ, so it stopped as asked): the fixed seeds
+  are still round one's 28 and hold no restore in each mode, seed, observer, backups of several ages
+  or retention job chosen for them; the eight second faults of each family (`T2` to `K2`) and the
+  site-only fault `C3` are written but not run, and the faults script still exits non-zero; the floors
+  are round one's; the convergence point does not yet register the peer at a stale instance (see
+  "Round four").
 
 - **Most disagreements are found, not excused.** Fifteen of the thirty-two are excused or guarded so
   that the search could go on; the others are reported and their seeds are left out of the fixed set.
