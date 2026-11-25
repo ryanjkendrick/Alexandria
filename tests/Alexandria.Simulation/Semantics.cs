@@ -239,6 +239,8 @@
 //   below it.
 // - `SetBuild`, `Observe.RecomputedProjections`: the full re-projection (P-1, P-9).
 // - `RunJob`: the retention, pruning, collection and reconciler jobs.
+//   The retention job also removes activity audit events (K-3 b), after its purges: see "Where to
+//   assert a fact".
 // - Every `SiteWrite`: the domain handlers.
 //
 // Loading a backup or a seed file into a fresh database, copying it, and stopping and starting an
@@ -294,6 +296,13 @@
 //   instead; a row kept in the change log for an embedding set waiting under step 9 of D-4, once
 //   every peer has acknowledged it and the minimum age has passed: `Report(x)`,
 //   `RowKeptForEmbeddingSet`;
+// - the removal of activity audit events (K-3 b): the retention job (`SiteJob.Retention`) does it
+//   after its purges, at a site that is not in maintenance. An activity event is removed at a site
+//   once the configured period (two years by default) has passed on both clocks of K-2 and every
+//   registered peer has acknowledged its change as K-1 counts acknowledgements; a site with no
+//   peer has only the age. Administrative events are never removed. Each site removes on its own
+//   schedule and nothing replicates it: `Removals(x)` shows it with cause `ActivityAuditRetention`,
+//   and the other site keeps its copy until its own job removes it;
 // - the form a change row is stored in (whole, stub, redacted, quoted text blanked): `Log(x)`,
 //   `StoredChange.Form`; on a stub `Payload` is null, and a revision stub's payload of graph
 //   fields is `RevisionGraph`;

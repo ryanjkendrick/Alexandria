@@ -220,6 +220,11 @@ internal sealed partial class SiteLogic
             Store.SeededRedacted[message.Message.Id] = RunTime;
         }
 
+        foreach (var audit in seed.Rows.AuditEvents.Values)
+        {
+            Store.AuditStored[audit.Origin] = (DateTimeOffset.FromUnixTimeMilliseconds(audit.Hlc.PhysicalMilliseconds), Now, RunTime); // K-2: rows that arrived in a seed count as stored at the import.
+        }
+
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
         if (refused is not null)

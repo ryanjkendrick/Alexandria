@@ -16,10 +16,36 @@ internal sealed partial class SiteLogic
     private IEnumerable<KeyValuePair<SiteId, PeerRecord>> RegisteredPeers() => Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered);
 
     /// <summary>K-2: an age must have passed on both clocks: the wall clock from the latest of the origin's CreatedAt, this site's StoredAt and the HLC's physical component, and the running time since this site stored the record.</summary>
-    private bool AgedOnBothClocks(DateTimeOffset createdAt, DateTimeOffset storedAt, Hlc hlc, RunningTime storedRun)
+    private bool AgedOnBothClocks(DateTimeOffset createdAt, DateTimeOffset storedAt, Hlc hlc, RunningTime storedRun, TimeSpan? period = null)
     {
+        var age = period ?? Context.Settings.MinimumAge;
         var latest = new[] { createdAt, storedAt, DateTimeOffset.FromUnixTimeMilliseconds(hlc.PhysicalMilliseconds) }.Max();
-        return Now - latest >= Context.Settings.MinimumAge && RunTime - storedRun >= Context.Settings.MinimumAge;
+        return Now - latest >= age && RunTime - storedRun >= age;
+    }
+
+    /// <summary>K-3 (b): the period after which an activity audit event is removed: two years, the default of the security design.</summary>
+    private static readonly TimeSpan AuditPeriod = TimeSpan.FromDays(730);
+
+    /// <summary>
+    /// K-3 (b), K-2, K-4: removes the activity audit events every registered peer has acknowledged once the period has passed on both clocks.
+    /// Administrative events are never removed. The removal is this site's own: nothing replicates it.
+    /// </summary>
+    private void RemoveActivityAudit()
+    {
+        var peers = RegisteredPeers().ToList();
+        foreach (var audit in Rows().AuditEvents.Values.Where(a => a.Class == AuditClass.Activity).OrderBy(a => a.Hlc).ToList())
+        {
+            if (!Store.AuditStored.TryGetValue(audit.Origin, out var stored)
+                || !AgedOnBothClocks(stored.CreatedAt, stored.Stored, audit.Hlc, stored.Run, AuditPeriod)
+                || !peers.All(p => Acknowledged(p, audit.Origin.Stream, audit.Origin.Sequence)))
+            {
+                continue;
+            }
+
+            Store.RemovedAudit.Add(audit.AuditEvent.Id);
+            Store.AuditStored.Remove(audit.Origin);
+            Store.RemovalLog.Add(new RowRemoval("AuditEvent", RemovalKind.ActivityAuditRetention) { Row = audit.AuditEvent });
+        }
     }
 
     /// <summary>
@@ -137,6 +163,7 @@ internal sealed partial class SiteLogic
 
         if (next is not { } entity)
         {
+            RemoveActivityAudit(); // K-3 (b): after its purges, never at a site in maintenance (decision 46).
             return new JobReport(SiteJob.Retention) { PurgesIssued = new ValueList<EntityRef>(state.Issued) };
         }
 

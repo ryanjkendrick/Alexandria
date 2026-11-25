@@ -36,7 +36,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     public List<ChangeRecord> Counted() => Recomputation.Counted(Store.Records, Store.BaseRows, Build);
 
     /// <summary>The registers, recomputed from nothing.</summary>
-    public RegisterState Rows() => Recomputation.Registers(Counted(), Store.BaseRows);
+    public RegisterState Rows()
+    {
+        var rows = Recomputation.Registers(Counted(), Store.BaseRows);
+        return Store.RemovedAudit.Count == 0
+            ? rows
+            : rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
+    }
 
     /// <summary>D-1: a change held and not counted is buffered.</summary>
     public List<ChangeRecord> Buffered()
@@ -119,6 +125,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             Store.Receipts[coordinates] = (Now, RunTime); // K-2: when this site stored the delete record, kept apart from the change row.
         }
 
+        if (kind == EntityKind.AuditEvent && operation == OperationKind.Create)
+        {
+            Store.AuditStored[coordinates] = (envelope.CreatedAt, Now, RunTime);
+        }
+
         return new ChangeRef(envelope.Id, coordinates, hlc);
     }
 
@@ -180,6 +191,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         if (change.Operation == OperationKind.Delete && !change.IsStub)
         {
             Store.Receipts[change.Coordinates] = (Now, RunTime);
+        }
+
+        if (change.EntityType == EntityKind.AuditEvent && change.Operation == OperationKind.Create && !change.IsStub)
+        {
+            Store.AuditStored[change.Coordinates] = (change.CreatedAt, Now, RunTime);
         }
 
         if (moveCursor && stream != CurrentStream)

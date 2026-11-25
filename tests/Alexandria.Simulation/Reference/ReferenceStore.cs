@@ -305,6 +305,12 @@ internal sealed class ReferenceStore
 
     public PendingAdoption? PendingAdoption { get; set; }
 
+    /// <summary>K-2, K-3 (b): for each audit event, the origin's CreatedAt and when this site stored it on both clocks (a seed's: the import), kept apart from the change row.</summary>
+    public Dictionary<Coordinates, (DateTimeOffset CreatedAt, DateTimeOffset Stored, RunningTime Run)> AuditStored { get; private set; } = [];
+
+    /// <summary>K-3 (b): the activity audit events this site has removed, on its own schedule; nothing replicates the removal.</summary>
+    public HashSet<EntityId> RemovedAudit { get; private set; } = [];
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -366,6 +372,8 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        AuditStored = new(AuditStored),
+        RemovedAudit = new(RemovedAudit),
         RemovedRows = new(RemovedRows),
         PendingAdoption = PendingAdoption,
         SeededRedacted = new(SeededRedacted),
@@ -418,6 +426,8 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        AuditStored = other.AuditStored;
+        RemovedAudit = other.RemovedAudit;
         RemovedRows = other.RemovedRows;
         PendingAdoption = other.PendingAdoption;
         SeededRedacted = other.SeededRedacted;
