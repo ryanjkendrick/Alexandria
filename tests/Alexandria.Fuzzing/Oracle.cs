@@ -1,0 +1,984 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>The comparisons of deliverable 2, each of which a run may switch off (a seeded fault proves one alone).</summary>
+[Flags]
+public enum Comparisons
+{
+    None = 0,
+
+    /// <summary>Every projection at every running instance equals its recomputation from the registers (P-1).</summary>
+    IncrementalAgainstRecomputed = 1,
+
+    /// <summary>The same history run against the product and the reference model gives the same outcomes and observations.</summary>
+    ProductAgainstModel = 2,
+
+    /// <summary>After settling, every open instance agrees on every register, projection, purge set and selection.</summary>
+    SiteAgainstSite = 4,
+
+    /// <summary>The invariants the reviews checked: gap-free streams, retention, restores that end, buffers that end.</summary>
+    Invariants = 8,
+
+    All = IncrementalAgainstRecomputed | ProductAgainstModel | SiteAgainstSite | Invariants,
+}
+
+/// <summary>One thing the oracle found: which comparison, a signature the reducer keeps, the step, and what differed.</summary>
+public sealed record Finding(string Comparison, string Signature, int Step, string Detail)
+{
+    /// <summary>For a comparison of product and model: the lines only the product has.</summary>
+    public IReadOnlyList<string> Product { get; init; } = [];
+
+    /// <summary>For a comparison of product and model: the lines only the model has.</summary>
+    public IReadOnlyList<string> Model { get; init; } = [];
+
+    public override string ToString() => $"[{Comparison}] step {Step}: {Signature}{Environment.NewLine}{Detail}";
+}
+
+/// <summary>What one run of a history found and reached.</summary>
+public sealed class RunReport
+{
+    public required History History { get; init; }
+
+    public List<Finding> Findings { get; } = [];
+
+    public Coverage Coverage { get; } = new();
+
+    public Coverage ModelCoverage { get; } = new();
+
+    /// <summary>Findings excluded by a named known disagreement, by its name.</summary>
+    public Dictionary<string, int> Excused { get; } = [];
+
+    public int StepsPerformed { get; set; }
+
+    public int StepsSkipped { get; set; }
+
+    /// <summary>The step after which product and model were no longer compared, and why (a race whose schedules differ, or a first disagreement).</summary>
+    public string? CrossStopped { get; set; }
+
+    public int OrderOpenExchanges { get; set; }
+
+    public TimeSpan Elapsed { get; set; }
+
+    public bool Failed => Findings.Count > 0;
+
+    public string Summary()
+    {
+        var text = new StringBuilder();
+        text.Append(CultureInfo.InvariantCulture, $"seed {History.Seed}: {History.Steps.Count} steps, {StepsPerformed} performed, {StepsSkipped} skipped, {Elapsed.TotalSeconds:0.0} s");
+        if (CrossStopped is not null)
+        {
+            text.Append("; product and model compared until ").Append(CrossStopped);
+        }
+
+        foreach (var (name, count) in Excused)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"; excused {count} by {name}");
+        }
+
+        foreach (var finding in Findings.Take(5))
+        {
+            text.AppendLine().Append(finding);
+        }
+
+        return text.ToString();
+    }
+}
+
+/// <summary>How one run is checked.</summary>
+public sealed record OracleOptions
+{
+    public Comparisons Comparisons { get; init; } = Comparisons.All;
+
+    /// <summary>The known disagreements excused, by name (see <see cref="KnownDisagreements"/>).</summary>
+    public IReadOnlyList<KnownDisagreement> Excuses { get; init; } = KnownDisagreements.All;
+
+    /// <summary>Stop at the first finding (the reducer and the seeded faults); otherwise collect up to a limit.</summary>
+    public bool StopAtFirst { get; init; }
+
+    public int MaxFindings { get; init; } = 10;
+}
+
+/// <summary>
+/// Runs a history against the product and, when the comparison is asked for, against the reference
+/// model in lockstep, and checks the three comparisons and the invariants after every step where
+/// they are defined.
+/// </summary>
+public static class Oracle
+{
+    public static async Task<RunReport> Run(History history, OracleOptions? options = null)
+    {
+        options ??= new OracleOptions();
+        var report = new RunReport { History = history };
+        var clock = Stopwatch.StartNew();
+        var cross = options.Comparisons.HasFlag(Comparisons.ProductAgainstModel);
+        await using var product = await WorldRun.Create(Implementation.Product, history);
+        WorldRun? model = cross ? await WorldRun.Create(Implementation.Model, history) : null;
+        try
+        {
+            var run = new Lockstep(product, model, options, report);
+            await run.Start();
+            foreach (var step in history.Steps)
+            {
+                if (!await run.Step(step) || (options.StopAtFirst && report.Failed) || report.Findings.Count >= options.MaxFindings)
+                {
+                    break;
+                }
+            }
+        }
+        finally
+        {
+            if (model is not null)
+            {
+                await model.DisposeAsync();
+            }
+        }
+
+        report.Elapsed = clock.Elapsed;
+        return report;
+    }
+
+    /// <summary>The two worlds stepping together.</summary>
+    private sealed class Lockstep(WorldRun product, WorldRun? model, OracleOptions options, RunReport report)
+    {
+        private readonly Pairing _pairing = new();
+        private readonly HashSet<string> _orderOpen = new(StringComparer.Ordinal);
+        private readonly Dictionary<(string World, SiteRef Site), ValueList<BufferEntry>> _buffers = [];
+        private bool _cross = model is not null;
+        private Coordinates? _initialisedAt;
+
+        private bool Compare(Comparisons comparison) => options.Comparisons.HasFlag(comparison);
+
+        public async Task Start()
+        {
+            if (model is not null)
+            {
+                foreach (var site in product.Sim.Sites)
+                {
+                    var id = (await product.Observe.Replication(site)).Site.Value;
+                    _pairing.Pair(id, id, "site" + site.Name);
+                }
+
+                _pairing.Pair(product.Sim.Administrator.Id.Value, model.Sim.Administrator.Id.Value, "admin");
+                _pairing.Pair(product.Sim.Jobs.Id.Value, model.Sim.Jobs.Id.Value, "jobs");
+                _pairing.Pair(WorldRun.NeverArrives.Id.Value, WorldRun.NeverArrives.Id.Value, "never");
+                var start = product.Sim.Spec.Start.ToUnixTimeMilliseconds();
+                _pairing.Product.BuildMilliseconds = start;
+                _pairing.Model.BuildMilliseconds = start;
+
+                // Exclusion E1: the model's build of site A logs no SiteInitialised audit event (disagreement 2).
+                var a = new SiteRef("A");
+                static bool Initialised(StoredChange c) => c.Envelope.Payload?.Contains(AuditActions.SiteInitialised, StringComparison.Ordinal) == true;
+                if ((await product.Observe.Log(a)).Changes.FirstOrDefault(Initialised) is { } initialised
+                    && !(await model.Observe.Log(a)).Changes.Any(Initialised))
+                {
+                    var incarnation = (await model.Observe.Replication(a)).CurrentIncarnation.Value;
+                    _pairing.Model.Shifts[incarnation] = (initialised.Envelope.Coordinates.Sequence.Value, 1);
+                    _initialisedAt = initialised.Envelope.Coordinates;
+                }
+
+                await PairObservations();
+            }
+        }
+
+        /// <summary>One step in every world, then every comparison it allows. False stops the run.</summary>
+        public async Task<bool> Step(Step step)
+        {
+            var p = await Perform(product, step, report.Coverage);
+            var m = model is null ? null : await Perform(model, step, report.ModelCoverage);
+            if (p.Skipped is null)
+            {
+                report.StepsPerformed++;
+            }
+            else
+            {
+                report.StepsSkipped++;
+            }
+
+            if (p.Error is { } pe)
+            {
+                Add(new Finding("exception", "product threw " + pe.GetType().Name, step.Id, $"{Describe(p.Action)}{Environment.NewLine}{pe}"));
+            }
+
+            if (m?.Error is { } me)
+            {
+                Add(new Finding("exception", "model threw " + me.GetType().Name, step.Id, $"{Describe(m.Action)}{Environment.NewLine}{me}"));
+            }
+
+            if (p.Error is not null || m?.Error is not null)
+            {
+                return false;
+            }
+
+            if (Compare(Comparisons.IncrementalAgainstRecomputed))
+            {
+                await CheckIncremental(product, step.Id);
+                if (model is not null)
+                {
+                    await CheckIncremental(model, step.Id);
+                }
+            }
+
+            if (Compare(Comparisons.Invariants))
+            {
+                await CheckInvariants(product, step, p);
+                if (model is not null)
+                {
+                    await CheckInvariants(model, step, m!);
+                }
+            }
+
+            await CountBuffers(product, report.Coverage);
+            if (model is not null)
+            {
+                await CountBuffers(model, report.ModelCoverage);
+            }
+
+            if (_cross && model is not null)
+            {
+                await PairOutcomes(p, m!);
+                await PairObservations();
+                await CompareWorlds(step, p, m!);
+            }
+
+            if (step is ConvergeStep)
+            {
+                if (Compare(Comparisons.SiteAgainstSite))
+                {
+                    await CompareSites(product, step.Id);
+                    if (model is not null)
+                    {
+                        await CompareSites(model, step.Id);
+                    }
+                }
+
+                if (Compare(Comparisons.Invariants))
+                {
+                    await CheckAtRest(product, step.Id);
+                    if (model is not null)
+                    {
+                        await CheckAtRest(model, step.Id);
+                    }
+                }
+            }
+
+            return true;
+        }
+
+        /// <summary>The differing lines of product and model left once every known disagreement has cancelled what it covers.</summary>
+        private (List<string> Product, List<string> Model) Excuse(List<string> product, List<string> model)
+        {
+            foreach (var excuse in options.Excuses)
+            {
+                if (product.Count == 0 && model.Count == 0)
+                {
+                    break;
+                }
+
+                var (p, m, excused) = excuse.Apply(product, model);
+                if (excused > 0)
+                {
+                    report.Excused[excuse.Name] = report.Excused.GetValueOrDefault(excuse.Name) + excused;
+                }
+
+                (product, model) = (p, m);
+            }
+
+            return (product, model);
+        }
+
+        private void Add(Finding finding)
+        {
+            report.Findings.Add(finding);
+            if (finding.Comparison == "product-model" && _cross)
+            {
+                // The worlds differ from here on; what follows would repeat the first difference.
+                _cross = false;
+                report.CrossStopped ??= $"step {finding.Step} (first disagreement)";
+            }
+        }
+
+        private static string Describe(SimulationAction? action) => action is null ? "(no action)" : Canon.Render(action, Names.Identity);
+
+        // ---- Performing -------------------------------------------------------------------------
+
+        private async Task<StepResult> Perform(WorldRun world, Step step, Coverage coverage)
+        {
+            coverage.Count("Step " + step.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal));
+            StepResult result;
+            try
+            {
+                result = step switch
+                {
+                    RaceStep race => await Race(world, race),
+                    ConvergeStep => await Converge(world),
+                    _ => await world.Execute(step),
+                };
+            }
+            catch (Exception e) when (e is not OutOfMemoryException)
+            {
+                result = new StepResult(null) { Error = e };
+            }
+
+            if (result.Skipped is not null)
+            {
+                coverage.Count("Skipped steps");
+            }
+
+            coverage.Outcome(result.Outcome);
+            if (result.Outcome is RaceOutcome or ConvergeOutcome)
+            {
+                foreach (var inner in Inner(result.Outcome))
+                {
+                    coverage.Outcome(inner);
+                }
+            }
+
+            return result;
+        }
+
+        private static IEnumerable<object?> Inner(object? outcome) => outcome switch
+        {
+            RaceOutcome race => race.Runs.SelectMany(r => new[] { r.First, r.Second }),
+            ConvergeOutcome converge => converge.Outcomes,
+            _ => [],
+        };
+
+        private static async Task<StepResult> Race(WorldRun world, RaceStep race)
+        {
+            var first = await world.BuildAction(race.First);
+            var second = await world.BuildAction(race.Second);
+            if (first.Skipped is not null || second.Skipped is not null)
+            {
+                return StepResult.Skip("race: " + (first.Skipped ?? second.Skipped));
+            }
+
+            var method = typeof(Lockstep).GetMethod(nameof(RaceTyped), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
+                .MakeGenericMethod(WorldRun.ResultType(first.Action!.GetType()), WorldRun.ResultType(second.Action!.GetType()));
+            var outcome = await (Task<RaceOutcome>)method.Invoke(null, [world, first.Action, second.Action, race])!;
+            var last = outcome.Runs[^1];
+            world.Record(race.First, last.First);
+            world.Record(race.Second, last.Second);
+            return new StepResult(outcome);
+        }
+
+        private static async Task<RaceOutcome> RaceTyped<T1, T2>(WorldRun world, SimulationAction<T1> first, SimulationAction<T2> second, RaceStep race)
+        {
+            var spec = new RaceSpec<T1, T2>(
+                "fuzz " + race.Id.ToString(CultureInfo.InvariantCulture),
+                (_, _) => Task.FromResult(new RacePair<T1, T2>(first, second)))
+            {
+                Repetitions = race.Repetitions,
+                Seed = (ulong)race.Seed,
+            };
+            var report = await world.Sim.Race(spec);
+            return new RaceOutcome(new ValueList<RaceOutcomeRun>(report.Runs.Select(r => new RaceOutcomeRun(r.First, r.Second, r.Schedule))));
+        }
+
+        /// <summary>
+        /// The macro of a convergence point, decided from what this world observes by fixed rules: builds
+        /// back to the current one, wall clocks set to the earliest among running instances (a backward
+        /// jump needs no guard, T-5), every link up, the newest instance of each site started and the
+        /// other site registered and enabled there, every restore or seed in maintenance replayed from
+        /// the newest instance of its peer and completed, every isolated one enabled, a site refused by
+        /// the pruned-history check seeded again from its peer; then settled, the skew deferred anywhere
+        /// accepted, and settled again.
+        /// </summary>
+        private static async Task<StepResult> Converge(WorldRun world)
+        {
+            var outcomes = new List<object?>();
+            var actions = new List<SimulationAction>();
+
+            async Task Do(SimulationAction action)
+            {
+                actions.Add(action);
+                outcomes.Add(await world.Perform(action));
+            }
+
+            async Task<List<(SiteRef Site, ReplicationState State)>> Running()
+            {
+                var list = new List<(SiteRef, ReplicationState)>();
+                foreach (var site in world.Sim.Sites)
+                {
+                    var state = await world.Observe.Replication(site);
+                    if (state.Mode != SiteMode.Stopped)
+                    {
+                        list.Add((site, state));
+                    }
+                }
+
+                return list;
+            }
+
+            foreach (var name in new[] { "A", "B" })
+            {
+                if (world.Site(name) is { } newest && !await world.IsRunning(newest))
+                {
+                    await Do(new StartInstance(newest));
+                }
+            }
+
+            foreach (var (site, state) in await Running())
+            {
+                if (state.Build != SiteBuild.Current)
+                {
+                    await Do(new SetBuild(site, SiteBuild.Current));
+                }
+            }
+
+            var running = await Running();
+            var earliest = running.Min(r => r.State.Clocks.WallClock);
+            foreach (var (site, state) in running.Where(r => r.State.Clocks.WallClock != earliest))
+            {
+                await Do(new ChangeClock(site, new ClockStep.SetWallClock(earliest)));
+            }
+
+            var all = world.Sim.Sites;
+            foreach (var a in all.Where(s => s.Name == "A"))
+            {
+                foreach (var b in all.Where(s => s.Name == "B"))
+                {
+                    await Do(SetLink.Heal(a, b));
+                }
+            }
+
+            await RegisterPeers(world, Do);
+            for (var round = 0; round < 2; round++)
+            {
+                foreach (var (site, state) in await Running())
+                {
+                    var peer = world.Site(site.Name == "A" ? "B" : "A")!;
+                    if (state.Mode == SiteMode.Maintenance)
+                    {
+                        await Do(Pull.Everything(site, peer));
+                        await Do(new CompleteRestore(site));
+                    }
+                    else if (state.Mode == SiteMode.OpenIsolated)
+                    {
+                        await Do(new EnableReplication(site));
+                    }
+                }
+            }
+
+            await Do(new Settle());
+            foreach (var name in new[] { "A", "B" })
+            {
+                var newest = world.Site(name)!;
+                var other = world.Site(name == "A" ? "B" : "A")!;
+                if ((await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
+                    && await world.IsRunning(other))
+                {
+                    // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
+                    await Do(Pull.Everything(other, newest));
+                    var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
+                    await Do(new SeedSite(seed, newest));
+                    var seeded = world.Site(name)!;
+                    if ((await world.Observe.Replication(seeded)).Mode == SiteMode.Maintenance)
+                    {
+                        await Do(Pull.Everything(seeded, other));
+                        await Do(new CompleteRestore(seeded));
+                    }
+
+                    await RegisterPeers(world, Do);
+                    await Do(new Settle());
+                }
+            }
+
+            foreach (var (site, _) in await Running())
+            {
+                var report = await world.Observe.Report(site);
+                foreach (var origin in report.Alerts.Where(a => a.IsActive && a.Kind == AlertKind.ClockSkewDeferred && a.Origin is not null)
+                    .Select(a => a.Origin!.Value).Distinct())
+                {
+                    var name = (await world.Observe.Replication(world.Site("A")!)).Site == origin ? "A" : "B";
+                    await Do(new AcceptSkew(site, world.Sim.Administrator, world.Site(name)!));
+                }
+            }
+
+            await Do(new Settle());
+            return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
+        }
+
+        private static async Task RegisterPeers(WorldRun world, Func<SimulationAction, Task> perform)
+        {
+            foreach (var name in new[] { "A", "B" })
+            {
+                var site = world.Site(name)!;
+                var other = world.Site(name == "A" ? "B" : "A")!;
+                if (!await world.IsRunning(site))
+                {
+                    continue;
+                }
+
+                var state = await world.Observe.Replication(site);
+                var otherId = (await world.Observe.Replication(other)).Site;
+                var peer = state.Peers.FirstOrDefault(p => p.Peer == otherId);
+                if (peer is null || peer.Status == PeerStatus.Deregistered)
+                {
+                    await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register));
+                }
+                else if (peer.Status == PeerStatus.Disabled)
+                {
+                    await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Enable));
+                }
+            }
+        }
+
+        // ---- Comparison 1: incremental against recomputed ----------------------------------------
+
+        private async Task CheckIncremental(WorldRun world, int step)
+        {
+            foreach (var site in world.Sim.Sites)
+            {
+                if (!await world.IsRunning(site))
+                {
+                    continue;
+                }
+
+                var incremental = (await world.Observe.State(site)).Projections;
+                var recomputed = await world.Observe.RecomputedProjections(site);
+                if (!incremental.Equals(recomputed))
+                {
+                    var (onlyIncremental, onlyRecomputed) = Canon.Diff(Canon.Lines(incremental, Names.Identity), Canon.Lines(recomputed, Names.Identity));
+                    Add(new Finding(
+                        "incremental",
+                        $"{world.Implementation} projections differ from their recomputation at {Path(onlyIncremental.Concat(onlyRecomputed))}",
+                        step,
+                        $"at {world.Implementation} {site}:{Environment.NewLine}  incremental only: {string.Join(Environment.NewLine + "    ", onlyIncremental)}{Environment.NewLine}  recomputed only: {string.Join(Environment.NewLine + "    ", onlyRecomputed)}"));
+                }
+            }
+        }
+
+        private static string Path(IEnumerable<string> lines) =>
+            lines.Select(l => l.Split(['[', ' ', '='], 2)[0]).FirstOrDefault() ?? "?";
+
+        // ---- Comparison 2: product against model --------------------------------------------------
+
+        private async Task PairOutcomes(StepResult p, StepResult m)
+        {
+            _pairing.Walk(p.Outcome is ConvergeOutcome pc ? pc.Outcomes.Where(o => o is not (DeliveryReport or ValueList<DeliveryReport>)).ToList() : p.Outcome is DeliveryReport or ValueList<DeliveryReport> ? null : p.Outcome,
+                m.Outcome is ConvergeOutcome mc ? mc.Outcomes.Where(o => o is not (DeliveryReport or ValueList<DeliveryReport>)).ToList() : m.Outcome is DeliveryReport or ValueList<DeliveryReport> ? null : m.Outcome);
+            foreach (var symbol in product.Entities.Keys)
+            {
+                if (model!.Entities.TryGetValue(symbol, out var me))
+                {
+                    _pairing.Pair(product.Entities[symbol].Id.Value, me.Id.Value);
+                }
+            }
+
+            await Task.CompletedTask;
+        }
+
+        /// <summary>
+        /// Pairs the incarnation each instance writes under, then every change both worlds store at
+        /// the same coordinates, and the entity it concerns.
+        /// </summary>
+        private async Task PairObservations()
+        {
+            var sites = product.Sim.Sites.Intersect(model!.Sim.Sites).ToList();
+            foreach (var site in sites)
+            {
+                var pr = await product.Observe.Replication(site);
+                var mr = await model.Observe.Replication(site);
+                _pairing.Pair(pr.CurrentIncarnation.Value, mr.CurrentIncarnation.Value);
+                _pairing.Walk(pr.Clocks.Boot, mr.Clocks.Boot);
+            }
+
+            foreach (var site in sites)
+            {
+                var pl = await product.Observe.Log(site);
+                var ml = await model.Observe.Log(site);
+                var byCoordinates = new Dictionary<string, StoredChange>(StringComparer.Ordinal);
+                foreach (var stored in ml.Changes)
+                {
+                    byCoordinates[Canon.Render(stored.Envelope.Coordinates, _pairing.Model)] = stored;
+                }
+
+                foreach (var stored in pl.Changes)
+                {
+                    if (byCoordinates.TryGetValue(Canon.Render(stored.Envelope.Coordinates, _pairing.Product), out var other)
+                        && !Canon.Render(stored.Envelope.Coordinates, _pairing.Product).Contains('?', StringComparison.Ordinal))
+                    {
+                        _pairing.Pair(stored.Envelope.Id.Value, other.Envelope.Id.Value);
+                        _pairing.Pair(stored.Envelope.EntityId.Value, other.Envelope.EntityId.Value);
+                        _pairing.Walk(stored.Envelope.PurgeRoot, other.Envelope.PurgeRoot);
+                        _pairing.Walk(stored.Envelope.RevisionGraph, other.Envelope.RevisionGraph);
+                        _pairing.Walk(stored.Envelope.PurgedRevision, other.Envelope.PurgedRevision);
+                        if (stored.Envelope.ActorId is { } pa && other.Envelope.ActorId is { } ma)
+                        {
+                            _pairing.Pair(pa.Value, ma.Value);
+                        }
+                    }
+                }
+            }
+        }
+
+        private async Task CompareWorlds(Step step, StepResult p, StepResult m)
+        {
+            // The outcome of the step.
+            if (p.Skipped != m.Skipped)
+            {
+                Add(new Finding("product-model", "one world skipped the step", step.Id, $"product: {p.Skipped ?? "performed"}; model: {m.Skipped ?? "performed"}"));
+                return;
+            }
+
+            if (p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr)
+            {
+                var po = string.Join(" | ", pr.Runs.Select(r => Canon.Render(r.First, _pairing.Product) + " / " + Canon.Render(r.Second, _pairing.Product)));
+                var mo = string.Join(" | ", mr.Runs.Select(r => Canon.Render(r.First, _pairing.Model) + " / " + Canon.Render(r.Second, _pairing.Model)));
+                if (po != mo)
+                {
+                    // Each implementation yields at its own transactions, so the seeded schedule interleaves
+                    // them differently: the contract fixes no outcome across implementations here.
+                    _cross = false;
+                    report.CrossStopped ??= $"step {step.Id} (a race scheduled differently)";
+                    return;
+                }
+            }
+            else
+            {
+                CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
+            }
+
+            // What every instance holds and says.
+            foreach (var site in product.Sim.Sites.Union(model!.Sim.Sites))
+            {
+                if (!product.Sim.Sites.Contains(site) || !model.Sim.Sites.Contains(site))
+                {
+                    Add(new Finding("product-model", "instances differ", step.Id, $"{site} exists in one world only"));
+                    continue;
+                }
+
+                CompareLines(step.Id, site, "State", WithoutProbes(await product.Observe.State(site)), WithoutProbes(await model.Observe.State(site)));
+                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
+                CompareLines(step.Id, site, "Replication", Replication(await product.Observe.Replication(site)), Replication(await model.Observe.Replication(site)));
+                if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
+                {
+                    CompareLines(step.Id, site, "Log", LogView(await product.Observe.Log(site), _pairing.Product), LogView(await model.Observe.Log(site), _pairing.Model), preRendered: true);
+                    CompareLines(step.Id, site, "Derived", await product.Observe.Derived(site), await model.Observe.Derived(site));
+                    CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The state as compared: all of it, but the probe vectors of an embedding space, which each
+        /// implementation computes as its own (ruling N4: distinct per site; exclusion E6). Which site's
+        /// probes were kept (ProbeSiteId) is compared.
+        /// </summary>
+        private static ReplicatedState WithoutProbes(ReplicatedState state) =>
+            state with
+            {
+                Registers = state.Registers with
+                {
+                    EmbeddingSpaces = new ValueMap<EntityId, EmbeddingSpaceView>(state.Registers.EmbeddingSpaces.Select(s =>
+                        KeyValuePair.Create(s.Key, s.Value with { ProbeVectors = GenerationOutput.EmptyOutputHash }))),
+                },
+            };
+
+        /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>
+        private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) => [.. removals.Select(r => r with { Table = "-" })];
+
+        /// <summary>
+        /// The replication state as compared. Known disagreement D9: whether a stopped instance counts its
+        /// peer as current (X-3); the product says not, the model says it does. While it stands a stopped
+        /// instance's peers are compared without that flag.
+        /// </summary>
+        private static object Replication(ReplicationState state) =>
+            state.Mode == SiteMode.Stopped
+                ? state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { IsCurrent = false })) }
+                : state;
+
+        /// <summary>
+        /// The log as compared: every row with its form and envelope; its disposition only where the
+        /// order in which the change was judged is fixed by the contract (it did not arrive in an
+        /// exchange that delivered more than one stream, whose order across streams is the puller's).
+        /// </summary>
+        private List<string> LogView(ChangeLogState log, Names names) =>
+            [.. log.Changes.Select(c =>
+            {
+                var id = Canon.Render(c.Envelope.Id, names);
+                var disposition = _orderOpen.Contains(id) ? "(order open)" : Canon.Render(c.Disposition, names);
+                var e = c.Envelope;
+                if (e.Hlc.PhysicalMilliseconds == names.BuildMilliseconds)
+                {
+                    // Exclusion E3: a change the world's build logged is compared by its place and type only.
+                    return $"build change {Canon.Render(e.Coordinates, names)} {e.Type} {c.Form}";
+                }
+
+                var envelope = string.Join(" ", [
+                    id, Canon.Render(e.Coordinates, names), Canon.Render(e.Hlc, names), Canon.Render(e.CreatedAt, names), Canon.Render(e.Entity, names), e.Type.ToString(),
+                    "stub " + Canon.Render(e.IsStub, names), "scope " + Canon.Render(e.PurgeScope, names), "deps " + Canon.Render(e.Dependencies, names),
+                    "actor " + Canon.Render(e.ActorId, names), "graph " + Canon.Render(e.RevisionGraph, names), "removal " + Canon.Render(e.RemovalVersion, names),
+                    "root " + Canon.Render(e.PurgeRoot, names), "purged " + Canon.Render(e.PurgedRevision, names), "payload " + (e.Payload is null ? "none" : "held")]);
+                return $"{envelope} {c.Form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
+            })];
+
+        private void CompareOutcome(int step, string what, object? p, object? m)
+        {
+            var po = OutcomeLines(p, _pairing.Product).Where(l => !IsBuildDetail(l));
+            var mo = OutcomeLines(m, _pairing.Model).Where(l => !IsBuildDetail(l));
+            var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
+            if (onlyP.Count > 0 || onlyM.Count > 0)
+            {
+                Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
+                    $"product only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyP)}{Environment.NewLine}model only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyM)}")
+                {
+                    Product = onlyP,
+                    Model = onlyM,
+                });
+            }
+        }
+
+        /// <summary>
+        /// An outcome as compared. An exchange that delivered more than one stream is compared on its
+        /// result, its fences, the chunk sets and which changes it brought, not on what became of each:
+        /// the puller chooses the order across streams (Semantics.cs), and with it whether a register's
+        /// writes arrive as applied or superseded, or a change waits in the buffer for a moment.
+        /// </summary>
+        private List<string> OutcomeLines(object? outcome, Names names)
+        {
+            switch (outcome)
+            {
+                case ConvergeOutcome converge:
+                    return [.. converge.Actions.Select(a => "action " + Canon.Render(a, names)).Concat(converge.Outcomes.SelectMany(o => OutcomeLines(o, names)))];
+                case ValueList<DeliveryReport> reports:
+                    return [.. reports.SelectMany(r => OutcomeLines(r, names))];
+                case DeliveryReport report:
+                    var streams = report.Delivered.Concat(report.FromBuffer).Select(d => d.Change.Coordinates.Stream).Distinct().Count();
+                    var head = $"exchange {report.Puller}<-{report.Responder} {report.Result} fenced {report.ResponderFenced}/{report.PullerFenced} chunks {Canon.Render(report.ChunkSetsObtained, names)}";
+                    if (streams <= 1)
+                    {
+                        return [head, .. report.Delivered.Select(d => "delivered " + Canon.Render(d, names)), .. report.FromBuffer.Select(d => "released " + Canon.Render(d, names))];
+                    }
+
+                    report_OrderOpen(report, names);
+                    return [head, .. report.Delivered.Concat(report.FromBuffer).Select(d => "brought " + Canon.Render(d.Change, names)).Distinct()];
+                default:
+                    return Canon.Lines(outcome, names, "outcome");
+            }
+        }
+
+        private void report_OrderOpen(DeliveryReport delivery, Names names)
+        {
+            if (names == _pairing.Product)
+            {
+                report.OrderOpenExchanges++;
+            }
+
+            foreach (var change in delivery.Delivered.Concat(delivery.FromBuffer))
+            {
+                _orderOpen.Add(Canon.Render(change.Change.Id, names));
+            }
+        }
+
+        private void CompareLines(int step, SiteRef site, string what, object p, object m, bool preRendered = false)
+        {
+            var pl = (preRendered ? (List<string>)p : Canon.Lines(p, _pairing.Product, what)).Where(l => !IsBuildDetail(l));
+            var ml = (preRendered ? (List<string>)m : Canon.Lines(m, _pairing.Model, what)).Where(l => !IsBuildDetail(l));
+            var diff = Canon.Diff(pl, ml, int.MaxValue);
+            var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
+            if (onlyP.Count > 0 || onlyM.Count > 0)
+            {
+                onlyP = [.. onlyP.Take(12)];
+                onlyM = [.. onlyM.Take(12)];
+                Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
+                    $"at {site}:{Environment.NewLine}  product only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyP)}{Environment.NewLine}  model only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyM)}")
+                {
+                    Product = onlyP,
+                    Model = onlyM,
+                });
+            }
+        }
+
+        /// <summary>
+        /// Exclusion E3: what the world's initialisation writes beyond what the contract fixes of it (a
+        /// bootstrap administrator that is a local principal with a local credential that is not
+        /// break-glass, and the principal of the jobs): the administrator's credential, the jobs
+        /// principal's registers, and the SiteInitialised audit event, which the model does not write.
+        /// </summary>
+        private bool IsBuildDetail(string line) =>
+            line.Contains(AuditActions.SiteInitialised, StringComparison.Ordinal)
+            || (_initialisedAt is { } at && line.StartsWith($"build change {Canon.Render(at, _pairing.Product)} ", StringComparison.Ordinal))
+            || line.Contains("Credentials[admin]", StringComparison.Ordinal)
+            || line.Contains("Principals[jobs]", StringComparison.Ordinal)
+            || (line.Contains("EntityId=admin", StringComparison.Ordinal) && line.Contains("EntityType=LocalCredential", StringComparison.Ordinal))
+            || (line.Contains("EntityId=jobs", StringComparison.Ordinal) && line.Contains("EntityType=Principal", StringComparison.Ordinal));
+
+        // ---- Comparison 3: site against site ------------------------------------------------------
+
+        private async Task CompareSites(WorldRun world, int step)
+        {
+            var open = new List<SiteRef>();
+            foreach (var site in world.Sim.Sites)
+            {
+                var state = await world.Observe.Replication(site);
+                if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    open.Add(site);
+                }
+            }
+
+            if (open.Count < 2)
+            {
+                return;
+            }
+
+            var removed = new HashSet<EntityId>();
+            foreach (var site in open)
+            {
+                foreach (var removal in await world.Observe.Removals(site))
+                {
+                    if (removal.Cause == RemovalKind.ActivityAuditRetention && removal.Row is { } row)
+                    {
+                        removed.Add(row.Id);
+                    }
+                }
+            }
+
+            var first = open[0];
+            var expected = Comparable(await world.Observe.State(first), removed);
+            foreach (var other in open.Skip(1))
+            {
+                var actual = Comparable(await world.Observe.State(other), removed);
+                if (!expected.Equals(actual))
+                {
+                    var (onlyFirst, onlyOther) = Canon.Diff(Canon.Lines(expected, Names.Identity), Canon.Lines(actual, Names.Identity));
+                    Add(new Finding("site-site", $"{world.Implementation} sites differ after settling at {Path(onlyFirst.Concat(onlyOther))}", step,
+                        $"{first} only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyFirst)}{Environment.NewLine}{other} only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyOther)}"));
+                }
+            }
+        }
+
+        /// <summary>
+        /// The state compared site against site: all of it, less the activity audit events either site
+        /// removed by its own schedule (K-3 b): each site removes them on its own, and nothing replicates
+        /// the removal.
+        /// </summary>
+        private static ReplicatedState Comparable(ReplicatedState state, HashSet<EntityId> removed) =>
+            removed.Count == 0
+                ? state
+                : state with
+                {
+                    Registers = state.Registers with
+                    {
+                        AuditEvents = new ValueMap<EntityId, AuditEventView>(state.Registers.AuditEvents.Where(e => !removed.Contains(e.Key))),
+                    },
+                };
+
+        // ---- Invariants ---------------------------------------------------------------------------
+
+        private async Task CheckInvariants(WorldRun world, Step step, StepResult result)
+        {
+            // Sequences without a gap: every stream an instance stores runs without a gap from its lowest
+            // row to its highest (T-1, K-1: pruning takes a prefix).
+            foreach (var site in world.Sim.Sites)
+            {
+                var log = await world.Observe.Log(site);
+                foreach (var stream in log.Changes.GroupBy(c => c.Envelope.Coordinates.Stream))
+                {
+                    var sequences = stream.Select(c => c.Envelope.Coordinates.Sequence.Value).Order().ToList();
+                    for (var i = 1; i < sequences.Count; i++)
+                    {
+                        if (sequences[i] != sequences[i - 1] + 1 && !IsForged(sequences[i]))
+                        {
+                            Add(new Finding("invariant", $"{world.Implementation} T-1 a stream stored with a gap", step.Id,
+                                $"{site} stores {stream.Key} with {sequences[i - 1]} then {sequences[i]}"));
+                            break;
+                        }
+                    }
+                }
+            }
+
+        }
+
+        private static bool IsForged(long sequence) => sequence > 1_000_000;
+
+        /// <summary>Invariants at rest, after a convergence point.</summary>
+        private async Task CheckAtRest(WorldRun world, int step)
+        {
+            foreach (var site in world.Sim.Sites)
+            {
+                var state = await world.Observe.Replication(site);
+                if (state.Mode == SiteMode.Stopped)
+                {
+                    continue;
+                }
+
+                // Nothing buffered without a reason that can end: with the clocks right, the builds current
+                // and skew accepted, nothing waits for skew or as unknown once the sites have settled.
+                foreach (var entry in state.Buffer.Where(b => b.Reason is BufferReason.ClockSkew or BufferReason.UnknownOperation))
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
+                        $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
+                }
+
+                // A restore or seed opens or is refused, never left replaying.
+                if (state.Mode == SiteMode.Maintenance && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    var stuck = state.RestoreStep;
+                    var report = await world.Observe.Report(site);
+                    var refused = report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory or AlertKind.ClockUncorroborated or AlertKind.SelfFenced);
+                    if (!refused && world.Site(site.Name) == site)
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
+                            $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
+                    }
+                }
+            }
+        }
+
+        private async Task CountBuffers(WorldRun world, Coverage coverage)
+        {
+            foreach (var site in world.Sim.Sites)
+            {
+                var state = await world.Observe.Replication(site);
+                var key = (world.Implementation.ToString(), site);
+                var before = _buffers.GetValueOrDefault(key) ?? ValueList<BufferEntry>.Empty;
+                var beforeIds = before.ToDictionary(b => b.Change.Id, b => b.Reason);
+                var afterIds = state.Buffer.ToDictionary(b => b.Change.Id, b => b.Reason);
+                foreach (var (id, reason) in afterIds)
+                {
+                    if (!beforeIds.TryGetValue(id, out var was) || was != reason)
+                    {
+                        coverage.Count("Buffer entered " + reason);
+                    }
+                }
+
+                foreach (var (id, reason) in beforeIds)
+                {
+                    if (!afterIds.TryGetValue(id, out var now) || now != reason)
+                    {
+                        coverage.Count("Buffer left " + reason);
+                    }
+                }
+
+                _buffers[key] = state.Buffer;
+                var alerts = await world.Observe.Report(site);
+                foreach (var kind in alerts.Alerts.Where(a => a.IsActive).Select(a => a.Kind).Distinct())
+                {
+                    coverage.Count("Alert " + kind);
+                }
+
+                if (state.ReadOnly is { } why)
+                {
+                    coverage.Count("Read-only " + why);
+                }
+
+                coverage.Count("Mode " + state.Mode);
+            }
+        }
+    }
+
+}
+
+/// <summary>What a race did: each repetition's two outcomes and the schedule the scheduler chose.</summary>
+public sealed record RaceOutcome(ValueList<RaceOutcomeRun> Runs);
+
+public sealed record RaceOutcomeRun(object? First, object? Second, string Schedule);
+
+/// <summary>What a convergence point did: the actions it chose, in order, and their outcomes.</summary>
+public sealed record ConvergeOutcome(ValueList<SimulationAction> Actions, ValueList<object?> Outcomes);

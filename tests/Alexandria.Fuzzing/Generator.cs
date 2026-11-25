@@ -1,0 +1,715 @@
+using System.Globalization;
+using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// The weight of each family of steps for one run, and the length of a history. A family of
+/// weight zero is never drawn. A long run may set them from the environment (see
+/// <see cref="FromEnvironment"/>).
+/// </summary>
+public sealed record Weights
+{
+    public int Content { get; init; } = 30;
+
+    public int Access { get; init; } = 8;
+
+    public int Derived { get; init; } = 10;
+
+    public int Conversations { get; init; } = 8;
+
+    public int Purge { get; init; } = 7;
+
+    public int Retention { get; init; } = 6;
+
+    public int Clocks { get; init; } = 6;
+
+    public int Builds { get; init; } = 3;
+
+    public int Restore { get; init; } = 5;
+
+    public int Exchange { get; init; } = 24;
+
+    public int Races { get; init; } = 2;
+
+    /// <summary>How many steps a history has before its final convergence.</summary>
+    public int Steps { get; init; } = 60;
+
+    /// <summary>A convergence point, with the comparison of site against site, every so many steps.</summary>
+    public int ConvergeEvery { get; init; } = 25;
+
+    public int Of(Family family) => family switch
+    {
+        Family.Content => Content,
+        Family.Access => Access,
+        Family.Derived => Derived,
+        Family.Conversations => Conversations,
+        Family.Purge => Purge,
+        Family.Retention => Retention,
+        Family.Clocks => Clocks,
+        Family.Builds => Builds,
+        Family.Restore => Restore,
+        Family.Exchange => Exchange,
+        Family.Races => Races,
+        _ => 0,
+    };
+
+    /// <summary>
+    /// Weights from <c>ALEXANDRIA_FUZZ_WEIGHTS</c>, as <c>Family=n,Family=n,Steps=n</c>; the rest
+    /// keep their defaults.
+    /// </summary>
+    public static Weights FromEnvironment(Weights defaults)
+    {
+        var text = EntryPoints.Text("ALEXANDRIA_FUZZ_WEIGHTS");
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return defaults;
+        }
+
+        var weights = defaults;
+        foreach (var part in text.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries))
+        {
+            var kv = part.Split('=');
+            var n = int.Parse(kv[1], CultureInfo.InvariantCulture);
+            weights = kv[0] switch
+            {
+                "Content" => weights with { Content = n },
+                "Access" => weights with { Access = n },
+                "Derived" => weights with { Derived = n },
+                "Conversations" => weights with { Conversations = n },
+                "Purge" => weights with { Purge = n },
+                "Retention" => weights with { Retention = n },
+                "Clocks" => weights with { Clocks = n },
+                "Builds" => weights with { Builds = n },
+                "Restore" => weights with { Restore = n },
+                "Exchange" => weights with { Exchange = n },
+                "Races" => weights with { Races = n },
+                "Steps" => weights with { Steps = n },
+                "ConvergeEvery" => weights with { ConvergeEvery = n },
+                _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
+            };
+        }
+
+        return weights;
+    }
+}
+
+/// <summary>
+/// Draws a history from a seed. It is designed from the rules and the contract, not from either
+/// implementation: it keeps its own book of what it has asked to create (which may have been
+/// refused; a later step that names it is then skipped as unresolved, the same in every world) and
+/// draws every action of the contract over it. It never reads a world, so a history is a pure
+/// function of its seed and weights.
+/// </summary>
+public sealed class Generator
+{
+    private static readonly string[] Keys = ["ops", "dev", "OPS", "ops-2", "web", "docs"];
+    private static readonly string[] AuditKinds = ["Unknown:Page.Update", "Unknown:PageRevision.AddRevision", "Unknown:Message.Create", "Unknown:Page.Purge", "Unknown:EmbeddingSet.PublishEmbeddings", "Removal:Page:2", "Removal:Conversation:2", "Rules:2:1", "Rules:2:2"];
+
+    private readonly SeededRandom _random;
+    private readonly Weights _weights;
+    private readonly List<Step> _steps = [];
+    private int _next = 1;
+
+    // The book: what has been asked for, by kind.
+    private readonly List<string> _projects = [];
+    private readonly List<(string Page, string Project)> _pages = [];
+    private readonly List<(string Document, string Project)> _documents = [];
+    private readonly Dictionary<string, List<string>> _revisions = [];
+    private readonly List<(string Attachment, string Page)> _attachments = [];
+    private readonly List<string> _labels = [];
+    private readonly List<string> _users = [];
+    private readonly List<string> _groups = [];
+    private readonly List<string> _localGroups = [];
+    private readonly List<(string Profile, string? Space)> _profiles = [];
+    private readonly List<string> _spaces = [];
+    private readonly List<string> _configurations = [];
+    private readonly List<(string Generation, string Source, string Root)> _generations = [];
+    private readonly List<(string Conversation, string? Owner)> _conversations = [];
+    private readonly List<string> _messages = [];
+    private readonly List<int> _conversationRequests = [];
+    private readonly List<string> _backups = [];
+    private readonly List<string> _seeds = [];
+    private readonly List<string> _writes = [];
+    private readonly int[] _instances = [1, 1];
+
+    public Generator(ulong seed, Weights weights)
+    {
+        _random = new SeededRandom(SeededRandom.Derive(seed, "fuzz history"));
+        _weights = weights;
+        Seed = seed;
+    }
+
+    public ulong Seed { get; }
+
+    /// <summary>Draws a whole history.</summary>
+    public static History Draw(ulong seed, Weights weights)
+    {
+        var generator = new Generator(seed, weights);
+        return generator.Draw();
+    }
+
+    public History Draw()
+    {
+        // Time passes first, so that nothing in the history is stamped in the millisecond the world
+        // was built (exclusion E2); then a few things every history starts from.
+        Add(new ClockChangeStep(_next, null, "Elapse", 1, false, 0));
+        Add(new CreateProjectStep(_next, "A", Sym("p"), "ops"));
+        _projects.Add(Last<CreateProjectStep>().Sym);
+        Add(new SettleStep(_next, 20));
+        var count = _weights.Steps;
+        for (var i = 0; i < count; i++)
+        {
+            if (_weights.ConvergeEvery > 0 && i > 0 && i % _weights.ConvergeEvery == 0)
+            {
+                Add(new ConvergeStep(_next));
+            }
+
+            var family = PickFamily();
+            var step = family is { } f ? Draw(f) : null;
+            if (step is not null)
+            {
+                Add(step);
+            }
+        }
+
+        Add(new ConvergeStep(_next));
+        return new History(Seed, LowerSiteIsA: _random.Next(2) == 0, _steps);
+    }
+
+    private T Last<T>() where T : Step => (T)_steps[^1];
+
+    private void Add(Step step)
+    {
+        _steps.Add(step);
+        _next = step.Id + 1;
+    }
+
+    private Family? PickFamily()
+    {
+        var families = Enum.GetValues<Family>().Where(f => _weights.Of(f) > 0).ToList();
+        var total = families.Sum(_weights.Of);
+        if (total == 0)
+        {
+            return null;
+        }
+
+        var draw = _random.Next(total);
+        foreach (var family in families)
+        {
+            draw -= _weights.Of(family);
+            if (draw < 0)
+            {
+                return family;
+            }
+        }
+
+        return families[^1];
+    }
+
+    private string Sym(string prefix) => prefix + _next.ToString(CultureInfo.InvariantCulture);
+
+    private int N(int count) => _random.Next(count);
+
+    private bool Chance(int inN) => _random.Next(inN) == 0;
+
+    private T Pick<T>(IReadOnlyList<T> items) => items[_random.Next(items.Count)];
+
+    private string Site() => Chance(2) ? "A" : "B";
+
+    private string Other(string site) => site.StartsWith('A') ? "B" : "A";
+
+    /// <summary>A site, now and then an explicit older instance of it (a stale instance, I-8).</summary>
+    private string AnyInstance()
+    {
+        var site = Site();
+        var index = site == "A" ? 0 : 1;
+        return _instances[index] > 1 && Chance(4) ? $"{site}#{1 + N(_instances[index])}" : site;
+    }
+
+    private Step? Draw(Family family) => family switch
+    {
+        Family.Content => DrawContent(),
+        Family.Access => DrawAccess(),
+        Family.Derived => DrawDerived(),
+        Family.Conversations => DrawConversation(),
+        Family.Purge => DrawPurge(),
+        Family.Retention => DrawRetention(),
+        Family.Clocks => DrawClock(),
+        Family.Builds => DrawBuild(),
+        Family.Restore => DrawRestore(),
+        Family.Exchange => DrawExchange(),
+        Family.Races => DrawRace(),
+        _ => null,
+    };
+
+    // ---- Content --------------------------------------------------------------------------------
+
+    private string AnyContent() =>
+        _documents.Count > 0 && Chance(3) ? Pick(_documents).Document : _pages.Count > 0 ? Pick(_pages).Page : Pick(_projects);
+
+    private Step? DrawContent()
+    {
+        var site = AnyInstance();
+        var id = _next;
+        switch (N(14))
+        {
+            case 0 when _projects.Count < 6 || Chance(4):
+                var project = new CreateProjectStep(id, site, Sym("p"), Pick(Keys));
+                _projects.Add(project.Sym);
+                return project;
+            case 1 when _projects.Count > 0:
+                // Known disagreement D7: the archived flag is never set while it stands (see KnownDisagreements).
+                var archived = Chance(6) && !KnownDisagreements.ArchivedFlagExcluded ? true : (bool?)null;
+                return new UpdateProjectStep(id, site, Pick(_projects), Chance(2) ? Pick(Keys) : null, Chance(3) ? "Renamed" : null,
+                    Chance(4) ? ProjectVisibility.Internal : null, archived);
+            case 2 or 3 when _projects.Count > 0:
+                var inProject = Pick(_projects);
+                var parents = _pages.Where(p => p.Project == inProject).ToList();
+                var page = new CreatePageStep(id, site, Sym("g"), Sym("r"), inProject,
+                    parents.Count > 0 && Chance(2) ? Pick(parents).Page : null, "text " + id.ToString(CultureInfo.InvariantCulture));
+                _pages.Add((page.Sym, inProject));
+                _revisions[page.Sym] = [page.RevisionSym];
+                return page;
+            case 4 when _projects.Count > 0:
+                var document = new CreateDocumentStep(id, site, Sym("d"), Sym("v"), Pick(_projects), "bytes " + id.ToString(CultureInfo.InvariantCulture));
+                _documents.Add((document.Sym, document.Project));
+                _revisions[document.Sym] = [document.VersionSym];
+                return document;
+            case 5 or 6 when _revisions.Count > 0:
+                var target = Pick(_revisions.Keys.Order(StringComparer.Ordinal).ToList());
+                var history = _revisions[target];
+                var parent = Chance(4) ? Pick(history) : history[^1];
+                var merged = history.Count > 1 && Chance(5) ? new[] { Pick(history.Where(h => h != parent).ToList()) } : [];
+                var revision = new AddRevisionStep(id, site, Sym("r"), target, parent, merged, !Chance(3), "edit " + id.ToString(CultureInfo.InvariantCulture));
+                history.Add(revision.Sym);
+                return revision;
+            case 7 when _pages.Count > 0:
+                var updated = Pick(_pages);
+                var siblings = _pages.Where(p => p.Project == updated.Project && p.Page != updated.Page).ToList();
+                return new UpdatePageStep(id, site, updated.Page, Chance(2) ? "Title " + id.ToString(CultureInfo.InvariantCulture) : null,
+                    Chance(3) ? "pos" + N(5).ToString(CultureInfo.InvariantCulture) : null,
+                    Chance(2) ? (siblings.Count > 0 && !Chance(4) ? Pick(siblings).Page : string.Empty) : null);
+            case 8 when _documents.Count > 0:
+                return new UpdateDocumentStep(id, site, Pick(_documents).Document, "Doc " + id.ToString(CultureInfo.InvariantCulture), Chance(2) ? "/folder" : null);
+            case 9 when _projects.Count > 1 && (_pages.Count > 0 || _documents.Count > 0):
+                var moved = AnyContent();
+                var into = Pick(_projects);
+                if (_pages.FindIndex(p => p.Page == moved) is var pi and >= 0)
+                {
+                    _pages[pi] = (moved, into);
+                }
+                else if (_documents.FindIndex(d => d.Document == moved) is var di and >= 0)
+                {
+                    _documents[di] = (moved, into);
+                }
+
+                return new MoveStep(id, site, moved, into, null, !Chance(4));
+            case 10 when _pages.Count > 0:
+                var attachment = new AddAttachmentStep(id, site, Sym("t"), Pick(_pages).Page, "file " + id.ToString(CultureInfo.InvariantCulture));
+                _attachments.Add((attachment.Sym, attachment.Page));
+                return attachment;
+            case 11:
+                var deletable = _pages.Select(p => p.Page).Concat(_documents.Select(d => d.Document)).Concat(_attachments.Select(a => a.Attachment))
+                    .Concat(Chance(3) ? _projects : []).ToList();
+                return deletable.Count > 0 ? new DeleteStep(id, site, Pick(deletable)) : null;
+            case 12:
+                var restorable = _pages.Select(p => p.Page).Concat(_documents.Select(d => d.Document)).Concat(_attachments.Select(a => a.Attachment))
+                    .Concat(_projects).ToList();
+                return restorable.Count > 0 ? new RestoreEntityStep(id, site, Pick(restorable)) : null;
+            case 13:
+                var label = new CreateLabelStep(id, site, Sym("l"), Chance(2) ? "urgent" : "Urgent ");
+                _labels.Add(label.Sym);
+                return label;
+            default:
+                return null;
+        }
+    }
+
+    // ---- Access ---------------------------------------------------------------------------------
+
+    private Step? DrawAccess()
+    {
+        var site = AnyInstance();
+        var id = _next;
+        switch (N(11))
+        {
+            case 0 or 1:
+                var kind = Pick(new[] { "LocalUser", "LocalGroup", "DirectoryUser", "DirectoryGroup" });
+                var principal = new CreatePrincipalStep(id, site, Sym("u"), kind, Chance(2) ? "Pat" : "Sam", kind.StartsWith("Directory", StringComparison.Ordinal) ? "ext" + N(3).ToString(CultureInfo.InvariantCulture) : null);
+                (kind.EndsWith("Group", StringComparison.Ordinal) ? _groups : _users).Add(principal.Sym);
+                if (kind == "LocalGroup")
+                {
+                    _localGroups.Add(principal.Sym);
+                }
+
+                return principal;
+            case 2 when _users.Count > 0:
+                return new UpdatePrincipalStep(id, site, Pick(_users), Chance(2) ? "Renamed" : null, Chance(2) ? Chance(2) : null);
+            case 3 when _users.Count > 0:
+                return new SetCredentialStep(id, site, Pick(_users), Chance(2) ? "pw" + id.ToString(CultureInfo.InvariantCulture) : null,
+                    Chance(3) ? Chance(2) : null, Chance(4) ? Chance(2) : null, Chance(4) ? true : null);
+            case 4 or 5:
+                return DrawMember(site, id);
+            case 6:
+                var profile = DrawProfile(site, id);
+                return profile;
+            case 7 when _profiles.Count > 0:
+                return new UpdateModelProfileStep(id, site, Pick(_profiles).Profile, Chance(3) ? Chance(2) : null, Chance(2) ? Chance(2) : null);
+            case 8 when _projects.Count > 0:
+                return new SetProjectPolicyStep(id, site, Pick(_projects), Chance(2) ? Chance(2) : null,
+                    _profiles.Count > 0 && Chance(2) ? (Chance(4) ? string.Empty : Pick(_profiles).Profile) : null);
+            case 9 when _profiles.Count > 0:
+                return new SetProfileAccessStep(id, site, Pick(_profiles).Profile, Chance(2));
+            case 10:
+                var target = _pages.Count > 0 && Chance(2) ? Pick(_pages).Page : null;
+                return new WriteAuditEventStep(id, site, Sym("a"), Chance(2) ? AuditClass.Activity : AuditClass.Administrative, "Viewed", target);
+            default:
+                return null;
+        }
+    }
+
+    private Step? DrawMember(string site, int id)
+    {
+        var principals = _users.Concat(_groups).ToList();
+        switch (N(6))
+        {
+            case 0 when _projects.Count > 0 && principals.Count > 0:
+                return new SetMemberStep(id, site, Sym("m"), "ProjectMembership", Pick(_projects), Pick(principals), (ProjectRole)N(5), false, null);
+            case 1 when _localGroups.Count > 0 && principals.Count > 0:
+                // Known disagreement D8: a local group membership names a local group while it stands.
+                var groups = KnownDisagreements.DirectoryGroupMembershipExcluded ? _localGroups : _groups;
+                return new SetMemberStep(id, site, Sym("m"), "LocalGroupMembership", Pick(groups), Pick(principals), null, Chance(3) ? false : true, null);
+            case 2 when _labels.Count > 0 && (_pages.Count > 0 || _documents.Count > 0):
+                return new SetMemberStep(id, site, Sym("m"), "LabelAssignment", Pick(_labels), _documents.Count > 0 && Chance(3) ? Pick(_documents).Document : Pick(_pages).Page, null, !Chance(3), null);
+            case 3 when principals.Count > 0:
+                return new SetMemberStep(id, site, Sym("m"), "RoleAssignment", Pick(principals), null, null, Chance(3), Chance(2) ? SystemRole.SystemAdministrator : SystemRole.ProjectCreator);
+            case 4 when _projects.Count > 0 && _profiles.Count > 0:
+                return new SetMemberStep(id, site, Sym("m"), "ProjectModelPolicyEntry", Pick(_projects), Pick(_profiles).Profile, null, !Chance(3), null);
+            case 5 when _profiles.Count > 0 && _users.Count > 0:
+                return new SetMemberStep(id, site, Sym("m"), "ModelProfileAccessEntry", Pick(_profiles).Profile, Pick(_users), null, !Chance(3), null);
+            default:
+                return null;
+        }
+    }
+
+    private Step DrawProfile(string site, int id)
+    {
+        var embedding = _spaces.Count > 0 && !Chance(3);
+        var space = embedding ? Pick(_spaces) : null;
+        var backend = Chance(4) ? ModelBackend.External : ModelBackend.Builtin;
+        var profile = new CreateModelProfileStep(id, site, Sym("f"), "profile " + id.ToString(CultureInfo.InvariantCulture),
+            embedding ? ModelRole.Embedding : ModelRole.Chat, backend, backend == ModelBackend.Builtin ? "model-1" : "https://endpoint", space);
+        _profiles.Add((profile.Sym, space));
+        return profile;
+    }
+
+    // ---- Derived data ---------------------------------------------------------------------------
+
+    private (string Source, string Root)? AnySource()
+    {
+        var sources = _revisions.SelectMany(r => r.Value.Select(v => (Source: v, Root: r.Key)))
+            .Concat(_attachments.Select(a => (Source: a.Attachment, Root: a.Page))).ToList();
+        return sources.Count == 0 ? null : Pick(sources);
+    }
+
+    private Step? DrawDerived()
+    {
+        var site = AnyInstance();
+        var id = _next;
+        switch (N(10))
+        {
+            case 0 when _configurations.Count < 3:
+                var configuration = new CreateChunkingConfigurationStep(id, site, Sym("k"), N(3));
+                _configurations.Add(configuration.Sym);
+                return configuration;
+            case 1 when _spaces.Count < 3:
+                var space = new CreateEmbeddingSpaceStep(id, site, Sym("s"), Chance(4) ? ModelBackend.External : ModelBackend.Builtin, "model-" + N(2).ToString(CultureInfo.InvariantCulture), 8);
+                _spaces.Add(space.Sym);
+                return space;
+            case 2 when _spaces.Count > 0 && !_profiles.Any(p => p.Space is not null):
+                return DrawProfile(site, id);
+            case 3 when _configurations.Count > 0:
+                return new SetActiveConfigurationStep(id, site, Pick(_configurations));
+            case 4 when _profiles.Any(p => p.Space is not null):
+                var served = Pick(_profiles.Where(p => p.Space is not null).ToList());
+                return new SetEmbeddingRoleStep(id, site, served.Space!, served.Profile, Chance(4) ? EmbeddingSpaceRole.Retired : Chance(2) ? EmbeddingSpaceRole.Warming : EmbeddingSpaceRole.Active);
+            case 5 or 6 when _configurations.Count > 0 && AnySource() is { } source:
+                var chunks = N(4) switch
+                {
+                    0 => Array.Empty<string>(),
+                    1 => ["chunk one", "chunk two"],
+                    2 => ["chunk one", "other two"],
+                    _ => ["chunk " + id.ToString(CultureInfo.InvariantCulture)],
+                };
+                var generation = new PublishGenerationStep(id, site, Sym("n"), source.Source, source.Root, 1 + N(2), 1 + N(2), Pick(_configurations), chunks);
+                _generations.Add((generation.Sym, source.Source, source.Root));
+                return generation;
+            case 7 or 8 when _generations.Count > 0 && _spaces.Count > 0:
+                var embedded = Pick(_generations);
+                return new PublishEmbeddingsStep(id, site, embedded.Source, embedded.Root, embedded.Generation, Pick(_spaces), Chance(5), N(4));
+            case 9:
+                return new RunJobStep(id, site, Chance(2) ? SiteJob.EmbeddingReconciler : SiteJob.ChunkCollection);
+            default:
+                return null;
+        }
+    }
+
+    // ---- Conversations --------------------------------------------------------------------------
+
+    private Step? DrawConversation()
+    {
+        var site = AnyInstance();
+        var id = _next;
+        switch (N(5))
+        {
+            case 0 or 1 when _conversations.Count < 5 || Chance(3):
+                var owner = _users.Count > 0 && Chance(3) ? Pick(_users) : null;
+                var conversation = new CreateConversationStep(id, site, Sym("c"), Chance(2) ? ConversationKind.Documents : ConversationKind.General, owner);
+                _conversations.Add((conversation.Sym, owner));
+                return conversation;
+            case 0 or 1 or 2 or 3 when _conversations.Count > 0:
+                var (sym, ownerOf) = Pick(_conversations);
+                var sources = new List<string>();
+                var citations = new List<string>();
+                if (AnySource() is { } source && !Chance(3))
+                {
+                    sources.Add(source.Source + "|" + source.Root);
+                }
+
+                if (_generations.Count > 0 && Chance(2))
+                {
+                    var cited = Pick(_generations);
+                    citations.Add(string.Create(CultureInfo.InvariantCulture, $"{cited.Source}|{cited.Root}|{cited.Generation}|{N(2)}"));
+                }
+
+                var message = new AddMessageStep(id, site, Sym("x"), sym, Chance(3) ? MessageRole.Assistant : MessageRole.User,
+                    "message " + id.ToString(CultureInfo.InvariantCulture), [.. sources], [.. citations],
+                    _messages.Count > 0 && Chance(3) ? Pick(_messages) : null, ownerOf);
+                _messages.Add(message.Sym);
+                return message;
+            case 4 when _conversations.Count > 0:
+                var deleted = Pick(_conversations);
+                return new DeleteConversationStep(id, site, deleted.Conversation, deleted.Owner);
+            default:
+                return null;
+        }
+    }
+
+    // ---- Purge ----------------------------------------------------------------------------------
+
+    private Step? DrawPurge()
+    {
+        var site = AnyInstance();
+        var id = _next;
+        switch (N(6))
+        {
+            case 0 or 1:
+                var targets = new List<string>();
+                var all = _pages.Select(p => p.Page).Concat(_documents.Select(d => d.Document))
+                    .Concat(_revisions.Values.SelectMany(v => v)).Concat(_attachments.Select(a => a.Attachment)).ToList();
+                if (all.Count > 0)
+                {
+                    targets.Add(Pick(all));
+                }
+
+                if (all.Count > 1 && Chance(4))
+                {
+                    targets.Add(Pick(all));
+                }
+
+                return targets.Count > 0 ? new ExpungeStep(id, site, [.. targets.Distinct()]) : null;
+            case 2 when _projects.Count > 1:
+                return new ExpungeStep(id, site, [Pick(_projects)]);
+            case 3 when _conversations.Count > 0:
+                return new ExpungeStep(id, site, [Pick(_conversations).Conversation]);
+            case 4:
+                var principal = _users.Count > 0 && Chance(2) ? Pick(_users) : null;
+                if (principal is null)
+                {
+                    return null;
+                }
+
+                _conversationRequests.Add(id);
+                return new ExpungeConversationsOfStep(id, site, principal, Chance(3) ? ConversationKind.General : null,
+                    Chance(3) ? 0 : null, Chance(3) ? 400 : null);
+            case 5 when _conversationRequests.Count > 0 && _conversations.Count > 0:
+                return new DismissFlagStep(id, site, Pick(_conversations).Conversation, Pick(_conversationRequests));
+            default:
+                return null;
+        }
+    }
+
+    // ---- Retention, peers -----------------------------------------------------------------------
+
+    private Step? DrawRetention()
+    {
+        var site = AnyInstance();
+        var id = _next;
+        switch (N(8))
+        {
+            case 0 or 1:
+                return new RunJobStep(id, site, SiteJob.Retention);
+            case 2 or 3:
+                return new RunJobStep(id, site, SiteJob.ChangeLogPruning);
+            case 4:
+                // Idle time past the minimum age, now and then, every site running.
+                return new ClockChangeStep(id, null, "Elapse", Chance(2) ? 91 * 86400 : (1 + N(40)) * 86400, false, 0);
+            case 5:
+                return new ConfigurePeerStep(id, site, Other(site), Chance(3) ? PeerAction.Deregister : Chance(2) ? PeerAction.Register : PeerAction.Disable);
+            case 6:
+                return new ConfigurePeerStep(id, site, Other(site), PeerAction.Enable);
+            default:
+                return new ClockChangeStep(id, null, "Elapse", 25 * 3600, false, 0);
+        }
+    }
+
+    // ---- Clocks ---------------------------------------------------------------------------------
+
+    private Step? DrawClock()
+    {
+        var id = _next;
+        var site = Chance(5) ? null : AnyInstance();
+        switch (N(10))
+        {
+            case 0 or 1:
+                return new ClockChangeStep(id, site, "Elapse", Pick(new long[] { 1, 30, 61, 300, 3600, 3 * 3600 }), false, 0);
+            case 2 when site is not null:
+                return new ClockChangeStep(id, site, "Jump", Pick(new long[] { 30, 61, 90, 3600, -3600, 30 * 86400, -30 * 86400 }), false, 0);
+            case 3 when site is not null:
+                return new ClockChangeStep(id, site, "Suspend", Pick(new long[] { 60, 3600, 86400 * 3 }), false, 0);
+            case 4 when site is not null:
+                return new ClockChangeStep(id, site, "Restart", Pick(new long[] { 0, 60, 7200 }), false, 0);
+            case 5 when site is not null:
+                return new ClockChangeStep(id, site, "Reboot", Pick(new long[] { 0, 30, 3600 }), Chance(2), Pick(new long[] { 0, 30, 90, -90, 3600 }));
+            case 6 when site is not null:
+                return new ClockChangeStep(id, site, "OsFlag", 0, Chance(2), 0);
+            case 7 when site is not null:
+                return new AcceptSkewStep(id, site, Chance(4) ? site.Split('#')[0] : Other(site));
+            case 8 when site is not null:
+                return new ClockChangeStep(id, site, "Set", 86400 * (1 + N(3)), false, 0);
+            default:
+                return new ClockChangeStep(id, site, "Elapse", 10, false, 0);
+        }
+    }
+
+    // ---- Builds ---------------------------------------------------------------------------------
+
+    private Step DrawBuild() => new SetBuildStep(_next, AnyInstance(), Chance(2) ? "Current" : Pick(AuditKinds));
+
+    // ---- Restore, seed, instances ---------------------------------------------------------------
+
+    private Step? DrawRestore()
+    {
+        var id = _next;
+        var site = Site();
+        var index = site == "A" ? 0 : 1;
+        switch (N(9))
+        {
+            case 0 or 1:
+                var backup = new TakeBackupStep(id, AnyInstance(), Sym("b"));
+                _backups.Add(backup.Sym);
+                return backup;
+            case 2 or 3 when _backups.Count > 0:
+                var replace = !Chance(3);
+                var restore = new RestoreBackupStep(id, Pick(_backups), Rejoin: !Chance(4), Stop: Chance(3), replace, Degraded: Chance(2),
+                    OffsetSeconds: Chance(4) ? Pick(new long[] { 30, 120, -120, 86400 }) : null);
+
+                // The restored site is the backup's; the book does not know which, so both counters move by at most one.
+                _instances[index]++;
+                _instances[1 - index]++;
+                return restore;
+            case 4:
+                var seed = new ExportSeedStep(id, AnyInstance(), Sym("e"));
+                _seeds.Add(seed.Sym);
+                return seed;
+            case 5 when _seeds.Count > 0:
+                _instances[0]++;
+                _instances[1]++;
+                return new SeedSiteStep(id, Pick(_seeds), site, Chance(3), Chance(5) ? 120 : null);
+            case 6:
+                return Chance(2) ? new CompleteRestoreStep(id, AnyInstance()) : new EnableReplicationStep(id, AnyInstance(), Chance(3));
+            case 7:
+                return new StopInstanceStep(id, AnyInstance());
+            default:
+                return new StartInstanceStep(id, AnyInstance());
+        }
+    }
+
+    // ---- Exchange -------------------------------------------------------------------------------
+
+    /// <summary>A change of a row of user history (R-5): a revision, a version, a message, an audit event.</summary>
+    private string? HistoryChange()
+    {
+        var writers = _steps.Where(s => s is AddRevisionStep or AddMessageStep or WriteAuditEventStep).ToList();
+        return writers.Count == 0 ? null : string.Create(CultureInfo.InvariantCulture, $"c{Pick(writers).Id}.0");
+    }
+
+    private string AnyChange()
+    {
+        var writers = _steps.Where(s => s is not (PullStep or SettleStep or ClockChangeStep or LinkStep or ConvergeStep or RaceStep or TakeBackupStep
+            or RestoreBackupStep or ExportSeedStep or SeedSiteStep or StopInstanceStep or StartInstanceStep or RunJobStep or SetBuildStep
+            or CompleteRestoreStep or EnableReplicationStep or ForgeStep)).ToList();
+        return writers.Count == 0 ? "c1.0" : string.Create(CultureInfo.InvariantCulture, $"c{Pick(writers).Id}.{(Chance(3) ? 1 : 0)}");
+    }
+
+    private Step? DrawExchange()
+    {
+        var id = _next;
+        var puller = AnyInstance();
+        var responder = Chance(4) ? Other(puller) + (_instances[puller.StartsWith('A') ? 1 : 0] > 1 && Chance(2) ? "#1" : string.Empty) : Other(puller);
+        switch (N(14))
+        {
+            case 0 or 1 or 2 or 3:
+                return new PullStep(id, puller, responder, "Everything", [], 0, 0, null, false, null);
+            case 4:
+                return new PullStep(id, puller, responder, "Everything", [], 0, 0, 1 + N(3), Chance(3), Chance(6) ? 1 + N(2) : null);
+            case 5:
+                return new PullStep(id, puller, responder, "Handshake", [], 0, 0, null, false, null);
+            case 6:
+                return new PullStep(id, puller, responder, "Through", [AnyChange()], 0, 0, null, false, null);
+            case 7:
+                return new PullStep(id, puller, responder, "InOrder", [AnyChange(), AnyChange()], 0, 0, null, false, null);
+            case 8:
+                return new PullStep(id, puller, responder, "Batch", [AnyChange()], 1 + N(3), 0, null, false, null);
+            case 9:
+                return new PullStep(id, puller, responder, "RandomOrder", [], 0, N(1000), 1 + N(3), false, null);
+            case 10 or 11:
+                return new SettleStep(id, 20);
+            case 12:
+                return new LinkStep(id, puller, responder, Chance(2));
+            default:
+                var forgery = Pick(new[] { "Reused", "Other", "Second", "Extra" });
+                return (forgery == "Second" ? HistoryChange() : AnyChange()) is { } original ? new ForgeStep(id, puller, original, forgery) : null;
+        }
+    }
+
+    // ---- Races ----------------------------------------------------------------------------------
+
+    private Step? DrawRace()
+    {
+        var id = _next;
+        Step? first = N(3) switch
+        {
+            0 => DrawContent(),
+            1 => DrawConversation(),
+            _ => DrawExchange() is PullStep pull ? pull : null,
+        };
+        if (first is null)
+        {
+            return null;
+        }
+
+        _next = id + 1;
+        var second = DrawPurge();
+        if (second is null)
+        {
+            _next = id;
+            return null;
+        }
+
+        _next = id + 2;
+        return new RaceStep(id + 2, first, second, 1 + N(2), N(1000));
+    }
+}
