@@ -11,7 +11,7 @@ scripts `tools/fuzz/`.
 |-------------|------|--------|
 | `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 28 fixed seeds of `FixedSeedRuns.Seeds`, each a test, run once per test run against both implementations with every comparison; the coverage floors over them; and `EntryPoints.Long_run` as a smoke run of one seed | 110 s on SQLite, budget 150 s (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: each patch of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, the fixed seeds run with the comparisons the fault names; it must be found | about 15 minutes for the ten faults |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: each patch of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, the fixed seeds run with the comparisons the fault names; it must be found | about 15 minutes for the ten faults; it exits non-zero today, four faults not being found |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -133,20 +133,49 @@ was reduced this way.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists ten patches, one for each rule family and one for each comparison
-that the other faults do not prove alone. The script applies each to a scratch copy of the committed
+`tools/fuzz/faults/faults.txt` lists ten patches, one for each rule family (T, I, R, P, D, X, G, K) and
+one for each comparison the family faults do not prove alone (1 and 3; the family faults prove 2). The script applies each to a scratch copy of the committed
 tree (no hook in `src`), builds and runs the fixed seeds with only the comparisons named, and fails if
 a patch no longer applies or a fault is not found. Results are in "Seeded faults found".
 
 A list of the same faults seeded into the reference model behind a switch in `Reference/` would be a
 cheaper second proof; it is proposed, not built.
 
+## Seeded faults found
+
+Run with `pwsh tools/fuzz/run-seeded-faults.ps1` on the committed tree; the baseline (no fault) over the
+fixed seeds found nothing (115 to 307 s, by load). Seconds are the fuzzer's run, after the build.
+
+| Fault | Breaks | Comparisons | Found | Seed, histories, seconds | By |
+|-------|--------|-------------|-------|--------------------------|----|
+| T-receiver-clock-does-not-advance | T-3 | product-model | yes | 5, 1, 7 | `Report.HlcAheadOfWallClock` differs |
+| I-fence-merged-by-minimum | I-3 | product-model | **no** | 28 histories, 93 s | no fixed seed restores or seeds, so no retired map is merged |
+| R-higher-write-loses-a-field | R-1, R-2 | product-model | yes | 5, 1, 9 | the product throws its own check ("a site's own update ... was Superseded") |
+| P-key-suffix-starts-at-3 | P-3 | product-model | yes | 5, 1, 12 | `State.Projections.Projects` differs |
+| D-waiting-change-not-judged-in-the-batch | D-5 | product-model | **no** | 28 histories, 91 s | no fixed seed buffers a change for a missing dependency (the counter is 0) |
+| X-attachment-purge-keeps-its-row | X-5, X-6 | product-model | **no** | 28 histories, 92 s | no fixed seed applies a replicated purge of an attachment |
+| G-lower-extractor-ranks-higher | P-8, G-6 | product-model | **no** | 28 histories, 91 s | no fixed seed has two generations of one source with different extractor versions |
+| K-pruning-before-the-minimum-age | K-1, K-2 | product-model | yes | 5, 1, 8 | `JobReport.ChangesPruned` differs |
+| C1-incremental-tree-only-on-creation | comparison 1 | incremental only | yes | 49, 11, 36 | the incremental `Tree` differs from its recomputation |
+| C3-replicated-page-title-ignored | comparison 3 | site-site only | yes, **not by its comparison** | 5, 1, 9 | the product throws its own check before a convergence point compares the sites |
+
+Four of the eight rule families are found (T, R, P, K), and comparisons 1 and 2. The four not found
+are exactly what the counters show the fixed seeds do not reach (restores and seeds, buffering for a
+dependency, the purge of an attachment applied at a peer, competing generations): the two proofs agree
+on where the fixed seeds search nothing. Comparison 3 has no fault that it alone has found yet. Two
+patches were rewritten once: the first T fault patched a function the product does not use for a
+received change (it changed nothing), and the first K and C1 faults did not build (warnings are errors)
+or changed nothing; a fault that changes nothing is a defect of the fault, and the script cannot tell it
+from a miss.
+
 ## Budgets
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
 - **Fixed seeds:** 28 histories of 40 drawn steps (about 45 to 60 performed with the macros), both
-  implementations in lockstep with every comparison after every step: 110 s alone. Budget: 150 s.
+  implementations in lockstep with every comparison after every step: 110 s alone, 5 min 45 s inside the
+  whole suite, where it runs beside the replication tests (14 min 44 s) and does not lengthen it: the
+  whole suite took 15 min 33 s. Budget: 150 s alone.
   The smoke run of the long entry point adds one history (about 5 s).
 - **A history** costs 2 to 4 s with both implementations and every comparison, about a third of that
   with the product alone; the first in a process pays for compilation (about 5 s more).
