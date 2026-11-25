@@ -7,7 +7,7 @@
 # first run in the copy without any fault, and must find nothing, so that what a fault run finds is
 # the fault's. Run from the repository root:
 #
-#   pwsh tools/fuzz/run-seeded-faults.ps1 [-Only <name>] [-Out <dir>]
+#   pwsh tools/fuzz/run-seeded-faults.ps1 [-Only <name>[,<name>...]] [-Out <dir>]
 #
 # It prints, per fault, whether it was found, the seed that found it and the time it took.
 [CmdletBinding()]
@@ -74,7 +74,7 @@ try {
         if ($text -eq '' -or $text.StartsWith('#')) { continue }
         $parts = $text.Split('|') | ForEach-Object { $_.Trim() }
         $name, $comparisons, $seeds, $what = $parts
-        if ($Only -ne '' -and $name -ne $Only) { continue }
+        if ($Only -ne '' -and ($Only.Split(',') -notcontains $name)) { continue }
         $patch = Join-Path $faults "$name.patch"
 
         git apply --check $patch 2>&1 | Out-Null

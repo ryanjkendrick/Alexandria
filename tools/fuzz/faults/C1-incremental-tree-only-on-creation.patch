@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Projections/IncrementalProjection.cs b/src/Alexandria.Replication/Projections/IncrementalProjection.cs
+index 2f95a97..fb104e9 100644
+--- a/src/Alexandria.Replication/Projections/IncrementalProjection.cs
++++ b/src/Alexandria.Replication/Projections/IncrementalProjection.cs
+@@ -78,10 +78,7 @@ internal static class IncrementalProjection
+                             _content.Add(page.Entity);
+                         }
+ 
+-                        if (before is null
+-                            || before.RequestedParentId != page.RequestedParentId
+-                            || before.ProjectId != page.ProjectId
+-                            || ProjectionInputs.Node(before) != ProjectionInputs.Node(page))
++                        if (before is null)
+                         {
+                             _trees.Add(page.ProjectId);
+                         }
