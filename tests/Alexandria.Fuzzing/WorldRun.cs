@@ -56,6 +56,18 @@ public sealed class WorldRun : IAsyncDisposable
 
     public IReadOnlyDictionary<string, EntityRef> Entities => _entities;
 
+    /// <summary>
+    /// The highest removal version any instance has run for each kind in this world (D-9). A purge an
+    /// instance issued under a higher version waits as unknown at every instance that runs a lower one,
+    /// so the build a convergence point puts every instance on implements these.
+    /// </summary>
+    public Dictionary<EntityKind, RemovalVersion> HighestRemovalVersions { get; } = [];
+
+    /// <summary>The build of a world at rest: the current one, with the highest removal versions run in it.</summary>
+    public SiteBuild RestBuild => HighestRemovalVersions.Count == 0
+        ? SiteBuild.Current
+        : SiteBuild.Current with { RemovalVersions = new ValueMap<EntityKind, RemovalVersion>(HighestRemovalVersions) };
+
     public static ISimulationFactory FactoryFor(Implementation implementation) => implementation switch
     {
         Implementation.Product => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider()),
@@ -127,6 +139,17 @@ public sealed class WorldRun : IAsyncDisposable
         }
 
         Record(step, outcome);
+        if (action.Action is SetBuild { Build: var build })
+        {
+            foreach (var (kind, version) in build.RemovalVersions)
+            {
+                if (!HighestRemovalVersions.TryGetValue(kind, out var held) || version > held)
+                {
+                    HighestRemovalVersions[kind] = version;
+                }
+            }
+        }
+
         return new StepResult(outcome) { Action = action.Action };
     }
 
@@ -428,10 +451,6 @@ public sealed class WorldRun : IAsyncDisposable
             return Built.Skip(missing);
         }
 
-        if (KnownDisagreements.EmptyUpdatesExcluded && IsEmptyUpdate(step))
-        {
-            return Built.Skip("excused by D20: an update that sets no field");
-        }
 
         if (action is null)
         {
@@ -440,19 +459,6 @@ public sealed class WorldRun : IAsyncDisposable
 
         return await Guard(action) is { } why ? Built.Skip(why) : Built.Of(action);
     }
-
-    /// <summary>An update that sets no field at all (known disagreement D20).</summary>
-    private static bool IsEmptyUpdate(Step step) => step switch
-    {
-        UpdateProjectStep s => s.Key is null && s.Name is null && s.Visibility is null && s.Archived is null,
-        UpdatePageStep s => s.Title is null && s.Position is null && s.Parent is null,
-        UpdateDocumentStep s => s.Title is null && s.Folder is null,
-        UpdatePrincipalStep s => s.DisplayName is null && s.Disabled is null,
-        SetCredentialStep s => s.Password is null && s.Enabled is null && s.BreakGlass is null && s.MustChange is null,
-        UpdateModelProfileStep s => s.Retired is null && s.Verified is null,
-        SetProjectPolicyStep s => s.Restricted is null && s.DefaultProfile is null,
-        _ => false,
-    };
 
     /// <summary>
     /// What the contract says a test must not ask (the harness would throw, which is no rule's
@@ -469,9 +475,6 @@ public sealed class WorldRun : IAsyncDisposable
                 return "stopped " + set.Site;
             case EnableReplication enable when !await IsRunning(enable.Site):
                 return "stopped " + enable.Site;
-            case EnableReplication enable when KnownDisagreements.EnableOnlyWhenIsolated
-                && (await Observe.Replication(enable.Site)).Mode != SiteMode.OpenIsolated:
-                return "excused by D19: not opened isolated";
             case CompleteRestore complete when !await IsRunning(complete.Site):
                 return "stopped " + complete.Site;
             case ExportSeed export when !await IsRunning(export.Exporter):

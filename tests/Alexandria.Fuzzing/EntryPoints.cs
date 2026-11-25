@@ -26,11 +26,31 @@ public sealed class EntryPoints
         var seeds = Seeds(mode == "smoke" ? FixedSeedRuns.Seeds[0].ToString(CultureInfo.InvariantCulture) + "+1" : "1+1000000");
         var seconds = Number("ALEXANDRIA_FUZZ_SECONDS") ?? 1800;
         var comparisons = ComparisonsFromEnvironment();
-        var weights = Weights.FromEnvironment(mode is "smoke" or "fault" ? FixedSeedRuns.Weights : new Weights());
+        var weights = Weights.FromEnvironment(mode is "smoke" or "fault" or "draw" ? FixedSeedRuns.Weights : new Weights());
         var output = Text("ALEXANDRIA_FUZZ_OUT");
         var replay = Text("ALEXANDRIA_FUZZ_HISTORY");
 
         var log = new StringBuilder();
+        if (mode == "draw")
+        {
+            // The step types each history draws, without running it: for choosing seeds.
+            foreach (var seed in seeds.Take(2000))
+            {
+                var drawn = Generator.Draw(seed, weights);
+                var counts = string.Join(" ", drawn.Steps.GroupBy(s => s.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal))
+                    .OrderBy(g => g.Key, StringComparer.Ordinal).Select(g => string.Create(CultureInfo.InvariantCulture, $"{g.Key}={g.Count()}")));
+                log.Append("seed ").Append(seed.ToString(CultureInfo.InvariantCulture)).Append(": ").AppendLine(counts);
+            }
+
+            if (output is not null)
+            {
+                Directory.CreateDirectory(output);
+                await File.WriteAllTextAsync(Path.Combine(output, "draw.txt"), log.ToString(), TestContext.Current.CancellationToken);
+            }
+
+            return;
+        }
+
         var clock = Stopwatch.StartNew();
         var coverage = new Coverage();
         RunReport? failed = null;
@@ -43,7 +63,13 @@ public sealed class EntryPoints
             }
 
             var history = replay is not null ? History.FromJson(await File.ReadAllTextAsync(replay, TestContext.Current.CancellationToken)) : Generator.Draw(seed, weights);
-            var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault" });
+            var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault", Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1" });
+            if (report.Trace.Length > 0 && output is not null)
+            {
+                Directory.CreateDirectory(output);
+                await File.WriteAllTextAsync(Path.Combine(output, $"trace-{seed}.txt"), report.Trace.ToString(), TestContext.Current.CancellationToken);
+            }
+
             ran++;
             coverage.Add(report.Coverage);
             log.AppendLine(report.Summary());

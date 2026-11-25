@@ -262,8 +262,7 @@ public sealed class Generator
                 _projects.Add(project.Sym);
                 return project;
             case 1 when _projects.Count > 0:
-                // Known disagreement D7: the archived flag is never set while it stands (see KnownDisagreements).
-                var archived = Chance(6) && !KnownDisagreements.ArchivedFlagExcluded ? true : (bool?)null;
+                var archived = Chance(6) ? true : (bool?)null;
                 return new UpdateProjectStep(id, site, Pick(_projects), Chance(2) ? Pick(Keys) : null, Chance(3) ? "Renamed" : null,
                     Chance(4) ? ProjectVisibility.Internal : null, archived);
             case 2 or 3 when _projects.Count > 0:
@@ -380,8 +379,7 @@ public sealed class Generator
             case 0 when _projects.Count > 0 && principals.Count > 0:
                 return new SetMemberStep(id, site, Sym("m"), "ProjectMembership", Pick(_projects), Pick(principals), (ProjectRole)N(5), false, null);
             case 1 when _localGroups.Count > 0 && principals.Count > 0:
-                // Known disagreement D8: a local group membership names a local group while it stands.
-                var groups = KnownDisagreements.DirectoryGroupMembershipExcluded ? _localGroups : _groups;
+                var groups = Chance(4) ? _groups : _localGroups;
                 return new SetMemberStep(id, site, Sym("m"), "LocalGroupMembership", Pick(groups), Pick(principals), null, Chance(3) ? false : true, null);
             case 2 when _labels.Count > 0 && (_pages.Count > 0 || _documents.Count > 0):
                 return new SetMemberStep(id, site, Sym("m"), "LabelAssignment", Pick(_labels), _documents.Count > 0 && Chance(3) ? Pick(_documents).Document : Pick(_pages).Page, null, !Chance(3), null);

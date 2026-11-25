@@ -45,6 +45,9 @@ public sealed class RunReport
 
     public List<Finding> Findings { get; } = [];
 
+    /// <summary>With <see cref="OracleOptions.Trace"/>: what each world's instances report after every step.</summary>
+    public StringBuilder Trace { get; } = new();
+
     public Coverage Coverage { get; } = new();
 
     public Coverage ModelCoverage { get; } = new();
@@ -100,6 +103,16 @@ public sealed record OracleOptions
     public bool StopAtFirst { get; init; }
 
     public int MaxFindings { get; init; } = 10;
+
+    /// <summary>
+    /// Exclusions E1 to E3 of the first round (the build's extra row, HLCs in the build's millisecond,
+    /// initialisation details), which existed only because of disagreements 1, 2 and 30. Off since the
+    /// second round, when the comparison passed without them.
+    /// </summary>
+    public bool ExcludeBuildDetails { get; init; }
+
+    /// <summary>Record what every instance reports after every step (<see cref="RunReport.Trace"/>).</summary>
+    public bool Trace { get; init; }
 }
 
 /// <summary>
@@ -166,13 +179,17 @@ public static class Oracle
                 _pairing.Pair(product.Sim.Jobs.Id.Value, model.Sim.Jobs.Id.Value, "jobs");
                 _pairing.Pair(WorldRun.NeverArrives.Id.Value, WorldRun.NeverArrives.Id.Value, "never");
                 var start = product.Sim.Spec.Start.ToUnixTimeMilliseconds();
-                _pairing.Product.BuildMilliseconds = start;
-                _pairing.Model.BuildMilliseconds = start;
+                if (options.ExcludeBuildDetails)
+                {
+                    _pairing.Product.BuildMilliseconds = start;
+                    _pairing.Model.BuildMilliseconds = start;
+                }
 
-                // Exclusion E1: the model's build of site A logs no SiteInitialised audit event (disagreement 2).
+                // Exclusion E1 (first round, lifted): the model's build of site A logged no SiteInitialised audit event (disagreement 2).
                 var a = new SiteRef("A");
                 static bool Initialised(StoredChange c) => c.Envelope.Payload?.Contains(AuditActions.SiteInitialised, StringComparison.Ordinal) == true;
-                if ((await product.Observe.Log(a)).Changes.FirstOrDefault(Initialised) is { } initialised
+                if (options.ExcludeBuildDetails
+                    && (await product.Observe.Log(a)).Changes.FirstOrDefault(Initialised) is { } initialised
                     && !(await model.Observe.Log(a)).Changes.Any(Initialised))
                 {
                     var incarnation = (await model.Observe.Replication(a)).CurrentIncarnation.Value;
@@ -248,6 +265,11 @@ public static class Oracle
                 await CompareWorlds(step, p, m!);
             }
 
+            if (options.Trace)
+            {
+                await TraceStep(step);
+            }
+
             if (step is ConvergeStep)
             {
                 if (Compare(Comparisons.SiteAgainstSite))
@@ -287,6 +309,28 @@ public static class Oracle
             }
 
             return (p, m);
+        }
+
+        private async Task TraceStep(Step step)
+        {
+            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: {Reducer.Literal(step)}");
+            foreach (var (world, names) in new[] { (product, _pairing.Product), (model, _pairing.Model) })
+            {
+                if (world is null)
+                {
+                    continue;
+                }
+
+                foreach (var site in world.Sim.Sites)
+                {
+                    var r = await world.Observe.Replication(site);
+                    var alerts = (await world.Observe.Report(site)).Alerts.Where(a => a.IsActive);
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  {world.Implementation} {site}: mode {r.Mode}, LastHlc {Canon.Render(r.LastHlc, names)}, cursors {Canon.Render(r.Cursors, names)}");
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    incarnations {Canon.Render(r.Incarnations, names)}");
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    peers {Canon.Render(r.Peers, names)}");
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    alerts {Canon.Render(alerts.ToList(), names)}");
+                }
+            }
         }
 
         private void Add(Finding finding)
@@ -422,9 +466,9 @@ public static class Oracle
 
             foreach (var (site, state) in await Running())
             {
-                if (state.Build != SiteBuild.Current)
+                if (state.Build != world.RestBuild)
                 {
-                    await Do(new SetBuild(site, SiteBuild.Current));
+                    await Do(new SetBuild(site, world.RestBuild));
                 }
             }
 
@@ -498,6 +542,19 @@ public static class Oracle
             }
 
             await Do(new Settle());
+
+            // A catch-up that met a change beyond the skew bound waits for the override (T-6, which may run
+            // on an instance still replaying): complete what is still in maintenance once more after it.
+            foreach (var (site, state) in await Running())
+            {
+                if (state.Mode == SiteMode.Maintenance)
+                {
+                    var peer = world.Site(site.Name == "A" ? "B" : "A")!;
+                    await Do(Pull.Everything(site, peer));
+                    await Do(new CompleteRestore(site));
+                }
+            }
+
             return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
         }
 
@@ -686,15 +743,8 @@ public static class Oracle
         /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>
         private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) => [.. removals.Select(r => r with { Table = "-" })];
 
-        /// <summary>
-        /// The replication state as compared. Known disagreement D9: whether a stopped instance counts its
-        /// peer as current (X-3); the product says not, the model says it does. While it stands a stopped
-        /// instance's peers are compared without that flag.
-        /// </summary>
-        private static object Replication(ReplicationState state) =>
-            state.Mode == SiteMode.Stopped
-                ? state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { IsCurrent = false })) }
-                : state;
+        /// <summary>The replication state as compared: all of it.</summary>
+        private static object Replication(ReplicationState state) => state;
 
         /// <summary>
         /// The log as compared: every row with its form and envelope; its disposition only where the
@@ -805,6 +855,21 @@ public static class Oracle
         /// principal's registers, and the SiteInitialised audit event, which the model does not write.
         /// </summary>
         private bool IsBuildDetail(string line) =>
+            (options.ExcludeBuildDetails && IsBuildLine(line)) || IsInitialisationDetail(line);
+
+        /// <summary>
+        /// Exclusion E3: what the world's initialisation writes beyond what the contract fixes of it, a
+        /// bootstrap administrator that is a local principal with a local credential that is not
+        /// break-glass, and a principal for the jobs: the administrator's other credential registers and
+        /// the jobs principal's registers, in rows and in their change rows.
+        /// </summary>
+        private static bool IsInitialisationDetail(string line) =>
+            line.Contains("Credentials[admin]", StringComparison.Ordinal)
+            || line.Contains("Principals[jobs]", StringComparison.Ordinal)
+            || line.Contains(" Principal:jobs Principal.", StringComparison.Ordinal)
+            || line.Contains(" LocalCredential:admin LocalCredential.", StringComparison.Ordinal);
+
+        private bool IsBuildLine(string line) =>
             line.Contains(AuditActions.SiteInitialised, StringComparison.Ordinal)
             || (_initialisedAt is { } at && line.StartsWith($"build change {Canon.Render(at, _pairing.Product)} ", StringComparison.Ordinal))
             || (_initialisedAt is { } pruned && line.Contains($" {Canon.Render(pruned, _pairing.Product)} t0@", StringComparison.Ordinal))

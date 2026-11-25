@@ -11,7 +11,7 @@ namespace Alexandria.Fuzzing;
 /// A step that names a symbol a removed step made is skipped as unresolved, so any subset is a
 /// history. The result prints as a test that can be pasted into the suite.
 /// </summary>
-public static class Reducer
+public static partial class Reducer
 {
     public static async Task<RunReport> Reduce(RunReport failing, OracleOptions options, TimeSpan budget)
     {
@@ -20,7 +20,9 @@ public static class Reducer
             throw new ArgumentException("Only a failing history is reduced.", nameof(failing));
         }
 
-        var target = failing.Findings[0];
+        // An exception is the one finding a later difference cannot hide, so it is the target when there is one.
+        var target = failing.Findings.FirstOrDefault(f => f.Comparison == "exception") ?? failing.Findings[0];
+        var anyFinding = target != failing.Findings[0];
         var clock = Stopwatch.StartNew();
         var best = failing;
         var steps = failing.History.Steps.ToList();
@@ -37,8 +39,8 @@ public static class Reducer
                     continue;
                 }
 
-                var report = await Oracle.Run(failing.History.WithSteps(candidate), options with { StopAtFirst = true });
-                if (report.Findings.FirstOrDefault() is { } found && found.Comparison == target.Comparison && found.Signature == target.Signature)
+                var report = await Oracle.Run(failing.History.WithSteps(candidate), options with { StopAtFirst = !anyFinding });
+                if ((anyFinding ? report.Findings.FirstOrDefault(f => SameFinding(target, f)) : report.Findings.FirstOrDefault()) is { } found && SameFinding(target, found))
                 {
                     steps = candidate;
                     best = report;
@@ -61,6 +63,33 @@ public static class Reducer
 
         return best;
     }
+
+    /// <summary>
+    /// Whether a candidate's first finding is the target's: the same comparison and signature and, where
+    /// the target has differing lines, a line of the same shape among the candidate's (identifiers and
+    /// numbers masked). The signature alone names only the first differing path, and the first round
+    /// reduced one history (finding 18) to another difference at the same path.
+    /// </summary>
+    public static bool SameFinding(Finding target, Finding found)
+    {
+        if (found.Comparison != target.Comparison || found.Signature != target.Signature)
+        {
+            return false;
+        }
+
+        var wanted = target.Product.Concat(target.Model.Select(l => "model " + l)).Select(Shape).ToHashSet(StringComparer.Ordinal);
+        if (wanted.Count == 0)
+        {
+            return true;
+        }
+
+        return found.Product.Concat(found.Model.Select(l => "model " + l)).Select(Shape).Any(wanted.Contains);
+    }
+
+    private static string Shape(string line) => Digits().Replace(line, "N");
+
+    [System.Text.RegularExpressions.GeneratedRegex("[0-9]+")]
+    private static partial System.Text.RegularExpressions.Regex Digits();
 
     /// <summary>The history as a test of the fixed suite, which fails while the disagreement stands.</summary>
     public static string AsTest(RunReport report)
