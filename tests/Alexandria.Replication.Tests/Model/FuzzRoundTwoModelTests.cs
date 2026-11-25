@@ -23,15 +23,18 @@ public sealed class FuzzRoundTwoModelTests
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        var streamB = await w.CurrentStream(w.B);
+        var heldOfB = (await w.Replication(w.A)).CursorOf(streamB)!.Received;
         var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "later", "Later"));
 
         var stopped = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
         AssertSetup(stopped.Step == RestoreStep.Adopted, "the restore to stop before its replay");
         var completed = await w.Act(new CompleteRestore(stopped.Instance));
 
         Assert.Equal(RestoreStep.Open, completed.Step);
-        var siteB = (await w.Replication(w.B)).Site;
-        Assert.DoesNotContain((await w.Replication(stopped.Instance)).HighWaterMark.Keys, stream => stream.Site == siteB); // no mark is taken from the peer.
+        // I-7: nothing is taken from the peer's answer; the mark for its stream is what the backup held of it, and no higher.
+        Assert.Equal(heldOfB, (await w.Replication(stopped.Instance)).HighWaterMark[streamB]);
     }
 
     [RuleFact("K-4", "I-6")]
@@ -401,10 +404,12 @@ public sealed class FuzzRoundTwoModelTests
         {
             PromptSources = new ValueList<PromptSource>([new PromptSource(revision, unheldPage)]),
         })).AssertRefused(RefusalKind.Invalid);
-        (await w.Act(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "c")
+
+        // A citation's generation is derived data and is not checked: the citation stands on its source and its page.
+        await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "c")
         {
             Citations = new ValueList<CitationSpec>([new CitationSpec(revision, page, unheldGeneration, 0, "quoted")]),
-        })).AssertRefused(RefusalKind.Invalid);
+        });
 
         await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"));
 

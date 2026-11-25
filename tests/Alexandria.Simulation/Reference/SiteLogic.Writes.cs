@@ -765,9 +765,7 @@ internal sealed partial class SiteLogic
         var known = Recomputation.ExistingInRows(Rows());
         var purged = PurgedNow();
         bool Held(EntityRef e) => known.Contains(e) || purged.Contains(e);
-        var generations = Rows().Generations;
-        if ((write.ModelProfile is { } profile && !Held(profile))
-            || write.Citations.Any(c => !generations.ContainsKey(c.Generation.Id) && !purged.Contains(c.Generation) && !purged.Contains(c.Source) && !purged.Contains(c.Root))
+        if ((write.ModelProfile is { } profile && !Held(profile)) // a citation's generation is derived data and is not checked (G-6, D-1).
             || (write.InReplyTo is { } reply && !Held(reply)) || write.PromptSources.Any(p => !Held(p.Root) || !(Held(p.Source) || purged.Contains(p.Root))) || write.Citations.Any(c => !Held(c.Root) || !(Held(c.Source) || purged.Contains(c.Root))))
         {
             return Refused<EntityRef>(RefusalKind.Invalid); // a local write that names an entity the site does not hold is refused as invalid.

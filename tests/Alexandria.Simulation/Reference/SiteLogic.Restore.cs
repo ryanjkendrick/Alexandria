@@ -203,6 +203,15 @@ internal sealed partial class SiteLogic
             }
         }
 
+        // I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it.
+        foreach (var stream in Store.Cursors.Keys.Where(s => s != CurrentStream).ToList())
+        {
+            if (Received(stream) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream)))
+            {
+                Store.HighWaterMark[stream] = Received(stream);
+            }
+        }
+
         Store.HwmUnknown = peer is null && !seeded && HasPeer(); // K-4, I-6: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
