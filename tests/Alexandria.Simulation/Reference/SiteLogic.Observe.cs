@@ -57,14 +57,23 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>
+    private static readonly HashSet<string> s_hasUpdate =
+    [
+        "Project", "Page", "Document", "Principal", "LocalCredential", "ModelProfile", "PageRevision", "DocumentVersion", "Message", "AuditEvent",
+    ];
+
     public BatchOutcome ReceiveForged(ChangeEnvelope original, Forgery forgery)
     {
         const long Beyond = 1_000_000_000;
+
+        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose.
         var coordinates = forgery is Forgery.ReusedCoordinates
             ? original.Coordinates
-            : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond) };
-        var operation = forgery is Forgery.SecondWrite ? OperationKind.Update : original.Operation;
-        var payload = forgery is Forgery.SecondWrite && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
+            : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond + ++Store.Forgeries) };
+        // A second write is an update of a row that has one; a kind with no update stays what it was.
+        var operation = forgery is Forgery.SecondWrite && !original.IsStub && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
+        var sameOperation = operation == original.Operation;
+        var payload = forgery is Forgery.SecondWrite && !original.IsStub && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
             ? ForgedBody(body)
             : original.Payload;
         var dependencies = forgery is Forgery.ExtraDependency extra && !original.IsStub ? original.Dependencies.Add(extra.Dependency) : original.Dependencies; // a stub carries no dependency.
@@ -82,7 +91,10 @@ internal sealed partial class SiteLogic
             original.ActorId,
             original.BlobHashes,
             original.IsStub,
-            original.RevisionGraph);
+            original.RevisionGraph,
+            sameOperation ? original.RemovalVersion : null,
+            sameOperation ? original.PurgeRoot : null,
+            sameOperation ? original.PurgedRevision : null);
         var fromBuffer = new List<DeliveredChange>();
         var delivered = Admit(envelope, false, fromBuffer);
         return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>([delivered])) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
@@ -247,7 +259,7 @@ internal sealed partial class SiteLogic
             && record.LastSuccessUnder == Store.Incarnation
             && Store.CurrentIncarnations.TryGetValue(peer, out var current) && current.Incarnation == record.LastSuccessBy
             && record.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value)
-            && !buffered.Any(r => HoldsWatermark(r) && r.Envelope.Coordinates.Origin == peer),
+            && !buffered.Any(r => HoldsWatermark(r) && (RegisteredPeers().Count() == 1 || r.Envelope.Coordinates.Origin == peer)), // X-3: while a site has one peer everything in its buffer came through it.
     };
 
     public SiteReport Report()
@@ -317,7 +329,7 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.PeerNotRegistered, true) { Origin = peer });
         }
 
-        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.LastRules is { } last && last.Current < Build.Rules.MinimumCompatible))
+        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.LastRules is { } last && last.Current < Build.Rules.MinimumCompatible))
         {
             alerts.Add(new Alert(AlertKind.PeerBelowMinimumRuleVersion, true) { Origin = peer });
         }

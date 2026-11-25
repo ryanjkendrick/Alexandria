@@ -29,8 +29,9 @@ public sealed record SetGlobalSetting(SiteRef Site, EntityRef Actor, string Key,
 /// <summary>
 /// Sets the role a space has at this site and the exact profile this site runs for it
 /// (<c>SiteEmbeddingSpaceState</c>, site-local): warming, active (a cut-over) or retired. Writes the
-/// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7). A restored or
-/// seeded site serves no space until this is done.
+/// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7). A new or seeded
+/// site serves no space until this is done; a restored site serves what its backup says it served
+/// (G-6; ruling of P0-17, finding 48). The change to the site's own row carries no actor.
 /// Logs: <c>Site.Update</c>; then, for a cut-over or a retirement, an administrative audit event
 /// (<see cref="AuditActions.EmbeddingRoleChanged"/>).
 /// </summary>

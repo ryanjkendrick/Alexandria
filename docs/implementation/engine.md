@@ -43,7 +43,7 @@ column stores it).
 | | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); the merge of the request's incarnations and fences and self-fencing before the answer P0-11; chunk sets P0-15; nothing served across a pruned gap P0-16 | P0-9 |
 | `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; refused before an adoption P0-11 | P0-9 |
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
-| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
+| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11; an export refused as not adopted P0-17 | P0-8 |
 | `RestoreBackup`, `EnableReplication` | the load and adoption of a restore, its isolated and degraded openings; enabling after isolation, with a fresh adoption where the peer holds a higher incarnation | P0-11 |
 | `State` | registers P0-9 (purge set and revision stubs P0-13, a message's redaction P0-14, derived rows P0-15); projections P0-12 (orphaning P0-13, per source P0-15) | P0-9 |
 | `Removals` | the record of every removal of a replicated row, kept where rows are stored; the purge's removals, each naming its purge, P0-13 | P0-9 |
@@ -487,6 +487,25 @@ whose page or document is purged went with it), and is then stored as X-5 and X-
 C-105); one never held and not purged is refused. A citation's generation is not checked. An audit
 event's target stays unchecked: it may name any entity (X-9). The restore rule and the held-back age
 are above.
+
+**As built in P0-17 (the fuzzer's third round, decision 49).** The heads a delete of a page or
+document records, and depends on, are its effective heads (P-4, P-5): `SiteSees.Heads` builds the
+graph as the projections do (`ProjectionInputs.Node`), a stub a purged node, so after the head r8 is
+expunged a delete observes r6, not the stub. No other reader of a page's or document's heads built
+its own graph: the projections of conflict, current revision and delete-conflict, the restore and
+the editor's save-and-restore (which read those projections), and a purge issued again (which reads
+the revision's own graph fields, not its owner's heads). `SiteService.ExportSeed` answers a
+`SeedExport`: an instance that has adopted no incarnation, loaded with its adoption refused or
+stopped by the pruned-history check, is refused as not adopted instead of throwing. The contract's
+`ExportSeed` answers a `SeedRef` and has no refusal to carry, so the product's adapter raises that
+refusal as an error naming it until the contract gives the export one. Every other action of the
+contract on such an instance gives an outcome or a refusal (`UnadoptedInstanceTests`): the writes
+are refused `NotAdopted`; the jobs run and do nothing; it takes part in no exchange, as puller or
+responder (`Unreachable`); `CompleteRestore` attempts the adoption again or reports
+`PrunedHistory`; `EnableReplication` is refused as invalid. `OldestHeldBackByPeer` was traced in
+the fuzzer's 50 and follows decisions 47 and 48 unchanged: after B#2 rejoins beside B#1 and A pulls
+B#1's last changes, A counts for B the rows of B's retired stream above B#2's acknowledgement, each
+aged from A's storing of it, which is the latest of its times.
 
 ## What must exist before a test can run
 

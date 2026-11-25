@@ -243,7 +243,15 @@ public sealed partial class ProductSiteHost : ISiteHost
 
     public async Task<RestoreReport> CompleteRestore() => Map(await _site.CompleteRestore(_peer));
 
-    public async Task<SeedFile> ExportSeed() => new(await _site.ExportSeed());
+    /// <summary>
+    /// The product refuses an export at an instance that has adopted no incarnation (decision 49). The
+    /// contract's export answers a seed and has no refusal to carry, so that refusal reaches the test
+    /// as an error naming it until the contract gives the export one.
+    /// </summary>
+    public async Task<SeedFile> ExportSeed() =>
+        await _site.ExportSeed() is { Seed: { } seed }
+            ? new SeedFile(seed)
+            : throw new InvalidOperationException("The product refused the seed export as not adopted (I-9): the contract's ExportSeed has no refusal to carry it.");
 
     public async Task<RestoreReport> LoadSeed(SeedFile seed, IPeerChannel peer)
     {

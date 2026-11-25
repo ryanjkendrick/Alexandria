@@ -314,6 +314,12 @@ internal sealed class ReferenceStore
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
+    /// <summary>Decision 49: forgeries delivered here, so that each is given coordinates of its own.</summary>
+    public long Forgeries { get; set; }
+
+    /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
+    public bool IsolatedRestore { get; set; }
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -375,6 +381,8 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        Forgeries = Forgeries,
+        IsolatedRestore = IsolatedRestore,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditStored = new(AuditStored),
@@ -431,6 +439,8 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        Forgeries = other.Forgeries;
+        IsolatedRestore = other.IsolatedRestore;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditStored = other.AuditStored;

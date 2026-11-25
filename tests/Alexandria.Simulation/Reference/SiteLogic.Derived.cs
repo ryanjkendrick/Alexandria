@@ -175,6 +175,11 @@ internal sealed partial class SiteLogic
             body["IdentityVerified"] = write.IdentityVerified.Value;
         }
 
+        if (body.Count == 0)
+        {
+            return NothingWritten();
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(EntityKind.ModelProfile, write.Profile.Id, OperationKind.Update, body);
         return tx.Done(default(Done));
@@ -203,6 +208,11 @@ internal sealed partial class SiteLogic
             if (project.DefaultProfile.IsSet)
             {
                 body["DefaultProfile"] = Payload.RefOrNull(project.DefaultProfile.Value);
+            }
+
+            if (rows.ProjectModelPolicies.ContainsKey(project.Project.Id) && !project.IsRestricted.IsSet && !project.DefaultProfile.IsSet)
+            {
+                return NothingWritten(); // an update that sets no field; a policy write with no field on a project with no policy row creates the row with its defaults.
             }
 
             var tx = Begin(write.Actor);
@@ -590,6 +600,20 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         foreach (var gone in Store.Chunks.Keys.Where(g => !rows.Generations.ContainsKey(g)).Concat(Store.VectorGeneration.Values.Where(g => !rows.Generations.ContainsKey(g))).Distinct().ToList())
         {
+            // X-5, K-3: the chunks of a generation the purge removed go with it, each removal recorded under the purge of the entity purged.
+            if (Store.Chunks.TryGetValue(gone, out var held)
+                && Store.RemovalLog.LastOrDefault(r => r.Table == "DerivationGeneration" && r.Cause == RemovalKind.Purge && r.Row is { } row && row.Id == gone)?.PurgedEntity is { } purged)
+            {
+                for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+                {
+                    var removal = new RowRemoval("Chunk", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Chunk, ChunkId(gone, ordinal)), PurgedEntity = purged };
+                    if (!Store.RemovalLog.Contains(removal))
+                    {
+                        Store.RemovalLog.Add(removal);
+                    }
+                }
+            }
+
             DropGeneration(gone);
             Store.Inactive.Remove(gone);
         }

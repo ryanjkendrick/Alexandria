@@ -76,6 +76,18 @@ internal sealed partial class SiteLogic
         return head; // I-7: the mark is what a holder in reach has received, never a fence.
     }
 
+    /// <summary>I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it.</summary>
+    private void AddLoadedMarks()
+    {
+        foreach (var stream in Store.Cursors.Keys.Where(s => s != CurrentStream).ToList())
+        {
+            if (Received(stream) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream)))
+            {
+                Store.HighWaterMark[stream] = Received(stream);
+            }
+        }
+    }
+
     /// <summary>The high-water mark captured at the start of the replay (step 4): what a holder in reach has received: the peer's current sequences (never a fence, I-7).</summary>
     private void CaptureHighWaterMark(IEnumerable<KeyValuePair<OriginStream, Sequence>> heads)
     {
@@ -172,12 +184,15 @@ internal sealed partial class SiteLogic
 
         Store.CurrentIncarnations[Site] = (incarnation, adoption);
         var hasRow = Rows().SiteRows.ContainsKey(Site);
-        var tx = new Transaction(this, adoption, new EntityRef(EntityKind.Principal, NewId()));
+        var tx = new Transaction(this, adoption, new EntityRef(EntityKind.Principal, NewId())) { NoActor = true }; // the site adopts, not a principal.
         tx.Add(
             EntityKind.Site,
             new EntityId(Site.Value),
             hasRow ? OperationKind.Update : OperationKind.Create,
-            SiteBody(incarnation, Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence))),
+            SiteBody(
+                incarnation,
+                Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence)),
+                Store.Spaces.Values.Where(Serves).Select(s => s.Space).OrderBy(s => s)), // G-6: a restored site serves what its backup says it served; a seeded site serves none until told.
             noActor: true); // R-7: a change to a site's own row carries no actor.
         var siteRef = new EntityRef(EntityKind.Site, new EntityId(Site.Value));
         AddAudit(tx, AuditClass.Administrative, AuditActions.IncarnationAdopted, siteRef);
@@ -194,24 +209,7 @@ internal sealed partial class SiteLogic
 
         Accept(); // T-5: the accepted time is the second reference; the adoption is a corroboration.
         CaptureHighWaterMark(peer?.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) ?? []);
-        foreach (var other in mine.OrderBy(i => i))
-        {
-            var own = new OriginStream(Site, other);
-            if (Received(own) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(own, out var mark) || mark < Received(own)))
-            {
-                Store.HighWaterMark[own] = Received(own); // I-7: the mark is the highest sequence a holder in reach has received, the loaded rows included.
-            }
-        }
-
-        // I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it.
-        foreach (var stream in Store.Cursors.Keys.Where(s => s != CurrentStream).ToList())
-        {
-            if (Received(stream) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream)))
-            {
-                Store.HighWaterMark[stream] = Received(stream);
-            }
-        }
-
+        AddLoadedMarks();
         Store.HwmUnknown = peer is null && !seeded && HasPeer(); // K-4, I-6: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
@@ -290,6 +288,15 @@ internal sealed partial class SiteLogic
     public RestoreReport Restore(RestoreBackup restore, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.Mode = SiteMode.Maintenance;
+
+        // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
+        // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
+        if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        {
+            Store.RestoreStep = RestoreStep.PrunedHistory;
+            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
+        }
+
         var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
         var refused = Adopt(peer, lastLoaded, false, null);
         if (refused is not null)
@@ -301,12 +308,12 @@ internal sealed partial class SiteLogic
         Store.DeregisteredByPeer |= refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
         var incarnation = Store.Incarnation;
 
-        // Step 3, I-7: with a rejoin and the peer reachable, a peer that serves a stream only from above what this site holds, while it holds more than this site,
-        // no longer has the history the replay needs: the restore stops there, replays nothing, and the site is seeded.
-        if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Stream != CurrentStream && e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        if (!restore.Rejoin)
         {
-            Store.RestoreStep = RestoreStep.PrunedHistory;
-            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = incarnation };
+            // I-6, I-7: an isolated restore asks no peer and captures no high-water mark; it opens isolated, also when completed.
+            Store.HighWaterMark.Clear();
+            Store.HwmUnknown = false;
+            Store.IsolatedRestore = true;
         }
 
         if (restore.StopBeforeReplay)
@@ -363,6 +370,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.Mode = SiteMode.Maintenance;
+        Store.IsolatedRestore = false;
         var mineHlc = Store.CurrentIncarnations.TryGetValue(Site, out var current) ? current.Hlc : default;
         if (peer.Entries.Any(e => e.Site == Site && e.IsCurrent && e.Incarnation != Store.Incarnation && e.Hlc is { } hlc && hlc > mineHlc))
         {
@@ -376,6 +384,7 @@ internal sealed partial class SiteLogic
         {
             Learn(peer.Entries);
             CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
+            AddLoadedMarks();
             Store.RestoreStep = RestoreStep.Adopted;
         }
 
@@ -419,6 +428,13 @@ internal sealed partial class SiteLogic
         {
             Store.RestoreStep = RestoreStep.Replaying;
             return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.IncarnationRetired });
+        }
+
+        if (Store.IsolatedRestore)
+        {
+            Store.Mode = SiteMode.OpenIsolated; // completing an isolated restore leaves it opened isolated: it opens only through `replication enable`.
+            Store.RestoreStep = RestoreStep.OpenIsolated;
+            return Report(RestoreStep.OpenIsolated);
         }
 
         if (Store.HwmUnknown)

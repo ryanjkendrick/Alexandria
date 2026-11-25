@@ -16,9 +16,10 @@ public sealed partial class SiteService
     /// A seed export: every replicated row, and the cursors the seeded site starts from, which are
     /// this site's counter for its own current incarnation and its applied watermarks for every other
     /// incarnation it knows, each with the creation time of the change at it. All of it is read in
-    /// one read transaction, so the rows and the cursors are of one moment.
+    /// one read transaction, so the rows and the cursors are of one moment. An instance that has
+    /// adopted no incarnation exports nothing: it is refused as not adopted (I-9; decision 49).
     /// </summary>
-    public async Task<byte[]> ExportSeed(CancellationToken cancellationToken = default)
+    public async Task<SeedExport> ExportSeed(CancellationToken cancellationToken = default)
     {
         var document = await _store.ReadConsistent(
             async reader =>
@@ -26,7 +27,7 @@ public sealed partial class SiteService
                 var counter = await reader.Counter(cancellationToken);
                 if (counter?.Stream is not { } own)
                 {
-                    throw new InvalidOperationException("A site exports a seed only once it has an incarnation.");
+                    return null;
                 }
 
                 var head = counter.Head;
@@ -37,7 +38,7 @@ public sealed partial class SiteService
                 cursors.AddRange((await reader.Cursors(cancellationToken))
                     .Where(c => c.Stream != own)
                     .Select(c => new StartingCursor(c.Stream, c.AppliedWatermark, c.AppliedCreatedAt)));
-                return new SeedDocument
+                return (SeedDocument?)new SeedDocument
                 {
                     Exporter = own.Site,
                     ExporterIncarnation = own.Incarnation,
@@ -48,7 +49,7 @@ public sealed partial class SiteService
                 };
             },
             cancellationToken);
-        return document.ToBytes();
+        return document is null ? new SeedExport(null, WriteRefusal.NotAdopted) : new SeedExport(document.ToBytes(), null);
     }
 
     /// <summary>

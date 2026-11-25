@@ -4,6 +4,7 @@ using Alexandria.Core;
 using Alexandria.Core.Projections;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Projections;
 
 namespace Alexandria.Replication.Sites;
 
@@ -105,12 +106,16 @@ internal static class SiteSees
             && (document.IsDeleted || document.IsDeleteConflicted);
     }
 
-    /// <summary>The effective heads this site sees for a page or document (P-4): what a delete of it records (P-5).</summary>
+    /// <summary>
+    /// The effective heads this site sees for a page or document (P-4): what a delete of it records
+    /// and depends on (P-5). A stub is a purged node, transparent: after the head r8 is expunged the
+    /// heads are what r8 descended from (decision 49, the fuzzer's 52).
+    /// </summary>
     public static async Task<ValueSet<EntityId>> Heads(ISiteReader reader, EntityRef content, CancellationToken cancellationToken)
     {
         var graph = content.Kind == EntityKind.Page
-            ? (await reader.RevisionsOf(content.Id, cancellationToken)).Select(r => new GraphNode(r.Id, r.ParentRevisionId, r.MergedFromRevisionIds, r.Hlc)).ToList()
-            : (await reader.VersionsOf(content.Id, cancellationToken)).Select(v => new GraphNode(v.Id, v.ParentVersionId, v.MergedFromVersionIds, v.Hlc)).ToList();
+            ? (await reader.RevisionsOf(content.Id, cancellationToken)).Select(ProjectionInputs.Node).ToList()
+            : (await reader.VersionsOf(content.Id, cancellationToken)).Select(ProjectionInputs.Node).ToList();
         return RevisionGraph.Project(graph).EffectiveHeads;
     }
 }

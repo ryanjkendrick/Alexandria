@@ -72,7 +72,7 @@ internal sealed class DirectSite : IAsyncDisposable
         var bootstrap = await a.Site.Initialise(cancel);
         a.Jobs = b.Jobs = bootstrap.Jobs;
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, cancel)).AssertCommitted();
-        await b.Site.LoadSeed(await a.Site.ExportSeed(cancel), new DirectLink(a.Site, SiteB), cancel);
+        await b.Site.LoadSeed((await a.Site.ExportSeed(cancel)).Seed!, new DirectLink(a.Site, SiteB), cancel);
         Assert.Equal(RestorePhase.Open, (await b.Site.CompleteRestore(cancel)).Phase);
         return (a, b, bootstrap.Administrator);
     }
