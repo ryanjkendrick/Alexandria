@@ -267,7 +267,7 @@ public static class Oracle
 
             if (options.Trace)
             {
-                await TraceStep(step);
+                await TraceStep(step, p.Outcome, m?.Outcome);
             }
 
             if (step is ConvergeStep)
@@ -311,9 +311,11 @@ public static class Oracle
             return (p, m);
         }
 
-        private async Task TraceStep(Step step)
+        private async Task TraceStep(Step step, object? productOutcome, object? modelOutcome)
         {
             report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: {Reducer.Literal(step)}");
+            report.Trace.AppendLine("  product outcome: " + string.Join(" | ", OutcomeLines(productOutcome, _pairing.Product)));
+            report.Trace.AppendLine("  model outcome: " + string.Join(" | ", OutcomeLines(modelOutcome, _pairing.Model)));
             foreach (var (world, names) in new[] { (product, _pairing.Product), (model, _pairing.Model) })
             {
                 if (world is null)
@@ -327,6 +329,7 @@ public static class Oracle
                     var alerts = (await world.Observe.Report(site)).Alerts.Where(a => a.IsActive);
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  {world.Implementation} {site}: mode {r.Mode}, LastHlc {Canon.Render(r.LastHlc, names)}, cursors {Canon.Render(r.Cursors, names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    incarnations {Canon.Render(r.Incarnations, names)}");
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    restore {r.RestoreStep}, high-water mark {Canon.Render(r.HighWaterMark, names)}, read-only {r.ReadOnly}, buffer {Canon.Render(r.Buffer, names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    peers {Canon.Render(r.Peers, names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    alerts {Canon.Render(alerts.ToList(), names)}");
                 }
@@ -724,7 +727,7 @@ public static class Oracle
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     CompareLines(step.Id, site, "Log", LogView(await product.Observe.Log(site), _pairing.Product), LogView(await model.Observe.Log(site), _pairing.Model), preRendered: true);
-                    CompareLines(step.Id, site, "Derived", await product.Observe.Derived(site), await model.Observe.Derived(site));
+                    CompareLines(step.Id, site, "Derived", await DerivedView(product, site), await DerivedView(model, site));
                     CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
                 }
             }
@@ -749,6 +752,19 @@ public static class Oracle
                         KeyValuePair.Create(c.Key, c.Value with { PasswordHash = c.Value.PasswordHash with { Value = c.Value.PasswordHash.Value.Length == 0 ? string.Empty : "set" } }))),
                 },
             };
+
+        /// <summary>
+        /// Derived rows as compared (exclusion E8): of the generations, only those lexically active for a
+        /// source; a site may keep the chunks of others longer, as G-6 allows ("A site may keep more than this
+        /// rule asks"), and the claim is over selection.
+        /// </summary>
+        private static async Task<DerivedDataState> DerivedView(WorldRun world, SiteRef site)
+        {
+            var derived = await world.Observe.Derived(site);
+            var active = (await world.Observe.State(site)).Projections.Sources.Values
+                .Where(s => s.LexicallyActiveGeneration is not null).Select(s => s.LexicallyActiveGeneration!.Value.Id).ToHashSet();
+            return derived with { Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Where(g => active.Contains(g.Key))) };
+        }
 
         /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>
         private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) => [.. removals.Select(r => r with { Table = "-" })];
@@ -1047,7 +1063,10 @@ public static class Oracle
 
                 // Nothing buffered without a reason that can end: with the clocks right, the builds current
                 // and skew accepted, nothing waits for skew or as unknown once the sites have settled.
-                foreach (var entry in state.Buffer.Where(b => b.Reason is BufferReason.ClockSkew or BufferReason.UnknownOperation))
+                // An instance fenced as retired runs no override (it writes nothing, I-8), so what it holds for
+                // skew it holds for good; it is left out.
+                var fenced = state.ReadOnly is ReadOnlyReason.IncarnationRetired;
+                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced) || b.Reason is BufferReason.UnknownOperation))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
