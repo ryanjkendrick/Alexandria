@@ -417,6 +417,14 @@ internal sealed class Receiver
         }
 
         var verdict = await Judge(change, skewAccepted);
+        if (entry.Reason != BufferReason.ClockSkew)
+        {
+            // It passed the skew check, and moved the clock, when it was admitted: a change moves the
+            // receiver's clock once (T-3; decision 50, the fuzzer's 74). Only one deferred for skew
+            // moves it on leaving the buffer.
+            verdict = verdict with { MovedClock = false };
+        }
+
         if (verdict.Buffered is { } reason)
         {
             var missing = verdict.MissingDependencies;
