@@ -11,35 +11,58 @@ internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateT
 
 internal sealed partial class SiteLogic
 {
-    /// <summary>The highest HLC the loaded rows hold: the "last HLC" a restored or seeded site is judged against (T-5).</summary>
+    private static Hlc? NewestOf(SeedPayload seed) =>
+        MaxHlc(seed.Rows) is { } rows && seed.Last is { } last ? (rows > last ? rows : last) : MaxHlc(seed.Rows) ?? seed.Last;
+
+    /// <summary>The highest HLC the loaded rows hold, of any register or record, whoever stamped it: the "last HLC" a restored or seeded site is judged against (T-5).</summary>
     private static Hlc? MaxHlc(RegisterState rows)
     {
-        var all = new List<Hlc>();
-        foreach (var p in rows.Projects.Values)
+        var found = new List<Hlc>();
+        CollectHlcs(rows, found, 0);
+        return found.Count == 0 ? null : found.Max();
+    }
+
+    private static void CollectHlcs(object? value, List<Hlc> found, int depth)
+    {
+        if (value is null || depth > 14)
         {
-            all.AddRange([p.RequestedKey.Hlc, p.Name.Hlc, p.Visibility.Hlc, .. p.Deletes.Select(d => d.DeletedHlc), .. p.RestoreHlc is { } r ? [r] : Array.Empty<Hlc>()]);
+            return;
         }
 
-        foreach (var p in rows.Pages.Values)
+        if (value is Hlc hlc)
         {
-            all.AddRange([p.ProjectId.Hlc, p.RequestedParent.Hlc, p.Title.Hlc, p.Position.Hlc, .. p.Deletes.Select(d => d.DeletedHlc), .. p.RestoreHlc is { } r ? [r] : Array.Empty<Hlc>()]);
+            found.Add(hlc);
+            return;
         }
 
-        foreach (var d in rows.Documents.Values)
+        var type = value.GetType();
+        if (value is string || type.IsPrimitive || type.IsEnum || value is Guid or DateTimeOffset or TimeSpan or EntityRef or EntityId or Coordinates or ContentHash)
         {
-            all.AddRange([d.ProjectId.Hlc, d.Title.Hlc, d.FolderPath.Hlc, .. d.Deletes.Select(x => x.DeletedHlc), .. d.RestoreHlc is { } r ? [r] : Array.Empty<Hlc>()]);
+            return;
         }
 
-        all.AddRange(rows.Revisions.Values.Select(r => r.Hlc));
-        all.AddRange(rows.Attachments.Values.SelectMany(a => (a.Deleted is { } x ? [x.DeletedHlc] : Array.Empty<Hlc>()).Concat(a.RestoreHlc is { } r ? [r] : Array.Empty<Hlc>())));
-        all.AddRange(rows.Relations.Values.SelectMany(r => (r.Role is { } role ? [role.Hlc] : Array.Empty<Hlc>()).Concat(r.Flag is { } flag ? [flag.Hlc] : Array.Empty<Hlc>())));
-        all.AddRange(rows.Principals.Values.SelectMany(p => new[] { p.DisplayName.Hlc, p.IsDisabled.Hlc }));
-        all.AddRange(rows.Credentials.Values.SelectMany(c => new[] { c.PasswordHash.Hlc, c.IsEnabled.Hlc, c.IsBreakGlass.Hlc, c.MustChangePassword.Hlc }));
-        all.AddRange(rows.Conversations.Values.Select(c => c.CreatedHlc));
-        all.AddRange(rows.Messages.Values.Select(m => m.Hlc));
-        all.AddRange(rows.AuditEvents.Values.Select(a => a.Hlc));
-        all.AddRange(rows.SiteRows.Values.SelectMany(s => new[] { s.CurrentIncarnationHlc, s.ServedEmbeddingSpaces.Hlc }));
-        return all.Count == 0 ? null : all.Max();
+        if (value is System.Collections.IEnumerable items)
+        {
+            foreach (var item in items)
+            {
+                var entryType = item?.GetType();
+                if (entryType is { IsGenericType: true } && entryType.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
+                {
+                    CollectHlcs(entryType.GetProperty("Value")!.GetValue(item), found, depth + 1);
+                }
+                else
+                {
+                    CollectHlcs(item, found, depth + 1);
+                }
+            }
+
+            return;
+        }
+
+        foreach (var property in type.GetProperties().Where(p => p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract"))
+        {
+            CollectHlcs(property.GetValue(value), found, depth + 1);
+        }
     }
 
     /// <summary>I-7: the sequence a stream's replay drains to: the peer's head, or for a retired stream the fence (the highest sequence known for this site's own).</summary>
@@ -171,7 +194,16 @@ internal sealed partial class SiteLogic
 
         Accept(); // T-5: the accepted time is the second reference; the adoption is a corroboration.
         CaptureHighWaterMark(peer?.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) ?? []);
-        Store.HwmUnknown = peer is null && !seeded;
+        foreach (var other in mine.OrderBy(i => i))
+        {
+            var own = new OriginStream(Site, other);
+            if (Received(own) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(own, out var mark) || mark < Received(own)))
+            {
+                Store.HighWaterMark[own] = Received(own); // I-7: the mark is the highest sequence a holder in reach has received, the loaded rows included.
+            }
+        }
+
+        Store.HwmUnknown = peer is null && !seeded && HasPeer(); // K-4, I-6: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
         return null;
@@ -231,10 +263,10 @@ internal sealed partial class SiteLogic
         }
 
         Store.Mode = SiteMode.Maintenance;
-        var refused = Adopt(peer, MaxHlc(seed.Rows), true, seed.Exporter);
+        var refused = Adopt(peer, NewestOf(seed), true, seed.Exporter);
         if (refused is not null)
         {
-            Store.PendingAdoption = new PendingAdoption(peer, MaxHlc(seed.Rows), true, seed.Exporter, null);
+            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
         }
 
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
@@ -278,6 +310,13 @@ internal sealed partial class SiteLogic
             Store.Mode = SiteMode.OpenIsolated;
             Store.RestoreStep = RestoreStep.OpenIsolated;
             return new RestoreReport(Context.Instance, RestoreStep.OpenIsolated) { Incarnation = incarnation };
+        }
+
+        if (peer is null && !HasPeer())
+        {
+            Store.Mode = SiteMode.Open;
+            Store.RestoreStep = RestoreStep.Open;
+            return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = incarnation };
         }
 
         if (peer is null)

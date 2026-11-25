@@ -332,7 +332,8 @@ internal static class Projections
         Dictionary<EntityId, ProjectProjection> projects)
     {
         var sources = new Dictionary<EntityId, SourceProjection>();
-        bool ProjectIsLive(EntityRef project) => projects.TryGetValue(project.Id, out var p) && !p.IsDeleted;
+        // P-5: content orphaned by the purge of its project is not deleted: it is live; it loses visibility (X-2) and embeddability (G-5).
+        bool ProjectIsLive(EntityRef project) => !projects.TryGetValue(project.Id, out var p) || !p.IsDeleted;
 
         foreach (var revision in rows.Revisions.Values.Where(r => !r.IsStub)) // X-6: a stub is transparent: it is no source.
         {
@@ -346,7 +347,7 @@ internal static class Projections
                 isCurrent,
                 isLive,
                 LexicallyActive(rows, revision.Revision)?.Generation,
-                EmbeddableIn(rows, revision.Revision, isCurrent && isLive, project));
+                EmbeddableIn(rows, revision.Revision, isCurrent && isLive && !content[owner.Id].IsOrphaned, project));
         }
 
         foreach (var attachment in rows.Attachments.Values)
@@ -360,7 +361,7 @@ internal static class Projections
                 !deleted,
                 attachmentLive,
                 LexicallyActive(rows, attachment.Attachment)?.Generation,
-                EmbeddableIn(rows, attachment.Attachment, !deleted && attachmentLive, attachmentProject));
+                EmbeddableIn(rows, attachment.Attachment, !deleted && attachmentLive && !content[attachment.Page.Id].IsOrphaned, attachmentProject));
         }
 
         return sources;

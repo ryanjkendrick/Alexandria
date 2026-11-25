@@ -177,7 +177,9 @@ public enum MessageOutcome
 /// <see cref="RunJob"/> with <see cref="SiteJob.Retention"/>.
 /// Logs, each in a transaction of its own (X-4): for named entities, one purge per entity, a
 /// project's pages and documents before the project, then an administrative audit event
-/// (<see cref="AuditActions.Expunge"/>) with the reason; for a principal's conversations, one purge
+/// (<see cref="AuditActions.Expunge"/>) with the reason. The event targets the entity named when
+/// the action names one; when it names several it has no single target, and its details list them
+/// with the purges (ruling of P0-17, finding 37); for a principal's conversations, one purge
 /// per conversation held, then, after them, the request's administrative audit event
 /// (<see cref="AuditActions.ConversationsOfExpunged"/>), whose HLC the flag of X-8 compares with.
 /// A purge's entity type is the purged kind (finding H4).

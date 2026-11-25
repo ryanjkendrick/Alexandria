@@ -289,7 +289,9 @@ internal sealed partial class SiteLogic
         if (Store.BaseRows is { } rows)
         {
             var gone = new List<RemovedRow>();
-            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set }, null, gone);
+            var removedNow = new List<RowRemoval>();
+            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set }, removedNow, gone);
+            Store.RemovalLog.AddRange(removedNow.Where(r => !Store.RemovalLog.Contains(r))); // K-3: a removal is recorded, whether the rows came from changes or from a seed.
             Remember(gone);
         }
 
@@ -511,13 +513,18 @@ internal sealed partial class SiteLogic
             else
             {
                 // X-7: the audit event targets the entity the administrator named and names the purges in its details.
-                var named = (write.Target as ExpungeTarget.Entities)?.Targets.Cast<EntityRef?>().FirstOrDefault() ?? state.Purged.Cast<EntityRef?>().FirstOrDefault();
+                var named = (write.Target as ExpungeTarget.Entities)?.Targets.ToList() ?? [];
                 AddAudit(
                     tx,
                     AuditClass.Administrative,
                     AuditActions.Expunge,
-                    named,
-                    new JsonObject { ["Text"] = write.Reason, ["Purges"] = new JsonArray([.. state.Purged.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]) });
+                    named.Count == 1 ? named[0] : null,
+                    new JsonObject
+                    {
+                        ["Text"] = write.Reason,
+                        ["Named"] = new JsonArray([.. named.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]),
+                        ["Purges"] = new JsonArray([.. state.Purged.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]),
+                    });
             }
 
             state.Changes.AddRange(tx.Changes);

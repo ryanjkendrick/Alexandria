@@ -284,6 +284,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// <summary>I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach.</summary>
     private async Task<(PeerAnswer? Answer, bool Deregistered)> CallIncarnations(IPeerChannel peer)
     {
+        // K-4, I-6: a load asks nothing of a peer its loaded rows hold deregistered: for the load that site is not a peer.
+        if (Observe(l => l.Store.Peers.TryGetValue(PeerSite(peer.Peer), out var held) && held.Status == PeerStatus.Deregistered))
+        {
+            return (null, false);
+        }
+
         var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
         {
