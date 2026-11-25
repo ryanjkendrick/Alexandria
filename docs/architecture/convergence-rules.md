@@ -360,7 +360,10 @@ derived by query at each site, and per-site counters (failed logins) are site-lo
 
 **R-7. A fact about one site is not stored on a shared row.** Whether a blob's bytes are present,
 which profile a site offers by default, what a site has indexed: such facts live in site-local
-tables, or on that site's own `Site` row, which only that site writes.
+tables, or on that site's own `Site` row, which only that site writes. A change to a site's own row
+carries no actor, whatever caused it: the row re-asserts the site's own facts, and most of its
+writes (the first start, an adoption) have no principal behind them. Where an administrator's action
+changed it, the audit event of the same transaction says who.
 
 **R-8. A collection that grants is rows, not a list.** A replicated collection whose members each
 grant an access or permit a flow (the profiles a restricted project allows, the principals a
