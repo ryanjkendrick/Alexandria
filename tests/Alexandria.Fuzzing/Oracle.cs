@@ -530,31 +530,41 @@ public static class Oracle
                 }
             }
 
-            foreach (var (site, _) in await Running())
+            // Until nothing changes, at most three rounds: the skew deferred anywhere accepted (T-6, which may
+            // run on an instance still replaying), then every restore or seed still in maintenance replayed and
+            // completed, then settled, so that what an instance wrote as it opened reaches the others.
+            for (var round = 0; round < 3; round++)
             {
-                var report = await world.Observe.Report(site);
-                foreach (var origin in report.Alerts.Where(a => a.IsActive && a.Kind == AlertKind.ClockSkewDeferred && a.Origin is not null)
-                    .Select(a => a.Origin!.Value).Distinct())
+                var acted = false;
+                foreach (var (site, state) in await Running())
                 {
-                    var name = (await world.Observe.Replication(world.Site("A")!)).Site == origin ? "A" : "B";
-                    await Do(new AcceptSkew(site, world.Sim.Administrator, world.Site(name)!));
+                    var report = await world.Observe.Report(site);
+                    foreach (var origin in report.Alerts.Where(a => a.IsActive && a.Kind == AlertKind.ClockSkewDeferred && a.Origin is not null)
+                        .Select(a => a.Origin!.Value).Distinct())
+                    {
+                        var name = (await world.Observe.Replication(world.Site("A")!)).Site == origin ? "A" : "B";
+                        await Do(new AcceptSkew(site, world.Sim.Administrator, world.Site(name)!));
+                        acted = true;
+                    }
+                }
+
+                foreach (var (site, state) in await Running())
+                {
+                    if (state.Mode == SiteMode.Maintenance)
+                    {
+                        var peer = world.Site(site.Name == "A" ? "B" : "A")!;
+                        await Do(Pull.Everything(site, peer));
+                        await Do(new CompleteRestore(site));
+                        acted = true;
+                    }
+                }
+
+                await Do(new Settle());
+                if (!acted)
+                {
+                    break;
                 }
             }
-
-            await Do(new Settle());
-
-            // A catch-up that met a change beyond the skew bound waits for the override (T-6, which may run
-            // on an instance still replaying): complete what is still in maintenance once more after it.
-            foreach (var (site, state) in await Running())
-            {
-                if (state.Mode == SiteMode.Maintenance)
-                {
-                    var peer = world.Site(site.Name == "A" ? "B" : "A")!;
-                    await Do(Pull.Everything(site, peer));
-                    await Do(new CompleteRestore(site));
-                }
-            }
-
             return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
         }
 

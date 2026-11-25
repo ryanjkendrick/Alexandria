@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+index f022297..4a08032 100644
+--- a/src/Alexandria.Replication/Apply/Receiver.cs
++++ b/src/Alexandria.Replication/Apply/Receiver.cs
+@@ -459,7 +459,7 @@ internal sealed class Receiver
+ 
+     private async Task<ValueSet<EntityRef>> Missing(ChangeEnvelope change, ChangeRule rule)
+     {
+-        var needed = rule.IsCreation(change) ? change.Dependencies : change.Dependencies.Add(change.Entity);
++        var needed = change.Dependencies;
+         var missing = new List<EntityRef>();
+         foreach (var entity in needed)
+         {

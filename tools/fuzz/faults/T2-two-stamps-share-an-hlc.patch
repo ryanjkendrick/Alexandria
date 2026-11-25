@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Clocks/HlcClock.cs b/src/Alexandria.Core/Clocks/HlcClock.cs
+index 6732c11..c90ab85 100644
+--- a/src/Alexandria.Core/Clocks/HlcClock.cs
++++ b/src/Alexandria.Core/Clocks/HlcClock.cs
+@@ -18,7 +18,7 @@ public static class HlcClock
+     public static Hlc? Next(Hlc? last, DateTimeOffset wallClock, SiteId site, IncarnationId incarnation)
+     {
+         var wall = PhysicalOf(wallClock);
+-        if (last is not { } previous || wall > previous.PhysicalMilliseconds)
++        if (last is not { } previous || wall >= previous.PhysicalMilliseconds)
+         {
+             return new Hlc(wall, 0, site, incarnation);
+         }

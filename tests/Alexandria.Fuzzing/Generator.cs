@@ -27,7 +27,7 @@ public sealed record Weights
 
     public int Builds { get; init; } = 4;
 
-    public int Restore { get; init; } = 5;
+    public int Restore { get; init; } = 8;
 
     public int Exchange { get; init; } = 24;
 
@@ -448,6 +448,12 @@ public sealed class Generator
             return null;
         }
 
+        if (Chance(4))
+        {
+            CompetingGenerations();
+            return null;
+        }
+
         var site = AnyInstance();
         var id = _next;
         switch (N(12))
@@ -538,6 +544,12 @@ public sealed class Generator
 
     private Step? DrawPurge()
     {
+        if (Chance(4) && _projects.Count > 0)
+        {
+            PurgeThatReplicates();
+            return null;
+        }
+
         var site = AnyInstance();
         var id = _next;
         switch (N(6))
@@ -661,6 +673,20 @@ public sealed class Generator
 
     private Step? DrawRestore()
     {
+        if (Chance(3) && _projects.Count > 0)
+        {
+            if (Chance(2))
+            {
+                RestoreBesideTheOldInstance();
+            }
+            else
+            {
+                RestoreThenRetention();
+            }
+
+            return null;
+        }
+
         var id = _next;
         var site = Site();
         var index = site == "A" ? 0 : 1;
@@ -696,6 +722,155 @@ public sealed class Generator
         }
     }
 
+    // ---- Macros for the histories the reviews asked for (round two) -------------------------------
+
+    /// <summary>
+    /// A change that arrives before its dependency (D-1, D-5): a backup of A, then a project at A and
+    /// a page in it at B; A restored from the backup, stopped before its replay, pulls B's page first
+    /// and A's own project after, in one exchange, and completes.
+    /// </summary>
+    private void DependencyFirst()
+    {
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, "A", backup));
+        _backups.Add(backup);
+        var project = new CreateProjectStep(_next, "A", Sym("p"), Pick(Keys));
+        Add(project);
+        _projects.Add(project.Sym);
+        Add(new SettleStep(_next, 20));
+        var page = new CreatePageStep(_next, "B", Sym("g"), Sym("r"), project.Sym, null, "late " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project.Sym));
+        _revisions[page.Sym] = [page.RevisionSym];
+        Add(new SettleStep(_next, 20));
+        Add(new RestoreBackupStep(_next, backup, Rejoin: true, Stop: true, Replace: true, Degraded: false, OffsetSeconds: null));
+        _instances[0]++;
+        Add(new PullStep(_next, "A", "B", "InOrder",
+            [string.Create(CultureInfo.InvariantCulture, $"c{page.Id}.0"), string.Create(CultureInfo.InvariantCulture, $"c{project.Id}.0")], 0, 0, Chance(2) ? 1 : null, false, null));
+        Add(new CompleteRestoreStep(_next, "A"));
+    }
+
+    /// <summary>The expunge of an attachment and of a single revision at one site, replicated to the other (X-5, X-6).</summary>
+    private void PurgeThatReplicates()
+    {
+        var site = Site();
+        var project = Pick(_projects);
+        var page = new CreatePageStep(_next, site, Sym("g"), Sym("r"), project, null, "purged " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+        var attachment = new AddAttachmentStep(_next, site, Sym("t"), page.Sym, "file");
+        Add(attachment);
+        _attachments.Add((attachment.Sym, page.Sym));
+        var revision = new AddRevisionStep(_next, site, Sym("r"), page.Sym, page.RevisionSym, [], true, "second");
+        Add(revision);
+        _revisions[page.Sym].Add(revision.Sym);
+        Add(new SettleStep(_next, 20));
+        var by = Chance(2) ? site : Other(site);
+        Add(new ExpungeStep(_next, by, [attachment.Sym]));
+        Add(new ExpungeStep(_next, by, [Chance(2) ? revision.Sym : page.RevisionSym]));
+        Add(new SettleStep(_next, 20));
+    }
+
+    /// <summary>
+    /// Two sites publishing generations of one source (G-3, P-8): the same generation with the same or
+    /// another text at each, and one of a higher extractor version at one of them; then an embedding
+    /// set, and the sites settle.
+    /// </summary>
+    private void CompetingGenerations()
+    {
+        var project = _projects[0];
+        var site = Site();
+        var page = new CreatePageStep(_next, site, Sym("g"), Sym("r"), project, null, "derived " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+        Add(new SettleStep(_next, 20));
+        var configuration = _activeConfiguration ?? Pick(_configurations);
+        var first = new PublishGenerationStep(_next, site, Sym("n"), page.RevisionSym, page.Sym, 1, 1, configuration, ["chunk one", "chunk two"]);
+        Add(first);
+        _generations.Add((first.Sym, page.RevisionSym, page.Sym, site));
+        var second = new PublishGenerationStep(_next, Other(site), Sym("n"), page.RevisionSym, page.Sym, 1, 1, configuration, Chance(2) ? ["chunk one", "chunk two"] : ["chunk one", "other two"]);
+        Add(second);
+        var higher = new PublishGenerationStep(_next, Chance(2) ? site : Other(site), Sym("n"), page.RevisionSym, page.Sym, 2, 1, configuration, ["chunk one", "chunk three"]);
+        Add(higher);
+        _generations.Add((higher.Sym, page.RevisionSym, page.Sym, higher.Site));
+        Add(new SettleStep(_next, 20));
+        if (_spaces.Count > 0)
+        {
+            Add(new PublishEmbeddingsStep(_next, site, page.RevisionSym, page.Sym, first.Sym, _spaces[0], false, 1));
+            Add(new SettleStep(_next, 20));
+        }
+    }
+
+    /// <summary>
+    /// A peer restored while its old instance runs on (I-8): a backup of B, writes at B, B restored
+    /// without replacing the instance; the old instance writes again before it learns it is retired;
+    /// the sites settle, and the old instance fences itself.
+    /// </summary>
+    private void RestoreBesideTheOldInstance()
+    {
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, "B", backup));
+        _backups.Add(backup);
+        var project = Pick(_projects);
+        var page = new CreatePageStep(_next, "B", Sym("g"), Sym("r"), project, null, "before " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+        Add(new RestoreBackupStep(_next, backup, Rejoin: !Chance(4), Stop: Chance(3), Replace: false, Degraded: true, OffsetSeconds: null));
+        _instances[1]++;
+        var stale = "B#" + (_instances[1] - 1).ToString(CultureInfo.InvariantCulture);
+        var revision = new AddRevisionStep(_next, stale, Sym("r"), page.Sym, page.RevisionSym, [], true, "stale " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(revision);
+        _revisions[page.Sym].Add(revision.Sym);
+        Add(new PullStep(_next, "A", stale, "Everything", [], 0, 0, null, false, null));
+        Add(new CompleteRestoreStep(_next, "B"));
+        Add(new SettleStep(_next, 20));
+    }
+
+    /// <summary>
+    /// A backup, then time and writes; a restore in a mode drawn (replacing or not, rejoining or isolated,
+    /// stopped and completed later or not); or a seed exported now and loaded later; then the minimum age
+    /// passes and both sites run retention and prune.
+    /// </summary>
+    private void RestoreThenRetention()
+    {
+        var site = Site();
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, site, backup));
+        _backups.Add(backup);
+        Add(new ClockChangeStep(_next, null, "Elapse", Pick(new long[] { 60, 3600, 10 * 86400 }), false, 0));
+        var project = Pick(_projects);
+        var page = new CreatePageStep(_next, site, Sym("g"), Sym("r"), project, null, "after the backup " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+        Add(new SettleStep(_next, 20));
+        var index = site == "A" ? 0 : 1;
+        if (Chance(3))
+        {
+            var seed = Sym("e");
+            Add(new ExportSeedStep(_next, Other(site), seed));
+            _seeds.Add(seed);
+            Add(new SeedSiteStep(_next, seed, site, Chance(2), null));
+        }
+        else
+        {
+            var rejoin = !Chance(3);
+            var stop = Chance(2);
+            Add(new RestoreBackupStep(_next, backup, rejoin, stop, Replace: !Chance(4), Degraded: Chance(2), OffsetSeconds: null));
+            if (!rejoin)
+            {
+                Add(new EnableReplicationStep(_next, site, Chance(2)));
+            }
+        }
+
+        _instances[index]++;
+        Add(new PullStep(_next, site, Other(site), "Everything", [], 0, 0, null, false, null));
+        Add(new CompleteRestoreStep(_next, site));
+        AgeAndRunJobs();
+    }
     // ---- Exchange -------------------------------------------------------------------------------
 
     /// <summary>A change of a row of user history (R-5): a revision, a version, a message, an audit event.</summary>
@@ -715,6 +890,12 @@ public sealed class Generator
 
     private Step? DrawExchange()
     {
+        if (Chance(10) && _projects.Count > 0)
+        {
+            DependencyFirst();
+            return null;
+        }
+
         var id = _next;
         var puller = AnyInstance();
         var responder = Chance(4) ? Other(puller) + (_instances[puller.StartsWith('A') ? 1 : 0] > 1 && Chance(2) ? "#1" : string.Empty) : Other(puller);

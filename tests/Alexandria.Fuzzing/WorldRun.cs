@@ -487,6 +487,11 @@ public sealed class WorldRun : IAsyncDisposable
                 return "one site";
             case SeedSite seed when seed.Seed.Exporter.Name == seed.Rebuild.Name:
                 return "seed of itself";
+            case CreateModelProfile profile when profile.Profile.EmbeddingSpace is { } space
+                && !(await Observe.State(profile.Site)).Registers.EmbeddingSpaces.ContainsKey(space.Id):
+                // Finding 45: a profile of a space the site does not hold yet; the product creates it, the
+                // model refuses it as invalid. While the lead rules, the fuzzer creates none.
+                return "excused by F45: the site does not hold the profile's space";
             case DeliverForged forged when !await AnyHolds(forged.Original):
                 return "no instance holds the original";
             case DeliverForged forged when !(await Observe.Log(forged.Receiver)).Changes.Any(c => c.Envelope.Id == forged.Original.Id):

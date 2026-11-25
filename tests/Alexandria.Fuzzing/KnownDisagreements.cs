@@ -103,11 +103,53 @@ public static partial class KnownDisagreements
         BuildRowWithoutActor,
         BuildRowWithoutActor);
 
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [BuildActor];
+    /// <summary>
+    /// Finding 34 (12 again): the subjects of the SkewAccepted alert. Both name the origin now (decision
+    /// 47); the product also names the origin's site among the subjects, the model names none. Covers
+    /// that alert differing only by its subjects.
+    /// </summary>
+    public static KnownDisagreement SkewAcceptedSubjects { get; } = new(
+        "F34-skew-accepted-subjects",
+        line => AlertSubjects(line, "SkewAccepted"),
+        line => AlertSubjects(line, "SkewAccepted"));
+
+    /// <summary>
+    /// Finding 37 (10 again): the target of the audit event of an expunge of a single revision. The model
+    /// names the revision; the product names none. Covers an expunge's audit event whose target is null
+    /// in the product and differs only so.
+    /// </summary>
+    public static KnownDisagreement ExpungeOfARevisionTarget { get; } = new(
+        "F37-expunge-of-a-revision-audit-target",
+        line => line.Contains("Action=\"Expunge\"", StringComparison.Ordinal) && line.Contains("Target=null}", StringComparison.Ordinal)
+            ? line.Replace("Target=null}", "Target=*}", StringComparison.Ordinal) : null,
+        line => line.Contains("Action=\"Expunge\"", StringComparison.Ordinal) && RevisionTarget().IsMatch(line)
+            ? RevisionTarget().Replace(line, "Target=*}") : null);
+
+    /// <summary>
+    /// Finding 38 (32 again): the figure OldestHeldBackByPeer. Both changed to decision 47's sentence and
+    /// still differ (the product gives zero where the model gives the age since the minimum age began, or
+    /// one side gives no entry). Covers the figure as one shape until the lead rules again.
+    /// </summary>
+    public static KnownDisagreement OldestHeldBack { get; } = new(
+        "F38-oldest-held-back-by-peer",
+        line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null,
+        line => line.StartsWith("Report.OldestHeldBackByPeer", StringComparison.Ordinal) ? "Report.OldestHeldBackByPeer" : null);
+
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [BuildActor, SkewAcceptedSubjects, ExpungeOfARevisionTarget, OldestHeldBack];
 
     private static string? BuildRowWithoutActor(string line) =>
         line.StartsWith('#') && line.Contains(BuildMillisecond, StringComparison.Ordinal) ? Actor().Replace(line, "actor * graph") : null;
 
+    private static string? AlertSubjects(string line, string kind) =>
+        line.StartsWith("Report.Alerts[]", StringComparison.Ordinal) && line.Contains("Kind=" + kind + ",", StringComparison.Ordinal)
+            ? Subjects().Replace(line, "Subjects=*") : null;
+
     [GeneratedRegex(@"actor \S+ graph")]
     private static partial Regex Actor();
+
+    [GeneratedRegex(@"Subjects=\[[^\]]*\]")]
+    private static partial Regex Subjects();
+
+    [GeneratedRegex(@"Target=(PageRevision|DocumentVersion):[^}]*\}")]
+    private static partial Regex RevisionTarget();
 }

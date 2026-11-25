@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+index f022297..98f6d03 100644
+--- a/src/Alexandria.Replication/Apply/Receiver.cs
++++ b/src/Alexandria.Replication/Apply/Receiver.cs
+@@ -350,7 +350,7 @@ internal sealed class Receiver
+             return Waiting(change, wait.Reason, wait.On, moved: true);
+         }
+ 
+-        var disposition = await rule.Apply(_context, change);
++        var disposition = change.Type == new ChangeType(EntityKind.Page, OperationKind.Update) ? ChangeDisposition.Applied : await rule.Apply(_context, change);
+         await Data.Flush(Cancel);
+         if (change.Operation == OperationKind.Purge)
+         {

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Registers/FieldMerge.cs b/src/Alexandria.Core/Registers/FieldMerge.cs
+index 2bb771d..6aef229 100644
+--- a/src/Alexandria.Core/Registers/FieldMerge.cs
++++ b/src/Alexandria.Core/Registers/FieldMerge.cs
+@@ -58,7 +58,7 @@ public sealed class FieldMerge
+     /// The same comparison for a row with one register, whose clock is its <c>UpdatedHlc</c>: whether
+     /// a write wins it, and whether it held exactly that write already.
+     /// </summary>
+-    public static (bool Takes, bool HeldThisWrite) Single(Hlc held, Hlc write) => (write > held, write == held);
++    public static (bool Takes, bool HeldThisWrite) Single(Hlc held, Hlc write) => (write >= held, false);
+ }
+ 
+ /// <summary>

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Projections/ProjectKeys.cs b/src/Alexandria.Core/Projections/ProjectKeys.cs
+index 91ad86d..ffad9a2 100644
+--- a/src/Alexandria.Core/Projections/ProjectKeys.cs
++++ b/src/Alexandria.Core/Projections/ProjectKeys.cs
+@@ -58,7 +58,7 @@ public static class ProjectKeys
+         var allocated = new Dictionary<EntityId, KeyAllocation>();
+         foreach (var request in requests.Order())
+         {
+-            var requested = Normalise(request.RequestedKey);
++            var requested = request.RequestedKey;
+             if (held.Add(requested))
+             {
+                 allocated[request.Project] = new KeyAllocation(requested, false);
