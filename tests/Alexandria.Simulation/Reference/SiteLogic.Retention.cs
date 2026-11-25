@@ -65,6 +65,14 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// K-1: whether a peer has acknowledged a row: the peer's own current stream counts, and otherwise the cursor the peer reports while the report counts.
+    /// A retired stream's fence is a further reason to keep the row (<see cref="Acknowledged"/>), not part of the acknowledgement.
+    /// </summary>
+    private bool HasAcknowledged(KeyValuePair<SiteId, PeerRecord> peer, OriginStream stream, Sequence sequence) =>
+        (stream.Site == peer.Key && Store.CurrentIncarnations.TryGetValue(peer.Key, out var current) && current.Incarnation == stream.Incarnation)
+        || (AcknowledgementCounts(peer.Key, peer.Value) && peer.Value.Acknowledged.TryGetValue(stream, out var watermark) && watermark >= sequence);
+
+    /// <summary>
     /// X-3: whether retention may purge a deleted page, document or project now: deleted and not delete-conflicted
     /// (a project with no unseen content), every registered peer's applied watermark past the latest delete record,
     /// the minimum age passed on both clocks, every peer current, and every peer on this site's rule version.
@@ -258,7 +266,7 @@ internal sealed partial class SiteLogic
         foreach (var peer in RegisteredPeers())
         {
             // K-2: the age of a row is the wall clock less the latest of its creation time, its HLC's physical time and this site's storing of it.
-            var ages = Store.Records.Where(r => !Acknowledged(peer, r.Stream, r.Envelope.Coordinates.Sequence))
+            var ages = Store.Records.Where(r => !HasAcknowledged(peer, r.Stream, r.Envelope.Coordinates.Sequence))
                 .Select(r => Now - new[] { r.Envelope.CreatedAt, r.StoredAt, DateTimeOffset.FromUnixTimeMilliseconds(r.Envelope.Hlc.PhysicalMilliseconds) }.Max()).ToList();
             if (ages.Count != 0)
             {

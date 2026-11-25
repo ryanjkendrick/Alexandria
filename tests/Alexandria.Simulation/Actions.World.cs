@@ -250,6 +250,10 @@ public abstract record Forgery
     {
     }
 
+    // Every forged change is given coordinates of its own: no two forgeries, and no forgery and real
+    // change, share coordinates, unless the forgery's kind is one that reuses coordinates on purpose
+    // (ruling of P0-17, finding 56).
+
     /// <summary>
     /// A new change identifier, the same row and content, at the original's coordinates: the failure
     /// I-9 prevents. Rejected at admission as coordinates reused where the receiver's log holds the

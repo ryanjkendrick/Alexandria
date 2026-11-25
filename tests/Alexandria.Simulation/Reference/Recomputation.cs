@@ -585,8 +585,8 @@ internal static class Recomputation
                         var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) : heldPolicy!;
                         policies[id] = policy with
                         {
-                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : isNew ? new(false, hlc) : policy.IsRestricted,
-                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : isNew ? new(null, hlc) : policy.DefaultProfile,
+                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : change.Operation == OperationKind.Create ? Put(policy.IsRestricted, false, hlc) : policy.IsRestricted,
+                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : change.Operation == OperationKind.Create ? Put<EntityRef?>(policy.DefaultProfile, null, hlc) : policy.DefaultProfile,
                         };
                         break;
                     }
@@ -744,6 +744,12 @@ internal static class Recomputation
             removed.AddRange(rows.Attachments.Values.Where(a => Gone(a.Attachment) || Gone(a.Page)).Select(a => new RemovedRow(a.Attachment.Id, a.Page, null)));
         }
 
+        // X-5, K-3: the entity purged that a source's removal is recorded under: the source, or the page or document it belongs to.
+        EntityRef? PurgeOf(EntityRef source) =>
+            Gone(source) ? source
+            : rows.Revisions.TryGetValue(source.Id, out var revision) ? If(Gone(revision.Owner), revision.Owner)
+            : rows.Attachments.TryGetValue(source.Id, out var attachment) ? If(Gone(attachment.Page), attachment.Page)
+            : null;
         var revisions = Filter(rows.Revisions, "Revision", r => r.Revision, r => If(Gone(r.Owner), r.Owner));
         var revisionList = revisions.ToDictionary(e => e.Key, e => e.Value);
         foreach (var record in purged.Values.Where(p => p.Entity.Kind.IsRevisionKind && p.Stub is not null))
@@ -771,7 +777,7 @@ internal static class Recomputation
                 r => r.Row.Kind == EntityKind.ProjectMembership || r.Row.Kind == EntityKind.ProjectModelPolicyEntry ? If(Gone(r.Subject), r.Subject)
                     : r.Row.Kind == EntityKind.LabelAssignment && r.Object is { } target ? If(Gone(target), target) : null),
             ProjectModelPolicies = Filter(rows.ProjectModelPolicies, "ProjectModelPolicy", p => new EntityRef(EntityKind.ProjectModelPolicy, p.Project.Id), p => If(Gone(p.Project), p.Project)),
-            Generations = Filter(rows.Generations, "DerivationGeneration", g => g.Generation, g => If(Gone(g.Source) || !SourceRowRemains(g.Source), g.Source)),
+            Generations = Filter(rows.Generations, "DerivationGeneration", g => g.Generation, g => PurgeOf(g.Source) ?? If(!SourceRowRemains(g.Source), g.Source)),
             Conversations = Filter(rows.Conversations, "Conversation", c => c.Conversation, c => If(Gone(c.Conversation), c.Conversation)),
             Messages = new ValueMap<EntityId, MessageView>(messages),
         };
