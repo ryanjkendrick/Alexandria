@@ -154,7 +154,8 @@ internal sealed partial class SiteLogic
             EntityKind.Site,
             new EntityId(Site.Value),
             hasRow ? OperationKind.Update : OperationKind.Create,
-            SiteBody(incarnation, Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence))));
+            SiteBody(incarnation, Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence))),
+            noActor: true); // R-7: a change to a site's own row carries no actor.
         var siteRef = new EntityRef(EntityKind.Site, new EntityId(Site.Value));
         AddAudit(tx, AuditClass.Administrative, AuditActions.IncarnationAdopted, siteRef);
         if (exporter is { } source)

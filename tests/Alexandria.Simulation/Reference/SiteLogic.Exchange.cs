@@ -95,7 +95,7 @@ internal sealed partial class SiteLogic
         var administrator = new EntityRef(EntityKind.Principal, NewId());
         var jobs = new EntityRef(EntityKind.Principal, NewId());
         var tx = new Transaction(this, hlc, administrator);
-        tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []));
+        tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []), noActor: true); // R-7: a change to a site's own row carries no actor.
         tx.Add(EntityKind.Principal, administrator.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Administrator" });
         tx.Add(
             EntityKind.LocalCredential,
@@ -151,16 +151,44 @@ internal sealed partial class SiteLogic
         return rows.Count == 0 ? new Sequence(Received(stream).Value + 1) : new Sequence(rows.Min());
     }
 
+    /// <summary>I-9: merges what was said of the incarnations of a site whose row has arrived since.</summary>
+    public void LearnPending()
+    {
+        if (Store.PendingIncarnations.Count == 0)
+        {
+            return;
+        }
+
+        var held = Rows().SiteRows.Keys.ToHashSet();
+        var ready = Store.PendingIncarnations.Where(p => held.Contains(p.Site)).ToList();
+        if (ready.Count != 0)
+        {
+            Store.PendingIncarnations.RemoveAll(ready.Contains);
+            Learn(ready);
+        }
+    }
+
     /// <summary>
     /// I-5, in its fixed order: (1) merge the incoming retired map into the local one, each fence the
     /// maximum of the reported one and this site's received sequence (I-3); (2) remove every retired key
     /// from the candidates; (3) the highest remaining candidate is current, and every other is retired
     /// with a fence equal to this site's received sequence for it.
     /// </summary>
-    public bool Learn(IEnumerable<IncarnationEntry> entries)
+    public bool Learn(IEnumerable<IncarnationEntry> entries, bool responding = false)
     {
         var wasFenced = IsFenced;
-        var incoming = entries.ToList();
+
+        // I-9: a responder learns the incarnations of the puller's site only once it holds that site's row, which arrives with the site's own stream;
+        // what the request says of the others waits, and is merged when the row arrives.
+        var withRows = Rows().SiteRows.Keys.ToHashSet();
+        var all = entries.ToList();
+        foreach (var waiting in all.Where(e => responding && e.Site != Site && !withRows.Contains(e.Site)))
+        {
+            Store.PendingIncarnations.RemoveAll(p => p.Incarnation == waiting.Incarnation);
+            Store.PendingIncarnations.Add(waiting);
+        }
+
+        var incoming = all.Where(e => !responding || e.Site == Site || withRows.Contains(e.Site)).ToList();
         foreach (var entry in incoming.Where(e => e.Fence is not null))
         {
             var fence = entry.Fence!.Value;
@@ -263,7 +291,7 @@ internal sealed partial class SiteLogic
 
             peer.BelowMinimum = false;
 
-            fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)));
+            fenced = Learn(((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)), responding: true);
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
 
             // K-1: a report is kept only from the incarnation this site knows as the peer's current one, once it has merged what the request says of incarnations.

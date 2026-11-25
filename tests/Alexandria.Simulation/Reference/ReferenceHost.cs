@@ -49,6 +49,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
         logic.NoteWaiting();
+        logic.LearnPending();
         logic.SyncCursorTimes();
         _store.CopyFrom(copy);
         return result;

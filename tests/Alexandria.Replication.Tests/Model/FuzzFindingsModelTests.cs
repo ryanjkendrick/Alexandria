@@ -435,6 +435,55 @@ public sealed class FuzzFindingsModelTests
         Assert.False((await w.Report(w.A)).OldestHeldBackByPeer.ContainsKey(siteB));
     }
 
+    // ---- 31, the actor: R-7 -----------------------------------------------------------------------
+
+    // A site's own row is written only by that site and re-asserts the site's own facts: every change
+    // to it carries no actor, whatever caused it (initialisation, an adoption, an administrator
+    // setting the role of an embedding space). The administrator is in the audit event.
+    [RuleFact("R-7")]
+    public async Task F31_a_change_to_a_sites_own_row_carries_no_actor_whatever_caused_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var space = (await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, new EmbeddingSpaceSpec(ModelBackend.Builtin, "model-file-hash", "mean-pooling", 4)))).Value;
+        var profile = (await w.ActAssertCommitted(new CreateModelProfile(
+            w.A, w.Admin, new ModelProfileSpec("Embedding", ModelRole.Embedding, ModelBackend.Builtin, "model-file-hash") { EmbeddingSpace = space }))).Value;
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+        AssertSetup(restored.Step == RestoreStep.Open, "the restore to open");
+
+        var siteA = (await w.Replication(restored.Instance)).Site;
+        var siteChanges = (await w.Log(restored.Instance)).Changes.Where(c => c.Envelope.EntityType == EntityKind.Site && c.Envelope.Coordinates.Origin == siteA).ToList();
+
+        Assert.True(siteChanges.Count >= 3, "the creation, the role and the adoption of the restore");
+        Assert.All(siteChanges, c => Assert.Null(c.Envelope.ActorId));
+        Assert.Contains((await w.Registers(restored.Instance)).AuditEvents.Values, e => e.Action == AuditActions.EmbeddingRoleChanged);
+    }
+
+    // ---- 22, first half: I-9 ---------------------------------------------------------------------
+
+    // At the start of a fresh world A holds no row of B's site: it arrives with B's stream. A, as the
+    // responder of B's pull, merges nothing of what B's request says of B's incarnations, and learns
+    // them once the row is there.
+    [RuleFact("I-9", "I-5")]
+    public async Task F22_a_responder_that_holds_no_row_of_the_pullers_site_merges_nothing_of_its_incarnations_until_the_row_arrives()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteB = (await w.Replication(w.B)).Site;
+        var incarnationB = (await w.CurrentStream(w.B)).Incarnation;
+        AssertSetup(!(await w.Registers(w.A)).SiteRows.ContainsKey(siteB), "A to hold no row of B's site at the world's start");
+
+        await w.Pull(w.B, w.A);
+
+        Assert.Null((await w.Replication(w.A)).IncarnationOf(incarnationB));
+
+        await w.Pull(w.A, w.B);
+        await w.Pull(w.B, w.A);
+
+        Assert.True((await w.Replication(w.A)).IncarnationOf(incarnationB)?.IsCurrent, "A holds B's row now and knows its incarnation.");
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 }

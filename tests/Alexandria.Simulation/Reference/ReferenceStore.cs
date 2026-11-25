@@ -311,6 +311,9 @@ internal sealed class ReferenceStore
     /// <summary>N-2: the identifiers of the directory principals this site has held a creation of, kept apart from the change rows pruning folds away.</summary>
     public HashSet<EntityId> DirectoryPrincipals { get; private set; } = [];
 
+    /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
+    public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -372,6 +375,7 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditStored = new(AuditStored),
         RemovedAudit = new(RemovedAudit),
@@ -427,6 +431,7 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditStored = other.AuditStored;
         RemovedAudit = other.RemovedAudit;

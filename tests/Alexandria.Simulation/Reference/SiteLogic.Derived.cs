@@ -254,7 +254,8 @@ internal sealed partial class SiteLogic
             EntityKind.Site,
             new EntityId(Site.Value),
             OperationKind.Update,
-            SiteBody(CurrentStream.Incarnation, Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence)), served));
+            SiteBody(CurrentStream.Incarnation, Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence)), served),
+            noActor: true); // R-7: a change to a site's own row carries no actor; the administrator is in the audit event of the transaction.
         if (write.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Retired)
         {
             AddAudit(tx, AuditClass.Administrative, AuditActions.EmbeddingRoleChanged, write.Space);
