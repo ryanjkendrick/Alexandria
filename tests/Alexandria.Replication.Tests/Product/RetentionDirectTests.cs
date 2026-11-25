@@ -263,7 +263,7 @@ public sealed class RetentionDirectTests
         AssertSetup(await b.Read(r => r.Find<PurgedEntityRow>(page.Id, default)) is null, "B not to hold p's purge");
 
         await using var seeded = await a.NewInstance();
-        await seeded.Site.LoadSeed(await b.Site.ExportSeed(Cancel), new DirectLink(b.Site, DirectSite.SiteA), Cancel);
+        await seeded.Site.LoadSeed((await b.Site.ExportSeed(Cancel)).Seed!, new DirectLink(b.Site, DirectSite.SiteA), Cancel);
         AssertSetup((await seeded.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "A's new instance to open from B's seed");
         var held = await seeded.Read(r => r.Find<MessageRow>(message.Id, default));
         AssertSetup(held?.IsRedacted == true, "the seeded instance to hold m redacted");
@@ -327,7 +327,7 @@ public sealed class RetentionDirectTests
 
         await using var seeded = await a.NewInstance();
         seeded.Site.SetBuild(BuildProfile.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Page, OperationKind.Purge)]) });
-        await seeded.Site.LoadSeed(await b.Site.ExportSeed(Cancel), new DirectLink(b.Site, DirectSite.SiteA), Cancel);
+        await seeded.Site.LoadSeed((await b.Site.ExportSeed(Cancel)).Seed!, new DirectLink(b.Site, DirectSite.SiteA), Cancel);
         AssertSetup((await seeded.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "A's new instance to open from B's seed");
         await b.PullFrom(a);
         await seeded.PullFrom(b);
@@ -363,7 +363,7 @@ public sealed class RetentionDirectTests
 
         await using var seeded = await b.NewInstance();
         var import = b.Clock.GetUtcNow();
-        await seeded.Site.LoadSeed(await a.Site.ExportSeed(Cancel), new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        await seeded.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
         var delete = Assert.Single((await seeded.Read(r => r.Find<PageRow>(page.Id, default)))!.Deletes);
         var ofDelete = await seeded.Read(r => r.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(page, delete.Origin), default));
         var ofAudit = await seeded.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(audit.Id), default));

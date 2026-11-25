@@ -50,7 +50,7 @@ public sealed class SiteServiceTests
         (await a.Site.CreateProject(bootstrap.Administrator, "ops", "Operations", Cancel)).AssertCommitted();
         var exporter = (await a.Read(r => r.Counter(default)))!;
 
-        var seed = await a.Site.ExportSeed(Cancel);
+        var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
         var document = SeedDocument.FromBytes(seed);
         var rowsAtA = await a.Read(r => r.ReplicatedRows(default));
         Assert.Equal(rowsAtA, document.Rows.All());
@@ -92,7 +92,7 @@ public sealed class SiteServiceTests
         await using var a = await Instance.Create(SiteA, "A", seed: 21);
         await using var b = await Instance.Create(SiteB, "B", seed: 22);
         await a.Site.Initialise(Cancel);
-        var document = SeedDocument.FromBytes(await a.Site.ExportSeed(Cancel));
+        var document = SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!);
         var exporterHead = document.StartingCursors[0];
 
         // The seed holds B's earlier incarnation to 40; the exporter's answer reports it at 50.
@@ -148,7 +148,7 @@ public sealed class SiteServiceTests
         await using var b = await Instance.Create(SiteB, "B", seed: 32);
         var bootstrap = await a.Site.Initialise(Cancel);
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, Cancel)).AssertCommitted();
-        var seed = await a.Site.ExportSeed(Cancel);
+        var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
 
         // B's wall clock is two hours past the seed's HLC; A's agrees with it, or stays behind.
         b.Clock.JumpWall(TwoHours);
@@ -181,7 +181,7 @@ public sealed class SiteServiceTests
         await using var b = await Instance.Create(SiteB, "B", seed: 42);
         var bootstrap = await a.Site.Initialise(Cancel);
         (await a.Site.RegisterPeer(bootstrap.Administrator, SiteB, Cancel)).AssertCommitted();
-        var seed = await a.Site.ExportSeed(Cancel);
+        var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
         b.Clock.JumpWall(TwoHours);
         b.Clock.IsSynchronised = false;
 
@@ -196,7 +196,7 @@ public sealed class SiteServiceTests
         await using var a = await Instance.Create(SiteA, "A", seed: 51);
         await using var b = await Instance.Create(SiteB, "B", seed: 52);
         await a.Site.Initialise(Cancel);
-        var seed = await a.Site.ExportSeed(Cancel);
+        var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
         b.Clock.JumpWall(TwoHours);
         b.Clock.IsSynchronised = true;
 
@@ -214,7 +214,7 @@ public sealed class SiteServiceTests
         await a.Site.Initialise(Cancel);
 
         var refused = ReplicationMessage.FromBytes(await a.Site.Respond(SiteB, new IncarnationsRequest(Start).ToBytes(), Cancel));
-        var loaded = await b.Site.LoadSeed(await a.Site.ExportSeed(Cancel), new Link(a.Site, SiteB), Cancel);
+        var loaded = await b.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new Link(a.Site, SiteB), Cancel);
 
         Assert.Equal(RefusalReason.NotRegistered, Assert.IsType<RefusedAnswer>(refused).Reason);
         Assert.Equal(RestorePhase.Adopted, loaded.Phase);
@@ -256,7 +256,7 @@ public sealed class SiteServiceTests
     {
         await using var a = await Instance.Create(SiteA, "A", seed: 81);
         await a.Site.Initialise(Cancel);
-        var seed = await a.Site.ExportSeed(Cancel);
+        var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
 
         var atTop = JsonNode.Parse(seed)!.AsObject();
         atTop["Surprise"] = 1;
@@ -324,6 +324,10 @@ public sealed class SiteServiceTests
         // Completing answers as the load did, and does not throw.
         var completed = await site.Site.CompleteRestore(Cancel);
         Assert.Equal((RestorePhase.Loaded, uncorroborated), (completed.Phase, completed.Refusal));
+
+        // A seed export is refused as not adopted, and does not throw (decision 49, the fuzzer's 59).
+        var export = await site.Site.ExportSeed(Cancel);
+        Assert.Equal((null, WriteRefusal.NotAdopted), (export.Seed, export.Refusal));
     }
 
     /// <summary>One site's service on an in-memory database, with clocks the test moves.</summary>
