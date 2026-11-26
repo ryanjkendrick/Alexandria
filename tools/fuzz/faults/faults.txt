@@ -21,6 +21,6 @@ I2-fence-not-raised-to-the-received-sequence | ProductAgainstModel       | fixed
 R2-a-replay-counted-as-applied           | ProductAgainstModel           | fixed | D-7, R-1: a change arriving again, already seen by its identifier, is recorded applied, not replayed
 P2-keys-compared-without-normalising     | ProductAgainstModel           | fixed | P-3: a project's key is stored as requested, not in its lower-case form
 D2-an-update-before-its-row-is-not-held  | ProductAgainstModel           | fixed | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
-X2-quoted-text-kept-when-the-root-is-purged | ProductAgainstModel        | fixed | X-5: a citation keeps its quoted text when its source's page is purged
-G2-the-inactive-configuration-ranks-higher | ProductAgainstModel         | fixed | P-8: a generation of another configuration ranks above the active one's
+X2-quoted-text-kept-when-the-root-is-purged | ProductAgainstModel        | fixed | X-5: a purge of a page leaves the quoted text of the citations whose source is a revision of it
+G2-the-lower-chunker-ranks-higher        | ProductAgainstModel           | fixed | P-8: between two generations of one source with one extractor version, the lower chunker version is lexically active
 K2-pruning-without-acknowledgement       | ProductAgainstModel           | fixed | K-1: change rows pruned past the age without every peer's acknowledgement
