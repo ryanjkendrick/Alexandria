@@ -235,7 +235,8 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   CI's slower machine has some room. The extended set (90, 265) is run only by the faults script: core
   and extended together took 281 s there. Round seven's 30 seeds took 290 s alone, which is why the set
   was split. Inside the whole suite the fuzzing project runs beside the replication tests (about 15
-  minutes) and does not lengthen it; the final run's times are in round eight's report.
+  minutes) and does not lengthen it: in round eight's final run the fuzzing project took 8 min 57 s
+  beside the replication tests' 16 min 13 s, and the whole suite, 1759 tests, 16 min 20 s.
   (Round one's 28 seeds took 110 s alone, 5 min 45 s inside the whole suite, budget 150 s;
   the histories now restore, seed and converge much more, and cost about twice as much each.)
   The smoke run of the long entry point adds one history (about 5 s).
