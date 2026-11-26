@@ -210,8 +210,12 @@ under either of two conditions.
   the site's clock ahead of its wall clock, which the site remembers, or the site itself when its
   own stamping put it there. What counts is who carried the clock ahead in time: a received change
   that raises only the logical counter, at a physical time the site's clock had already reached,
-  leaves the name as it was. A change that never moved the clock raises nothing here: one deferred
-  for skew is reported by the alert of T-4, and a recorded no-op or a stub raises nothing.
+  leaves the name as it was. The origin named is that of the event that gave the site's HLC the
+  physical time it now has: the site itself when its own stamp did, also when its wall clock was set
+  back afterwards and only so fell behind; what was remembered of an earlier received change lapses
+  once the site's own stamp is the later. A change that never moved the clock raises nothing here:
+  one deferred for skew is reported by the alert of T-4, and a recorded no-op or a stub raises
+  nothing.
 - **Its wall clock has parted.** The wall clock has parted from the suspend-counting monotonic
   clock by more than the bound since the last corroboration (T-5), in either direction, whatever
   the operating system's flag says meanwhile. A wall clock that falls behind is drift too.
@@ -371,7 +375,10 @@ carries no actor, whatever caused it: the row re-asserts the site's own facts, a
 writes (the first start, an adoption) have no principal behind them. Where an administrator's action
 changed it, the audit event of the same transaction says who. The other changes of a site's first
 start and of an adoption, their audit events included, carry no actor either: the site starts and
-adopts, not a principal.
+adopts, not a principal. When a restored or seeded site opens, it writes its own row again, with an
+HLC above everything it replayed, if the row does not already say what the site now is: a write its
+earlier incarnation made after the backup was taken, which the replay brings back, must not stand as
+the site's own fact.
 
 **R-8. A collection that grants is rows, not a list.** A replicated collection whose members each
 grant an access or permit a flow (the profiles a restricted project allows, the principals a
@@ -613,11 +620,13 @@ this rule): a rejected change is a fault or a forgery.
 3. an unknown entity type, operation or removal version (D-9);
 4. dependencies (D-1).
 
-Only then is the change applied by its own rule. The site's clock moves with every change that
-has passed step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and
-as superseded only when it alters nothing; so the losing creation of a relation row whose write
-still wins the register is applied. An update whose HLC equals the one a field it writes already
-holds is recorded as replayed (R-1).
+Only then is the change applied by its own rule. The site's clock moves with every change that has
+passed step 2 (T-3). A change that alters anything at the receiver is recorded as applied, and as
+superseded only when it alters nothing; so the losing creation of a relation row whose write still
+wins the register is applied. An update whose HLC equals the one a field it writes already holds is
+recorded as replayed (R-1). The coordinates a row records as its origin (N-3) are part of the row: a
+received creation that changes them and nothing else has altered the row, and is recorded as
+applied.
 
 A change that writes a row with a derived identifier says whether it created the row at its
 origin. Only a creation contests the row's coordinates: a later write to a row the receiver
@@ -978,7 +987,9 @@ register `GlobalSetting(ActiveChunkingConfigurationId)` (R-1).
 different output hashes, the publication from the origin site of the source wins (ties by lowest
 site id). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
 names the source. The alert stands while that generation is the lexically active one of its source;
-a newer generation, which is the remedy (G-8), ends it. With equal output hashes the same
+a newer generation, which is the remedy (G-8), ends it. A publication that is applied stores the
+chunks it carries, whatever the generation's rank; only collection removes them (G-6), so a site
+that has applied a publication holds its chunks at step 6 of D-4. With equal output hashes the same
 publication wins: the recorded publisher and coordinates follow it, and change only when the later
 publication is the winner (D-7, N-3).
 
