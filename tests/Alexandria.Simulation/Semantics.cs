@@ -242,9 +242,23 @@
 //   form, and never by a platform's in-memory layout. That order breaks every tie the rules give to an
 //   identifier: two HLCs equal in time and counter (the site), the lowest site identifier of N-3, the
 //   ascending order of X-4 (finding 70).
-// - At an instance that has adopted no incarnation (one loaded and not adopted, one refused by the
-//   pruned-history check) the figures about peers (lag, the changes held back, whether a peer is
-//   current) are not defined; tests and generators do not compare them there (finding 67).
+// - An instance refused by the pruned-history check, or loaded and not adopted, can only be seeded or
+//   restored again. Beyond its restore step, its alert, and that it refuses every write and takes part
+//   in no exchange, what it shows is not defined: the figures about peers (lag, the changes held back,
+//   whether a peer is current) among it, which finding 67 first named; tests and generators do not
+//   compare it (finding 86, which widens decision 50's sentence on peer figures).
+// - A view of a row that two sites can create (N-2) carries the coordinates the row records as its
+//   origin (N-3), as `ProjectModelPolicyView.Origin` does. A received creation that changes those
+//   coordinates and nothing else has altered the row, and is recorded as applied, not superseded
+//   (D-7; finding 70). The views of such rows that carry no origin field today are `CredentialView`,
+//   `SiteRowView`, `ModelProfileAccessView` and the settings map: for them the question is open.
+// - An instance restored from a backup and stopped before its replay, whose peer cannot be reached and
+//   whose operator acknowledged the degraded opening when the restore started, opens degraded when it
+//   is completed (I-6; finding 88). A seed's cursors carry the creation time of the change at each
+//   watermark, from which the lag of a freshly seeded site is measured (T-7; finding 89). After a
+//   refused `EnableReplication` the instance stays opened isolated and its alert stands (finding 96).
+//   The pruned-history check is made at every handshake that reports where a stream is served from,
+//   not at a restore only (I-7; finding 55).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
 //   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
 //   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and

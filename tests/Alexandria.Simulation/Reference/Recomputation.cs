@@ -582,7 +582,16 @@ internal static class Recomputation
                     {
                         // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
-                        var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) : heldPolicy!;
+                        var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
+                        if (isNew)
+                        {
+                            originHlc[change.Entity] = hlc;
+                        }
+                        else if (change.Operation == OperationKind.Create)
+                        {
+                            policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
+                        }
+
                         policies[id] = policy with
                         {
                             IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : change.Operation == OperationKind.Create ? Put(policy.IsRestricted, false, hlc) : policy.IsRestricted,

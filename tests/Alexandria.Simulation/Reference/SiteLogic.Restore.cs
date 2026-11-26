@@ -7,7 +7,7 @@ namespace Alexandria.Simulation.Reference;
 // enabling of replication, with the high-water mark of the replay, and the open check.
 
 /// <summary>What the read-only incarnation call answered: the peer's incarnations and its wall clock (T-5, I-6).</summary>
-internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall);
+internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall, SiteId Peer);
 
 internal sealed partial class SiteLogic
 {
@@ -234,7 +234,7 @@ internal sealed partial class SiteLogic
         Store.BaseRows = seed.Rows;
         foreach (var (stream, sequence) in seed.Cursors)
         {
-            Store.Cursors[stream] = new CursorRecord(sequence, sequence > Sequence.Zero ? Now : null); // T-7: a seed carries no creation time; the import is the time the cursor keeps.
+            Store.Cursors[stream] = new CursorRecord(sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null); // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries.
         }
 
         foreach (var (site, incarnation, hlc) in seed.Current)
@@ -298,12 +298,14 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         Store.EnableRefusedAsPruned = false;
+        Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
         if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
+            Store.PrunedFrom = peer.Peer;
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
         }
 
@@ -383,6 +385,7 @@ internal sealed partial class SiteLogic
         if (peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
         {
             Store.EnableRefusedAsPruned = true;
+            Store.PrunedFrom = peer.Peer;
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = Store.Incarnation };
         }
 
@@ -459,6 +462,14 @@ internal sealed partial class SiteLogic
         {
             // The peer could not be reached when the replay began: its sequences are known from the first exchange since.
             var peers = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList();
+            if (peers.Count == 0 && Store.PendingAdoption is null && Store.AcknowledgedDegraded)
+            {
+                // I-6: the operator's acknowledgement, given when the restore started, opens it degraded once it is completed.
+                Store.Mode = SiteMode.OpenDegraded;
+                Store.RestoreStep = RestoreStep.OpenDegraded;
+                return Report(RestoreStep.OpenDegraded);
+            }
+
             if (peers.Count == 0)
             {
                 Store.RestoreStep = RestoreStep.Replaying;

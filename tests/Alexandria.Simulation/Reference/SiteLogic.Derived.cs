@@ -359,6 +359,11 @@ internal sealed partial class SiteLogic
         }
 
         var hash = write.EmbeddedOutputHash ?? chunks.Hash;
+        if (Store.Vectors.Any(v => v.Key.Space == write.Space && Store.VectorGeneration.TryGetValue(v.Key, out var held) && held == write.Generation.Id && v.Value.OutputHash == hash))
+        {
+            return Refused<Done>(RefusalKind.Invalid); // D-4: it would write no vector, the site holding the vectors of that generation in that space.
+        }
+
         var vectors = Enumerable.Range(0, chunks.Texts.Count)
             .Select(i => (Chunk: ChunkId(write.Generation.Id, i), Vector: HashOf("vector", write.VectorSeed.ToString(CultureInfo.InvariantCulture), Text(ChunkId(write.Generation.Id, i)), Text(write.Space.Id), Site.Value.ToString("D", CultureInfo.InvariantCulture))))
             .ToList();
