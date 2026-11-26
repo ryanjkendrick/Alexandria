@@ -212,13 +212,15 @@ under either of two conditions.
   that raises only the logical counter, at a physical time the site's clock had already reached,
   leaves the name as it was. Said exactly: a received change counts only if its HLC was ahead of the
   site's wall clock when it was taken, and its origin is then named until a later event of this
-  list; a load counts likewise, by the highest HLC the loaded rows hold, so that a site seeded from
-  an exporter whose clock was ahead names the exporter; the site's own stamp that is ahead when made
-  names the site; and where the HLC is ahead only because the wall clock was set back afterwards,
-  the site names itself. A stamp of the site's own that raises only the logical counter changes
-  nothing in who is named, as a received change that does so changes nothing. A change that never
-  moved the clock raises nothing here: one deferred for skew is reported by the alert of T-4, and a
-  recorded no-op or a stub raises nothing.
+  list; a load counts likewise, by the highest HLC the loaded rows hold: it names the site written
+  in that HLC, whatever raised it and whatever the earlier instance remembered, when that HLC is
+  ahead of the wall clock at the load, and no one otherwise, so that a site seeded from an exporter
+  whose clock was ahead names the exporter; the site's own stamp that is ahead when made names the
+  site; and where the HLC is ahead only because the wall clock was set back afterwards, the site
+  names itself. A stamp of the site's own that raises only the logical counter changes nothing in
+  who is named, as a received change that does so changes nothing. A change that never moved the
+  clock raises nothing here: one deferred for skew is reported by the alert of T-4, and a recorded
+  no-op or a stub raises nothing.
 - **Its wall clock has parted.** The wall clock has parted from the suspend-counting monotonic
   clock by more than the bound since the last corroboration (T-5), in either direction, whatever
   the operating system's flag says meanwhile. A wall clock that falls behind is drift too.
@@ -505,7 +507,9 @@ sets its minimum compatible version above the old one, and a site refuses to rep
 below its minimum, as for a protocol mismatch. The check is made in the handshake, not left to
 release notes. The alert that a peer is below the minimum stands whenever the peer's last report is
 below the minimum the site now runs, so it appears as soon as the site is upgraded and not only at
-the next exchange.
+the next exchange. A request or an answer refused for the rule version records the peer's rule
+versions, so that this alert can stand, and nothing else of what it reports: what such a message
+says beyond its versions is not read.
 
 ## Dependencies and apply
 
@@ -1039,25 +1043,29 @@ keeps them by a site-local predicate. For every current and live source a site k
 active generation (P-8) with its chunks and full-text entries, and, in each space it serves, the
 vectors of the **semantically** active generation, which during a tool-chain upgrade is still the
 older generation of that source until the newer one is embedded there. The full-text entries of a
-generation go when it stops being lexically active. Its vectors in a space go when it stops being
-semantically active there, or when its source stops being embeddable (G-5). The chunks of a
-generation that is neither are kept while a `Citation` held at this site references the generation,
-or until the minimum age (K-2) has passed since it last was either. The `DerivationGeneration` row
-itself (identity, output hash, publisher) is kept until its source is purged, so G-3 and D-4 never
-lose their inputs. The convergence claim is therefore over **selection**: for a source both sites
-hold as current, both select the same lexically active generation with the same output hash. It is
-not claimed that both sites retain the same chunks of superseded revisions. A source that becomes
-current again (X-6) without chunks gets them back by G-8.
+generation go when it stops being lexically active, or when its source stops being current and live:
+the full-text index is what search reads, and a deleted page is not found by search, though its text
+stays stored until it is purged. Its vectors in a space go when it stops being semantically active
+there, or when its source stops being embeddable (G-5). The chunks of a generation that is neither
+are kept while a `Citation` held at this site references the generation, or until the minimum age
+(K-2) has passed since it last was either. The `DerivationGeneration` row itself (identity, output
+hash, publisher) is kept until its source is purged, so G-3 and D-4 never lose their inputs. The
+convergence claim is therefore over **selection**: for a source both sites hold as current, both
+select the same lexically active generation with the same output hash. It is not claimed that both
+sites retain the same chunks of superseded revisions. A source that becomes current again (X-6)
+without chunks gets them back by G-8.
 
 A space that is neither active nor warming at a site is not served there. The site keeps no vectors
-in it: the reconciler removes any it holds, and such a space makes no generation semantically
-active, so the vectors of a space that was cut over from do not keep their chunks for ever. A site
-that has never been given a role for any space, as a seeded site before it is told what it serves
-(R-7), removes nothing on this ground: the vectors its seed carried wait for the role, and go from
-every other space once it is given one. A site that retires its only space has been told, and keeps
-no vectors. A site may keep more than this rule asks, as it keeps the chunks of a deleted page's
-current revision while it holds the page: what is kept beyond is never selected, and the claim is
-over selection.
+in it: the reconciler removes any it holds, recording each removal as it records those of a
+generation that stopped being semantically active (K-3), and such a space makes no generation
+semantically active, so the vectors of a space that was cut over from do not keep their chunks for
+ever. A site that has never been given a role for any space, as a seeded site before it is told what
+it serves (R-7), removes nothing on this ground: the vectors its seed carried wait for the role, and
+go from every other space once it is given one. Until then they are kept and not selected: no
+generation is semantically active at a site that serves no space, and a semantic search there finds
+nothing. A site that retires its only space has been told, and keeps no vectors. A site may keep
+more than this rule asks, as it keeps the chunks of a deleted page's current revision while it holds
+the page: what is kept beyond is never selected, and the claim is over selection.
 
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
 written by each site about itself (R-7). Whether a site waits for vectors from an origin or embeds
