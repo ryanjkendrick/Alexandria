@@ -756,12 +756,21 @@ public static class Oracle
                     continue;
                 }
 
-                CompareLines(step.Id, site, "State", WithoutProbes(await product.Observe.State(site)), WithoutProbes(await model.Observe.State(site)));
                 var productReplication = await product.Observe.Replication(site);
                 var modelReplication = await model.Observe.Replication(site);
-                var noIncarnation = NoIncarnation(product, site, productReplication) || NoIncarnation(model, site, modelReplication);
-                CompareLines(step.Id, site, "Report", Report(await product.Observe.Report(site), noIncarnation), Report(await model.Observe.Report(site), noIncarnation));
-                CompareLines(step.Id, site, "Replication", Replication(productReplication, noIncarnation), Replication(modelReplication, noIncarnation));
+                if (NoIncarnation(product, site, productReplication) || NoIncarnation(model, site, modelReplication))
+                {
+                    // Exclusion E11 (decision 51, finding 86): an instance refused by the pruned-history check, or
+                    // loaded and not adopted, shows nothing defined but its restore step and its alert; that it
+                    // refuses every write and takes part in no exchange is compared in the outcomes.
+                    CompareLines(step.Id, site, "Replication", new { productReplication.RestoreStep }, new { modelReplication.RestoreStep });
+                    CompareLines(step.Id, site, "Report", PrunedHistoryAlerts(await product.Observe.Report(site)), PrunedHistoryAlerts(await model.Observe.Report(site)));
+                    continue;
+                }
+
+                CompareLines(step.Id, site, "State", WithoutProbes(await product.Observe.State(site)), WithoutProbes(await model.Observe.State(site)));
+                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
+                CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     CompareLines(step.Id, site, "Log", LogView(await product.Observe.Log(site), _pairing.Product), LogView(await model.Observe.Log(site), _pairing.Model), preRendered: true);
@@ -796,6 +805,8 @@ public static class Oracle
         /// current and live source, which G-6 says a site keeps; a site may keep the chunks of others longer, as G-6 allows ("A site may keep more than this
         /// rule asks"), and the claim is over selection.
         /// </summary>
+        private static readonly bool WithoutE8 = Environment.GetEnvironmentVariable("ALEXANDRIA_FUZZ_E8") == "off";
+
         private static async Task<DerivedDataState> DerivedView(WorldRun world, SiteRef site)
         {
             var derived = await world.Observe.Derived(site);
@@ -806,7 +817,7 @@ public static class Oracle
             // origin, are compared.
             return derived with
             {
-                Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Where(g => active.Contains(g.Key))),
+                Generations = WithoutE8 ? derived.Generations : new ValueMap<EntityId, HeldGeneration>(derived.Generations.Where(g => active.Contains(g.Key))),
                 Embeddings = new ValueMap<ChunkInSpace, EmbeddingView>(derived.Embeddings.Select(e =>
                     KeyValuePair.Create(e.Key, e.Value with { Vector = GenerationOutput.EmptyOutputHash }))),
             };
@@ -816,23 +827,15 @@ public static class Oracle
         private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) => [.. removals.Select(r => r with { Table = "-" })];
 
         /// <summary>
-        /// Exclusion E10 (decision 50, finding 67): an instance that has adopted no incarnation, one loaded
-        /// and not adopted or one refused by the pruned-history check, has no defined figures about peers.
+        /// Exclusion E11 (decision 51, finding 86; it replaces E10): an instance refused by the pruned-history
+        /// check, or loaded and not adopted, can only be seeded or restored again.
         /// </summary>
         private static bool NoIncarnation(WorldRun world, SiteRef site, ReplicationState state) =>
             !world.HasAdopted(site) || state.RestoreStep == RestoreStep.PrunedHistory;
 
-        /// <summary>The report as compared: all of it, but the figures about peers where E10 leaves them undefined.</summary>
-        private static SiteReport Report(SiteReport report, bool noIncarnation) =>
-            noIncarnation
-                ? report with { Lag = ValueMap<OriginStream, TimeSpan>.Empty, OldestHeldBackByPeer = ValueMap<SiteId, TimeSpan>.Empty }
-                : report;
-
-        /// <summary>The replication state as compared: all of it, but whether a peer is current where E10 leaves it undefined.</summary>
-        private static ReplicationState Replication(ReplicationState state, bool noIncarnation) =>
-            noIncarnation
-                ? state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { IsCurrent = false })) }
-                : state;
+        /// <summary>What E11 leaves of the report: the alert of pruned history.</summary>
+        private static List<Alert> PrunedHistoryAlerts(SiteReport report) =>
+            [.. report.Alerts.Where(a => a.Kind == AlertKind.PrunedHistory)];
 
         /// <summary>
         /// The log as compared: every row with its form and envelope; its disposition only where the
