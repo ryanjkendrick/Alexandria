@@ -130,6 +130,12 @@ public sealed class EntryPoints
         var text = Text("ALEXANDRIA_FUZZ_SEEDS") ?? fallback;
         if (text == "fixed")
         {
+            // The core set of the suite and the extended set the faults script runs besides (round eight).
+            return FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds);
+        }
+
+        if (text == "core")
+        {
             return FixedSeedRuns.Seeds;
         }
 

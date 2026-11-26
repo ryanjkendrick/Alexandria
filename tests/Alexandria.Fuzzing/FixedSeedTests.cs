@@ -14,18 +14,20 @@ namespace Alexandria.Fuzzing;
 public sealed class FixedSeedRuns : IAsyncLifetime
 {
     /// <summary>
-    /// The seeds, with the weights below, chosen again in round six from the histories of 1 to 150 that
-    /// run clean against both implementations with the named excuses. The first seven hold between them
-    /// every mode of restore (rejoining and isolated, through and stopped before the replay and completed
-    /// later, replacing the instance and beside it), seeds, backups under a day, up to 90 days and over 90
-    /// days old, retention and pruning run after a restore or a seed, an instance opened degraded and one
-    /// refused by the pruned-history check (docs/implementation/fuzzer.md says which holds what). The next
-    /// seven were added in round seven: 42 finds the fault C1, 67 the fault D2, and 75, 7, 73, 48 and 137
-    /// reach the uncorroborated clock, a stopped puller, a change buffered as unknown, a no-op for a
-    /// purged scope and an embedding set deferred before judgement. The others, the cheaper of round
-    /// one's set, hold the content, purge, derived and clock families.
+    /// The core seeds of the suite, with the weights below (the shapes family of macros included), chosen
+    /// again in round eight from the histories of 1 to 150 that run clean against both implementations
+    /// with nothing excused: the fewest, cheapest first, that reach between them every counter of the
+    /// gate's list a clean history reaches (every step of D-4, every case of D-7, every reason for
+    /// buffering, every branch of X-2), every mode of restore, seeds, backups of every age and the jobs
+    /// after them. docs/implementation/fuzzer.md says which holds what.
     /// </summary>
-    public static readonly ulong[] Seeds = [93, 24, 8, 89, 37, 35, 32, 42, 67, 75, 7, 73, 48, 137, 5, 13, 20, 23, 31, 33, 36, 41, 69, 70, 78, 84, 87, 90, 106, 117];
+    public static readonly ulong[] Seeds = [108, 130, 139, 115, 37, 41, 13, 110, 87, 106, 96, 35, 10, 116, 94, 25, 134, 86, 45, 85, 15];
+
+    /// <summary>
+    /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
+    /// the suite: histories that find a seeded fault the core does not, kept out of the suite's time budget.
+    /// </summary>
+    public static readonly ulong[] ExtendedSeeds = [];
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
