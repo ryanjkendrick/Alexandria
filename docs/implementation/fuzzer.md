@@ -171,51 +171,61 @@ was reduced this way.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists ten patches, one for each rule family (T, I, R, P, D, X, G, K) and
-one for each comparison the family faults do not prove alone (1 and 3; the family faults prove 2). The script applies each to a scratch copy of the committed
-tree (no hook in `src`), builds and runs the fixed seeds with only the comparisons named, and fails if
-a patch no longer applies or a fault is not found. Results are in "Seeded faults found".
+`tools/fuzz/faults/faults.txt` lists 18 patches: two for each rule family (T, I, R, P, D, X, G, K), one
+for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
+family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
+hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
+finding, and fails if a patch no longer applies or a fault is not found. Every patch applies to the
+tree after the merge of round six's fixes.
 
 A list of the same faults seeded into the reference model behind a switch in `Reference/` would be a
 cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-Run with `pwsh tools/fuzz/run-seeded-faults.ps1` on the committed tree; the baseline (no fault) over the
-fixed seeds found nothing (115 to 307 s, by load). Seconds are the fuzzer's run, after the build.
+Round six's run (`pwsh tools/fuzz/run-seeded-faults.ps1`, on commit 9efc06b with the new fixed seeds,
+before the merge of round six's fixes, on a machine shared with another full test run): the baseline
+over the 23 fixed seeds found nothing (579 s). Seconds are the fuzzer's run, after the build.
 
 | Fault | Breaks | Comparisons | Found | Seed, histories, seconds | By |
 |-------|--------|-------------|-------|--------------------------|----|
-| T-receiver-clock-does-not-advance | T-3 | product-model | yes | 5, 1, 7 | `Report.HlcAheadOfWallClock` differs |
-| I-fence-merged-by-minimum | I-3 | product-model | **no** | 28 histories, 93 s | no fixed seed restores or seeds, so no retired map is merged |
-| R-higher-write-loses-a-field | R-1, R-2 | product-model | yes | 5, 1, 9 | the product throws its own check ("a site's own update ... was Superseded") |
-| P-key-suffix-starts-at-3 | P-3 | product-model | yes | 5, 1, 12 | `State.Projections.Projects` differs |
-| D-waiting-change-not-judged-in-the-batch | D-5 | product-model | **no** | 28 histories, 91 s | no fixed seed buffers a change for a missing dependency (the counter is 0) |
-| X-attachment-purge-keeps-its-row | X-5, X-6 | product-model | **no** | 28 histories, 92 s | no fixed seed applies a replicated purge of an attachment |
-| G-lower-extractor-ranks-higher | P-8, G-6 | product-model | **no** | 28 histories, 91 s | no fixed seed has two generations of one source with different extractor versions |
-| K-pruning-before-the-minimum-age | K-1, K-2 | product-model | yes | 5, 1, 8 | `JobReport.ChangesPruned` differs |
-| C1-incremental-tree-only-on-creation | comparison 1 | incremental only | yes | 49, 11, 36 | the incremental `Tree` differs from its recomputation |
-| C3-replicated-page-title-ignored | comparison 3 | site-site only | yes, **not by its comparison** | 5, 1, 9 | the product throws its own check before a convergence point compares the sites |
+| T-receiver-clock-does-not-advance | T-3 | product-model | yes | 93, 1, 9 | `Report.HlcAheadOfWallClock` |
+| T2-two-stamps-share-an-hlc | T-3 | product-model | yes | 93, 1, 7 | `State.Registers.AuditEvents` |
+| I-fence-merged-by-minimum | I-3 | product-model | yes | 8, 3, 32 | a delivered change's disposition |
+| I2-fence-not-raised-to-the-received-sequence | I-3, I-5 | product-model | yes | 8, 3, 26 | a delivered change's disposition |
+| R-higher-write-loses-a-field | R-1, R-2 | product-model | yes | 93, 1, 9 | the product throws its own check |
+| R2-a-replay-counted-as-applied | R-1 | product-model | **no** | 23 histories, 170 s | the fixed seeds hold 2 replays (`D-7 Replayed`), none of an update arriving again with the HLC the row holds |
+| P-key-suffix-starts-at-3 | P-3 | product-model | yes | 93, 1, 10 | `State.Projections.Projects` |
+| P2-keys-compared-without-normalising | P-3 | product-model | **no** | 23 histories, 170 s | no fixed seed creates two projects whose keys differ only in case at one site |
+| D-waiting-change-not-judged-in-the-batch | D-5 | product-model | yes | 93, 1, 11 | `State.Projections.Content` |
+| D2-an-update-before-its-row-is-not-held | D-1 | product-model | **no** | 23 histories, 183 s | no fixed seed delivers an update before the row it writes (pulls out of stream order) |
+| X-attachment-purge-keeps-its-row | X-5, X-6 | product-model | yes | 32, 7, 64 | `State.Projections.AttachmentIsDeleted` |
+| X2-quoted-text-kept-when-the-root-is-purged | X-5 | product-model | **no** | 23 histories, 181 s | no fixed seed purges the page of a cited source (12 messages, few citations) |
+| G-lower-extractor-ranks-higher | P-8, G-6 | product-model | yes | 89, 4, 41 | `State.Projections.Sources` |
+| G2-the-inactive-configuration-ranks-higher | P-8 | product-model | **no** | 23 histories, 431 s | no fixed seed publishes generations of one source under two configurations with the active one changed between |
+| K-pruning-before-the-minimum-age | K-1, K-2 | product-model | yes | 89, 4, 29 | `JobReport.ChangesPruned` |
+| K2-pruning-without-acknowledgement | K-1 | product-model | yes | 93, 1, 27 | `JobReport.ChangesPruned` |
+| C1-incremental-tree-only-on-creation | comparison 1 | incremental only | **no** | 23 histories, 114 s | round one found it at seed 49, which is not in the new set: no fixed seed re-parents or moves a page whose tree projection the incremental path then gets wrong |
+| C3-received-page-update-not-applied | comparison 3 | site-site only | yes | 84, 18, 65 | `[site-site]` Registers.Pages differ after settling: found by the site-against-site comparison alone |
 
-Four of the eight rule families are found (T, R, P, K), and comparisons 1 and 2. The four not found
-are exactly what the counters show the fixed seeds do not reach (restores and seeds, buffering for a
-dependency, the purge of an attachment applied at a peer, competing generations): the two proofs agree
-on where the fixed seeds search nothing. Comparison 3 has no fault that it alone has found yet. Two
-patches were rewritten once: the first T fault patched a function the product does not use for a
-received change (it changed nothing), and the first K and C1 faults did not build (warnings are errors)
-or changed nothing; a fault that changes nothing is a defect of the fault, and the script cannot tell it
-from a miss.
+Twelve of eighteen are found, every rule family at least once and comparisons 2 and 3 (C3 by the
+site-against-site comparison alone, the family faults by the product-against-model comparison alone);
+the restores of the new seeds found I, I2, D, X, G, which round one's seeds could not. Six are not
+found, each for what the fixed seeds lack, given in the table; the remedy is a seed holding each (seed
+49 for C1) or a macro for the lacking shape, which this round did not reach, so the faults script still
+exits non-zero.
 
 ## Budgets
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
-- **Fixed seeds:** 28 histories of 40 drawn steps (about 45 to 60 performed with the macros), both
-  implementations in lockstep with every comparison after every step: 110 s alone, 5 min 45 s inside the
-  whole suite, where it runs beside the replication tests (14 min 44 s) and does not lengthen it: the
-  whole suite took 15 min 33 s. Budget: 150 s alone.
+- **Fixed seeds (round six):** 23 histories of 40 drawn steps (about 50 to 95 performed with the
+  macros, restores and convergence points), both implementations in lockstep with every comparison
+  after every step: 182 s to 225 s alone, on a machine shared with another full test run. Budget:
+  300 s alone. (Round one's 28 seeds took 110 s alone, 5 min 45 s inside the whole suite, budget 150 s;
+  the histories now restore, seed and converge much more, and cost about twice as much each.)
   The smoke run of the long entry point adds one history (about 5 s).
-- **A history** costs 2 to 4 s with both implementations and every comparison, about a third of that
+- **A history** costs 4 to 15 s with both implementations and every comparison (2 to 4 s in round one), about a third of that
   with the product alone; the first in a process pays for compilation (about 5 s more).
 - **The long run:** 1800 s by default, about 600 histories.
 - **The seeded faults:** a scratch copy restored and built once (about 1 minute), the baseline over the
@@ -251,8 +261,10 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Round six** merged the fixes of round five (decision 51), replaced E10 by E11, compared the
   policy row's origin and ran the survey with E8 off. 122 of 150 are clean; twelve shapes differ,
   one of them the oracle's ("Round six: what still differs"). After the rulings (decision 52) the
-  fuzzer mended its own (112), excused the others by name ("Named excuses"), dropped E8, and the
-  instrument was finished: fixed seeds chosen again, every seeded fault run, floors raised.
+  fuzzer mended its own (112), excused the others by name, dropped E8, chose the fixed seeds again,
+  raised the floors and ran every seeded fault (12 of 18 found). Then both sides' fixes for round six
+  were merged and every excuse lifted: 132 of 150 are clean, and eight shapes still differ ("After the
+  fixes of round six"), so it stopped there again.
 
 ## Round six: what still differs
 
@@ -286,7 +298,31 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
-## Named excuses (the lead's worklist)
+## After the fixes of round six: what still differs
+
+`feature/p0-17-model-fixes-6` merged (both sides' fixes for 101 to 111, and the later rulings on 110,
+T-8 and 104). Every named excuse and by-name skip of round six was lifted (`KnownDisagreements.All`
+is empty; the guards F104 and F105 are gone; the convergence point still completes only instances
+that adopted an incarnation, since one refused by the pruned-history check can only be seeded).
+Survey of seeds 1 to 150: **132 clean**. Eight shapes differ, each reduced (`q<seed>\reduced-test.cs`)
+and traced on both sides at every step (`v6<seed>\trace-1.txt`):
+
+| No. | Reduced history | Product | Model | Rule | Wrong |
+|-----|-----------------|---------|-------|------|-------|
+| 115 | A suspended an hour; space at A (its own stamp, at its wall clock); convergence (A's wall clock set back an hour; A receives B's change `…200000.1@B`, which raises only the logical counter over A's `…200000.0@A`; A names itself); backup A; restore it rejoining, stopped, replacing (seed 72; also 11, 22, 44, 53, 94, 127, 134, 150, in both directions) | A#2's HLC-ahead alert names B, the origin of the highest loaded HLC | names A | T-8 as said exactly: a load names its origin only if its HLC was ahead of the site's wall clock when taken; an event that raises only the logical counter changes nothing. The highest loaded HLC raised only the counter when A took it | to rule (which "when taken" a load reads) |
+| 116 | project, page at A, settle; B deletes the page; chunking configuration; B pulls; generation of the revision at B (seed 46; also 25, 86) | the generation at B is full-text indexed | not indexed | P-8, G-6: what is indexed is the lexically active generation of a current and live source | product, to check |
+| 117 | seed 12's history (page, two generations at B, an embedding set at B for the lower one applied at A, A's own set for the higher, expunge of the project at A) | records the removal of two embedding rows (B's set) under the page's purge | records none, though it applied the set (both dispositions `Applied`) | X-5, K-3, decisions 51 and 52 (79, 92, 101) | model |
+| 118 | project; backup A; 91 days; settle; B prunes; restore A rejoining (refused); a forged copy of the project's creation delivered to A#2 (seed 68) | nothing delivered | judged and rejected as a fault | decision 51 (86, 105): such an instance takes part in no exchange | model (105's forged deliveries) |
+| 119 | space, profile, role, page, generation at A; `PublishEmbeddings(A)` of another text (seed 74) | refused, invalid | committed | decision 52 (104): a publication that writes no vector is refused, D-4's discard included | model |
+| 120 | space and roles at both; page and generation (extractor 2) at B; settle; 91 days; project at A, settle; page at B in it; A pulls in order; the embedding reconciler at A (seed 77) | queues B's revision for local embedding | queues nothing | ruling 110: a site waits for an origin's vectors only while the origin's row says it serves the space (B does), and then only for the grace period | to check (the timeout after 91 days) |
+| 113 | converge; B on rules 2, minimum 2; seed exported at A; B seeded from it, stopped; completed; settle (both exchanges refused for the rule version) (seed 47) | B#2's view of A shows the acknowledgement `B/#3 => 3` from the seed | none | K-1: a restored site counts no acknowledgement its loaded rows record; nothing says what a seeded site's peer view shows | to rule (it is not one of 101 to 111: found in round six once those were excused) |
+| 114 | as in round six (seed 119) | B#3 holds A's revision semantically active | nothing | what a seeded site holds of derived data | to rule |
+
+Eight is more than about five, so, as instructed, the fuzzer stopped here: the named excuses were not
+put back. The fixed seeds were checked against the merge: seed 94 now meets 115 and was replaced by
+seed 70; the others run clean without any excuse.
+
+## Named excuses of round six (lifted after the merge)
 
 Round six's rulings (decision 52, `p17_rulings6.md`) and how each stands in the fuzzer. Each excuse
 maps only lines of the shape it was reduced to (`KnownDisagreements.cs`), and comes out when its fix
@@ -518,7 +554,7 @@ Over the 23 fixed seeds of round six (the floor in brackets; a floor is about tw
 | D-7 Applied | 1078 (700) | Alert ChangeRejected | 490 (300) |
 | D-7 Applied from the buffer | 20 (12) | Alert ClockJumped | 152 (100) |
 | D-7 Merged | 9 (6) | Alert ClockSkewDeferred | 386 (250) |
-| D-7 Replayed | 2 (1) | Alert HlcAheadOfWallClock | 254 (160) |
+| D-7 Replayed | 2 (1) | Alert HlcAheadOfWallClock | 254, 121 after the merge (80) |
 | D-7 Superseded | 21 (14) | Alert LostHistory | 49 (30) |
 | D-7 NoOpStub | 8 (5) | Alert PeerBelowMinimumRuleVersion | 26 (15) |
 | D-7 Rejected(Fault / CoordinatesReused / AboveFence / SecondWrite) | 4 / 4 / 2 / 1 (2 / 2 / 1 / 1) | Alert PrunedHistory | 56 (35) |
@@ -529,7 +565,7 @@ Over the 23 fixed seeds of round six (the floor in brackets; a floor is about tw
 | Buffer entered / left ClockSkew | 81 / 56 (50 / 35) | Refusal ReadOnly Stopped / ClockJumped / IncarnationRetired / Maintenance | 18 / 21 / 17 / 31 (12 / 14 / 11 / 20) |
 | Buffer entered MissingDependencies | 3 (2) | Mode Maintenance / OpenDegraded / OpenIsolated | 290 / 65 / 82 (190 / 40 / 50) |
 | X-2 stub received | 8 (5) | Restore Adopted / Open / OpenDegraded / OpenIsolated / PrunedHistory / Replaying | 19 / 44 / 2 / 10 / 6 / 18 (12 / 29 / 1 / 6 / 4 / 12) |
-| X-2 local write refused as purged | 11 (7) | Exchange Completed / Unreachable / PullerStopped / RefusedRuleVersion | 1467 / 43 / 1 / 8 (950 / 28 / 1 / 5) |
+| X-2 local write refused as purged | 11 (7) | Exchange Completed / Unreachable / PullerStopped / RefusedRuleVersion | 1467 / 43 / 1 / 8 (950 / 28 / none / 5) |
 | X-2 purge Applied / Merged | 46 / 9 (30 / 6) | I-8 puller / responder fenced in the exchange | 5 / 11 (3 / 7) |
 | X-3 retention purged | 2 (1) | K-1 pruned | 24 (16) |
 | Job ChunkCollection / EmbeddingReconciler | 2 / 2 (1 / 1) | Step CompleteRestore / EnableReplication / ExportSeed / SeedSite | 35 / 4 / 6 / 1 (23 / 2 / 4 / 1) |
@@ -549,7 +585,7 @@ content, purge, derived and clock families):
 | 37 | an isolated restore stopped before the replay, replacing; a rejoining restore through, beside |
 | 35 | a retention run that purges (X-3) |
 | 32 | an isolated restore stopped before the replay, beside |
-| 5, 13, 20, 23, 31, 33, 36, 41, 69, 78, 84, 87, 90, 94, 106, 117 | round one's content, purge, derived, conversation, clock and build families; several restore too |
+| 5, 13, 20, 23, 31, 33, 36, 41, 69, 70, 78, 84, 87, 90, 106, 117 | round one's content, purge, derived, conversation, clock and build families; several restore too |
 
 **Not reached by the fixed seeds**, each with why:
 
@@ -591,7 +627,13 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 
 What this package did not reach, said plainly:
 
-- **After round six** the same holds, and the oracle's fault of row 112 is not yet mended.
+- **After round six** (the fixes merged, every excuse lifted): eight shapes differ ("After the fixes of
+  round six"), so the fuzzer stopped before excusing them. Done: 112 mended, E8 dropped, the fixed
+  seeds chosen again (checked after the merge; 94 replaced by 70), the floors raised, all 18 faults
+  run (12 found). Not done: the six faults not found (R2, P2, D2, X2, G2, C1) each need a fixed seed
+  or a macro holding its shape, so the faults script exits non-zero; `Alert ClockUncorroborated`,
+  `Refusal ReadOnly/ClockUncorroborated` and `Exchange PullerStopped` are not reached by the new seeds;
+  the seeded faults were not run again after the merge.
 - **After round five** the same holds: more than eight shapes still differ, so nothing below was
   reached in that round either.
 - **After round four** (more than eight shapes still differ, so it stopped as asked): the fixed seeds

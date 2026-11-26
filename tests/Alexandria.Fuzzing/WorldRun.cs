@@ -540,19 +540,6 @@ public sealed class WorldRun : IAsyncDisposable
                 return "excluded by F63: two restores would wait on each other";
             case RestoreBackup { Rejoin: true } restore when await PeerWaitsToBeSeeded(restore.Backup.Site):
                 return "excluded by F73: a rejoining restore whose only peer waits to be seeded or restored";
-            case PublishEmbeddings publish when publish.EmbeddedOutputHash is not null || !await IsEmbeddable(publish.Site, publish.Source) || await HoldsVectors(publish):
-                // Finding 104 (decision 52, both change): a publication of embeddings that writes no vector is
-                // refused as invalid; today the product commits nothing and the model writes the set.
-                // Left out: a set of another text (D-4 would discard it), a source not current and live, and a
-                // generation whose vectors in the space the site already holds.
-                return "excluded by F104: embeddings that would write no vector";
-            case DeliverForged forged when await HasNoIncarnation(forged.Receiver):
-                return "excluded by F105: a delivery to an instance that has adopted no incarnation";
-            case Pull pull when await HasNoIncarnation(pull.Puller) || await HasNoIncarnation(pull.Responder):
-                // Finding 105 (model): an instance with no incarnation takes part in no exchange.
-                return "excluded by F105: an exchange with an instance that has adopted no incarnation";
-            case CompleteRestore complete when await HasNoIncarnation(complete.Site):
-                return "excluded by F105: completing an instance that has adopted no incarnation";
             case DeliverForged { Forgery: Forgery.SecondWrite } second when !await IsCreationOfHistory(second.Original):
                 // Decision 49: SecondWrite is defined only for a creation of a row of user history.
                 return "not a creation of user history";
@@ -582,21 +569,6 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>An instance refused by the pruned-history check, or loaded and not adopted (decision 51, finding 86).</summary>
     public async Task<bool> HasNoIncarnation(SiteRef site) =>
         await IsRunning(site) && (!HasAdopted(site) || (await Observe.Replication(site)).RestoreStep == RestoreStep.PrunedHistory);
-
-    private async Task<bool> IsEmbeddable(SiteRef site, EntityRef source) =>
-        !await IsRunning(site)
-        || ((await Observe.State(site)).Projections.Sources.TryGetValue(source.Id, out var view) && view.IsCurrent && view.IsLive);
-
-    private async Task<bool> HoldsVectors(PublishEmbeddings publish)
-    {
-        if (!await IsRunning(publish.Site)
-            || !(await Observe.State(publish.Site)).Registers.Generations.TryGetValue(publish.Generation.Id, out var generation))
-        {
-            return false;
-        }
-
-        return (await Observe.Derived(publish.Site)).Embeddings.Values.Any(e => e.Space == publish.Space && e.OutputHash == generation.OutputHash);
-    }
 
     private async Task<bool> IsCreationOfHistory(ChangeRef change)
     {

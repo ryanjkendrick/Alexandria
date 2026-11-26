@@ -273,19 +273,7 @@ public static partial class KnownDisagreements
     /// instance with no incarnation taking part in an exchange) change what the worlds hold afterwards,
     /// so they are left out of histories by name instead (WorldRun.Skip), and counted.
     /// </summary>
-    public static IReadOnlyList<KnownDisagreement> All { get; } =
-    [
-        ChunksOfAnAppliedPublication,
-        NotAdoptedRefusal,
-        SecondPrunedHistoryAlert,
-        RunningTimeOfServing,
-        LagOfASeededSite,
-        HlcAheadOrigin,
-        BelowMinimumWithoutReport,
-        ReconcilerQueue,
-        SkewAlertChanges,
-        LoadedAcknowledgements,
-    ];
+    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
 
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)

@@ -22,7 +22,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// refused by the pruned-history check (docs/implementation/fuzzer.md says which holds what); the
     /// others, the cheaper of round one's set, hold the content, purge, derived and clock families.
     /// </summary>
-    public static readonly ulong[] Seeds = [93, 24, 8, 89, 37, 35, 32, 5, 13, 20, 23, 31, 33, 36, 41, 69, 78, 84, 87, 90, 94, 106, 117];
+    public static readonly ulong[] Seeds = [93, 24, 8, 89, 37, 35, 32, 5, 13, 20, 23, 31, 33, 36, 41, 69, 78, 70, 84, 87, 90, 106, 117];
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
