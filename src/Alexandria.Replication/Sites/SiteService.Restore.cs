@@ -707,8 +707,51 @@ public sealed partial class SiteService
             }
 
             await writer.Put(next, cancellationToken);
-            return TransactionEnd<RestoreProgress>.Committed(Progress(next, counter), null);
+            var stored = next.Mode is ServiceMode.Open or ServiceMode.OpenDegraded && counter is not null
+                ? await OwnRowAgain(site, writer, counter, cancellationToken)
+                : null;
+            return TransactionEnd<RestoreProgress>.Committed(Progress(next, counter), stored);
         }
+    }
+
+    /// <summary>
+    /// R-7, I-9 (decision 51, the fuzzer's 94): a restored or seeded site that opens, after its
+    /// replay, degraded, or once enabled after opening isolated, writes its own row again, above
+    /// everything it replayed, where the row does not say what the site now is: a write its earlier
+    /// incarnation made after the backup (a space served that this instance does not serve) must not
+    /// stand as the site's own fact. The row is written as this instance is, its name and the spaces
+    /// its site-local roles serve, under its incarnation; nothing is written where the row says so
+    /// already, or where the clock guard would refuse a write now. Returns the counter to store.
+    /// </summary>
+    private static async Task<SiteCounter?> OwnRowAgain(SiteService site, ISiteWriter writer, SiteCounter counter, CancellationToken cancellationToken)
+    {
+        var environment = site._environment;
+        if (counter.Incarnation is not { } incarnation
+            || await writer.Find<SiteRow>(new EntityId(environment.Site.Value), cancellationToken) is not { } own
+            || own.CurrentIncarnation != incarnation)
+        {
+            return null;
+        }
+
+        var served = new ValueSet<EntityId>((await writer.SpaceRoles(cancellationToken))
+            .Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming)
+            .Select(r => r.SpaceId));
+        if (own.Name == environment.Name && own.ServedEmbeddingSpaces.Equals(served))
+        {
+            return null;
+        }
+
+        var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+        var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
+        if (decision.Stamp is not { } stamp)
+        {
+            return null;
+        }
+
+        var runTime = site.CurrentRunTime();
+        var stamped = await StampedWriter.Open(environment, writer, stamp, runTime, cancellationToken);
+        await LogOwnSite(stamped, own, new SitePayload(environment.Name, own.CreatedAt, incarnation, own.CurrentIncarnationHlc, own.RetiredIncarnations, served));
+        return stamp.Complete(runTime);
     }
 
     private static RestoreProgress Progress(SiteStateRow? state, SiteCounter? counter) =>

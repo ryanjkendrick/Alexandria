@@ -136,7 +136,104 @@ public sealed class FuzzerRound5Tests
         var delivered = (await w.Pull(w.B, w.A)).Got(atA.Changes[0]);
 
         Assert.Equal(ChangeDisposition.Applied, delivered!.Disposition);
-        Assert.Equal(before, (await w.Registers(w.B)).ProjectModelPolicies[project.Id]);
+        var after = (await w.Registers(w.B)).ProjectModelPolicies[project.Id];
+        Assert.Equal((before.IsRestricted, before.DefaultProfile), (after.IsRestricted, after.DefaultProfile));
+        Assert.Equal(atB.Changes[0].Coordinates, before.Origin);
+        Assert.Equal(atA.Changes[0].Coordinates, after.Origin);
+    }
+
+    // 96 (I-7, decision 50's 69; decision 51): the alert of pruned history names the peer whose
+    // history was pruned, on every path that raises it: a rejoining restore stopped at step 3, and a
+    // replication enable refused for it. In both B, seeded again from A after A's backup, can no
+    // longer serve A's stream from where the backup holds it.
+    [Theory]
+    [InlineData("rejoining restore")]
+    [InlineData("refused enable")]
+    public async Task Finding_96_the_pruned_history_alert_names_the_peer_whose_history_was_pruned(string path)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "after the backup" });
+        await w.Settle();
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        var siteB = (await w.Replication(b2)).Site;
+
+        SiteRef a2;
+        if (path == "rejoining restore")
+        {
+            var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+            AssertSetup(restored.Step == RestoreStep.PrunedHistory, $"the restore to stop at step 3 ({restored.Step})");
+            a2 = restored.Instance;
+        }
+        else
+        {
+            a2 = (await w.Restore(new RestoreBackup(backup))).Instance;
+            AssertSetup((await w.Act(new EnableReplication(a2))).Step == RestoreStep.PrunedHistory, "the enable to be refused for pruned history");
+        }
+
+        var alert = Assert.Single((await w.Report(a2)).AssertAlertActive(AlertKind.PrunedHistory));
+        Assert.Equal(siteB, alert.Origin);
+    }
+
+    // 94 (D-7; decision 51): the restored site's update of its own row reaches a peer that has merged
+    // its adoption from the handshake already, at the same HLC: it is the same write arriving again,
+    // recorded as replayed. A, its backup taken before it served a space, is restored and rejoins.
+    [Fact]
+    public async Task Finding_94_the_restored_sites_own_row_update_already_merged_by_the_handshake_is_replayed()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var backup = await w.TakeBackup(w.A);
+        await CreateAssertCommitted(w, w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.Open, $"A#2 to open ({restored.Step})");
+        var stream = await w.CurrentStream(restored.Instance);
+        var adoption = (await w.Log(restored.Instance)).Changes.First(c => c.Ref.Coordinates.Stream == stream && c.Envelope.EntityType == EntityKind.Site).Ref;
+
+        await w.Settle();
+
+        Assert.Equal(ChangeDisposition.Replayed, await w.Disposition(w.B, adoption));
+    }
+
+    // 94, the new rule (R-7, I-9; decision 51): a restored site that has replayed its own retired
+    // stream writes its own row again when it opens, above everything it replayed. A serves a space
+    // after its backup was taken; A#2, restored from that backup, serves none, but its replay brings
+    // back A#1's row saying it serves the space. When A#2 opens, after its replay or once enabled
+    // after opening isolated, it writes its row again, and both sites' copies say it serves none.
+    [Theory]
+    [InlineData("rejoining")]
+    [InlineData("isolated, then enabled")]
+    public async Task Finding_94_a_restored_site_writes_its_own_row_again_when_it_opens_above_what_it_replayed(string how)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var backup = await w.TakeBackup(w.A);
+        var d = await CreateAssertCommitted(w, w.A);
+        AssertSetup((await w.Registers(w.B)).SiteRows[siteA].ServedEmbeddingSpaces.Value.Contains(d.Space), "B's copy of A's row to say A serves the space");
+
+        SiteRef a2;
+        if (how == "rejoining")
+        {
+            var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true });
+            AssertSetup(restored.Step == RestoreStep.Open, $"A#2 to open ({restored.Step})");
+            a2 = restored.Instance;
+        }
+        else
+        {
+            a2 = (await w.Restore(new RestoreBackup(backup))).Instance;
+            var enabled = await w.Act(new EnableReplication(a2));
+            AssertSetup(enabled.Step == RestoreStep.Open, $"A#2 to open once enabled ({enabled.Step})");
+        }
+
+        await w.Settle();
+
+        AssertSetup((await w.Derived(a2)).Spaces.Values.All(s => s.Role == EmbeddingSpaceRole.Retired), "A#2 to serve no space, as its backup did not");
+        foreach (var site in new[] { a2, w.B })
+        {
+            Assert.Empty((await w.Registers(site)).SiteRows[siteA].ServedEmbeddingSpaces.Value);
+        }
     }
 
     // 82 (D-10): the alert of lost history names the origin of the waiting change. A forged copy of
