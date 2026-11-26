@@ -243,7 +243,8 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   after every step: 290 s alone (the faults script's baseline), within the budget of 300 s alone, with
   little to spare; 542 s when another fuzzing run shared the machine. Round six's 23 seeds took 182 s
   to 225 s alone. Inside the whole suite the fuzzing project runs beside the replication tests (about
-  15 minutes) and does not lengthen it; the time of the final run is in the report of round seven.
+  15 minutes) and does not lengthen it: in round seven's final run the fuzzing project took 10 min 9 s
+  beside the replication tests' 15 min 23 s, and the whole suite, 1750 tests, 15 min 30 s.
   (Round one's 28 seeds took 110 s alone, 5 min 45 s inside the whole suite, budget 150 s;
   the histories now restore, seed and converge much more, and cost about twice as much each.)
   The smoke run of the long entry point adds one history (about 5 s).
