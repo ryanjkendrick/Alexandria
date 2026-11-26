@@ -180,7 +180,6 @@ internal sealed partial class SiteLogic
             }.Max();
             Store.Retired[other] = (Site, new Sequence(fence));
             Store.Cursors.TryAdd(stream, new CursorRecord(held, null)); // I-7: the cursor starts at what the site holds.
-            Store.OwnStreamsAtAdoption[stream] = held;
         }
 
         Store.CurrentIncarnations[Site] = (incarnation, adoption);
@@ -343,6 +342,7 @@ internal sealed partial class SiteLogic
 
         if (peer is null && !HasPeer())
         {
+            WriteOwnRowIfStale();
             Store.Mode = SiteMode.Open;
             Store.RestoreStep = RestoreStep.Open;
             return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = incarnation };
@@ -352,6 +352,7 @@ internal sealed partial class SiteLogic
         {
             if (restore.OpenDegradedIfUnreachable)
             {
+                WriteOwnRowIfStale();
                 Store.Mode = SiteMode.OpenDegraded;
                 Store.RestoreStep = RestoreStep.OpenDegraded;
                 return new RestoreReport(Context.Instance, RestoreStep.OpenDegraded) { Incarnation = incarnation };
@@ -466,6 +467,7 @@ internal sealed partial class SiteLogic
             if (peers.Count == 0 && Store.PendingAdoption is null && Store.AcknowledgedDegraded)
             {
                 // I-6: the operator's acknowledgement, given when the restore started, opens it degraded once it is completed.
+                WriteOwnRowIfStale();
                 Store.Mode = SiteMode.OpenDegraded;
                 Store.RestoreStep = RestoreStep.OpenDegraded;
                 return Report(RestoreStep.OpenDegraded);
@@ -502,23 +504,31 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
-        if (Store.OwnStreamsAtAdoption.Any(own => Received(own.Key) > own.Value))
-        {
-            WriteOwnRowAgain(); // R-7, I-9 (ruling of P0-17, finding 94): the row says what the site now is, above everything it replayed.
-        }
-
+        WriteOwnRowIfStale();
         Store.Mode = SiteMode.Open;
         Store.RestoreStep = RestoreStep.Open;
         return Report(RestoreStep.Open);
     }
 
     /// <summary>
-    /// R-7, I-9: a restored site that has replayed its own retired streams writes its own row again as it opens, above every HLC it
-    /// replayed, with the spaces it serves now: a space its earlier incarnation served after the backup, which it does not serve,
-    /// must not stand as the site's own fact. No actor is recorded.
+    /// R-7, I-9 (ruling of P0-17, finding 94): when a restored or seeded site opens, after a replay, degraded, or isolated and then enabled, it writes
+    /// its own row again, with a fresh HLC above everything it replayed, if and only if the row does not already say what the site now is: its
+    /// incarnation and the spaces it serves. The test is on the row's content. Where the site may not write at that moment (its clock is
+    /// uncorroborated, it is fenced) it writes nothing then. The write carries no actor.
     /// </summary>
-    private void WriteOwnRowAgain()
+    private void WriteOwnRowIfStale()
     {
+        if (ReadOnlyRefusal(true, true) is not null)
+        {
+            return;
+        }
+
+        var served = Store.Spaces.Values.Where(Serves).Select(x => x.Space).ToHashSet();
+        if (Rows().SiteRows.TryGetValue(Site, out var row) && row.CurrentIncarnation == Store.Incarnation && row.ServedEmbeddingSpaces.Value.ToHashSet().SetEquals(served))
+        {
+            return;
+        }
+
         var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
         tx.Add(
             EntityKind.Site,

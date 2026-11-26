@@ -267,10 +267,13 @@
 //   time it now has: the site itself when its own stamp did, also when the wall clock was set back
 //   afterwards and only so fell behind it. What was remembered of an earlier received change lapses once
 //   the site's own stamp is the later (T-8; finding 83).
-// - A restored site that has replayed its own retired stream writes its own `Site` row again when it
-//   opens, above everything it replayed, with the spaces it serves now: what its earlier incarnation
-//   wrote after the backup (a space served that the restored site does not serve) must not stand as
-//   the site's own fact. The write carries no actor (R-7, I-9; finding 94).
+// - When a restored or seeded site opens (after a replay, degraded, or isolated and then enabled), it
+//   writes its own row again, with a fresh HLC above everything it replayed, if and only if the row
+//   does not already say what the site now is (its name and the spaces it serves). The test is on the
+//   row's content, not on whether the replay brought more of an own retired stream: a site whose row
+//   is already right writes nothing, as at every world's build; a site whose row was made stale by
+//   any path writes. Where the site may not write at that moment (its clock is uncorroborated, it is
+//   fenced), it writes nothing then. The write carries no actor (R-7, I-9; finding 94).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
 //   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
 //   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and

@@ -417,7 +417,7 @@ internal sealed partial class SiteLogic
             record.JudgedUnder = Build;
         }
 
-        var released = ReleaseDeferred();
+        var released = ReleaseDeferred(fromBuffer);
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();

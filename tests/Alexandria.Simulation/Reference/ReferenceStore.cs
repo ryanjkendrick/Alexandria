@@ -267,9 +267,6 @@ internal sealed class ReferenceStore
     /// <summary>A rejoining restore that could not reach its peer: the high-water mark is not known yet.</summary>
     public bool HwmUnknown { get; set; }
 
-    /// <summary>R-7, I-9: what the site held of each of its own retired streams when it adopted: a restore that has received more of one by the time it opens has replayed it.</summary>
-    public Dictionary<OriginStream, Sequence> OwnStreamsAtAdoption { get; private set; } = [];
-
     /// <summary>Site-local (G-6): the chunks this site holds, by generation. Which it holds is its own predicate, not a function of the set.</summary>
     public Dictionary<EntityId, HeldChunks> Chunks { get; private set; } = [];
 
@@ -383,7 +380,6 @@ internal sealed class ReferenceStore
         Awaiting = Awaiting,
         ClockAheadOrigin = ClockAheadOrigin,
         HwmUnknown = HwmUnknown,
-        OwnStreamsAtAdoption = new(OwnStreamsAtAdoption),
         Chunks = new(Chunks),
         Vectors = new(Vectors),
         VectorGeneration = new(VectorGeneration),
@@ -445,7 +441,6 @@ internal sealed class ReferenceStore
         Awaiting = other.Awaiting;
         ClockAheadOrigin = other.ClockAheadOrigin;
         HwmUnknown = other.HwmUnknown;
-        OwnStreamsAtAdoption = other.OwnStreamsAtAdoption;
         Chunks = other.Chunks;
         Vectors = other.Vectors;
         VectorGeneration = other.VectorGeneration;

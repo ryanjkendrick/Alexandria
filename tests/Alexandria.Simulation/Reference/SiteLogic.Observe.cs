@@ -18,7 +18,7 @@ internal sealed partial class SiteLogic
         var fromBuffer = new List<DeliveredChange>();
         var applied = 0;
         stopped = false;
-        var released = ReleaseDeferred(fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
+        var released = ReleaseDeferred(fromBuffer, fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
         if (released.Count != 0)
         {
             Rejudge(null, fromBuffer, released);

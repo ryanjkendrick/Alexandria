@@ -184,6 +184,51 @@ public sealed class FuzzRoundFiveRulingsModelTests
         (await w.Disposition(w.B, creation)).AssertDisposition(ChangeDisposition.Applied, "the revision's creation, deferred before its own purge");
     }
 
+    // The other path (T-4: "no later change of a stream passes the skew check while an earlier one is held"): the same history,
+    // but the deferred changes are released by time, when B's clock catches up, and not by the override. They are judged one at a
+    // time in stream order too: the revision is applied, and the purge then stubs it.
+    [RuleFact("T-4", "D-7")]
+    public async Task F98_deferred_changes_released_by_time_are_judged_in_stream_order_so_a_revision_is_applied_before_its_purge_stubs_it()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        await w.Clock(w.A, new ClockStep.Suspend(TimeSpan.FromSeconds(3600)));
+        var page = await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g19", "purged 19"));
+        await w.Settle();
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page.Value.Revision), "reason 24"));
+        await w.Settle();
+        var creation = page.Changes[1];
+        AssertSetup(await w.Disposition(w.B, creation) is null, "B to hold the creation deferred for skew");
+
+        await w.Elapse(w.B, TimeSpan.FromSeconds(3700));
+        await w.Settle();
+
+        Assert.Equal(StoredForm.Stub, (await w.StoredChange(w.B, creation))!.Form);
+        (await w.Disposition(w.B, creation)).AssertDisposition(ChangeDisposition.Applied, "the revision's creation, deferred before its own purge and released by time");
+    }
+
+    // ---- 94, the content test -----------------------------------------------------------------------
+
+    // A site that opens with its row already right writes nothing: a restore of a backup that holds all the site served, with
+    // nothing since, has the adoption's two changes (the row and its audit event) and no third at the open.
+    [RuleFact("R-7", "I-9")]
+    public async Task F94_a_restored_site_whose_row_already_says_what_it_is_writes_nothing_when_it_opens()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        await ServeSpace(w);
+        var backup = await w.TakeBackup(w.A);
+        var restored = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance;
+        var incarnation = (await w.CurrentStream(restored)).Incarnation;
+
+        var reports = await w.Settle();
+
+        var own = reports.SelectMany(r => r.Delivered).Where(d => d.Change.Coordinates.Origin == siteA && d.Change.Coordinates.Incarnation == incarnation).ToList();
+        Assert.Equal(2, own.Count);
+        Assert.Single((await w.Registers(restored)).SiteRows[siteA].ServedEmbeddingSpaces.Value);
+    }
+
     // ---- 92: X-6, X-5, K-3 -------------------------------------------------------------------------
 
     // The fuzzer's seed 128, reduced to what the removal needs: B expunges a page's first revision, which every site holds as

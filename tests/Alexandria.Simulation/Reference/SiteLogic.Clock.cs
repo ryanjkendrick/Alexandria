@@ -278,7 +278,7 @@ internal sealed partial class SiteLogic
         hlc.PhysicalMilliseconds > Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0) + BoundMilliseconds;
 
     /// <summary>T-4: the buffer is judged again in every exchange: a deferred change that passes the check now is released, and moves the clock.</summary>
-    private HashSet<ChangeRecord> ReleaseDeferred(OriginStream? only = null)
+    private HashSet<ChangeRecord> ReleaseDeferred(List<DeliveredChange> fromBuffer, OriginStream? only = null)
     {
         // T-4: the deferred changes of a stream are judged again in sequence order; no later change passes while an earlier one is held (D-7).
         var released = new HashSet<ChangeRecord>();
@@ -294,6 +294,7 @@ internal sealed partial class SiteLogic
                 record.Deferred = false;
                 AdvanceTo(record.Envelope.Hlc);
                 released.Add(record);
+                Rejudge(null, fromBuffer, released); // T-4, D-7 (finding 98): each is judged as it is released, so a revision deferred before its own purge is applied and then stubbed by it.
             }
         }
 
