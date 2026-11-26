@@ -147,9 +147,9 @@ internal sealed partial class SiteLogic
     /// <summary>The refusal of a write that the clock, a fence or an unfinished restore forbids, or null.</summary>
     public Refusal? ReadOnlyRefusal(bool lookAgain = true, bool replayingMayWrite = false)
     {
-        if (Store.Incarnation is null)
+        if (Store.Incarnation is null || Store.NotAdopted || Store.AdoptionRefused)
         {
-            return new Refusal(RefusalKind.NotAdopted);
+            return new Refusal(RefusalKind.NotAdopted); // I-9: an instance that has adopted no incarnation refuses every write as not adopted, before any other refusal.
         }
 
         if (IsFenced)

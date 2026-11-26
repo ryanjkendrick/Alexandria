@@ -364,6 +364,23 @@ internal sealed partial class SiteLogic
             return Refused<Done>(RefusalKind.Invalid); // D-4: it would write no vector, the site holding the vectors of that generation in that space.
         }
 
+        // G-5, D-4 steps 4 and 5, decision 52 (104): a publication that writes no vector is refused as invalid, whatever the reason: the source is not embeddable
+        // in the space (not current, not live, orphaned, its project's policy forbids the space), or D-4's judgement would discard the set.
+        if (!Projections.Of(rows).Sources.TryGetValue(write.Source.Id, out var sourceView) || !sourceView.EmbeddableIn.Contains(write.Space))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        if (rows.Generations.TryGetValue(write.Generation.Id, out var generationRow))
+        {
+            var ranked = RankedGenerations(rows, write.Source).ToList();
+            var position = ranked.FindIndex(g => g.Generation == generationRow.Generation);
+            if (ranked.Skip(position + 1).Any(g => FullyEmbedded(g.Generation.Id, write.Space)))
+            {
+                return Refused<Done>(RefusalKind.Invalid);
+            }
+        }
+
         var vectors = Enumerable.Range(0, chunks.Texts.Count)
             .Select(i => (Chunk: ChunkId(write.Generation.Id, i), Vector: HashOf("vector", write.VectorSeed.ToString(CultureInfo.InvariantCulture), Text(ChunkId(write.Generation.Id, i)), Text(write.Space.Id), Site.Value.ToString("D", CultureInfo.InvariantCulture))))
             .ToList();
@@ -490,8 +507,8 @@ internal sealed partial class SiteLogic
 
         var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
         // G-6, D-4 step 6 (ruling of P0-17, finding 81): an applied publication stores the chunks it carries whatever the generation's rank; only collection removes them, after the minimum age.
-        if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash && Projections.Of(rows).Sources.TryGetValue(row.Source.Id, out var source)
-            && source.IsCurrent && source.IsLive)
+        // Decision 51 (81), decision 52 (101): and whatever the state of its source (deleted, not current).
+        if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash)
         {
             var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
             Store.Chunks[id] = new HeldChunks(payloadHash, texts);

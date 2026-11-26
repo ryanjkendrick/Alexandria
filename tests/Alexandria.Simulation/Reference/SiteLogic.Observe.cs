@@ -340,7 +340,7 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.PeerNotRegistered, true) { Origin = peer });
         }
 
-        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.LastRules is { } last && last.Current < Build.Rules.MinimumCompatible))
+        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.ReportedRules is { } last && last.Current < Build.Rules.MinimumCompatible))
         {
             alerts.Add(new Alert(AlertKind.PeerBelowMinimumRuleVersion, true) { Origin = peer });
         }
@@ -364,6 +364,10 @@ internal sealed partial class SiteLogic
             else if ((Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == applied)?.Envelope.CreatedAt ?? Store.Cursors[stream].AppliedCreatedAt) is { } created)
             {
                 lag[stream] = TimeSpan.FromTicks(Math.Max(0, (Now - created).Ticks));
+            }
+            else
+            {
+                lag[stream] = TimeSpan.Zero; // T-7, decision 51 (89), decision 52 (107): something is applied, and no creation time is known (an exporter's own pruned stream): the lag is zero or the wall clock less it, whichever is greater.
             }
         }
 

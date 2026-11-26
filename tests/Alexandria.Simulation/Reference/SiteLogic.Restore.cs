@@ -127,6 +127,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.AdoptionRefused = false;
+        Store.NotAdopted = false;
         if (lastLoaded is { } loaded)
         {
             AdvanceTo(loaded); // T-5, R-1: the adoption is stamped above every HLC the loaded rows hold.
@@ -306,6 +307,7 @@ internal sealed partial class SiteLogic
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
             Store.PrunedFrom = peer.Peer;
+            Store.NotAdopted = true; // decision 51 (86), decision 52 (102, 105): refused by the check, the instance has adopted no incarnation and takes part in no exchange.
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
         }
 
@@ -422,7 +424,7 @@ internal sealed partial class SiteLogic
     public RestoreReport CompleteRestore()
     {
         RestoreReport Report(RestoreStep step, Refusal? refusal = null) =>
-            new(Context.Instance, step) { Incarnation = Store.Incarnation, Refusal = refusal };
+            new(Context.Instance, step) { Incarnation = Store.NotAdopted ? null : Store.Incarnation, Refusal = refusal };
 
         if (Store.Mode != SiteMode.Maintenance)
         {
@@ -497,6 +499,7 @@ internal sealed partial class SiteLogic
                 && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var low) && Received(mark.Key).Value + 1 < low.Value)))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
+                Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.
                 return Report(RestoreStep.PrunedHistory);
             }
 

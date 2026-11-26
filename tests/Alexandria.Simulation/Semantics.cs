@@ -274,6 +274,15 @@
 //   is already right writes nothing, as at every world's build; a site whose row was made stale by
 //   any path writes. Where the site may not write at that moment (its clock is uncorroborated, it is
 //   fenced), it writes nothing then. The write carries no actor (R-7, I-9; finding 94).
+// - An instance that has adopted no incarnation (one refused by the pruned-history check, or loaded and
+//   not adopted) refuses every write as not adopted, and that refusal comes before any other
+//   (maintenance, read-only): the refusal an operator sees names the cause, which is that nothing has
+//   been adopted (I-9; finding 102).
+// - As a received change that raises only the logical counter leaves the origin the HLC-ahead alert
+//   names as it was, so does a site's own stamp that raises only the logical counter. After a load,
+//   the origin named is that of the highest HLC the loaded rows hold, until an event gives the site's
+//   HLC a later physical time: a site seeded from an exporter whose clock was ahead names the exporter
+//   (T-8; finding 108).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
 //   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
 //   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and

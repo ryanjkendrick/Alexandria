@@ -326,6 +326,9 @@ internal sealed class ReferenceStore
     /// <summary>I-7: the peer whose pruned history made the last restore or enable refuse.</summary>
     public SiteId? PrunedFrom { get; set; }
 
+    /// <summary>A restore refused by the pruned-history check before its adoption: no incarnation is adopted, and the instance takes part in no exchange.</summary>
+    public bool NotAdopted { get; set; }
+
     /// <summary>I-6: the operator gave the acknowledgement to open degraded when the restore started.</summary>
     public bool AcknowledgedDegraded { get; set; }
 
@@ -394,6 +397,7 @@ internal sealed class ReferenceStore
         IsolatedRestore = IsolatedRestore,
         EnableRefusedAsPruned = EnableRefusedAsPruned,
         PrunedFrom = PrunedFrom,
+        NotAdopted = NotAdopted,
         AcknowledgedDegraded = AcknowledgedDegraded,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
@@ -455,6 +459,7 @@ internal sealed class ReferenceStore
         IsolatedRestore = other.IsolatedRestore;
         EnableRefusedAsPruned = other.EnableRefusedAsPruned;
         PrunedFrom = other.PrunedFrom;
+        NotAdopted = other.NotAdopted;
         AcknowledgedDegraded = other.AcknowledgedDegraded;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
