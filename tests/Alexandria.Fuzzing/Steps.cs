@@ -89,6 +89,9 @@ public enum Family
     Exchange,
     Races,
     Converge,
+
+    /// <summary>The macros of round eight: short shapes of the review lists the other families do not reach.</summary>
+    Shapes,
 }
 
 // ---- Content ------------------------------------------------------------------------------------

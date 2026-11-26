@@ -33,6 +33,9 @@ public sealed record Weights
 
     public int Races { get; init; } = 2;
 
+    /// <summary>The macros of round eight (<see cref="Generator"/>, "Shapes"): one of eleven short shapes per draw.</summary>
+    public int Shapes { get; init; } = 6;
+
     /// <summary>How many steps a history has before its final convergence.</summary>
     public int Steps { get; init; } = 60;
 
@@ -52,6 +55,7 @@ public sealed record Weights
         Family.Restore => Restore,
         Family.Exchange => Exchange,
         Family.Races => Races,
+        Family.Shapes => Shapes,
         _ => 0,
     };
 
@@ -85,6 +89,7 @@ public sealed record Weights
                 "Restore" => weights with { Restore = n },
                 "Exchange" => weights with { Exchange = n },
                 "Races" => weights with { Races = n },
+                "Shapes" => weights with { Shapes = n },
                 "Steps" => weights with { Steps = n },
                 "ConvergeEvery" => weights with { ConvergeEvery = n },
                 _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
@@ -243,6 +248,7 @@ public sealed class Generator
         Family.Restore => DrawRestore(),
         Family.Exchange => DrawExchange(),
         Family.Races => DrawRace(),
+        Family.Shapes => DrawShape(),
         _ => null,
     };
 
@@ -871,6 +877,350 @@ public sealed class Generator
         Add(new CompleteRestoreStep(_next, site));
         AgeAndRunJobs();
     }
+    // ---- Shapes: the macros of round eight --------------------------------------------------------
+    //
+    // Each is a short shape of the review lists that the families above do not reach, built from the same
+    // steps as everything else, drawn with the family's weight and, among the shapes, with equal weight.
+
+    private Step? DrawShape()
+    {
+        if (!_derivedSetUp)
+        {
+            SetUpDerived();
+            return null;
+        }
+
+        switch (N(11))
+        {
+            case 0:
+                GenerationsUnderTwoConfigurations();
+                break;
+            case 1:
+                CitedSourcePurged();
+                break;
+            case 2:
+                SetForASourceNotEmbeddableAtTheReceiver();
+                break;
+            case 3:
+                SetBelowAHigherGenerationEmbedded();
+                break;
+            case 4:
+                SetOfAnotherText();
+                break;
+            case 5:
+                SetWithoutItsChunks();
+                break;
+            case 6:
+                SetBeforeItsGeneration();
+                break;
+            case 7:
+                ExpungeStoppedPartWay();
+                break;
+            case 8:
+                RefusedExchanges();
+                break;
+            case 9:
+                PurgeUnknownToTheReceiver();
+                break;
+            default:
+                StubWithoutItsPurge();
+                break;
+        }
+
+        return null;
+    }
+
+    private CreatePageStep ShapePage(string site, string? project = null)
+    {
+        project ??= _projects[0];
+        var page = new CreatePageStep(_next, site, Sym("g"), Sym("r"), project, null, "shape " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(page);
+        _pages.Add((page.Sym, project));
+        _revisions[page.Sym] = [page.RevisionSym];
+        return page;
+    }
+
+    private string ShapeProject(string site)
+    {
+        var project = new CreateProjectStep(_next, site, Sym("p"), Pick(Keys));
+        Add(project);
+        _projects.Add(project.Sym);
+        return project.Sym;
+    }
+
+    private PublishGenerationStep ShapeGeneration(string site, CreatePageStep page, int extractor, string configuration, string[] chunks)
+    {
+        var generation = new PublishGenerationStep(_next, site, Sym("n"), page.RevisionSym, page.Sym, extractor, 1, configuration, chunks);
+        Add(generation);
+        _generations.Add((generation.Sym, page.RevisionSym, page.Sym, site));
+        return generation;
+    }
+
+    private PublishEmbeddingsStep ShapeEmbeddings(string site, CreatePageStep page, PublishGenerationStep generation)
+    {
+        var set = new PublishEmbeddingsStep(_next, site, page.RevisionSym, page.Sym, generation.Sym, _spaces[0], false, N(4));
+        Add(set);
+        return set;
+    }
+
+    private string ActiveConfiguration() => _activeConfiguration ?? _configurations[0];
+
+    private void Settle() => Add(new SettleStep(_next, 20));
+
+    private void Link(bool up) => Add(new LinkStep(_next, "A", "B", up));
+
+    private static string ChangeOf(Step step) => string.Create(CultureInfo.InvariantCulture, $"c{step.Id}.0");
+
+    /// <summary>
+    /// One source's generations under two chunking configurations, with the active one changed between
+    /// them (P-8, G-2; the original fault G2).
+    /// </summary>
+    private void GenerationsUnderTwoConfigurations()
+    {
+        var site = Site();
+        var page = ShapePage(site);
+        Settle();
+        var before = ActiveConfiguration();
+        var first = ShapeGeneration(site, page, 1, before, ["chunk one", "chunk two"]);
+        var other = new CreateChunkingConfigurationStep(_next, "A", Sym("k"), 1 + N(2));
+        Add(other);
+        _configurations.Add(other.Sym);
+        Settle();
+        ShapeGeneration(Chance(2) ? site : Other(site), page, 1, other.Sym, ["chunk one", "chunk four"]);
+        Add(new SetActiveConfigurationStep(_next, Site(), other.Sym));
+        _activeConfiguration = other.Sym;
+        Settle();
+        if (Chance(2))
+        {
+            ShapeEmbeddings(site, page, first);
+            Add(new SetActiveConfigurationStep(_next, Site(), before));
+            _activeConfiguration = before;
+            Settle();
+        }
+    }
+
+    /// <summary>
+    /// A message citing a source whose page is purged afterwards (X-5; the original fault X2): by expunge,
+    /// by retention after a delete, or by an expunge the citing site has not received when it writes.
+    /// </summary>
+    private void CitedSourcePurged()
+    {
+        var site = Site();
+        var page = ShapePage(site);
+        Settle();
+        var generation = ShapeGeneration(site, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        var writer = Chance(2) ? site : Other(site);
+        var conversation = new CreateConversationStep(_next, writer, Sym("c"), ConversationKind.General, null);
+        Add(conversation);
+        _conversations.Add((conversation.Sym, null));
+        Settle();
+        var citation = string.Create(CultureInfo.InvariantCulture, $"{page.RevisionSym}|{page.Sym}|{generation.Sym}|0");
+        AddMessageStep Message() => new(_next, writer, Sym("x"), conversation.Sym, MessageRole.Assistant, "cites " + _next.ToString(CultureInfo.InvariantCulture), [], [citation], null, null);
+        switch (N(3))
+        {
+            case 0:
+                Add(Message());
+                Settle();
+                Add(new ExpungeStep(_next, Site(), [page.Sym]));
+                break;
+            case 1:
+                Add(Message());
+                Settle();
+                Add(new DeleteStep(_next, Site(), page.Sym));
+                Settle();
+                AgeAndRunJobs();
+                break;
+            default:
+                Link(false);
+                Add(new ExpungeStep(_next, Other(writer), [page.Sym]));
+                Add(Message());
+                Link(true);
+                break;
+        }
+
+        Settle();
+    }
+
+    /// <summary>
+    /// D-4 step 4: an embedding set arrives for a source the receiver no longer counts embeddable: not
+    /// current (a newer revision), not live (deleted), orphaned (its project deleted), or forbidden by its
+    /// project's policy.
+    /// </summary>
+    private void SetForASourceNotEmbeddableAtTheReceiver()
+    {
+        var origin = Site();
+        var receiver = Other(origin);
+        var way = N(4);
+        var project = way is 2 or 3 ? ShapeProject(origin) : _projects[0];
+        var page = ShapePage(origin, project);
+        Settle();
+        Link(false);
+        var generation = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        ShapeEmbeddings(origin, page, generation);
+        switch (way)
+        {
+            case 0:
+                var revision = new AddRevisionStep(_next, receiver, Sym("r"), page.Sym, page.RevisionSym, [], true, "newer " + _next.ToString(CultureInfo.InvariantCulture));
+                Add(revision);
+                _revisions[page.Sym].Add(revision.Sym);
+                break;
+            case 1:
+                Add(new DeleteStep(_next, receiver, page.Sym));
+                break;
+            case 2:
+                Add(new DeleteStep(_next, receiver, project));
+                break;
+            default:
+                Add(new SetProjectPolicyStep(_next, receiver, project, true, null));
+                break;
+        }
+
+        Link(true);
+        Settle();
+    }
+
+    /// <summary>D-4 step 5: a set arrives for a generation below one the receiver has already embedded fully.</summary>
+    private void SetBelowAHigherGenerationEmbedded()
+    {
+        var origin = Site();
+        var page = ShapePage(origin);
+        Settle();
+        Link(false);
+        var lower = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        ShapeEmbeddings(origin, page, lower);
+        var higher = ShapeGeneration(Other(origin), page, 2, ActiveConfiguration(), ["chunk one", "chunk three"]);
+        ShapeEmbeddings(Other(origin), page, higher);
+        Link(true);
+        Settle();
+    }
+
+    /// <summary>
+    /// D-4 step 7: a set computed over another text than the one the generation row records from the
+    /// origin: the site that is not the origin publishes the generation with another text and embeds it,
+    /// apart from the origin, which publishes its own.
+    /// </summary>
+    private void SetOfAnotherText()
+    {
+        var origin = Site();
+        var page = ShapePage(origin);
+        Settle();
+        Link(false);
+        var own = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        var theirs = ShapeGeneration(Other(origin), page, 1, ActiveConfiguration(), ["chunk one", "other two"]);
+        ShapeEmbeddings(Other(origin), page, theirs);
+        if (Chance(2))
+        {
+            ShapeEmbeddings(origin, page, own);
+        }
+
+        Link(true);
+        Settle();
+    }
+
+    /// <summary>
+    /// D-4 step 8: a set for a generation that is not the lexically active one, at a receiver that no
+    /// longer holds its chunks (collected after the minimum age).
+    /// </summary>
+    private void SetWithoutItsChunks()
+    {
+        var origin = Site();
+        var page = ShapePage(origin);
+        Settle();
+        var lower = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        ShapeGeneration(origin, page, 2, ActiveConfiguration(), ["chunk one", "chunk three"]);
+        Settle();
+        Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+        Add(new RunJobStep(_next, Other(origin), SiteJob.ChunkCollection));
+        ShapeEmbeddings(origin, page, lower);
+        Settle();
+    }
+
+    /// <summary>
+    /// D-4 step 9: a set that arrives before its generation waits for it; the wait ends when the
+    /// generation arrives, or when the source is purged first.
+    /// </summary>
+    private void SetBeforeItsGeneration()
+    {
+        var origin = Site();
+        var receiver = Other(origin);
+        var page = ShapePage(origin);
+        Settle();
+        var generation = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        var set = ShapeEmbeddings(origin, page, generation);
+        if (Chance(2))
+        {
+            Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(set), ChangeOf(generation)], 0, 0, null, false, null));
+        }
+        else
+        {
+            Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(set)], 0, 0, null, false, null));
+            Add(new ExpungeStep(_next, receiver, [page.Sym]));
+        }
+
+        Settle();
+    }
+
+    /// <summary>
+    /// X-7: an expunge of a project raced against a write in it, so that it may stop part-way, and then
+    /// issued again.
+    /// </summary>
+    private void ExpungeStoppedPartWay()
+    {
+        var site = Site();
+        var project = ShapeProject(site);
+        var first = ShapePage(site, project);
+        ShapePage(site, project);
+        Settle();
+        var id = _next;
+        var write = new AddRevisionStep(id, Other(site), Sym("r"), first.Sym, first.RevisionSym, [], true, "raced " + id.ToString(CultureInfo.InvariantCulture));
+        var expunge = new ExpungeStep(id + 1, site, [project]);
+        Add(new RaceStep(id + 2, write, expunge, 1 + N(2), N(1000)));
+        Add(new ExpungeStep(_next, site, [project]));
+        Settle();
+    }
+
+    /// <summary>An exchange refused as deregistered, both ways, and the peer registered again (K-4).</summary>
+    private void RefusedExchanges()
+    {
+        var site = Site();
+        Add(new ConfigurePeerStep(_next, site, Other(site), PeerAction.Deregister));
+        Add(new PullStep(_next, Other(site), site, "Everything", [], 0, 0, null, false, null));
+        Add(new PullStep(_next, site, Other(site), "Everything", [], 0, 0, null, false, null));
+        Add(new ConfigurePeerStep(_next, site, Other(site), PeerAction.Register));
+        Settle();
+    }
+
+    /// <summary>A purge the receiver's build cannot read waits as unknown (D-9; the alert WaitingForUnknownPurge).</summary>
+    private void PurgeUnknownToTheReceiver()
+    {
+        var receiver = Site();
+        var page = ShapePage(Other(receiver));
+        Settle();
+        Add(new SetBuildStep(_next, receiver, "Unknown:Page.Purge"));
+        Add(new ExpungeStep(_next, Other(receiver), [page.Sym]));
+        Settle();
+        Add(new SetBuildStep(_next, receiver, "Current"));
+        Settle();
+    }
+
+    /// <summary>
+    /// A change received as a stub while its purge is not, past the bound (D-10; the alert
+    /// StubWithoutPurge), then the purge.
+    /// </summary>
+    private void StubWithoutItsPurge()
+    {
+        var origin = Site();
+        var page = ShapePage(origin);
+        var revision = new AddRevisionStep(_next, origin, Sym("r"), page.Sym, page.RevisionSym, [], true, "stubbed " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(revision);
+        _revisions[page.Sym].Add(revision.Sym);
+        Add(new PullStep(_next, Other(origin), origin, "Through", [ChangeOf(page)], 0, 0, null, false, null));
+        Add(new ExpungeStep(_next, origin, [revision.Sym]));
+        Add(new PullStep(_next, Other(origin), origin, "InOrder", [ChangeOf(revision)], 0, 0, null, false, null));
+        Add(new ClockChangeStep(_next, null, "Elapse", 31 * 86400, false, 0));
+        Settle();
+    }
+
     // ---- Exchange -------------------------------------------------------------------------------
 
     /// <summary>A change of a row of user history (R-5): a revision, a version, a message, an audit event.</summary>

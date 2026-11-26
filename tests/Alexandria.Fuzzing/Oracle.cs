@@ -952,7 +952,15 @@ public static class Oracle
         }
 
         /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>
-        private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) => [.. removals.Select(r => r with { Table = "-" })];
+        private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) =>
+            [.. removals.Select(r => r with
+            {
+                Table = "-",
+
+                // Decision 53: an embedding row's identifier is each implementation's, named from its chunk and
+                // space; the removal is compared by kind, cause and count.
+                Row = r.Row is { Kind: var kind } && kind == EntityKind.Embedding ? new EntityRef(EntityKind.Embedding, new EntityId(Guid.Empty)) : r.Row,
+            })];
 
         /// <summary>
         /// Exclusion E11 (decision 51, finding 86; it replaces E10): an instance refused by the pruned-history
