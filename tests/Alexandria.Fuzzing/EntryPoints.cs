@@ -80,7 +80,9 @@ public sealed class EntryPoints
                     k.StartsWith("Restore ", StringComparison.Ordinal) || k is "Step SeedSite" or "Step RestoreBackup" or "Step TakeBackup" or "Step EnableReplication"
                     or "X-3 retention purged" or "K-1 pruned" or "Mode OpenIsolated" or "Mode OpenDegraded" or "Alert SelfFenced" or "D-4 step 6 applied"
                     || k.StartsWith("Excluded", StringComparison.Ordinal) || k.EndsWith("after a restore or a seed", StringComparison.Ordinal)
-                    || k is "Step CompleteRestore" or "Step ExportSeed")));
+                    || k is "Step CompleteRestore" or "Step ExportSeed"
+                    || k.StartsWith("D-4 ", StringComparison.Ordinal) || k.Contains("ClockUncorroborated", StringComparison.Ordinal)
+                    || k is "Exchange PullerStopped" or "D-7 NoOpPurged" or "D-7 buffered UnknownOperation" or "Alert BufferedUnknown" or "D-7 Replayed")));
             }
 
             if (report.Failed)

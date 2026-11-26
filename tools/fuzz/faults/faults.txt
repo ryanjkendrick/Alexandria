@@ -18,8 +18,8 @@ C1-incremental-tree-only-on-creation     | IncrementalAgainstRecomputed  | fixed
 C3-received-page-update-not-applied      | SiteAgainstSite               | fixed | comparison 3 (R-1): a received page update is recorded applied and not applied
 T2-two-stamps-share-an-hlc               | ProductAgainstModel           | fixed | T-3: a transaction in the millisecond of the last stamp takes that stamp's HLC
 I2-fence-not-raised-to-the-received-sequence | ProductAgainstModel       | fixed | I-3, I-5: a fence is not raised to this site's received sequence for the incarnation
-R2-a-replay-counted-as-applied           | ProductAgainstModel           | fixed | R-1: a write arriving again with the HLC the row holds is applied, not replayed
-P2-keys-compared-without-normalising     | ProductAgainstModel           | fixed | P-3: keys are compared as requested, not in their lower-case form
+R2-a-replay-counted-as-applied           | ProductAgainstModel           | fixed | D-7, R-1: a change arriving again, already seen by its identifier, is recorded applied, not replayed
+P2-keys-compared-without-normalising     | ProductAgainstModel           | fixed | P-3: a project's key is stored as requested, not in its lower-case form
 D2-an-update-before-its-row-is-not-held  | ProductAgainstModel           | fixed | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
 X2-quoted-text-kept-when-the-root-is-purged | ProductAgainstModel        | fixed | X-5: a citation keeps its quoted text when its source's page is purged
 G2-the-inactive-configuration-ranks-higher | ProductAgainstModel         | fixed | P-8: a generation of another configuration ranks above the active one's

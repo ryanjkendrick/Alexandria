@@ -1,13 +1,12 @@
-diff --git a/src/Alexandria.Core/Registers/FieldMerge.cs b/src/Alexandria.Core/Registers/FieldMerge.cs
-index 2bb771d..6aef229 100644
---- a/src/Alexandria.Core/Registers/FieldMerge.cs
-+++ b/src/Alexandria.Core/Registers/FieldMerge.cs
-@@ -58,7 +58,7 @@ public sealed class FieldMerge
-     /// The same comparison for a row with one register, whose clock is its <c>UpdatedHlc</c>: whether
-     /// a write wins it, and whether it held exactly that write already.
-     /// </summary>
--    public static (bool Takes, bool HeldThisWrite) Single(Hlc held, Hlc write) => (write > held, write == held);
-+    public static (bool Takes, bool HeldThisWrite) Single(Hlc held, Hlc write) => (write >= held, false);
- }
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+--- a/src/Alexandria.Replication/Apply/Receiver.cs
++++ b/src/Alexandria.Replication/Apply/Receiver.cs
+@@ -77,7 +77,7 @@
+         // 2: already seen by its identifier: replayed, and not stored again.
+         if (await Data.ChangeById(change.Id, Cancel) is not null)
+         {
+-            return Outcome(change, ChangeDisposition.Replayed, moved: false);
++            return Outcome(change, ChangeDisposition.Applied, moved: false);
+         }
  
- /// <summary>
+         // 3: its coordinates held in the log under another identifier: the fault I-9 prevents.
