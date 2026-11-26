@@ -332,6 +332,22 @@ public static class Oracle
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    restore {r.RestoreStep}, high-water mark {Canon.Render(r.HighWaterMark, names)}, read-only {r.ReadOnly}, buffer {Canon.Render(r.Buffer, names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    peers {Canon.Render(r.Peers, names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    alerts {Canon.Render(alerts.ToList(), names)}");
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    clocks {r.Clocks}");
+                    if (Environment.GetEnvironmentVariable("ALEXANDRIA_FUZZ_TRACE_TYPE") is { Length: > 0 } type)
+                    {
+                        // Raw identifiers: the order of two site ids decides a tie of two HLCs (T-3, N-2).
+                        report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    site {r.Site}");
+                        var registers = (await world.Observe.State(site)).Registers;
+                        foreach (var policy in registers.ProjectModelPolicies)
+                        {
+                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    policy row {policy.Key}: restricted {policy.Value.IsRestricted}, default profile {policy.Value.DefaultProfile}");
+                        }
+
+                        foreach (var row in (await world.Observe.Log(site)).Changes.Where(l => l.Envelope.Type.ToString()!.Contains(type, StringComparison.Ordinal)))
+                        {
+                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    log {row.Envelope.Coordinates} {row.Envelope.Hlc} {row.Envelope.Operation} disposition {row.Disposition} payload {row.Envelope.Payload}");
+                        }
+                    }
                 }
             }
         }
@@ -375,6 +391,10 @@ public static class Oracle
                 if (result.Skipped.Contains("F63", StringComparison.Ordinal))
                 {
                     coverage.Count("Excluded F63: two restores would wait on each other");
+                }
+                else if (result.Skipped.Contains("F73", StringComparison.Ordinal))
+                {
+                    coverage.Count("Excluded F73: a rejoining restore whose only peer waits to be seeded");
                 }
             }
 
@@ -580,18 +600,24 @@ public static class Oracle
             return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
         }
 
+        // Every running instance, not only the newest: a stale instance that deregistered its peer would
+        // otherwise never exchange again, and so never learn that it is retired (I-8).
         private static async Task RegisterPeers(WorldRun world, Func<SimulationAction, Task> perform)
         {
-            foreach (var name in new[] { "A", "B" })
+            foreach (var site in world.Sim.Sites)
             {
-                var site = world.Site(name)!;
-                var other = world.Site(name == "A" ? "B" : "A")!;
+                var other = world.Site(site.Name == "A" ? "B" : "A")!;
                 if (!await world.IsRunning(site))
                 {
                     continue;
                 }
 
                 var state = await world.Observe.Replication(site);
+                if (state.ReadOnly is ReadOnlyReason.IncarnationRetired)
+                {
+                    continue;
+                }
+
                 var otherId = (await world.Observe.Replication(other)).Site;
                 var peer = state.Peers.FirstOrDefault(p => p.Peer == otherId);
                 if (peer is null || peer.Status == PeerStatus.Deregistered)
@@ -731,8 +757,11 @@ public static class Oracle
                 }
 
                 CompareLines(step.Id, site, "State", WithoutProbes(await product.Observe.State(site)), WithoutProbes(await model.Observe.State(site)));
-                CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
-                CompareLines(step.Id, site, "Replication", Replication(await product.Observe.Replication(site)), Replication(await model.Observe.Replication(site)));
+                var productReplication = await product.Observe.Replication(site);
+                var modelReplication = await model.Observe.Replication(site);
+                var noIncarnation = NoIncarnation(product, site, productReplication) || NoIncarnation(model, site, modelReplication);
+                CompareLines(step.Id, site, "Report", Report(await product.Observe.Report(site), noIncarnation), Report(await model.Observe.Report(site), noIncarnation));
+                CompareLines(step.Id, site, "Replication", Replication(productReplication, noIncarnation), Replication(modelReplication, noIncarnation));
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
                     CompareLines(step.Id, site, "Log", LogView(await product.Observe.Log(site), _pairing.Product), LogView(await model.Observe.Log(site), _pairing.Model), preRendered: true);
@@ -786,8 +815,24 @@ public static class Oracle
         /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>
         private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) => [.. removals.Select(r => r with { Table = "-" })];
 
-        /// <summary>The replication state as compared: all of it.</summary>
-        private static object Replication(ReplicationState state) => state;
+        /// <summary>
+        /// Exclusion E10 (decision 50, finding 67): an instance that has adopted no incarnation, one loaded
+        /// and not adopted or one refused by the pruned-history check, has no defined figures about peers.
+        /// </summary>
+        private static bool NoIncarnation(WorldRun world, SiteRef site, ReplicationState state) =>
+            !world.HasAdopted(site) || state.RestoreStep == RestoreStep.PrunedHistory;
+
+        /// <summary>The report as compared: all of it, but the figures about peers where E10 leaves them undefined.</summary>
+        private static SiteReport Report(SiteReport report, bool noIncarnation) =>
+            noIncarnation
+                ? report with { Lag = ValueMap<OriginStream, TimeSpan>.Empty, OldestHeldBackByPeer = ValueMap<SiteId, TimeSpan>.Empty }
+                : report;
+
+        /// <summary>The replication state as compared: all of it, but whether a peer is current where E10 leaves it undefined.</summary>
+        private static ReplicationState Replication(ReplicationState state, bool noIncarnation) =>
+            noIncarnation
+                ? state with { Peers = new ValueList<PeerView>(state.Peers.Select(p => p with { IsCurrent = false })) }
+                : state;
 
         /// <summary>
         /// The log as compared: every row with its form and envelope; its disposition only where the

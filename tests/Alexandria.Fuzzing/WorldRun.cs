@@ -202,6 +202,21 @@ public sealed class WorldRun : IAsyncDisposable
         return isolated || mode == SiteMode.OpenIsolated || _isolated.GetValueOrDefault(other);
     }
 
+    /// <summary>
+    /// Exclusion F73, with F63 (decision 50): a rejoining restore whose only peer is itself waiting to be
+    /// seeded or restored, that is the other site's newest instance has adopted no incarnation or was
+    /// refused by the pruned-history check. It takes part in no exchange, so the replay would wait for good.
+    /// </summary>
+    private async Task<bool> PeerWaitsToBeSeeded(SiteRef site)
+    {
+        if (Site(site.Name == "A" ? "B" : "A") is not { } other || !await IsRunning(other))
+        {
+            return false;
+        }
+
+        return !HasAdopted(other) || (await Observe.Replication(other)).RestoreStep == RestoreStep.PrunedHistory;
+    }
+
     private async Task<object?> Act<T>(SimulationAction<T> action) => await Sim.Act(action);
 
     public static Type ResultType(Type actionType)
@@ -523,6 +538,8 @@ public sealed class WorldRun : IAsyncDisposable
                 return "not adopted " + export.Exporter;
             case RestoreBackup restore when await WouldWaitOnEachOther(restore.Backup.Site, !restore.Rejoin):
                 return "excluded by F63: two restores would wait on each other";
+            case RestoreBackup { Rejoin: true } restore when await PeerWaitsToBeSeeded(restore.Backup.Site):
+                return "excluded by F73: a rejoining restore whose only peer waits to be seeded or restored";
             case DeliverForged { Forgery: Forgery.SecondWrite } second when !await IsCreationOfHistory(second.Original):
                 // Decision 49: SecondWrite is defined only for a creation of a row of user history.
                 return "not a creation of user history";
