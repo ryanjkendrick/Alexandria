@@ -9,7 +9,7 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 21 core fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round eight, with the shapes in; `ExtendedSeeds`, run only by the faults script, is empty), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 21 core fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round eight, with the shapes in; `ExtendedSeeds`, 90 and 265, run only by the faults script), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
 | `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 18 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found | see "Seeded faults found" |
 
@@ -171,7 +171,7 @@ was reduced this way.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists 18 patches: two for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/faults.txt` lists 20 patches (19 run): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -184,67 +184,58 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-Round seven's run (`pwsh tools/fuzz/run-seeded-faults.ps1`, on the merged code of
-`feature/p0-17-model-fixes-6` and the 30 final fixed seeds): the baseline found nothing (30 histories,
-290 s), and **every fault was found; the script exits zero.** Seconds are the fuzzer's run, after the
-build; each run stops at the first finding.
+Round eight's run (`pwsh tools/fuzz/run-seeded-faults.ps1`, on the merged code of
+`feature/p0-17-model-fixes-7`, over the 21 core and 2 extended seeds): the baseline found nothing (23
+histories, 281 s), and **every fault run was found; the script exits zero.** Nineteen of the twenty
+patches run; the restored original X2 is kept out with its reason (below). Seconds are the fuzzer's run,
+after the build; each run stops at the first finding.
 
 | Fault | Breaks | Comparisons | Seed | Histories | Seconds | Found by |
 |-------|--------|-------------|-----:|----------:|--------:|----------|
-| T-receiver-clock-does-not-advance | T-3 | product-model | 93 | 1 | 8 | product against model: `Report.HlcAheadOfWallClock` |
-| T2-two-stamps-share-an-hlc | T-3 | product-model | 93 | 1 | 6 | product against model: `State.Registers.AuditEvents` |
-| I-fence-merged-by-minimum | I-3 | product-model | 8 | 3 | 28 | product against model: a delivered change's disposition |
-| I2-fence-not-raised-to-the-received-sequence | I-3, I-5 | product-model | 8 | 3 | 25 | product against model: a delivered change's disposition |
-| R-higher-write-loses-a-field | R-1, R-2 | product-model | 93 | 1 | 8 | **the product's own check throws** (also at seed 24, the next fixed seed tried; no seed finds it by a comparison first, since the check runs at the first own update) |
-| R2-a-replay-counted-as-applied | D-7, R-1 | product-model | 89 | 4 | 29 | product against model: a delivered change's disposition |
-| P-key-suffix-starts-at-3 | P-3 | product-model | 93 | 1 | 9 | product against model: `State.Projections.Projects` |
-| P2-keys-compared-without-normalising | P-3 | product-model | 8 | 3 | 22 | product against model: `State.Registers.Projects` |
-| D-waiting-change-not-judged-in-the-batch | D-5 | product-model | 93 | 1 | 10 | product against model: `State.Projections.Content` |
-| D2-an-update-before-its-row-is-not-held | D-1 | product-model | 67 | 9 | 63 | **the product's own check throws** (also at seed 132, the next history of the survey that reaches it; none found by a comparison first) |
-| X-attachment-purge-keeps-its-row | X-5, X-6 | product-model | 32 | 7 | 63 | product against model: `State.Projections.AttachmentIsDeleted` |
-| X3-a-received-stub-moves-the-clock | X-2, T-3 | product-model | 32 | 7 | 56 | product against model: a delivered change |
-| G-lower-extractor-ranks-higher | P-8, G-6 | product-model | 89 | 4 | 39 | product against model: `State.Projections.Sources` |
-| G2-the-lower-chunker-ranks-higher | P-8 | product-model | 117 | 30 | 185 | product against model: `State.Projections.Sources` |
-| K-pruning-before-the-minimum-age | K-1, K-2 | product-model | 89 | 4 | 30 | product against model: `JobReport.ChangesPruned` |
-| K2-pruning-without-acknowledgement | K-1 | product-model | 93 | 1 | 11 | product against model: `JobReport.ChangesPruned` |
-| C1-incremental-tree-only-on-creation | comparison 1 | incremental only | 42 | 8 | 42 | incremental against recomputed: `Tree` |
-| C3-received-page-update-not-applied | comparison 3 | site-site only | 42 | 8 | 35 | **site against site alone**: `Projections.Tree` differs after settling |
+| T-receiver-clock-does-not-advance | T-3 | product-model | 108 | 1 | 7 | product against model |
+| T2-two-stamps-share-an-hlc | T-3 | product-model | 108 | 1 | 6 | product against model |
+| I-fence-merged-by-minimum | I-3 | product-model | 13 | 7 | 64 | product against model |
+| I2-fence-not-raised-to-the-received-sequence | I-3, I-5 | product-model | 13 | 7 | 65 | product against model |
+| R-higher-write-loses-a-field | R-1, R-2 | product-model | 108 | 1 | 8 | **the product's own check throws** |
+| R2-a-replay-counted-as-applied | D-7, R-1 | product-model | 115 | 4 | 40 | product against model |
+| P-key-suffix-starts-at-3 | P-3 | product-model | 108 | 1 | 11 | product against model |
+| P2-keys-compared-without-normalising | P-3 | product-model | 115 | 4 | 42 | product against model |
+| D-waiting-change-not-judged-in-the-batch | D-5 | product-model | 108 | 1 | 12 | product against model |
+| D2-an-update-before-its-row-is-not-held | D-1 | product-model | 90 (extended) | 22 | 209 | **the product's own check throws** |
+| X-attachment-purge-keeps-its-row | X-5, X-6 | product-model | 108 | 1 | 10 | product against model |
+| X3-a-received-stub-moves-the-clock | X-2, T-3 | product-model | 35 | 12 | 99 | product against model |
+| G-lower-extractor-ranks-higher | P-8, G-6 | product-model | 115 | 4 | 43 | product against model |
+| G2-the-inactive-configuration-ranks-higher | P-8 | product-model | 134 | 17 | 145 | product against model (the shape `GenerationsUnderTwoConfigurations`) |
+| G3-the-lower-chunker-ranks-higher | P-8 | product-model | 265 (extended) | 23 | 218 | product against model |
+| K-pruning-before-the-minimum-age | K-1, K-2 | product-model | 37 | 5 | 48 | product against model |
+| K2-pruning-without-acknowledgement | K-1 | product-model | 130 | 2 | 28 | product against model |
+| C1-incremental-tree-only-on-creation | comparison 1 | incremental only | 116 | 14 | 79 | incremental against recomputed alone |
+| C3-received-page-update-not-applied | comparison 3 | site-site only | 106 | 10 | 45 | **site against site alone** |
+| X2-quoted-text-kept-when-the-root-is-purged | X-5 | (not run) | | | | no history reaches the line it changes: a message arriving after its cited source's page was purged has that page in its purge scope and is stored as a stub, and a local write citing a purged page is refused as purged; X3 stands in for it |
 
 Sixteen are found by a comparison: fourteen by the product-against-model comparison alone, C1 by the
-incremental-against-recomputed comparison alone, C3 by the site-against-site comparison alone. Two, R
-and D2, are found only because the product's own check throws before any comparison sees the
-difference; that proves the fault reachable and fatal, not that a comparison would see it.
+incremental-against-recomputed comparison alone, C3 by the site-against-site comparison alone. **R and
+D2** are still found only because the product's own check throws: with the shapes, R at the first
+seed (108, also 24 in round seven), D2 at seed 90 (also 67 and 132 before); no history tried found
+either by a comparison first, since the check runs at the first write the fault touches.
 
-What changed to reach them, in round seven:
-
-- **C1, D2:** fixed seeds added (42, 67), histories the ordinary search draws that hold the shape
-  (seed 49, which found C1 in round one, no longer does).
-- **R2, P2:** rewritten. The first R2 changed the rule-level replay (an update whose HLC the row holds),
-  which only a forged copy reaches; the first P2 broke the normalisation in the key allocation, which
-  only ever sees keys the write path has already normalised. Both changed nothing the search reaches; a
-  fault that changes nothing is a defect of the fault. R2 now records as applied a change already seen
-  by its identifier, P2 stores a project's key as requested; the fixed seeds find both.
-- **G2, X2:** replaced. G2 (a generation of the inactive configuration ranking higher) needs one source
-  with generations under two configurations with the active one changed between them, and X2 (a
-  citation's quoted text kept when its source's page is purged) needs a message citing a source whose
-  page is purged afterwards. Neither shape occurred in 260 clean histories (seeds 1 to 301), with X2
-  tried on both the received-message path and the purge path. A macro for each would change the
-  histories every seed draws and so the fixed seeds, which this round did not take on. They are
-  replaced by faults of the same families the search reaches: G2 now ranks the lower chunker version
-  higher (P-8), X3 has a received stub move the clock (X-2, T-3). The two shapes are listed under "Not
-  reached".
+History of the faults: round one wrote ten; round six added the second of each family and C3; round
+seven rewrote R2 and P2 (they changed nothing the search reaches) and replaced G2 and X2, whose shapes
+no history held; round eight restored G2, now reached by its shape, kept the replacement as G3, and
+restored X2, which stays out of the run for the reason above.
 
 ## Budgets
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
-- **Fixed seeds (round seven):** 30 histories of 40 drawn steps (about 45 to 95 performed with the
-  macros, restores and convergence points), both implementations in lockstep with every comparison
-  after every step: 290 s alone (the faults script's baseline), within the budget of 300 s alone, with
-  little to spare; 542 s when another fuzzing run shared the machine. Round six's 23 seeds took 182 s
-  to 225 s alone. Inside the whole suite the fuzzing project runs beside the replication tests (about
-  15 minutes) and does not lengthen it: in round seven's final run the fuzzing project took 10 min 9 s
-  beside the replication tests' 15 min 23 s, and the whole suite, 1750 tests, 15 min 30 s.
+- **Fixed seeds (round eight):** the core set, 21 histories of 40 drawn steps with the shapes, both
+  implementations in lockstep with every comparison after every step, is what the suite runs: about
+  200 s to 240 s, measured while another run shared the machine (203 s in the test, 238 s as the faults
+  script's baseline). The budget is 300 s alone; the core holds every restore mode and every floor, so
+  CI's slower machine has some room. The extended set (90, 265) is run only by the faults script: core
+  and extended together took 281 s there. Round seven's 30 seeds took 290 s alone, which is why the set
+  was split. Inside the whole suite the fuzzing project runs beside the replication tests (about 15
+  minutes) and does not lengthen it; the final run's times are in round eight's report.
   (Round one's 28 seeds took 110 s alone, 5 min 45 s inside the whole suite, budget 150 s;
   the histories now restore, seed and converge much more, and cost about twice as much each.)
   The smoke run of the long entry point adds one history (about 5 s).
@@ -719,7 +710,8 @@ Which fixed seed holds what (round eight; the core set of the suite, chosen from
 seeds 1 to 150 that run clean with the shapes in and nothing excused: the fewest, cheapest per new
 counter first, that reach every counter of the gate's list a clean history reaches, every restore
 mode, a seed, backups of every age and the jobs after them; the extended set, run by the faults
-script besides, is empty: the core finds every fault run). What each holds that few others do:
+script besides, holds 90, which finds D2, and 265 (of seeds 151 to 300), which finds G3). What each
+holds that few others do:
 
 | Seed | Holds |
 |------|-------|
