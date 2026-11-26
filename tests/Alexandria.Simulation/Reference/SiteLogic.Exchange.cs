@@ -63,6 +63,9 @@ internal sealed record SeedPayload(
     /// <summary>The newest HLC the exporter holds: some rows (a label, say) show none, and the seeded site's adoption is stamped above it (T-5, R-1).</summary>
     public Hlc? Last { get; init; }
 
+    /// <summary>T-7: the creation time of the change at each cursor's watermark, which a seed's cursors carry.</summary>
+    public IReadOnlyDictionary<OriginStream, DateTimeOffset> CreatedAt { get; init; } = new Dictionary<OriginStream, DateTimeOffset>();
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -414,7 +417,7 @@ internal sealed partial class SiteLogic
             record.JudgedUnder = Build;
         }
 
-        var released = ReleaseDeferred();
+        var released = ReleaseDeferred(fromBuffer);
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
@@ -457,6 +460,19 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         var cursors = Streams().ToDictionary(s => s, s => Applied(s, buffered));
         cursors[CurrentStream] = new Sequence(Store.OwnSequence);
+        var created = new Dictionary<OriginStream, DateTimeOffset>();
+        foreach (var (stream, sequence) in cursors.Where(c => c.Value > Sequence.Zero))
+        {
+            if (Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == sequence)?.Envelope.CreatedAt is { } at)
+            {
+                created[stream] = at;
+            }
+            else if (Store.Cursors.TryGetValue(stream, out var kept) && kept.AppliedCreatedAt is { } keptAt)
+            {
+                created[stream] = keptAt;
+            }
+        }
+
         return new SeedPayload(
             Site,
             Rows(),
@@ -467,6 +483,7 @@ internal sealed partial class SiteLogic
             Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)))
         {
             Last = Store.LastHlc,
+            CreatedAt = created,
         };
     }
 

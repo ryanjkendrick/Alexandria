@@ -18,7 +18,7 @@ internal sealed partial class SiteLogic
         var fromBuffer = new List<DeliveredChange>();
         var applied = 0;
         stopped = false;
-        var released = ReleaseDeferred(fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
+        var released = ReleaseDeferred(fromBuffer, fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
         if (released.Count != 0)
         {
             Rejudge(null, fromBuffer, released);
@@ -289,11 +289,15 @@ internal sealed partial class SiteLogic
             .ToList();
         if (lost.Count != 0)
         {
-            alerts.Add(new Alert(AlertKind.LostHistory, true)
+            foreach (var byOrigin in lost.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
             {
-                Changes = new ValueSet<ChangeRef>(lost.Select(Ref)),
-                Subjects = new ValueSet<EntityRef>(lost.SelectMany(r => Recomputation.MissingDependencies(r.Envelope, existing))),
-            });
+                alerts.Add(new Alert(AlertKind.LostHistory, true)
+                {
+                    Origin = byOrigin.Key,
+                    Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref)),
+                    Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(r => Recomputation.MissingDependencies(r.Envelope, existing))),
+                });
+            }
         }
 
         alerts.AddRange(ClockAlerts(Rows()));
@@ -302,7 +306,7 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.SelfFenced, true));
         }
 
-        if (Store.DeregisteredByPeer)
+        if (Store.DeregisteredByPeer && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
         {
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));
         }
@@ -319,9 +323,16 @@ internal sealed partial class SiteLogic
             });
         }
 
+        // I-7: a puller that needs what its peer pruned learns it from the pruned-history check, at every handshake and at a restore or an enable.
+        var prunedPeers = Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).ToList();
         if (Store.RestoreStep == RestoreStep.PrunedHistory || Store.EnableRefusedAsPruned)
         {
-            alerts.Add(new Alert(AlertKind.PrunedHistory, true)); // Restore step 3: stands while the restore is stopped there.
+            prunedPeers.Add(Store.PrunedFrom);
+        }
+
+        foreach (var origin in prunedPeers.Distinct())
+        {
+            alerts.Add(new Alert(AlertKind.PrunedHistory, true) { Origin = origin });
         }
 
         foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.RefusedAsNotRegistered))

@@ -279,7 +279,17 @@ public sealed record ModelProfileView(
     Register<bool> IsRetired,
     Register<bool> IdentityVerified);
 
-public sealed record ProjectModelPolicyView(EntityRef Project, Register<bool> IsRestricted, Register<EntityRef?> DefaultProfile);
+/// <summary>
+/// A project's model policy: its registers and the coordinates the row records as its origin. The origin is part
+/// of the row (D-7): two sites can create the row (N-2), the creation from the lowest site identifier wins the
+/// coordinates (N-3), and a received creation that changes them and nothing else has altered the row and is
+/// recorded as applied (ruling of P0-17, finding 70).
+/// </summary>
+public sealed record ProjectModelPolicyView(EntityRef Project, Register<bool> IsRestricted, Register<EntityRef?> DefaultProfile)
+{
+    /// <summary>The coordinates the row records as its origin (N-3); the adapter of a product fills it in.</summary>
+    public Coordinates Origin { get; init; }
+}
 
 public sealed record ModelProfileAccessView(EntityRef Profile, Register<bool> IsRestricted);
 

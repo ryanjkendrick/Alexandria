@@ -532,6 +532,36 @@ PostgreSQL's orders of a uuid never decide anything. At an instance that has ado
 the figures about peers are not defined by the contract (decision 50); the product computes them
 without throwing (`UnadoptedInstanceTests`).
 
+**As built in P0-17 (the fuzzer's fifth round, decision 51).** An adoption whose incarnation call
+reached the peer merges what the peer says of the incarnations of every other site whose row the
+loaded rows hold, as an exchange merges it (`IncarnationMerge`, I-3, I-5, I-9): an isolated restore,
+which replays nothing, learns them there; a site whose row it does not hold teaches it nothing. The
+report raises the clock guard's alert (T-5) at every instance with an incarnation, whatever refuses
+its writes first: a clock set a day ahead at an instance in maintenance for its replay raises the
+jump, its read-only reason staying maintenance. A local publication of embeddings that would write
+no vector, the site holding that generation's vectors in that space already, is refused as invalid
+(`LocalWrite.RefusedWhileWriting`); one D-4's own rule would discard still publishes nothing. Two
+findings were the product's by the rules and are pinned, not changed: a change deferred for skew is
+judged before its later purge of the same stream (T-1, T-4, T-6), so it is applied, received whole,
+and the purge then reduces its log row to a stub (X-5); and a page's purge records one removal for
+each row it removes, a revision's stub row included (K-3, X-5, X-6). A received creation that
+changes only a row's origin coordinates is applied (D-7); the adapter fills the contract's
+`ProjectModelPolicyView.Origin` from `ProjectModelPolicyRow.Origin`. The round's tests are in
+`FuzzerRound5Tests`.
+
+The pruned-history alert names the peer whose history was pruned on every path that raises it: a
+restore or an enable stopped at step 3 names the registered peer its check asked, as an open site's
+alert names the peer whose report shows the stream it cannot serve. A received update of a site's own
+row whose incarnation registers hold its HLC already, as when the handshake merged the restored
+site's adoption first, is recorded as replayed (D-7, R-1): every row's registers already counted a
+field holding a write's HLC as that write arriving again, and the site row's incarnation registers,
+merged by I-5 rather than as fields, were the exception. When a restored or seeded site opens, after
+its replay, degraded, or once enabled after opening isolated, it writes its own row again
+(`OwnRowAgain`), with a fresh HLC above everything it replayed, where the row does not say what the
+site now is: its name, and the spaces its site-local roles serve (R-7, I-9; decision 51). Nothing
+reads a stale fact of a site's own row between its adoption and that write: the spaces a row says
+its site serves are read only for another site, and its incarnation registers follow I-5.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with

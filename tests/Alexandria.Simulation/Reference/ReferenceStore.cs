@@ -323,6 +323,12 @@ internal sealed class ReferenceStore
     /// <summary>I-7: a refused `replication enable` left the instance opened isolated, and the alert says why.</summary>
     public bool EnableRefusedAsPruned { get; set; }
 
+    /// <summary>I-7: the peer whose pruned history made the last restore or enable refuse.</summary>
+    public SiteId? PrunedFrom { get; set; }
+
+    /// <summary>I-6: the operator gave the acknowledgement to open degraded when the restore started.</summary>
+    public bool AcknowledgedDegraded { get; set; }
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -387,6 +393,8 @@ internal sealed class ReferenceStore
         Forgeries = Forgeries,
         IsolatedRestore = IsolatedRestore,
         EnableRefusedAsPruned = EnableRefusedAsPruned,
+        PrunedFrom = PrunedFrom,
+        AcknowledgedDegraded = AcknowledgedDegraded,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditStored = new(AuditStored),
@@ -446,6 +454,8 @@ internal sealed class ReferenceStore
         Forgeries = other.Forgeries;
         IsolatedRestore = other.IsolatedRestore;
         EnableRefusedAsPruned = other.EnableRefusedAsPruned;
+        PrunedFrom = other.PrunedFrom;
+        AcknowledgedDegraded = other.AcknowledgedDegraded;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditStored = other.AuditStored;

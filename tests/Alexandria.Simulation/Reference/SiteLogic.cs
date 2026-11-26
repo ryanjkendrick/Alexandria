@@ -44,7 +44,12 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             rows = rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
         }
 
-        // I-3: when a site learns that an incarnation of another site is retired, its copy of that site's row says so.
+        return WithLearnedIncarnations(rows);
+    }
+
+    /// <summary>I-3: when a site learns that an incarnation of another site is retired, its copy of that site's row says so, whichever change taught it.</summary>
+    private RegisterState WithLearnedIncarnations(RegisterState rows)
+    {
         if (Store.Retired.Count != 0 && rows.SiteRows.Count != 0)
         {
             rows = rows with
@@ -382,6 +387,19 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         var after = Recomputation.Registers([.. prefix, record], Store.BaseRows);
+
+        // D-7, R-1 (ruling of P0-17, finding 94): a site's row is judged as the receiver shows it, with what a handshake taught it of incarnations (I-3).
+        // An update that alters nothing of that is replayed where its HLC equals one the row holds, and is superseded otherwise.
+        if (kind == "Site" && !isCreation)
+        {
+            var shownBefore = WithLearnedIncarnations(before);
+            var shownAfter = WithLearnedIncarnations(after);
+            if (shownBefore.SiteRows.Equals(shownAfter.SiteRows))
+            {
+                return (HoldsHlc(shownAfter, change) ? ChangeDisposition.Replayed : ChangeDisposition.Superseded, after);
+            }
+        }
+
         if (!before.Equals(after))
         {
             return (ChangeDisposition.Applied, after);
@@ -456,6 +474,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                 && (d.ProjectId.Hlc == hlc || d.Title.Hlc == hlc || d.FolderPath.Hlc == hlc || d.RestoreHlc == hlc || d.Deletes.Any(x => x.DeletedHlc == hlc)),
             "Attachment" => rows.Attachments.TryGetValue(id, out var a) && (a.RestoreHlc == hlc || a.Deleted?.DeletedHlc == hlc),
             "Principal" => rows.Principals.TryGetValue(id, out var u) && (u.DisplayName.Hlc == hlc || u.IsDisabled.Hlc == hlc),
+            "Site" => rows.SiteRows.TryGetValue(new SiteId(id.Value), out var site) && (site.CurrentIncarnationHlc == hlc || site.ServedEmbeddingSpaces.Hlc == hlc),
+            "ModelProfile" => rows.ModelProfiles.TryGetValue(id, out var profile) && (profile.IsRetired.Hlc == hlc || profile.IdentityVerified.Hlc == hlc),
+            "ProjectModelPolicy" => rows.ProjectModelPolicies.TryGetValue(id, out var policy) && (policy.IsRestricted.Hlc == hlc || policy.DefaultProfile.Hlc == hlc),
+            "ModelProfileAccess" => rows.ModelProfileAccess.TryGetValue(id, out var access) && access.IsRestricted.Hlc == hlc,
             "LocalCredential" => rows.Credentials.TryGetValue(id, out var c)
                 && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc),
             "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>

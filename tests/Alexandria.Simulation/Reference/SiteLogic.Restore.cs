@@ -7,7 +7,7 @@ namespace Alexandria.Simulation.Reference;
 // enabling of replication, with the high-water mark of the replay, and the open check.
 
 /// <summary>What the read-only incarnation call answered: the peer's incarnations and its wall clock (T-5, I-6).</summary>
-internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall);
+internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateTimeOffset Wall, SiteId Peer);
 
 internal sealed partial class SiteLogic
 {
@@ -234,7 +234,7 @@ internal sealed partial class SiteLogic
         Store.BaseRows = seed.Rows;
         foreach (var (stream, sequence) in seed.Cursors)
         {
-            Store.Cursors[stream] = new CursorRecord(sequence, sequence > Sequence.Zero ? Now : null); // T-7: a seed carries no creation time; the import is the time the cursor keeps.
+            Store.Cursors[stream] = new CursorRecord(sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null); // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries.
         }
 
         foreach (var (site, incarnation, hlc) in seed.Current)
@@ -298,12 +298,14 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         Store.EnableRefusedAsPruned = false;
+        Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
         if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
+            Store.PrunedFrom = peer.Peer;
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
         }
 
@@ -340,6 +342,7 @@ internal sealed partial class SiteLogic
 
         if (peer is null && !HasPeer())
         {
+            WriteOwnRowIfStale();
             Store.Mode = SiteMode.Open;
             Store.RestoreStep = RestoreStep.Open;
             return new RestoreReport(Context.Instance, RestoreStep.Open) { Incarnation = incarnation };
@@ -349,6 +352,7 @@ internal sealed partial class SiteLogic
         {
             if (restore.OpenDegradedIfUnreachable)
             {
+                WriteOwnRowIfStale();
                 Store.Mode = SiteMode.OpenDegraded;
                 Store.RestoreStep = RestoreStep.OpenDegraded;
                 return new RestoreReport(Context.Instance, RestoreStep.OpenDegraded) { Incarnation = incarnation };
@@ -383,6 +387,7 @@ internal sealed partial class SiteLogic
         if (peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
         {
             Store.EnableRefusedAsPruned = true;
+            Store.PrunedFrom = peer.Peer;
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = Store.Incarnation };
         }
 
@@ -459,6 +464,15 @@ internal sealed partial class SiteLogic
         {
             // The peer could not be reached when the replay began: its sequences are known from the first exchange since.
             var peers = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList();
+            if (peers.Count == 0 && Store.PendingAdoption is null && Store.AcknowledgedDegraded)
+            {
+                // I-6: the operator's acknowledgement, given when the restore started, opens it degraded once it is completed.
+                WriteOwnRowIfStale();
+                Store.Mode = SiteMode.OpenDegraded;
+                Store.RestoreStep = RestoreStep.OpenDegraded;
+                return Report(RestoreStep.OpenDegraded);
+            }
+
             if (peers.Count == 0)
             {
                 Store.RestoreStep = RestoreStep.Replaying;
@@ -466,6 +480,7 @@ internal sealed partial class SiteLogic
             }
 
             CaptureHighWaterMark(peers.SelectMany(p => p.ReportedHeads));
+            AddLoadedMarks(); // I-7: the mark holds what the loaded rows hold at every capture (ruling of P0-17, finding 87).
             Store.HwmUnknown = false;
         }
 
@@ -489,8 +504,40 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
+        WriteOwnRowIfStale();
         Store.Mode = SiteMode.Open;
         Store.RestoreStep = RestoreStep.Open;
         return Report(RestoreStep.Open);
+    }
+
+    /// <summary>
+    /// R-7, I-9 (ruling of P0-17, finding 94): when a restored or seeded site opens, after a replay, degraded, or isolated and then enabled, it writes
+    /// its own row again, with a fresh HLC above everything it replayed, if and only if the row does not already say what the site now is: its
+    /// incarnation and the spaces it serves. The test is on the row's content. Where the site may not write at that moment (its clock is
+    /// uncorroborated, it is fenced) it writes nothing then. The write carries no actor.
+    /// </summary>
+    private void WriteOwnRowIfStale()
+    {
+        if (ReadOnlyRefusal(true, true) is not null)
+        {
+            return;
+        }
+
+        var served = Store.Spaces.Values.Where(Serves).Select(x => x.Space).ToHashSet();
+        if (Rows().SiteRows.TryGetValue(Site, out var row) && row.CurrentIncarnation == Store.Incarnation && row.ServedEmbeddingSpaces.Value.ToHashSet().SetEquals(served))
+        {
+            return;
+        }
+
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
+        tx.Add(
+            EntityKind.Site,
+            new EntityId(Site.Value),
+            OperationKind.Update,
+            SiteBody(
+                Store.Incarnation!.Value,
+                Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence)),
+                Store.Spaces.Values.Where(Serves).Select(s => s.Space).OrderBy(s => s)),
+            noActor: true);
     }
 }

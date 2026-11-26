@@ -44,6 +44,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         await context.Interleaving.Yield();
         var copy = _store.Clone();
         var logic = new SiteLogic(context, copy);
+        var counterBefore = (copy.RunTimeBase, copy.AwakeAtStart);
+        var committedBefore = Fingerprint(copy);
         logic.Checkpoint();
         var result = work(logic);
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
@@ -51,9 +53,19 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.NoteWaiting();
         logic.LearnPending();
         logic.SyncCursorTimes();
+        if (Fingerprint(copy) == committedBefore)
+        {
+            // K-2: the counter is stored with every transaction the site commits and when its service stops; a transaction that
+            // committed nothing (a refused write, an observation) stores nothing, and the counter stays as last stored.
+            (copy.RunTimeBase, copy.AwakeAtStart) = counterBefore;
+        }
+
         _store.CopyFrom(copy);
         return result;
     }
+
+    private static (int Records, long OwnSequence, long Received, long Seen, int Peers, int Receipts, SiteMode Mode, RestoreStep? Step) Fingerprint(ReferenceStore store) =>
+        (store.Records.Count, store.OwnSequence, store.Cursors.Values.Sum(c => c.Received.Value), store.Peers.Values.Sum(p => p.LastSuccessAt?.UtcTicks ?? 0), store.Peers.Count, store.Receipts.Count, store.Mode, store.RestoreStep);
 
     private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
 
@@ -298,7 +310,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         return (new PeerAnswer(
             [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
-            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero)), false);
+            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
+            PeerSite(peer.Peer)), false);
     }
 
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)

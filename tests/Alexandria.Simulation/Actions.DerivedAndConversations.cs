@@ -71,7 +71,9 @@ public sealed record PublishGeneration(
 /// set computed before the site learned its text lost (G-3, D-4). Vectors are generated from
 /// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ. It is what the site's embedding
 /// job would do, and the job embeds only in a space the site serves, active or warming (G-6): into
-/// any other space it is refused as invalid (ruling of P0-17, finding 68).
+/// any other space it is refused as invalid (ruling of P0-17, finding 68). It is refused as invalid too
+/// when it would write no vector: where the site already holds the vectors of that generation in that
+/// space for the same output hash, a local publication adds nothing a query could use (D-4; finding 85).
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
 public sealed record PublishEmbeddings(
