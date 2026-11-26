@@ -39,7 +39,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Transactions: work on a copy of the store, commit it when the work succeeds ---------------------
 
-    private async Task<T> Transact<T>(Func<SiteLogic, T> work)
+    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null)
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
@@ -53,7 +53,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.NoteWaiting();
         logic.LearnPending();
         logic.SyncCursorTimes();
-        if (Fingerprint(copy) == committedBefore)
+        if (Fingerprint(copy) == committedBefore && !(storesWhen?.Invoke(result) ?? false))
         {
             // K-2: the counter is stored with every transaction the site commits and when its service stops; a transaction that
             // committed nothing (a refused write, an observation) stores nothing, and the counter stays as last stored.
@@ -167,6 +167,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         if (Observe(l => l.Store.Peers.TryGetValue(PeerSite(responder.Peer), out var held) && held.Status == PeerStatus.Deregistered))
         {
             return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
+        }
+
+        if (Observe(l => l.Store.NotAdopted))
+        {
+            return new PullHandshake(ExchangeResult.Unreachable); // decision 51 (86): an instance refused by the pruned-history check takes part in no exchange.
         }
 
         var request = Observe(l => l.Request("Pull"));
@@ -283,7 +288,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var json = Wire.Read(request);
         var kind = (string)json["Kind"]!;
         var answer = kind == "Pull"
-            ? await Transact(l => l.Respond(caller, json))
+            ? await Transact(l => l.Respond(caller, json), a => (string)a["Result"]! is not ("NotRegistered" or "Deregistered")) // K-2, decision 52 (106): serving a pull records the puller's report, a site-local transaction that stores the counter.
             : Observe(l => l.Respond(caller, json));
         return Wire.Message(answer);
     }

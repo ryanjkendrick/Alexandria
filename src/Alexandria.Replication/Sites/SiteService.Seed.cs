@@ -184,12 +184,16 @@ public sealed partial class SiteService
                 },
                 cancellationToken);
 
-            // No incarnation yet (I-9); the clock starts at the HLC the rows were exported under (T-3).
+            // No incarnation yet (I-9); the clock starts at the HLC the rows were exported under (T-3),
+            // and the alert of an HLC ahead names its origin, the exporter's clock where it was ahead,
+            // until an event gives the site's HLC a later physical time (T-8; decision 52, the
+            // fuzzer's 108).
             return TransactionEnd<bool>.Committed(true, new SiteCounter
             {
                 Site = self,
                 NextSequence = new Sequence(1),
                 LastHlc = seed.Clock,
+                ClockAheadOrigin = seed.Clock?.Site,
                 RunTime = RunningTime.Zero,
             });
         }

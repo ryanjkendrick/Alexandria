@@ -239,6 +239,7 @@ internal sealed partial class SiteLogic
                 if (!record.Own && record.Disposition is null)
                 {
                     record.Disposition = ChangeDisposition.NoOpPurged;
+                    record.Deferred = false; // X-2, decision 51 (95), decision 52 (111): the purge check comes first, so a change it makes a no-op is no longer deferred for skew.
                     left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition });
                 }
 
