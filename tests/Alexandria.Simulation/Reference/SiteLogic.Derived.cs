@@ -813,10 +813,11 @@ internal sealed partial class SiteLogic
             var ranked = RankedGenerations(rows, group.Key.Source).Reverse().ToList();
             if (ranked.FirstOrDefault(g => FullyEmbedded(g.Generation.Id, group.Key.Space)) is { } newest)
             {
-                foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).ToList())
+                foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList())
                 {
                     Store.Vectors.Remove(key);
                     Store.VectorGeneration.Remove(key);
+                    Store.RemovalLog.Add(new RowRemoval("Embedding", RemovalKind.DerivedRows) { Row = new EntityRef(EntityKind.Embedding, key.Chunk) }); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
                 }
             }
         }
