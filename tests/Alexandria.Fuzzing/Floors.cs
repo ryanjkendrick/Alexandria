@@ -99,6 +99,17 @@ public static class Floors
         ["Job Retention after a restore or a seed"] = 11,
         ["Job ChangeLogPruning after a restore or a seed"] = 10,
 
+        // Reached since round seven by the seeds added for them (75, 7, 73, 48, 137).
+        ["Alert ClockUncorroborated"] = 25,
+        ["Refusal ReadOnly/ClockUncorroborated"] = 4,
+        ["Exchange PullerStopped"] = 1,
+        ["D-7 NoOpPurged"] = 1,
+        ["D-7 buffered UnknownOperation"] = 1,
+        ["Buffer entered UnknownOperation"] = 1,
+        ["Buffer left UnknownOperation"] = 1,
+        ["Alert BufferedUnknown"] = 25,
+        ["D-4 deferred before judgement (ClockSkew)"] = 2,
+
         // Jobs.
         ["X-3 retention purged"] = 1,
         ["K-1 pruned"] = 16,

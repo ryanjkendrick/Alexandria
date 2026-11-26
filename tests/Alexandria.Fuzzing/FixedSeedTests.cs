@@ -19,10 +19,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// every mode of restore (rejoining and isolated, through and stopped before the replay and completed
     /// later, replacing the instance and beside it), seeds, backups under a day, up to 90 days and over 90
     /// days old, retention and pruning run after a restore or a seed, an instance opened degraded and one
-    /// refused by the pruned-history check (docs/implementation/fuzzer.md says which holds what); the
-    /// others, the cheaper of round one's set, hold the content, purge, derived and clock families.
+    /// refused by the pruned-history check (docs/implementation/fuzzer.md says which holds what). The next
+    /// seven were added in round seven: 42 finds the fault C1, 67 the fault D2, and 75, 7, 73, 48 and 137
+    /// reach the uncorroborated clock, a stopped puller, a change buffered as unknown, a no-op for a
+    /// purged scope and an embedding set deferred before judgement. The others, the cheaper of round
+    /// one's set, hold the content, purge, derived and clock families.
     /// </summary>
-    public static readonly ulong[] Seeds = [93, 24, 8, 89, 37, 35, 32, 5, 13, 20, 23, 31, 33, 36, 41, 69, 78, 70, 84, 87, 90, 106, 117];
+    public static readonly ulong[] Seeds = [93, 24, 8, 89, 37, 35, 32, 42, 67, 75, 7, 73, 48, 137, 5, 13, 20, 23, 31, 33, 36, 41, 69, 70, 78, 84, 87, 90, 106, 117];
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
