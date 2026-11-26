@@ -45,6 +45,17 @@ public sealed class Names
     /// </summary>
     public Dictionary<Guid, (long From, long Delta)> Shifts { get; } = [];
 
+    /// <summary>
+    /// Coordinates and HLCs printed as a token instead (finding 112): the purges of one expunge of
+    /// several entities, which X-4 orders by identifier. Each implementation mints its own identifiers
+    /// for entities a history creates, so which purge takes which coordinates differs between the
+    /// worlds; the order is checked inside each world (invariant X-4) and not across them.
+    /// </summary>
+    public Dictionary<Coordinates, string> BlurredCoordinates { get; } = [];
+
+    /// <inheritdoc cref="BlurredCoordinates"/>
+    public Dictionary<Hlc, string> BlurredHlcs { get; } = [];
+
     public long Shift(Guid? incarnation, long sequence) =>
         incarnation is { } i && Shifts.TryGetValue(i, out var shift) && sequence >= shift.From ? sequence + shift.Delta : sequence;
 }
@@ -149,13 +160,14 @@ public static partial class Canon
 {
     /// <summary>
     /// Lists whose order the contract fixes, by declaring type and property: the changes a write
-    /// logs, in its "Logs:" order; the purges of an expunge and of a retention run, in the order
-    /// they were applied; a message's prompt sources and citations. Every other list is sorted.
+    /// logs, in its "Logs:" order; the purges of a retention run, in the order they were applied;
+    /// a message's prompt sources and citations. Every other list is sorted, the purges of an
+    /// expunge among them: their order follows identifiers each implementation mints as its own
+    /// (finding 112), and is checked inside each world instead.
     /// </summary>
     private static readonly HashSet<string> s_ordered =
     [
         "WriteOutcome`1.Changes",
-        "ExpungeResult.Purged",
         "JobReport.PurgesIssued",
         "MessageView.PromptSources",
         "MessageView.Citations",
@@ -284,6 +296,10 @@ public static partial class Canon
                 return t.ToString("c", CultureInfo.InvariantCulture);
             case RunningTime r:
                 return "rt" + r.Elapsed.ToString("c", CultureInfo.InvariantCulture);
+            case Hlc h when names.BlurredHlcs.TryGetValue(h, out var token):
+                return $"{token}@{names.Of(h.Site.Value)}/{names.Of(h.Incarnation.Value)}";
+            case Coordinates c when names.BlurredCoordinates.TryGetValue(c, out var token):
+                return $"{names.Of(c.Origin.Value)}/{names.Of(c.Incarnation.Value)}#{token}";
             case Hlc h:
                 return h.PhysicalMilliseconds == names.BuildMilliseconds
                     ? $"t0@{names.Of(h.Site.Value)}/{names.Of(h.Incarnation.Value)}"

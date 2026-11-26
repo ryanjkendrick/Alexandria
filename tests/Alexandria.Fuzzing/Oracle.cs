@@ -244,10 +244,12 @@ public static class Oracle
             if (Compare(Comparisons.Invariants))
             {
                 await CheckInvariants(product, step, p);
+                await CheckExpungeOrder(product, step, p);
                 CheckRetention(product, step.Id, beforeP, p.Outcome);
                 if (model is not null)
                 {
                     await CheckInvariants(model, step, m!);
+                    await CheckExpungeOrder(model, step, m!);
                     CheckRetention(model, step.Id, beforeM, m!.Outcome);
                 }
             }
@@ -260,6 +262,7 @@ public static class Oracle
 
             if (_cross && model is not null)
             {
+                await PairExpunge(step, p, m!);
                 await PairOutcomes(p, m!);
                 await PairObservations();
                 await CompareWorlds(step, p, m!);
@@ -660,6 +663,88 @@ public static class Oracle
             lines.Select(l => l.Split(['[', ' ', '='], 2)[0]).FirstOrDefault() ?? "?";
 
         // ---- Comparison 2: product against model --------------------------------------------------
+
+        /// <summary>
+        /// Finding 112: the purges of one expunge of several entities are paired by the entity each
+        /// purges, not by their place, and their coordinates and HLCs print as one token per expunge.
+        /// X-4 orders them by identifier, and each implementation mints its own identifiers for the
+        /// entities a history creates; the order is checked in each world (<see cref="CheckExpungeOrder"/>).
+        /// </summary>
+        private async Task PairExpunge(Step step, StepResult p, StepResult m)
+        {
+            if (step is not ExpungeStep expunge
+                || p.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } po
+                || m.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } mo
+                || product.Site(expunge.Site) is not { } site)
+            {
+                return;
+            }
+
+            var pPurges = await PurgesOf(product, site, po);
+            var mPurges = await PurgesOf(model!, site, mo);
+            if (pPurges.Count < 2 || pPurges.Count != mPurges.Count)
+            {
+                return;
+            }
+
+            var token = "x" + step.Id.ToString(CultureInfo.InvariantCulture);
+            foreach (var pp in pPurges)
+            {
+                var name = _pairing.Product.Of(pp.EntityId.Value);
+                if (name != "?" && mPurges.FirstOrDefault(mp => _pairing.Model.Of(mp.EntityId.Value) == name) is { } partner)
+                {
+                    _pairing.Pair(pp.Id.Value, partner.Id.Value);
+                }
+            }
+
+            foreach (var (purges, names) in new[] { (pPurges, _pairing.Product), (mPurges, _pairing.Model) })
+            {
+                foreach (var purge in purges)
+                {
+                    names.BlurredCoordinates[purge.Coordinates] = token;
+                    names.BlurredHlcs[purge.Hlc] = token;
+                }
+            }
+        }
+
+        private static async Task<List<ChangeEnvelope>> PurgesOf(WorldRun world, SiteRef site, WriteOutcome<ExpungeResult> outcome)
+        {
+            var ids = outcome.Changes.Select(c => c.Id).ToHashSet();
+            return [.. (await world.Observe.Log(site)).Changes.Select(c => c.Envelope)
+                .Where(e => ids.Contains(e.Id) && e.Operation == OperationKind.Purge)
+                .OrderBy(e => e.Coordinates.Sequence.Value)];
+        }
+
+        /// <summary>
+        /// Invariant X-4 (decision 50, finding 75): an expunge of a project purges the pages it holds, then the
+        /// documents, each kind in ascending order of identifier (as RFC 9562 byte strings, which is the
+        /// order of the canonical text), then the project.
+        /// </summary>
+        private async Task CheckExpungeOrder(WorldRun world, Step step, StepResult result)
+        {
+            if (step is not ExpungeStep expunge
+                || result.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } outcome
+                || world.Site(expunge.Site) is not { } site
+                || !expunge.Targets.Any(t => world.Entities.TryGetValue(t, out var e) && e.Kind == EntityKind.Project))
+            {
+                return;
+            }
+
+            var purges = await PurgesOf(world, site, outcome);
+            static int Rank(EntityKind kind) => kind == EntityKind.Page ? 0 : kind == EntityKind.Document ? 1 : 2;
+            for (var i = 1; i < purges.Count; i++)
+            {
+                var (a, b) = (purges[i - 1], purges[i]);
+                var (ra, rb) = (Rank(a.EntityType), Rank(b.EntityType));
+                var wrong = ra > rb || (ra == rb && ra < 2 && string.CompareOrdinal(a.EntityId.Value.ToString("D"), b.EntityId.Value.ToString("D")) > 0);
+                if (wrong)
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} X-4 an expunge purged out of order", step.Id,
+                        $"{site} purged {a.EntityType}:{a.EntityId.Value:D} before {b.EntityType}:{b.EntityId.Value:D}"));
+                    return;
+                }
+            }
+        }
 
         private async Task PairOutcomes(StepResult p, StepResult m)
         {
