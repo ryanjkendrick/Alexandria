@@ -294,7 +294,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
-        Transact(l => l.ReceiveForged(original, forgery));
+        Observe(l => l.Store.NotAdopted)
+            ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118): an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
+            : Transact(l => l.ReceiveForged(original, forgery));
 
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 

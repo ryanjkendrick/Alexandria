@@ -130,6 +130,9 @@ internal sealed partial class SiteLogic
         Store.NotAdopted = false;
         if (lastLoaded is { } loaded)
         {
+            // T-8, decision 52 (108), decision 53 (115): at a load the name is the site written in the highest HLC the loaded rows hold, when that HLC is ahead of the
+            // wall clock at the load, whatever raised it; what the earlier instance remembered is not carried over. One rule for a restore and for a seed.
+            Store.ClockAheadOrigin = loaded.PhysicalMilliseconds > WallMilliseconds ? loaded.Site : null;
             AdvanceTo(loaded); // T-5, R-1: the adoption is stamped above every HLC the loaded rows hold.
         }
 

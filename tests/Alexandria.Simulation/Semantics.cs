@@ -279,11 +279,18 @@
 //     then its origin is named, until a later event of this list;
 //   - a load counts likewise: if the highest HLC the loaded rows hold is ahead of the site's wall
 //     clock at the load, its origin is named (a site seeded from an exporter whose clock was ahead
-//     names the exporter);
+//     names the exporter). The name is the site written in that HLC, whatever raised it: a load does
+//     not ask whether the change that carries the highest HLC raised the physical time or only the
+//     counter when the earlier instance took it, and it does not carry over what the earlier
+//     instance remembered. One rule for a restore and for a seed (finding 115);
 //   - the site's own stamp that is ahead of its wall clock when made names the site;
 //   - where the site's HLC is ahead only because its wall clock was set back afterwards, and none of
 //     the above put it there, the site names itself;
 //   - an event that raises only the logical counter changes nothing in who is named.
+// - A request or an answer refused for the rule version records the peer's rule versions, so that the
+//   alert of P-9 can stand, and nothing else of what it reports: not its applied watermarks, heads or
+//   incarnations. Replication with that peer is refused as for a protocol mismatch, and what such a
+//   message says beyond its versions is not read (P-9; finding 113).
 // - A site waits for an origin's vectors only while the origin's own row says it serves the space
 //   (`Site.ServedEmbeddingSpaces`, which each site writes about itself, R-7), the origin has been
 //   reached within the timeout, and the grace period has not run; an origin that does not serve the
