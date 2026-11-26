@@ -184,4 +184,97 @@ public sealed class FuzzRoundSevenModelTests
             }
         }
     }
+
+    // ---- 117, the reconciler's removals: K-3, decision 53 --------------------------------------------
+
+    // g1 and g2 of one source are published and embedded at a site that serves the space; the reconciler removes the vectors of g1, which is no longer semantically active,
+    // and records the removal of each as a removal of derived rows.
+    [RuleFact("K-3", "G-6")]
+    public async Task F117_the_reconciler_records_the_removal_of_the_vectors_of_a_generation_that_is_no_longer_semantically_active()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var g1 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("old first", "old second"), extractor: 1)).Value;
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g1.Generation, d.Space);
+        var g2 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("new first", "new second"), extractor: 2)).Value;
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g2.Generation, d.Space);
+        var oldVectors = (await VectorsOf(w, w.A, d.Space, g1.OutputHash)).Select(v => v.Chunk).ToList();
+        AssertSetup(oldVectors.Count == 2, "A to hold g1's two vectors until a job runs");
+
+        await w.RunJob(w.A, SiteJob.EmbeddingReconciler);
+
+        Assert.Empty(await VectorsOf(w, w.A, d.Space, g1.OutputHash));
+        var removals = (await w.Removals(w.A)).Where(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Embedding).Select(r => r.Row!.Value.Id).ToList();
+        Assert.Equal(oldVectors.OrderBy(i => i), removals.OrderBy(i => i));
+    }
+
+    // ---- 113, the other direction: P-9 --------------------------------------------------------------
+
+    // Seed 47: B is on rules 2 with minimum 2 and seeded from A, whose rules are 1. A pulls from B and B refuses the request for the rule version. B keeps A's rule versions, so that
+    // the alert stands and names A, and nothing else of the request: no acknowledgement and no heads.
+    [RuleFact("P-9")]
+    public async Task F113_a_responder_that_refuses_a_request_for_the_rule_version_keeps_only_the_callers_rule_versions()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        await w.Settle();
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+        var seeded = (await w.SeedFrom(await w.ExportSeed(w.A), w.B)).Instance;
+
+        (await w.Pull(w.A, seeded)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        var peer = Assert.Single((await w.Replication(seeded)).Peers);
+        Assert.Empty(peer.AcknowledgedWatermarks);
+        Assert.Empty(peer.ReportedHeads);
+        Assert.Equal(RuleVersion.One, peer.ReportedRules!.Value.Current);
+        Assert.Equal(siteA, Assert.Single((await w.Report(seeded)).AssertAlertActive(AlertKind.PeerBelowMinimumRuleVersion)).Origin);
+    }
+
+    // The same, where the responder already holds an acknowledgement from an earlier accepted request: the refused request, which would carry a later one, replaces nothing.
+    [RuleFact("P-9")]
+    public async Task F113_a_refused_request_replaces_no_acknowledgement_the_responder_holds()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var streamB = await w.CurrentStream(w.B);
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "ops", "ops"))).Value;
+        await w.Pull(w.A, w.B);
+        await w.Pull(w.A, w.B);
+        var held = (await w.Replication(w.B)).Peers.Single().AcknowledgedWatermarks[streamB];
+        var page = await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page", "text"));
+        await w.Pull(w.A, w.B);
+        AssertSetup(held < page.Changes[^1].Coordinates.Sequence, "the held acknowledgement to be below what A has applied now");
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        Assert.Equal(held, (await w.Replication(w.B)).Peers.Single().AcknowledgedWatermarks[streamB]);
+    }
+
+    // ---- 114, keeping: G-6, decision 44 ---------------------------------------------------------------
+
+    // A seeded site not yet told what it serves keeps the chunks and vectors its seed carried through the reconciler and chunk collection past the minimum age, and reports no generation
+    // semantically active; once told that it serves the space, the generation is semantically active there.
+    [RuleFact("G-6")]
+    public async Task F114_a_seeded_site_not_told_what_it_serves_keeps_what_its_seed_carried_and_selects_nothing_until_told()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A);
+        var g = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("chunk one", "chunk two"))).Value;
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g.Generation, d.Space);
+        var key = new SourceInSpace(d.Revision, d.Space);
+        var seeded = (await w.SeedFrom(await w.ExportSeed(w.A), w.B)).Instance;
+        AssertSetup((await VectorsOf(w, seeded, d.Space, g.OutputHash)).Count == 2, "the seeded site to hold the seed's two vectors");
+
+        await w.Elapse(TimeSpan.FromSeconds(7862400));
+        await w.RunJob(seeded, SiteJob.EmbeddingReconciler);
+        await w.RunJob(seeded, SiteJob.ChunkCollection);
+
+        await AssertChunksHeld(w, seeded, g.Generation, g.OutputHash);
+        Assert.Equal(2, (await VectorsOf(w, seeded, d.Space, g.OutputHash)).Count);
+        Assert.Empty((await w.Derived(seeded)).SemanticallyActive);
+
+        await w.ActAssertCommitted(new SetEmbeddingRole(seeded, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Active));
+
+        Assert.Equal(g.Generation, (await w.Derived(seeded)).SemanticallyActive[key]);
+    }
 }
