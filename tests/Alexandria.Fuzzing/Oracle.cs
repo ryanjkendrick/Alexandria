@@ -366,6 +366,40 @@ public static class Oracle
             }
         }
 
+        /// <summary>
+        /// The shapes of restores the fixed seeds must hold (round six): each mode with and without replacing
+        /// the instance, backups of several ages, and the retention jobs run after a restore or a seed.
+        /// </summary>
+        private async Task CountRestoreShapes(WorldRun world, Step step, Coverage coverage)
+        {
+            switch (step)
+            {
+                case TakeBackupStep take when world.Site(take.Site) is { } site && await world.IsRunning(site):
+                    _backupTaken[(world.Implementation, take.Sym)] = (await world.Observe.Replication(site)).Clocks.WallClock;
+                    break;
+                case RestoreBackupStep restore:
+                    coverage.Count($"Restore mode {(restore.Rejoin ? "rejoining" : "isolated")}, {(restore.Stop ? "stopped before the replay" : "through")}, {(restore.Replace ? "replacing" : "beside")}");
+                    if (_backupTaken.TryGetValue((world.Implementation, restore.Backup), out var taken)
+                        && world.BackupSite(restore.Backup) is { } name && world.Site(name) is { } restored && await world.IsRunning(restored))
+                    {
+                        var age = (await world.Observe.Replication(restored)).Clocks.WallClock - taken;
+                        coverage.Count("Restore of a backup aged " + (age < TimeSpan.FromDays(1) ? "under a day" : age < TimeSpan.FromDays(90) ? "a day to 90 days" : "over 90 days"));
+                    }
+
+                    _restored.Add(world.Implementation);
+                    break;
+                case SeedSiteStep:
+                    _restored.Add(world.Implementation);
+                    break;
+                case RunJobStep { Job: SiteJob.Retention or SiteJob.ChangeLogPruning } job when _restored.Contains(world.Implementation):
+                    coverage.Count($"Job {job.Job} after a restore or a seed");
+                    break;
+            }
+        }
+
+        private readonly Dictionary<(Implementation, string), DateTimeOffset> _backupTaken = [];
+        private readonly HashSet<Implementation> _restored = [];
+
         private static string Describe(SimulationAction? action) => action is null ? "(no action)" : Canon.Render(action, Names.Identity);
 
         // ---- Performing -------------------------------------------------------------------------
@@ -388,6 +422,11 @@ public static class Oracle
                 result = new StepResult(null) { Error = e };
             }
 
+            if (result.Skipped is null && result.Error is null)
+            {
+                await CountRestoreShapes(world, step, coverage);
+            }
+
             if (result.Skipped is not null)
             {
                 coverage.Count("Skipped steps");
@@ -398,6 +437,14 @@ public static class Oracle
                 else if (result.Skipped.Contains("F73", StringComparison.Ordinal))
                 {
                     coverage.Count("Excluded F73: a rejoining restore whose only peer waits to be seeded");
+                }
+                else if (result.Skipped.Contains("F104", StringComparison.Ordinal))
+                {
+                    coverage.Count("Excluded F104: embeddings for a source that is not embeddable");
+                }
+                else if (result.Skipped.Contains("F105", StringComparison.Ordinal))
+                {
+                    coverage.Count("Excluded F105: an exchange or completion of an instance with no incarnation");
                 }
             }
 
@@ -524,7 +571,7 @@ public static class Oracle
                 foreach (var (site, state) in await Running())
                 {
                     var peer = world.Site(site.Name == "A" ? "B" : "A")!;
-                    if (state.Mode == SiteMode.Maintenance)
+                    if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
                         await Do(Pull.Everything(site, peer));
                         await Do(new CompleteRestore(site));
@@ -585,7 +632,7 @@ public static class Oracle
 
                 foreach (var (site, state) in await Running())
                 {
-                    if (state.Mode == SiteMode.Maintenance)
+                    if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
                         var peer = world.Site(site.Name == "A" ? "B" : "A")!;
                         await Do(Pull.Everything(site, peer));
@@ -886,23 +933,19 @@ public static class Oracle
             };
 
         /// <summary>
-        /// Derived rows as compared (exclusion E8): of the generations, only those lexically active for a
-        /// current and live source, which G-6 says a site keeps; a site may keep the chunks of others longer, as G-6 allows ("A site may keep more than this
-        /// rule asks"), and the claim is over selection.
+        /// Derived rows as compared: all of them but a vector's content. Exclusion E8 (only generations
+        /// lexically active for a current and live source) was dropped in round six: decision 51 has an
+        /// applied publication store its chunks whatever its rank, and the one difference it still hid is
+        /// finding 101, excused by name.
         /// </summary>
-        private static readonly bool WithoutE8 = Environment.GetEnvironmentVariable("ALEXANDRIA_FUZZ_E8") == "off";
-
         private static async Task<DerivedDataState> DerivedView(WorldRun world, SiteRef site)
         {
             var derived = await world.Observe.Derived(site);
-            var active = (await world.Observe.State(site)).Projections.Sources.Values
-                .Where(s => s.IsCurrent && s.IsLive && s.LexicallyActiveGeneration is not null).Select(s => s.LexicallyActiveGeneration!.Value.Id).ToHashSet();
             // Exclusion E9: a vector's content, which each implementation generates as its own from the set's
             // seed (the contract: "Vectors are generated from VectorSeed"); which vectors, of what text and
             // origin, are compared.
             return derived with
             {
-                Generations = WithoutE8 ? derived.Generations : new ValueMap<EntityId, HeldGeneration>(derived.Generations.Where(g => active.Contains(g.Key))),
                 Embeddings = new ValueMap<ChunkInSpace, EmbeddingView>(derived.Embeddings.Select(e =>
                     KeyValuePair.Create(e.Key, e.Value with { Vector = GenerationOutput.EmptyOutputHash }))),
             };

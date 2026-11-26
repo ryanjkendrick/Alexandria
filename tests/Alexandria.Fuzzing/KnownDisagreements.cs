@@ -19,6 +19,9 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
     /// <summary>A product line that may stand without a model line, once every excuse has mapped it.</summary>
     public Func<string, bool>? ProductAlone { get; init; }
 
+    /// <summary>A model line that may stand without a product line, once every excuse has mapped it.</summary>
+    public Func<string, bool>? ModelAlone { get; init; }
+
     /// <summary>The differing lines left once every excuse has done what it covers, and how many each excused.</summary>
     public static (List<string> Product, List<string> Model, Dictionary<string, int> Excused) Apply(
         IReadOnlyList<KnownDisagreement> excuses, IReadOnlyList<string> product, IReadOnlyList<string> model)
@@ -40,15 +43,15 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
             return (line, current, by);
         }
 
-        var pending = new Dictionary<string, Queue<(string Original, List<string> By)>>(StringComparer.Ordinal);
+        var pending = new Dictionary<string, Queue<(string Original, string Mapped, List<string> By)>>(StringComparer.Ordinal);
         foreach (var (original, mapped, by) in model.Select(l => Map(l, false)))
         {
             if (!pending.TryGetValue(mapped, out var queue))
             {
-                pending[mapped] = queue = new Queue<(string, List<string>)>();
+                pending[mapped] = queue = new Queue<(string, string, List<string>)>();
             }
 
-            queue.Enqueue((original, by));
+            queue.Enqueue((original, mapped, by));
         }
 
         void Count(IEnumerable<string> names)
@@ -76,7 +79,19 @@ public sealed record KnownDisagreement(string Name, Func<string, string?> Produc
             }
         }
 
-        var leftM = pending.Values.SelectMany(q => q).Select(e => e.Original).ToList();
+        var leftM = new List<string>();
+        foreach (var (original, mapped, _) in pending.Values.SelectMany(q => q))
+        {
+            if (excuses.FirstOrDefault(e => e.ModelAlone?.Invoke(mapped) == true) is { } alone)
+            {
+                Count([alone.Name]);
+            }
+            else
+            {
+                leftM.Add(original);
+            }
+        }
+
         return (leftP, leftM, excused);
     }
 }
@@ -147,7 +162,179 @@ public static partial class KnownDisagreements
         AdoptionRowWithoutActor,
         AdoptionRowWithoutActor);
 
-    public static IReadOnlyList<KnownDisagreement> All { get; } = [];
+    // ---- Round six (decision 52): the lead's worklist; each comes out when its fix lands. ----
+
+    /// <summary>
+    /// Finding 101 (model): an applied publication stores its chunks whatever the generation's rank and
+    /// whatever the state of its source; the model stores them only for a current and live source. Covers
+    /// a held generation differing only in whether its chunks are held, and the removals of embedding rows
+    /// under a page's purge that follow from it (seed 12).
+    /// </summary>
+    public static KnownDisagreement ChunksOfAnAppliedPublication { get; } = new(
+        "F101-chunks-of-an-applied-publication",
+        HeldChunks,
+        HeldChunks);
+
+    /// <summary>
+    /// Finding 102 (model): an instance that has adopted no incarnation refuses every write as not
+    /// adopted, before any other refusal; the model refuses as read-only in maintenance.
+    /// </summary>
+    public static KnownDisagreement NotAdoptedRefusal { get; } = new(
+        "F102-refused-as-not-adopted",
+        line => line is "outcome.Refusal.Kind = NotAdopted" or "outcome.Refusal.ReadOnlyReason = null" ? line.Split(" = ")[0] + " = not adopted" : null,
+        line => line is "outcome.Refusal.Kind = ReadOnly" or "outcome.Refusal.ReadOnlyReason = Maintenance" ? line.Split(" = ")[0] + " = not adopted" : null);
+
+    /// <summary>
+    /// Finding 103 (model): one alert of pruned history for a peer, naming it; the model raises a second
+    /// with no origin at a refused seed load. Covers that second alert beside one that names the peer.
+    /// </summary>
+    public static KnownDisagreement SecondPrunedHistoryAlert { get; } = new(
+        "F103-second-pruned-history-alert",
+        line => line.StartsWith("Report = [", StringComparison.Ordinal) && line.Contains("Kind=PrunedHistory, Origin=site", StringComparison.Ordinal) ? line : null,
+        line => line.StartsWith("Report = [", StringComparison.Ordinal) && line.Contains("Kind=PrunedHistory, Origin=site", StringComparison.Ordinal)
+            ? line.Replace(UnnamedPrunedHistory + ", ", string.Empty, StringComparison.Ordinal) : null);
+
+    /// <summary>
+    /// Finding 106 (model): the running-time counter is stored with every transaction a site commits,
+    /// the site-local ones included, so serving a pull before a backup counts; the model's backup does
+    /// not hold it. Covers the running time an instance shows and the running-time readings of its log
+    /// rows. It is the widest excuse here: it leaves running time uncompared until the fix lands.
+    /// </summary>
+    public static KnownDisagreement RunningTimeOfServing { get; } = new(
+        "F106-running-time-stored-with-site-local-commits",
+        RunningTime,
+        RunningTime);
+
+    /// <summary>
+    /// Finding 107 (model): a seeded site reports a lag for each stream its seed's cursors cover; the
+    /// model reports none for a seeded site that never reached its peer. Covers a lag entry the product
+    /// alone reports.
+    /// </summary>
+    public static KnownDisagreement LagOfASeededSite { get; } = new("F107-lag-of-a-seeded-site", _ => null, _ => null)
+    {
+        ProductAlone = line => line.StartsWith("Report.Lag[", StringComparison.Ordinal),
+    };
+
+    /// <summary>
+    /// Finding 108 (product): after a load the HLC-ahead alert names the origin of the highest HLC the
+    /// loaded rows hold (a seeded site, its exporter) until an event gives the site's HLC a later physical
+    /// time; the product names the site. Covers that alert differing only by its origin.
+    /// </summary>
+    public static KnownDisagreement HlcAheadOrigin { get; } = new(
+        "F108-hlc-ahead-origin-after-a-load",
+        line => AlertOrigin(line, "HlcAheadOfWallClock"),
+        line => AlertOrigin(line, "HlcAheadOfWallClock"));
+
+    /// <summary>
+    /// Finding 109 (model): the alert that a peer is below the minimum stands from the peer's last report;
+    /// with none held there is none. The model raises it at a seeded instance that holds no report.
+    /// </summary>
+    public static KnownDisagreement BelowMinimumWithoutReport { get; } = new("F109-below-minimum-without-a-report", _ => null, _ => null)
+    {
+        ModelAlone = line => line.StartsWith("Report.Alerts[] = ", StringComparison.Ordinal) && line.Contains("Kind=PeerBelowMinimumRuleVersion,", StringComparison.Ordinal),
+        ProductAlone = line => line == "Report.Alerts = []",
+    };
+
+    /// <summary>
+    /// Finding 110 (to trace before a ruling): the embedding reconciler at A queues, in the product only,
+    /// a revision whose generation B published under a higher extractor version. Covers a queued source the
+    /// product alone reports, in the job's outcome and in what is due for local embedding.
+    /// </summary>
+    public static KnownDisagreement ReconcilerQueue { get; } = new("F110-reconciler-queues-for-local-embedding", _ => null, _ => null)
+    {
+        ProductAlone = line => line.StartsWith("outcome.QueuedForLocalEmbedding[] = ", StringComparison.Ordinal)
+            || line.StartsWith("Derived.DueForLocalEmbedding[] = ", StringComparison.Ordinal),
+        ModelAlone = line => line is "outcome.QueuedForLocalEmbedding = []" or "Derived.DueForLocalEmbedding = []",
+    };
+
+    /// <summary>
+    /// Finding 111 (model): the skew alert names only the changes that are deferred; the model names one
+    /// more. Covers that alert differing only by its changes.
+    /// </summary>
+    public static KnownDisagreement SkewAlertChanges { get; } = new(
+        "F111-skew-alert-changes",
+        line => AlertChanges(line, "ClockSkewDeferred"),
+        line => AlertChanges(line, "ClockSkewDeferred"));
+
+    /// <summary>
+    /// Finding 113 (round six's excused survey, not yet ruled): at a seeded instance stopped before its
+    /// replay, which has completed no exchange as itself, the product's view of its peer shows the
+    /// acknowledgements its loaded rows record, the model's none (K-1: a restored site counts no
+    /// acknowledgement its loaded rows record). Covers a peer view with no success yet that differs only
+    /// in its acknowledged watermarks.
+    /// </summary>
+    public static KnownDisagreement LoadedAcknowledgements { get; } = new(
+        "F113-acknowledgements-shown-from-loaded-rows",
+        LoadedPeerView,
+        LoadedPeerView);
+
+    /// <summary>
+    /// The excuses that stand. Findings 104 (a publication of embeddings that writes no vector) and 105 (an
+    /// instance with no incarnation taking part in an exchange) change what the worlds hold afterwards,
+    /// so they are left out of histories by name instead (WorldRun.Skip), and counted.
+    /// </summary>
+    public static IReadOnlyList<KnownDisagreement> All { get; } =
+    [
+        ChunksOfAnAppliedPublication,
+        NotAdoptedRefusal,
+        SecondPrunedHistoryAlert,
+        RunningTimeOfServing,
+        LagOfASeededSite,
+        HlcAheadOrigin,
+        BelowMinimumWithoutReport,
+        ReconcilerQueue,
+        SkewAlertChanges,
+        LoadedAcknowledgements,
+    ];
+
+    private static string? LoadedPeerView(string line) =>
+        line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)
+            ? Acknowledged().Replace(line, "AcknowledgedWatermarks=*") : null;
+
+    [GeneratedRegex(@"AcknowledgedWatermarks=\{[^}]*\}")]
+    private static partial Regex Acknowledged();
+
+    private const string UnnamedPrunedHistory = "Alert{Changes=[], Figure=null, IsActive=true, Kind=PrunedHistory, Origin=null, Subjects=[]}";
+
+    private static string? HeldChunks(string line)
+    {
+        if (line.StartsWith("Derived.Generations[", StringComparison.Ordinal))
+        {
+            return HeldGenerationChunks().Replace(line, "ChunksHash=*, ChunksPresent=*, FullTextIndexed=*");
+        }
+
+        return line.StartsWith("Removals = [", StringComparison.Ordinal) && EmbeddingRemoval().IsMatch(line)
+            ? EmbeddingRemoval().Replace(line, string.Empty)
+            : line.StartsWith("Removals = [", StringComparison.Ordinal) ? line : null;
+    }
+
+    private static string? RunningTime(string line) =>
+        line.StartsWith("Replication.Clocks.RunningTime.Elapsed = ", StringComparison.Ordinal) ? "Replication.Clocks.RunningTime.Elapsed = *"
+        : line.StartsWith('#') && RunTimeReading().IsMatch(line) ? RunTimeReading().Replace(line, " rt* ")
+        : null;
+
+    private static string? AlertOrigin(string line, string kind) =>
+        line.StartsWith("Report.Alerts[]", StringComparison.Ordinal) && line.Contains("Kind=" + kind + ",", StringComparison.Ordinal)
+            ? Origin().Replace(line, "Origin=*") : null;
+
+    private static string? AlertChanges(string line, string kind) =>
+        line.StartsWith("Report.Alerts[]", StringComparison.Ordinal) && line.Contains("Kind=" + kind + ",", StringComparison.Ordinal)
+            ? AlertChangeList().Replace(line, "Changes=*") : null;
+
+    [GeneratedRegex(@"ChunksHash=[^,]*, ChunksPresent=\w+, FullTextIndexed=\w+")]
+    private static partial Regex HeldGenerationChunks();
+
+    [GeneratedRegex(@"RowRemoval\{Cause=Purge, PurgedEntity=Page:[^,]*, Row=Embedding:[^,]*, Table=""-""\}(, )?")]
+    private static partial Regex EmbeddingRemoval();
+
+    [GeneratedRegex(@" rt[0-9.:]+ ")]
+    private static partial Regex RunTimeReading();
+
+    [GeneratedRegex(@"Origin=[^,}]*")]
+    private static partial Regex Origin();
+
+    [GeneratedRegex(@"Changes=\[[^\]]*\]")]
+    private static partial Regex AlertChangeList();
 
     private static string? AdoptionRowWithoutActor(string line) =>
         line.StartsWith('#') && line.Contains(" AuditEvent.Create ", StringComparison.Ordinal) && AdoptionCoordinates().IsMatch(line)

@@ -79,7 +79,8 @@ public sealed class EntryPoints
                 log.AppendLine("  reached: " + string.Join(", ", report.Coverage.Counts.Keys.Where(k =>
                     k.StartsWith("Restore ", StringComparison.Ordinal) || k is "Step SeedSite" or "Step RestoreBackup" or "Step TakeBackup" or "Step EnableReplication"
                     or "X-3 retention purged" or "K-1 pruned" or "Mode OpenIsolated" or "Mode OpenDegraded" or "Alert SelfFenced" or "D-4 step 6 applied"
-                    || k.StartsWith("Excluded", StringComparison.Ordinal))));
+                    || k.StartsWith("Excluded", StringComparison.Ordinal) || k.EndsWith("after a restore or a seed", StringComparison.Ordinal)
+                    || k is "Step CompleteRestore" or "Step ExportSeed")));
             }
 
             if (report.Failed)
