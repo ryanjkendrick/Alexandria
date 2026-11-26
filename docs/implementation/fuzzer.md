@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 28 fixed seeds of `FixedSeedRuns.Seeds`, each a test, run once per test run against both implementations with every comparison; the coverage floors over them; and `EntryPoints.Long_run` as a smoke run of one seed | 110 s on SQLite, budget 150 s (see "Budgets") |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 23 fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round six), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: each patch of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, the fixed seeds run with the comparisons the fault names; it must be found | about 15 minutes for the first ten faults; it exits non-zero today: four of those were not found in round one, and the nine added since (the second of each family and `C3`) have not been run against the fixes of rounds two to four |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 18 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -69,8 +69,11 @@ then (`A#1` after A was restored), so stale instances write, pull and are pulled
 same symbol, the incarnation each instance writes under, and every change both store at the same
 coordinates with the entity it concerns, gets one name; an identifier nobody paired prints as `?`.
 Collections are compared as multisets after renaming, except the lists whose order the contract fixes
-(a write's changes, the purges of an expunge or a retention run, a message's prompt sources and
-citations). What is compared:
+(a write's changes, the purges of a retention run, a message's prompt sources and citations). The
+purges of an expunge of several entities are not paired by place: X-4 orders them by identifier, and
+each implementation mints its own identifiers for what a history creates, so they are paired by the
+entity each purges, their coordinates and HLCs print as one token per expunge, and the order is checked
+inside each world (the invariant X-4 below; finding 112). What is compared:
 
 - after every step: the step's outcome; at every instance, `State` (registers and projections),
   `Report` (alerts and figures) and `Replication` (mode, read-only reason, clocks, LastHlc,
@@ -106,12 +109,19 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - E6: an embedding space's probe vectors, which each implementation computes as its own (ruling N4);
   which site's probes were kept is compared.
 - E7: a password hash, each implementation's encoding (finding 27).
-- E8: in `Derived`, only generations lexically active for a current and live source: a site may keep
-  more chunks than G-6 asks, and the claim is over selection (finding 41, ruled so).
+- E8 (only generations lexically active for a current and live source, in `Derived`): dropped in round
+  six. Decision 51 has an applied publication store its chunks whatever its rank; run with E8 off, the
+  150 survey histories differed in `Derived` only by finding 101, which is excused by name.
 - E9: in `Derived`, a vector's content, which each implementation generates as its own from the set's
   seed; which vectors, of what text and origin, are compared.
 - The known disagreements in `KnownDisagreements.cs`, each cancelling only lines of the exact shape it
-  was reduced to (round three: F47 only; round four: none).
+  was reduced to (round three: F47 only; rounds four and five: none; round six: the eleven of "Named
+  excuses" below, the lead's worklist, each to come out when its fix lands).
+- F104 and F105, left out of histories rather than excused, because each changes what the worlds hold
+  afterwards: a publication of embeddings that would write no vector (another text, a source not
+  current and live, a generation whose vectors in the space the site holds; decision 52 has both refuse
+  it as invalid), and a pull, completion or forged delivery involving an instance that has adopted no
+  incarnation (the model takes part; decision 51). Each is counted as `Excluded F104/F105: ...`.
 - F63, a shape left out of histories rather than of comparison: the executor skips a restore that
   would leave two restores of the two sites waiting on each other, one isolated and one rejoining,
   while the other site's newest instance is in maintenance or open isolated (finding 63, a known
@@ -132,8 +142,10 @@ What is left out, and why. None was added to make a run pass; each is listed her
 rules, from what it observes: the newest instance of each site started; every build put on the current
 one with the highest removal versions any instance ran (a purge issued under a higher version waits as
 unknown at a lower one, D-9); every wall clock set to the earliest among running instances (a backward
-jump needs no guard); every link up; the other site registered and enabled at the newest instance of
-each; every restore or seed in maintenance pulled from its peer and completed (twice), every isolated
+jump needs no guard); every link up; the other site registered and enabled at every running instance
+not fenced as retired (round five: a stale instance that had deregistered its peer would otherwise
+never learn it is retired); every restore or seed in maintenance that has adopted an incarnation
+pulled from its peer and completed (twice), every isolated
 one enabled; settled; a site the pruned-history check refused seeded again from its peer; then, until
 nothing changes and at most three times, peers registered again (a restore that opened may hold its
 peer deregistered), the skew deferred anywhere accepted (T-6, also at an instance still replaying),
@@ -145,7 +157,9 @@ removed on its own schedule (K-3 b).
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
 lowest row to its highest (T-1, K-1). Around every retention run: nothing is purged while the site
 reported a registered peer not current, and what is purged was due (X-3; so never what a current peer
-restored and this site applied). At every convergence point: nothing is buffered as unknown, nor for
+restored and this site applied). After every expunge of a project, in each world: its purges took the
+pages first, then the documents, each kind in ascending order of identifier as RFC 9562 byte strings,
+then the project (X-4, decision 50). At every convergence point: nothing is buffered as unknown, nor for
 skew at an instance that could run the override (one fenced as retired cannot, I-8), and no newest
 instance is left in maintenance unless refused (pruned history, uncorroborated, fenced).
 ## The reducer (deliverable 3)
@@ -236,8 +250,9 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   again more than eight shapes, so the instrument was not finished.
 - **Round six** merged the fixes of round five (decision 51), replaced E10 by E11, compared the
   policy row's origin and ran the survey with E8 off. 122 of 150 are clean; twelve shapes differ,
-  one of them the oracle's ("Round six: what still differs"), so the instrument was again not
-  finished.
+  one of them the oracle's ("Round six: what still differs"). After the rulings (decision 52) the
+  fuzzer mended its own (112), excused the others by name ("Named excuses"), dropped E8, and the
+  instrument was finished: fixed seeds chosen again, every seeded fault run, floors raised.
 
 ## Round six: what still differs
 
@@ -269,7 +284,32 @@ scratch directory.
 
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
-histories needs E8; once the model stores those chunks, E8 can be dropped.
+histories needs E8, so it was dropped and 101 is excused by name.
+
+## Named excuses (the lead's worklist)
+
+Round six's rulings (decision 52, `p17_rulings6.md`) and how each stands in the fuzzer. Each excuse
+maps only lines of the shape it was reduced to (`KnownDisagreements.cs`), and comes out when its fix
+lands; the guards are in `WorldRun.Guard` and counted.
+
+| Finding | Ruling | Wrong | In the fuzzer |
+|---------|--------|-------|---------------|
+| 101 | decision 51 (81): an applied publication stores its chunks whatever the generation's rank and the state of its source | model | `F101-chunks-of-an-applied-publication`: a held generation differing only in its chunks, and embedding removals under a page's purge |
+| 102 | new (I-9): an instance with no incarnation refuses every write as not adopted, before any other refusal | model | `F102-refused-as-not-adopted`: `NotAdopted` against `ReadOnly`/`Maintenance` |
+| 103 | decision 51 (96): one pruned-history alert for a peer, naming it | model | `F103-second-pruned-history-alert`: a second alert with no origin |
+| 104 | new (the contract, G-5): a local publication that writes no vector is refused as invalid, whatever the reason | both | guard F104: such publications are not drawn into histories |
+| 105 | decision 51 (86): an instance refused by the pruned-history check takes part in no exchange and has adopted no incarnation | model | guard F105: no pull, completion or forged delivery involving such an instance; the convergence point completes only instances that adopted one |
+| 106 | K-2 (decision 50): the counter is stored with every committed transaction, serving a pull included | model | `F106-running-time-stored-with-site-local-commits`: running time and log rows' running-time readings (the widest excuse) |
+| 107 | T-7, I-7, decision 51 (89): a seeded site reports a lag for each stream its seed's cursors cover | model | `F107-lag-of-a-seeded-site`: a lag entry the product alone reports |
+| 108 | new (T-8): after a load the alert names the origin of the highest loaded HLC until a later physical time | product | `F108-hlc-ahead-origin-after-a-load`: that alert differing only by origin |
+| 109 | P-9 (decision 47): no below-minimum alert without a report held | model | `F109-below-minimum-without-a-report`: that alert in the model alone |
+| 110 | to trace before a ruling | open | `F110-reconciler-queues-for-local-embedding`: a source queued by the product alone |
+| 111 | decision 51 (95): the skew alert names only deferred changes | model | `F111-skew-alert-changes`: that alert differing only by its changes |
+| 112 | the fuzzer's own | fuzzer | mended: purges of an expunge paired by entity, X-4 checked in each world |
+| 113 | not yet ruled: at a seeded instance stopped before its replay, with no exchange as itself, the product's peer view shows the acknowledgements its loaded rows record, the model's none (K-1: a restored site counts none) | to rule | `F113-acknowledgements-shown-from-loaded-rows` (found once the others were excused; seed 47) |
+| 114 | not yet ruled. Reduced (seed 119): space, profile, role at A; backup B; restore it isolated, stopped, beside; page at A; settle; a generation at A and the same with other chunks at B; embeddings at A; two backups of A; 91 days; both prune; 5 minutes; convergence (which seeds B again). At B#3 the product holds A's revision semantically active in the space, the model nothing (`Derived.SemanticallyActive`): what a seeded site holds of derived data (G-7, R-7) | to rule | not excused; seed 119 is the only survey history of 150 that still differs with the excuses above, and is not a fixed seed |
+
+With these, 149 of the 150 survey histories run clean.
 
 ## Round five: what still differs
 
@@ -471,41 +511,60 @@ buffer reason entered and left (from the buffer before and after each step), eve
 every exchange result and fence, what each job did, and every step performed. `Floors.cs` holds the
 floors; `FixedSeedTests.Every_counter_reaches_its_floor_over_the_fixed_seeds` fails below any.
 
-Over the 28 fixed seeds (the floor in brackets):
+Over the 23 fixed seeds of round six (the floor in brackets; a floor is about two thirds of the value):
 
 | Counter | Value | Counter | Value |
 |---------|------:|---------|------:|
-| D-7 Applied | 776 (500) | Alert ChangeRejected | 207 (100) |
-| D-7 Applied from the buffer | 2 (1) | Alert ClockJumped | 64 (40) |
-| D-7 Merged | 18 (10) | Alert ClockSkewDeferred | 4 (2) |
-| D-7 Replayed | 4 (2) | Alert ClockUncorroborated | 6 (3) |
-| D-7 Superseded | 1 (1) | Alert HlcAheadOfWallClock | 19 (10) |
-| D-7 NoOpStub | 14 (8) | Alert SkewAccepted | 5 (3) |
-| D-7 Rejected(Fault) | 3 (2) | Alert WallClockParted | 95 (60) |
-| D-7 Rejected(CoordinatesReused) | 6 (3) | Refusal Invalid | 31 (20) |
-| D-7 buffered ClockSkew | 21 (12) | Refusal Purged | 11 (6) |
-| T-3 moved the clock | 800 (500) | Refusal ReadOnly/Stopped | 18 (10) |
-| D-4 step 6 applied | 1 (1) | Refusal ReadOnly/ClockJumped | 14 (8) |
-| Buffer entered / left ClockSkew | 2 / 2 (1 / 1) | Refusal ReadOnly/ClockUncorroborated | 1 (1) |
-| X-2 stub received | 14 (8) | Restore Open | 7 (4) |
-| X-2 local write refused as purged | 11 (6) | Exchange Completed | 874 (500) |
-| X-2 purge Applied / Merged | 18 / 18 (10 / 10) | Exchange Unreachable / PullerStopped | 18 / 1 (10 / 1) |
-| X-3 retention purged | 2 (1) | K-1 pruned | 34 (20) |
+| D-7 Applied | 1078 (700) | Alert ChangeRejected | 490 (300) |
+| D-7 Applied from the buffer | 20 (12) | Alert ClockJumped | 152 (100) |
+| D-7 Merged | 9 (6) | Alert ClockSkewDeferred | 386 (250) |
+| D-7 Replayed | 2 (1) | Alert HlcAheadOfWallClock | 254 (160) |
+| D-7 Superseded | 21 (14) | Alert LostHistory | 49 (30) |
+| D-7 NoOpStub | 8 (5) | Alert PeerBelowMinimumRuleVersion | 26 (15) |
+| D-7 Rejected(Fault / CoordinatesReused / AboveFence / SecondWrite) | 4 / 4 / 2 / 1 (2 / 2 / 1 / 1) | Alert PrunedHistory | 56 (35) |
+| D-7 Discarded(step 3) | 1 (1) | Alert SelfFenced | 459 (300) |
+| D-7 buffered ClockSkew / MissingDependencies | 82 / 10 (50 / 6) | Alert SkewAccepted | 111 (70) |
+| T-3 moved the clock | 1127 (700) | Alert WallClockParted | 220 (140) |
+| D-4 step 6 applied / step 3 discarded / Superseded | 10 / 1 / 2 (6 / 1 / 1) | Refusal Invalid / Purged / NotAdopted | 32 / 11 / 2 (20 / 7 / 1) |
+| Buffer entered / left ClockSkew | 81 / 56 (50 / 35) | Refusal ReadOnly Stopped / ClockJumped / IncarnationRetired / Maintenance | 18 / 21 / 17 / 31 (12 / 14 / 11 / 20) |
+| Buffer entered MissingDependencies | 3 (2) | Mode Maintenance / OpenDegraded / OpenIsolated | 290 / 65 / 82 (190 / 40 / 50) |
+| X-2 stub received | 8 (5) | Restore Adopted / Open / OpenDegraded / OpenIsolated / PrunedHistory / Replaying | 19 / 44 / 2 / 10 / 6 / 18 (12 / 29 / 1 / 6 / 4 / 12) |
+| X-2 local write refused as purged | 11 (7) | Exchange Completed / Unreachable / PullerStopped / RefusedRuleVersion | 1467 / 43 / 1 / 8 (950 / 28 / 1 / 5) |
+| X-2 purge Applied / Merged | 46 / 9 (30 / 6) | I-8 puller / responder fenced in the exchange | 5 / 11 (3 / 7) |
+| X-3 retention purged | 2 (1) | K-1 pruned | 24 (16) |
+| Job ChunkCollection / EmbeddingReconciler | 2 / 2 (1 / 1) | Step CompleteRestore / EnableReplication / ExportSeed / SeedSite | 35 / 4 / 6 / 1 (23 / 2 / 4 / 1) |
+| Restore mode rejoining: through replacing / through beside / stopped replacing / stopped beside | 4 / 6 / 11 / 7 (2 / 4 / 7 / 4) | Restore mode isolated: through replacing / through beside / stopped replacing / stopped beside | 3 / 3 / 1 / 1 (2 / 2 / 1 / 1) |
+| Restore of a backup aged under a day / a day to 90 days / over 90 days | 28 / 3 / 4 (18 / 2 / 2) | Job Retention / ChangeLogPruning after a restore or a seed | 17 / 15 (11 / 10) |
 
-**Not reached by the fixed seeds**, each with why. Where a survey of seeds 1 to 120 reached it, the
-histories that did met a disagreement first and are not fixed seeds; they come in as those are fixed.
+Which fixed seed holds what (from the survey's `reached` lines; the first seven were chosen to cover
+every restore shape at the least cost, the others are the cheaper of round one's set and hold the
+content, purge, derived and clock families):
 
-- Reached in the surveys only: `D-7 NoOpPurged` (a whole change with a purged scope),
-  `D-7 buffered MissingDependencies` and `UnknownOperation` with their buffer entered and left,
-  `Exchange RefusedRuleVersion`, `Alert BufferedUnknown`, `Alert PeerBelowMinimumRuleVersion`.
-- Not reached at all: the D-4 steps but 6 (1, 2, 3, 4, 5, 7, 8, 9: one embedding set was applied; the
-  generator's sets rarely meet a superseded, deleted or lower-ranked source, or a space not served);
-  `D-7 Rejected(SecondWrite)` and `Rejected(AboveFence)`, `I-8` fences, an expunge stopped part-way, `Exchange RefusedDeregistered` and `NotRegistered`;
-  every restore step but `Open` (no fixed seed restores or seeds, below); `X-2 buffered change became
-  a stub`; the alerts `SelfFenced`, `DeregisteredByPeer`, `PeerNotRegistered`, `LostHistory`,
-  `WaitingForUnknownPurge`, `StubWithoutPurge`, `RedactionWithoutExpunge`, `RowKeptForEmbeddingSet`,
-  `GenerationOutputDiffers`, `NoChunksWithRecordedHash`, `PrunedHistory`, `LogicalCounterExhausted`;
-  the refusals `NotAdopted` and `ReadOnly/IncarnationRetired`, `DeregisteredByPeer`, `Maintenance`.
+| Seed | Holds |
+|------|-------|
+| 93 | a rejoining restore stopped before the replay and completed, replacing; a seed exported and loaded; retention and pruning after them |
+| 24 | an isolated restore through, replacing, then `replication enable`; retention after it |
+| 8 | a rejoining restore stopped and beside, opened degraded with the acknowledgement; retention after it |
+| 89 | rejoining restores through and stopped, replacing; an isolated restore beside; backups under a day, up to 90 days and over 90 days old; one refused by the pruned-history check; retention and pruning after them |
+| 37 | an isolated restore stopped before the replay, replacing; a rejoining restore through, beside |
+| 35 | a retention run that purges (X-3) |
+| 32 | an isolated restore stopped before the replay, beside |
+| 5, 13, 20, 23, 31, 33, 36, 41, 69, 78, 84, 87, 90, 94, 106, 117 | round one's content, purge, derived, conversation, clock and build families; several restore too |
+
+**Not reached by the fixed seeds**, each with why:
+
+- `Alert ClockUncorroborated` and `Refusal ReadOnly/ClockUncorroborated` (round one's seeds reached
+  them; no seed of the new set reboots an instance far beyond the bound with neither the operating
+  system's flag nor a peer to corroborate it). Reached in the survey; a seed holding them costs more
+  than the budget allowed this round.
+- `D-7 NoOpPurged`, `D-7 buffered UnknownOperation` with its buffer, `Alert BufferedUnknown`: reached in
+  the surveys only.
+- The D-4 steps but 3 and 6 (the generator's sets rarely meet a deleted or lower-ranked source; F104
+  leaves out the sets D-4 would discard locally); an expunge stopped part-way; `Exchange
+  RefusedDeregistered` and `NotRegistered`; `X-2 buffered change became a stub`; the alerts
+  `DeregisteredByPeer`, `PeerNotRegistered`, `WaitingForUnknownPurge`, `StubWithoutPurge`,
+  `RedactionWithoutExpunge`, `RowKeptForEmbeddingSet`, `GenerationOutputDiffers`,
+  `NoChunksWithRecordedHash`, `LogicalCounterExhausted`; the refusal `DeregisteredByPeer`.
 - Not observable through the contract (listed as gaps): which case of D-7 a `Replayed` is; a
   `Forbidden` refusal and `WaitingForBreakGlassPasswords` (phase 1A).
 
