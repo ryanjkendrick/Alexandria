@@ -206,6 +206,9 @@ public static class Oracle
         {
             var beforeP = Compare(Comparisons.Invariants) ? await BeforeRetention(product, step) : null;
             var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
+            _logBefore = step is RunJobStep { Job: SiteJob.Retention } run && model is not null && _cross && product.Site(run.Site) is { } ran
+                ? (await LastOwnSequence(product, ran), await LastOwnSequence(model, ran))
+                : null;
             var p = await Perform(product, step, report.Coverage);
             var m = model is null ? null : await Perform(model, step, report.ModelCoverage);
             if (p.Skipped is null)
@@ -719,39 +722,97 @@ public static class Oracle
         /// </summary>
         private async Task PairExpunge(Step step, StepResult p, StepResult m)
         {
-            if (step is not ExpungeStep expunge
-                || p.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } po
-                || m.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } mo
-                || product.Site(expunge.Site) is not { } site)
-            {
-                return;
-            }
-
-            var pPurges = await PurgesOf(product, site, po);
-            var mPurges = await PurgesOf(model!, site, mo);
-            if (pPurges.Count < 2 || pPurges.Count != mPurges.Count)
-            {
-                return;
-            }
-
             var token = "x" + step.Id.ToString(CultureInfo.InvariantCulture);
-            foreach (var pp in pPurges)
+            switch (step)
             {
-                var name = _pairing.Product.Of(pp.EntityId.Value);
-                if (name != "?" && mPurges.FirstOrDefault(mp => _pairing.Model.Of(mp.EntityId.Value) == name) is { } partner)
+                case ExpungeStep expunge when product.Site(expunge.Site) is { } site
+                    && p.Outcome is WriteOutcome<ExpungeResult> po && m.Outcome is WriteOutcome<ExpungeResult> mo:
+                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token);
+                    break;
+                case RaceStep { Second: ExpungeStep expunge } when product.Site(expunge.Site) is { } site
+                    && p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr && pr.Runs.Count == mr.Runs.Count:
+                    // An expunge raced against a write (round eight): it may stop part-way, and its purges, like any
+                    // expunge's, follow identifiers each world mints as its own.
+                    for (var i = 0; i < pr.Runs.Count; i++)
+                    {
+                        if (pr.Runs[i].Second is WriteOutcome<ExpungeResult> rpo && mr.Runs[i].Second is WriteOutcome<ExpungeResult> rmo)
+                        {
+                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture));
+                        }
+                    }
+
+                    break;
+                case RunJobStep { Job: SiteJob.Retention } run when product.Site(run.Site) is { } site
+                    && _logBefore is { } before:
+                    // A retention run purges several entities in an order of identifiers too, each with its audit event.
+                    await PairBatch(site, await LoggedSince(product, site, before.Product), await LoggedSince(model!, site, before.Model), token);
+                    break;
+            }
+        }
+
+        private (long Product, long Model)? _logBefore;
+
+        private static async Task<long> LastOwnSequence(WorldRun world, SiteRef site)
+        {
+            if (!await world.IsRunning(site))
+            {
+                return long.MaxValue;
+            }
+
+            var incarnation = (await world.Observe.Replication(site)).CurrentIncarnation;
+            return (await world.Observe.Log(site)).Changes.Where(c => c.Envelope.Coordinates.Incarnation == incarnation)
+                .Select(c => c.Envelope.Coordinates.Sequence.Value).DefaultIfEmpty(0).Max();
+        }
+
+        private static async Task<IEnumerable<ChangeId>> LoggedSince(WorldRun world, SiteRef site, long before)
+        {
+            var incarnation = (await world.Observe.Replication(site)).CurrentIncarnation;
+            return [.. (await world.Observe.Log(site)).Changes
+                .Where(c => c.Envelope.Coordinates.Incarnation == incarnation && c.Envelope.Coordinates.Sequence.Value > before)
+                .Select(c => c.Envelope.Id)];
+        }
+
+        /// <summary>
+        /// The changes of one batch of purges, paired across the worlds by what each concerns (a purge by its
+        /// entity, an audit event by its target) and printed at one token instead of their coordinates and HLCs.
+        /// </summary>
+        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token)
+        {
+            var pBatch = await EnvelopesOf(product, site, productIds);
+            var mBatch = await EnvelopesOf(model!, site, modelIds);
+            if (pBatch.Count(e => e.Operation == OperationKind.Purge) < 2 || pBatch.Count != mBatch.Count)
+            {
+                return;
+            }
+
+            string KeyOf(ChangeEnvelope e, Names names) => e.Type + ":" + (e.Operation == OperationKind.Purge
+                ? names.Of(e.EntityId.Value)
+                : e.Payload is { } payload ? string.Join(",", Canon.GuidsIn(payload).Select(names.Of)) + (Canon.GuidsIn(payload).Any() ? string.Empty : "?") : "?");
+
+            foreach (var pe in pBatch)
+            {
+                var key = KeyOf(pe, _pairing.Product);
+                if (!key.EndsWith('?') && mBatch.FirstOrDefault(me => KeyOf(me, _pairing.Model) == key) is { } partner)
                 {
-                    _pairing.Pair(pp.Id.Value, partner.Id.Value);
+                    _pairing.Pair(pe.Id.Value, partner.Id.Value);
+                    _pairing.Pair(pe.EntityId.Value, partner.EntityId.Value);
                 }
             }
 
-            foreach (var (purges, names) in new[] { (pPurges, _pairing.Product), (mPurges, _pairing.Model) })
+            foreach (var (batch, names) in new[] { (pBatch, _pairing.Product), (mBatch, _pairing.Model) })
             {
-                foreach (var purge in purges)
+                foreach (var change in batch)
                 {
-                    names.BlurredCoordinates[purge.Coordinates] = token;
-                    names.BlurredHlcs[purge.Hlc] = token;
+                    names.BlurredCoordinates[change.Coordinates] = token;
+                    names.BlurredHlcs[change.Hlc] = token;
                 }
             }
+        }
+
+        private static async Task<List<ChangeEnvelope>> EnvelopesOf(WorldRun world, SiteRef site, IEnumerable<ChangeId> ids)
+        {
+            var wanted = ids.ToHashSet();
+            return [.. (await world.Observe.Log(site)).Changes.Select(c => c.Envelope).Where(e => wanted.Contains(e.Id)).OrderBy(e => e.Coordinates.Sequence.Value)];
         }
 
         private static async Task<List<ChangeEnvelope>> PurgesOf(WorldRun world, SiteRef site, WriteOutcome<ExpungeResult> outcome)

@@ -168,7 +168,6 @@ public static partial class Canon
     private static readonly HashSet<string> s_ordered =
     [
         "WriteOutcome`1.Changes",
-        "JobReport.PurgesIssued",
         "MessageView.PromptSources",
         "MessageView.Citations",
     ];
