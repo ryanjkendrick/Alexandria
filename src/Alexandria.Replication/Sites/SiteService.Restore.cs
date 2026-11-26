@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
+using Alexandria.Replication.Apply;
 using Alexandria.Replication.Changes;
 using Alexandria.Replication.Protocol;
 
@@ -370,6 +371,15 @@ public sealed partial class SiteService
         if (deregistered)
         {
             await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken);
+        }
+
+        // What the peer says of the incarnations of every other site whose row the loaded rows hold
+        // is merged as an exchange merges it (I-3, I-5, I-9; decision 51, the fuzzer's 91): an
+        // isolated restore, which replays nothing, learns them here or not until it is enabled. A
+        // site whose row it does not hold teaches it nothing until the row arrives.
+        if (call is not null)
+        {
+            await IncarnationMerge.Merge(new ApplyContext(writer, candidate, cancellationToken), self, reported.Where(i => i.Site != self));
         }
 
         // The high-water mark the replay drains to, captured now (step 4). A restore that rejoins

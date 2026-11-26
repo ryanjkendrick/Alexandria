@@ -81,9 +81,18 @@ public sealed partial class SiteService
                 var cursors = await reader.Cursors(cancellationToken);
                 var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
-                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced)) is { } readOnly)
+                var readOnly = SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced));
+                if (readOnly is { } refusing)
                 {
-                    alerts.Add(new SiteAlert(readOnly));
+                    alerts.Add(new SiteAlert(refusing));
+                }
+
+                // The guard's own alert stands at an instance whose writes are refused first for
+                // something else, in maintenance for its replay or fenced, as at any other (T-5;
+                // decision 51, the fuzzer's 97).
+                if (ClockAlert(counter, peers) is { } clock && clock != readOnly)
+                {
+                    alerts.Add(new SiteAlert(clock));
                 }
 
                 alerts.AddRange((await reader.Rejections(cancellationToken)).Select(r => new SiteAlert(SiteAlertKind.ChangeRejected)
@@ -401,6 +410,22 @@ public sealed partial class SiteService
         var decision = Stamp.Decide(
             counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
         return decision.Refusal is { } refusal ? SiteRules.RefusalOf(refusal).ReadOnly : null;
+    }
+
+    /// <summary>
+    /// The alert of the clock guard now (T-5), at any instance that has an incarnation, whatever else
+    /// refuses its writes: a jump, a time awaiting corroboration, or the logical counter exhausted.
+    /// </summary>
+    private SiteAlertKind? ClockAlert(SiteCounter? counter, IReadOnlyList<ReplicationPeerRow> peers)
+    {
+        if (counter?.Incarnation is null)
+        {
+            return null;
+        }
+
+        var decision = Stamp.Decide(
+            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
+        return decision.Refusal is { } refusal ? SiteRules.AlertOf(SiteRules.RefusalOf(refusal).ReadOnly) : null;
     }
 
     /// <summary>
