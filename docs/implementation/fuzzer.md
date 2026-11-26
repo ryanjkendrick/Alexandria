@@ -121,6 +121,11 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - Also skipped, as the contract defines them only so (rulings of round three): `ExportSeed` from an
   instance that has adopted no incarnation or was refused by the pruned-history check (59), and
   `Forgery.SecondWrite` of anything but a creation of a row of user history.
+- E10 (decision 50, finding 67): at an instance that has adopted no incarnation, the figures about
+  peers (`Report.Lag`, `Report.OldestHeldBackByPeer`, `PeerView.IsCurrent`) are not compared.
+- F73, with F63 (decision 50): a rejoining restore whose only peer is itself waiting to be seeded or
+  restored (its newest instance has adopted no incarnation or was refused by the pruned-history
+  check) is skipped and counted as `Excluded F73: ...`.
 
 **3. Site against site.** At each convergence point (`ConvergeStep`) a world is brought to rest by fixed
 rules, from what it observes: the newest instance of each site started; every build put on the current
@@ -224,6 +229,80 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   "Exclusions"). 62 of the 150 survey histories are clean; what still differs is in "Round four: what
   still differs". It is more than eight shapes, so again no fixed seeds were chosen, no seeded fault
   was run, and the floors stand at round one's.
+- **Round five** merged the fixes of round four (decision 50), registered the peer at every running
+  instance at a convergence point, and added E10 and F73. 89 of 150 are clean; what still differs,
+  with findings 70 and 72 traced and 55 reproduced, is in "Round five: what still differs". It is
+  again more than eight shapes, so the instrument was not finished.
+
+## Round five: what still differs
+
+Changes to the instrument: the convergence point registers (or enables) the peer at every running
+instance that is not fenced as retired, not only at the newest; exclusion E10 (decision 50, finding
+67): at an instance that has adopted no incarnation (loaded and not adopted, or refused by the
+pruned-history check) `Report.Lag`, `Report.OldestHeldBackByPeer` and `PeerView.IsCurrent` are not
+compared; exclusion F73 (with F63): a rejoining restore is skipped while the other site's newest
+instance has adopted no incarnation or was refused by the pruned-history check (counter `Excluded
+F73: ...`). `ALEXANDRIA_FUZZ_TRACE_TYPE` adds raw site ids, clocks, a policy row's registers and the
+log rows of a change type with their payloads to the trace.
+
+Survey of seeds 1 to 150, no excuse: **89 clean**. Still differing, each reduced (rows 81 on are
+new numbers; "wrong" is the fuzzer's view):
+
+| No. | Reduced history | Product | Model | Rule | Wrong |
+|-----|-----------------|---------|-------|------|-------|
+| 70 | as round four (seed 54) | A's policy creation applied at B | superseded | see below | to rule |
+| 72 | as round four (seed 109) | B#2 running time 0 | 25 hours | decision 50, K-2 | model (see below) |
+| 55 | A deregisters B; 91 days; A prunes; convergence (seed 40) | B refused by the pruned-history check, seeded | B's exchanges complete with nothing; its cursor stays at A/#1 7 while A holds only row 9; no alert | I-7, K-1 | model |
+| 81 | space, profile, roles at A and B; page at B; generation (extractor 1) at B, (extractor 2) at A; embeddings at B for the first; settle (seed 41; 9 seeds) | A applies B's set | discards it at D-4 step 8 | D-4 step 8 (A must not hold the chunks); E8 hides which side holds them | to check |
+| 82 | project; forged lost history of it at A; 25 hours (seed 118; 8 seeds) | `LostHistory` origin A | origin null | the contract names no origin for this alert | to rule |
+| 83 | B 5 minutes ahead; page at B; converge; A suspended 3 days; revision at A; converge (seed 130; also 134) | `HlcAheadOfWallClock` origin A | origin B | T-8 | to check |
+| 84 | principal at B; `ExpungeConversationsOf(A, it)` before A holds it (seed 36) | refused, invalid | committed, nothing purged | P-6 | to rule |
+| 85 | space, profile, role at B; page and generation at B; embeddings at B twice for one generation and space (seed 21; likely 25, 74, 86, 92) | the second refused | committed | G-4, decision 50 (68) | to rule |
+| 86 | backup A; 91 days; settle; B prunes; restore A rejoining, stopped (refused) (seed 65; 11, 68, 83, 89) | clocks never corroborated, no current incarnation, cursor A/#1 7 | corroborated at 00:00, current #1, no cursor | decision 50 (67) covers only the peer figures | to rule (extend E10?) |
+| 87 | backup A; restore rejoining, stopped, replacing; link B-A down; backup A; restore it so; convergence (seed 7; 100, 104, 143) | mark of A#2's stream: 2 | 0 | I-7 | to check |
+| 88 | link down; backup B; restore rejoining, stopped, beside, with the acknowledgement; complete (seed 8; also 90) | opens degraded | stays replaying | decision 50 (73) | model |
+| 89 | settle; link down; 1 hour; seed exported at A; B seeded from it (seed 71; also 63, 82, 119, 47) | lag 1 hour | 0 | T-7 | to rule |
+| 90 | four restores of A; B deregisters A; race of a pull and an expunge (seed 98; also 81) | no alert | `DeregisteredByPeer` at A#5 | K-4 | to check |
+| 91 | backups of B and A; A restored rejoining; converge; B restored isolated, replacing (seed 5) | B#2 knows A only as #1 | knows A#2 current, #1 retired at 7 | decision 50 (65), I-9 | product, to check |
+| 92 | page, attachment and second revision at B; expunges; delete; race; retention; delete a conversation (seed 128; also 12) | a removal of the page's first revision under the page's purge | none | K-3, `RowRemoval` | to check |
+| 93 | space, profile, role at A; forged copy at other coordinates of the role's site update (seed 123) | replayed | superseded | D-7 | to rule |
+| 94 | backup A; space, profile, role; settle; restore A rejoining, replacing; settle (seed 132) | A#2's site update superseded at B | applied | D-7 | to check |
+| 95 | A suspended 3 days; project; backup B; expunge at A; restore B rejoining, beside, +1 day (seed 133) | the skew alert names two changes | three | T-6 | to check |
+| 96 | backup A; 91 days; settle; B prunes; restore A isolated, stopped, beside; convergence (seed 85) | `PrunedHistory` alert at A#2 | none | decision 50 (69): "the alert says why" | model |
+| 97 | backup A; restore rejoining, stopped; clock set a day ahead (seed 49) | no alert | `ClockJumped` | T-5, T-6 | to rule |
+| 98 | project, settle; page; restores of the project at both; A suspended an hour; page; settle; expunge its revision; convergence (seed 72) | the stub at B applied | `NoOpPurged` | X-2, D-7 | to check |
+| 99 | three restores, two a day ahead; convergence (seed 139) | the convergence brings and delivers B's writes | does not | to trace | to trace |
+| 100 | (seed 122, not reduced: the invariant needs both worlds) | opens | a restore left replaying | I-6 | model |
+
+**Finding 70, traced** (`ALEXANDRIA_FUZZ_TRACE_TYPE=ProjectModelPolicy`). A's site id is
+`00000000-0000-0000-0000-000000000001`, B's `ffffffff-0000-0000-0000-000000000001`; the two
+creations are `1767225600000.3@A/#1` and `1767225600000.3@B/#3`. Ordered as RFC 9562 byte strings,
+A's is the lower, and both implementations order them so: when B's creation reaches A, both move A's
+registers to B's HLC. At B, before and after A's creation arrives, in both implementations alike:
+`IsRestricted = false @ .3@B`, `DefaultProfile = null @ .3@B`; A's creation changes no register. The
+payloads: A's `{"IsRestricted":false,"DefaultProfileId":null}` in the product,
+`{"Project":…,"IsRestricted":false}` in the model; B's (no field given)
+`{"IsRestricted":false,"DefaultProfileId":null}` in the product, `{"Project":…}` in the model. The
+product records A's creation applied although no register changed; the model records it superseded.
+What A's creation can alter at B is the row's coordinates: by N-3 the creation from the lowest site id
+wins them, and that is A's. `ProjectModelPolicyView` carries no origin, so the fuzzer cannot see it;
+the smallest addition is that field. The ruling's premise that `…3@A` is the higher HLC does not
+hold for these identifiers.
+
+**Finding 72, traced.** B reboots one hour ahead with the operating system not synchronised: both
+mark it read-only (`ClockUncorroborated`); 25 hours pass; the audit write at B (step 12) is refused by
+both, alike; the backup and the isolated restore follow. No write commits at B after the reboot on
+either side, and the two worlds agree at every step until the restore, so there is no refusal against
+commit in this history. B's last commit was the world's build at running time 0; by decision 50's
+K-2 sentence its backup holds 0, as the product shows. The model's restored instance shows the
+running value, 25 hours.
+
+**Finding 55, reproduced.** A deregisters B (row A/#1 8); 91 days; A prunes rows 1 to 8 (B, being
+deregistered, holds nothing back); at the convergence point A registers B again (row 9) and the sites
+settle. B's cursor of A/#1 is 7 and the lowest row A holds is 9. The product refuses B by the
+pruned-history check, raises `PrunedHistory` and the convergence point seeds B. In the model every
+exchange completes with nothing delivered; B's cursor stays at 7 while A's reported head is 9; A
+counts B's acknowledgement as 7; no alert.
 
 ## Round four: what still differs
 
@@ -416,6 +495,8 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 
 What this package did not reach, said plainly:
 
+- **After round five** the same holds: more than eight shapes still differ, so nothing below was
+  reached in that round either.
 - **After round four** (more than eight shapes still differ, so it stopped as asked): the fixed seeds
   are still round one's 28 and hold no restore in each mode, seed, observer, backups of several ages
   or retention job chosen for them; the eight second faults of each family (`T2` to `K2`) and the
