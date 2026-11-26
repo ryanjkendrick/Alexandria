@@ -222,7 +222,9 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Fixed seeds (round six):** 23 histories of 40 drawn steps (about 50 to 95 performed with the
   macros, restores and convergence points), both implementations in lockstep with every comparison
   after every step: 182 s to 225 s alone, on a machine shared with another full test run. Budget:
-  300 s alone. (Round one's 28 seeds took 110 s alone, 5 min 45 s inside the whole suite, budget 150 s;
+  300 s alone. Inside the whole suite (after the merge of round six's fixes) the fuzzing project took
+  8 min 49 s beside the replication tests (15 min 22 s); the whole suite, 1743 tests, took 15 min 33 s.
+  (Round one's 28 seeds took 110 s alone, 5 min 45 s inside the whole suite, budget 150 s;
   the histories now restore, seed and converge much more, and cost about twice as much each.)
   The smoke run of the long entry point adds one history (about 5 s).
 - **A history** costs 4 to 15 s with both implementations and every comparison (2 to 4 s in round one), about a third of that
