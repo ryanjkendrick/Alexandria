@@ -263,10 +263,6 @@
 //   rank; only collection removes them, after the minimum age (G-6). So at step 6 of D-4 a site that has
 //   applied the publication holds its chunks and applies an embedding set for it, though a higher
 //   generation is the lexically active one (finding 81).
-// - The origin the HLC-ahead alert names is that of the event that gave the site's HLC the physical
-//   time it now has: the site itself when its own stamp did, also when the wall clock was set back
-//   afterwards and only so fell behind it. What was remembered of an earlier received change lapses once
-//   the site's own stamp is the later (T-8; finding 83).
 // - When a restored or seeded site opens (after a replay, degraded, or isolated and then enabled), it
 //   writes its own row again, with a fresh HLC above everything it replayed, if and only if the row
 //   does not already say what the site now is (its name and the spaces it serves). The test is on the
@@ -278,11 +274,20 @@
 //   not adopted) refuses every write as not adopted, and that refusal comes before any other
 //   (maintenance, read-only): the refusal an operator sees names the cause, which is that nothing has
 //   been adopted (I-9; finding 102).
-// - As a received change that raises only the logical counter leaves the origin the HLC-ahead alert
-//   names as it was, so does a site's own stamp that raises only the logical counter. After a load,
-//   the origin named is that of the highest HLC the loaded rows hold, until an event gives the site's
-//   HLC a later physical time: a site seeded from an exporter whose clock was ahead names the exporter
-//   (T-8; finding 108).
+// - The origin the HLC-ahead alert names (T-8; findings 83 and 108, decision 52):
+//   - a received change counts only if its HLC was ahead of this site's wall clock when it was taken:
+//     then its origin is named, until a later event of this list;
+//   - a load counts likewise: if the highest HLC the loaded rows hold is ahead of the site's wall
+//     clock at the load, its origin is named (a site seeded from an exporter whose clock was ahead
+//     names the exporter);
+//   - the site's own stamp that is ahead of its wall clock when made names the site;
+//   - where the site's HLC is ahead only because its wall clock was set back afterwards, and none of
+//     the above put it there, the site names itself;
+//   - an event that raises only the logical counter changes nothing in who is named.
+// - A site waits for an origin's vectors only while the origin's own row says it serves the space
+//   (`Site.ServedEmbeddingSpaces`, which each site writes about itself, R-7), the origin has been
+//   reached within the timeout, and the grace period has not run; an origin that does not serve the
+//   space has no backlog to wait for, and the site embeds locally at once (G-7; finding 110).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
 //   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
 //   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and

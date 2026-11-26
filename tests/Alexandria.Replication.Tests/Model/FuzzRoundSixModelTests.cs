@@ -233,6 +233,83 @@ public sealed class FuzzRoundSixModelTests
         Assert.Equal(siteB, alert.Origin);
     }
 
+    // ---- 110: G-7 ----------------------------------------------------------------------------------
+
+    // Seed 77: A serves a space; B creates a page and publishes a generation of it under a higher extractor version, and never sets a role: its row says it serves no space.
+    // A waits for no vectors from an origin that serves none: the reconciler queues the revision at its first run.
+    [RuleFact("G-7")]
+    public async Task F110_a_site_embeds_locally_at_once_where_the_origin_does_not_serve_the_space()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (space, source) = await ArrangeReconcilerWorld(w, originServes: false);
+
+        var report = await w.RunJob(w.A, SiteJob.EmbeddingReconciler);
+
+        Assert.Contains(new SourceInSpace(source, space), report.QueuedForLocalEmbedding);
+    }
+
+    // The twin: B serves the space, so A waits for B's vectors while the grace period runs, and queues the revision once it has run.
+    [RuleFact("G-7")]
+    public async Task F110_a_site_waits_for_an_origin_that_serves_the_space_until_the_grace_period_has_run()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (space, source) = await ArrangeReconcilerWorld(w, originServes: true);
+
+        Assert.Empty((await w.RunJob(w.A, SiteJob.EmbeddingReconciler)).QueuedForLocalEmbedding);
+        await w.Elapse(TimeSpan.FromMinutes(61));
+        await w.Settle();
+
+        Assert.Contains(new SourceInSpace(source, space), (await w.RunJob(w.A, SiteJob.EmbeddingReconciler)).QueuedForLocalEmbedding);
+    }
+
+    private static async Task<(EntityRef Space, EntityRef Source)> ArrangeReconcilerWorld(SpecWorld w, bool originServes)
+    {
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        var (space, profile) = await CreateSpaceAssertCommitted(w, w.A, SpaceSpec, "Embedding");
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g43", "derived 43"))).Value;
+        await w.Settle();
+        if (originServes)
+        {
+            await w.ActAssertCommitted(new SetEmbeddingRole(w.B, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        }
+
+        await PublishAssertCommitted(w, w.B, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk three"), 2, 1);
+        await w.Settle();
+        return (space, page.Revision);
+    }
+
+    // ---- T-8 (decision 52) ---------------------------------------------------------------------------
+
+    // A received change that was not ahead of the wall clock when taken names no one: B, 300 s ahead, was accepted and named; later A's clock has passed it and B writes just below it,
+    // and A's wall clock is then set back ten minutes. A's HLC is ahead only because its wall clock was set back, and the alert names A itself.
+    [RuleFact("T-8")]
+    public async Task T8_a_received_change_not_ahead_when_taken_names_no_one_so_a_wall_clock_set_back_names_the_site_itself()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var siteB = (await w.Replication(w.B)).Site;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        await w.Clock(w.B, new ClockStep.Elapse(TimeSpan.FromSeconds(300)));
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page one", "text"));
+        await w.Settle();
+        await w.Act(new AcceptSkew(w.A, w.Admin, w.B));
+        await w.Settle();
+        Assert.Equal(siteB, Assert.Single((await w.Report(w.A)).AssertAlertActive(AlertKind.HlcAheadOfWallClock)).Origin);
+        await w.Clock(w.A, new ClockStep.Elapse(TimeSpan.FromSeconds(310)));
+        await w.Clock(w.B, new ClockStep.Elapse(TimeSpan.FromSeconds(5)));
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page two", "text"));
+        await w.Settle();
+
+        await w.Clock(w.A, new ClockStep.SetWallClock((await w.Replication(w.A)).Clocks.WallClock - TimeSpan.FromMinutes(10)));
+
+        var alert = Assert.Single((await w.Report(w.A)).AssertAlertActive(AlertKind.HlcAheadOfWallClock));
+        Assert.Equal(siteA, alert.Origin);
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 }

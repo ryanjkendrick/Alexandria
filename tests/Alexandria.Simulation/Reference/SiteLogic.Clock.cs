@@ -227,9 +227,10 @@ internal sealed partial class SiteLogic
         var hlc = new Hlc(physical, logical, Site, CurrentStream.Incarnation);
         if (last is null || physical > last.Value.PhysicalMilliseconds)
         {
-            // T-8 (ruling of P0-17, finding 83): the stamp gave the HLC the physical time it now has, so the site is the origin the alert names,
-            // also when the wall clock is set back afterwards and only so falls behind it; what was remembered of a received change lapses.
-            Store.ClockAheadOrigin = Site;
+            // T-8 (decision 52): an own stamp that raises the physical time names the site if it is ahead of the wall clock when made, and otherwise
+            // names no one: what was remembered of an earlier event lapses, and a wall clock set back afterwards leaves the site naming itself.
+            // A stamp that raises only the logical counter changes nothing in who is named.
+            Store.ClockAheadOrigin = physical > wall ? Site : null;
         }
 
         Store.LastHlc = hlc;
@@ -264,10 +265,12 @@ internal sealed partial class SiteLogic
 
         var carriedAhead = Store.LastHlc is not { } before || received.PhysicalMilliseconds > before.PhysicalMilliseconds;
         Store.LastHlc = received;
-        if (received.PhysicalMilliseconds > WallMilliseconds && carriedAhead)
+        if (carriedAhead)
         {
-            // T-8: only an event that carried the clock ahead in time is named; a change that raises the logical counter alone, at a physical time the clock had reached, names no one new.
-            Store.ClockAheadOrigin = received.Site; // T-8: the origin of the change that last carried the clock ahead.
+            // T-8 (decision 52): a received change, or a load, that raises the physical time counts only if its HLC was ahead of the wall clock when taken: then
+            // its origin is named; otherwise no one is, and the site names itself should its wall clock be set back. A change that raises only the logical counter
+            // changes nothing in who is named.
+            Store.ClockAheadOrigin = received.PhysicalMilliseconds > WallMilliseconds ? received.Site : null;
         }
     }
 

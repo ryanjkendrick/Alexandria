@@ -844,8 +844,10 @@ internal sealed partial class SiteLogic
             var graced = RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
             var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
             var unreachable = peer is not null && RunTime - (peer.LastReachedRun ?? since.Run) >= Context.Settings.OriginUnreachableTimeout;
-            // G-7: a site waits for another site's vectors; a source it is the origin of has none to wait for.
-            if (origin == Site || (caughtUp && graced) || unreachable)
+            // G-7 (decision 52, finding 110): a site waits for an origin's vectors only while the origin's own row says it serves the space, the origin has been reached
+            // within the timeout and the grace period has not run; an origin that does not serve the space has no backlog to wait for, and the site embeds locally at once.
+            var originServes = origin is { } served && rows.SiteRows.TryGetValue(served, out var originRow) && originRow.ServedEmbeddingSpaces.Value.Contains(key.Space);
+            if (origin == Site || !originServes || (caughtUp && graced) || unreachable)
             {
                 Store.Due.Add(key);
             }
