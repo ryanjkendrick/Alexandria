@@ -135,7 +135,12 @@ internal static class IdentityRules
             merged = merged with { CreatedAt = payload.CreatedAt, Origin = change.Coordinates, OriginHlc = change.Hlc };
         }
 
-        return RowRules.Store(context, existing, merged, merge.HeldThisWrite);
+        // The incarnation registers an adoption writes carry its own HLC: where they hold it already,
+        // the handshake having merged the adoption first, the same write has arrived again, as for any
+        // register that holds a write's HLC (D-7, R-1; decision 51, the fuzzer's 94).
+        var heldAdoption = payload.CurrentIncarnationHlc == change.Hlc
+            && stored is { } shown && shown.Incarnation == payload.CurrentIncarnation && shown.AdoptionHlc == change.Hlc;
+        return RowRules.Store(context, existing, merged, merge.HeldThisWrite || heldAdoption);
     }
 
     /// <summary>
