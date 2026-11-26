@@ -103,13 +103,16 @@ validation and the clock guard of T-5 included, is read under that exclusion, so
 rests on a state that another write changes before this one commits.
 
 **T-3. An HLC is total and is never altered.** An HLC is (physical milliseconds, logical counter,
-site id, incarnation), and no two transactions share one. Wherever a rule compares the HLCs of
-two rows, or of registers on different rows, and finds them equal, the lower row identifier wins.
-A site's clock advances with its wall clock and with the HLC of every received change that has
-**passed the skew check** (T-4), whatever becomes of the change afterwards. A recorded no-op of
-X-2 and a stub are judged before that check and do not move it: otherwise a no-op stamped a month
-ahead would carry the receiver's clock past T-4. Once assigned, an HLC is not changed: not on the
-change, not on a row, and not when a receiver advances its own clock.
+site id, incarnation), and no two transactions share one. Wherever a rule compares the HLCs of two
+rows, or of registers on different rows, and finds them equal, the lower row identifier wins.
+Identifiers are ordered as RFC 9562 byte strings, which is the order of their canonical text form,
+and never by a platform's in-memory layout: that order settles the site in an HLC, the lowest site
+id (N-3) and every ascending order of identifier the rules ask for. A site's clock advances with its
+wall clock and with the HLC of every received change that has **passed the skew check** (T-4),
+whatever becomes of the change afterwards. A recorded no-op of X-2 and a stub are judged before that
+check and do not move it: otherwise a no-op stamped a month ahead would carry the receiver's clock
+past T-4. Once assigned, an HLC is not changed: not on the change, not on a row, and not when a
+receiver advances its own clock.
 
 **T-4. Skew is deferred, not rewritten.** A received change whose physical time is more than the
 skew bound (default 60 seconds) ahead of the receiver's **reference time** is stored in the buffer
@@ -191,10 +194,11 @@ site never stamps further ahead than the HLC it already held plus the bound.
 **T-7. The HLC is not a date.** Nothing reads the physical component of an HLC as the time of day.
 Ages are measured by K-2. Lag is read from wall-clock fields, never from an HLC, and is never
 negative. A stream's lag is zero when its applied watermark has reached the head the peer last
-reported; otherwise it is zero or the receiver's wall clock less the creation time of the change
-at the applied watermark, whichever is greater. The cursor keeps that creation time, because the
-log is pruned and a seed carries none. A stream of which nothing is applied has no lag to report.
-A stream that is ahead is reported by T-4 or T-8, not as a lag.
+reported; otherwise it is zero or the receiver's wall clock less the creation time of the change at
+the applied watermark, whichever is greater. The cursor keeps that creation time, because the log is
+pruned and a seed carries none. A stream of which nothing is applied has no lag to report. Nor has a
+stream of a site that is deregistered (K-4): it is not a peer, nothing more is pulled from it, and
+its last report is not read. A stream that is ahead is reported by T-4 or T-8, not as a lag.
 
 **T-8. Accepted skew is still reported.** T-4 and T-5 each compare a step with the step before it,
 so a clock that gains a little at a time passes both while changes keep arriving, and two sites can
@@ -807,16 +811,16 @@ While a site has one peer, everything in its buffer came through that peer, and 
 but the set named above stops the purge. Each retention purge is written with an administrative
 audit event that names the entity purged, in the purge's transaction.
 
-**X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one
-purge per page and document it holds, then the project, each applied in its own transaction. When
-the project's purge is an expunge, so is each of those (X-7). The site that issues them writes the
-project's own purge only when the project holds nothing more there, looking again under the
-atomicity of X-2 until that is so, so that nothing created in or moved into the project at that
-site meanwhile is left behind. A page that the other site moved
-out of the project meanwhile was named, and is purged at both. An item that reaches a purged
-project afterwards was not named and is orphaned at both sites (X-2). An expunge of a project
-already purged purges the content orphaned in it at the issuing site, as it purges the content a
-project holds. An expunge reports its purges in the order of their changes.
+**X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one purge
+per page and document it holds, then the project, each applied in its own transaction. Pages are
+purged before documents, each kind in ascending order of identifier. When the project's purge is an
+expunge, so is each of those (X-7). The site that issues them writes the project's own purge only
+when the project holds nothing more there, looking again under the atomicity of X-2 until that is
+so, so that nothing created in or moved into the project at that site meanwhile is left behind. A
+page that the other site moved out of the project meanwhile was named, and is purged at both. An
+item that reaches a purged project afterwards was not named and is orphaned at both sites (X-2). An
+expunge of a project already purged purges the content orphaned in it at the issuing site, as it
+purges the content a project holds. An expunge reports its purges in the order of their changes.
 
 **X-5. What a purge removes.** The entity's rows, its revisions or versions with any stub rows among
 them (X-6), attachments and label assignments, the memberships, model policy and policy entries of a
@@ -973,8 +977,10 @@ register `GlobalSetting(ActiveChunkingConfigurationId)` (R-1).
 **G-3. One text per generation, chosen by origin.** If two sites publish the same generation with
 different output hashes, the publication from the origin site of the source wins (ties by lowest
 site id). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
-names the source. With equal output hashes the same publication wins: the recorded publisher and
-coordinates follow it, and change only when the later publication is the winner (D-7, N-3).
+names the source. The alert stands while that generation is the lexically active one of its source;
+a newer generation, which is the remedy (G-8), ends it. With equal output hashes the same
+publication wins: the recorded publisher and coordinates follow it, and change only when the later
+publication is the winner (D-7, N-3).
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1123,7 +1129,9 @@ K-3, G-6), the minimum age must have passed on both of these:
   is awake, from a monotonic clock that does not count suspend, and is never set from the wall
   clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
   stores the counter at that reading, so a backup never holds a reading that its restored site has
-  yet to reach.
+  yet to reach. The counter is stored with every transaction the site commits and when its service
+  stops, and a backup holds it as last stored: time a site ran without committing anything before a
+  backup is not counted after a restore, which delays removals and hastens none.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
