@@ -9,7 +9,7 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 30 fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round six, extended in round seven), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 21 core fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round eight, with the shapes in; `ExtendedSeeds`, run only by the faults script, is empty), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
 | `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 18 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found | see "Seeded faults found" |
 
@@ -328,6 +328,69 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
+## Round eight
+
+`feature/p0-17-model-fixes-7` merged (all eight shapes of round seven fixed on both sides; decision
+53). Changes to the instrument:
+
+- **Embedding removals** are compared by kind, cause and count: each implementation names an embedding
+  row from its chunk and space, so the row prints as `Embedding:?` in both (decision 53).
+- **Purges paired by what they concern** (112) now also for an expunge raced against a write and for a
+  retention run (whose purges and their audit events follow identifiers each world mints), and a
+  retention run's `PurgesIssued` is compared as a set.
+- **The shapes family of macros** (`Generator.DrawShape`, weight 6 of 114, each of its eleven shapes
+  drawn with equal chance; `Shapes=0` in `ALEXANDRIA_FUZZ_WEIGHTS` draws exactly the histories of round
+  seven):
+
+  | Shape | What it builds | For |
+  |-------|----------------|-----|
+  | `GenerationsUnderTwoConfigurations` | one source's generations under two chunking configurations, the active one changed between them, and back | P-8, G-2; the original fault G2 |
+  | `CitedSourcePurged` | a message citing a source whose page is then expunged, or deleted and purged by retention after the minimum age, or expunged at the other site while the link is down | X-5; the original fault X2 |
+  | `SetForASourceNotEmbeddableAtTheReceiver` | a set published while the link is down, and at the receiver meanwhile a newer revision, a delete of the page, a delete of its project, or its project restricted | D-4 step 4 (not current, not live, orphaned, forbidden) |
+  | `SetBelowAHigherGenerationEmbedded` | a set of a lower generation arriving where a higher one is fully embedded | D-4 step 5 |
+  | `SetOfAnotherText` | the site that is not the origin publishing the generation with another text and embedding it, apart from the origin | D-4 step 7 |
+  | `SetWithoutItsChunks` | a set for a generation that is not the lexically active one at a receiver that collected its chunks after the minimum age | D-4 step 8 |
+  | `SetBeforeItsGeneration` | a set pulled before its generation; the wait ends when the generation arrives or the page is expunged | D-4 step 9 |
+  | `ExpungeStoppedPartWay` | an expunge of a project raced against a write in it, then issued again | X-7 |
+  | `RefusedExchanges` | a peer deregistered, pulls both ways, registered again | K-4; refused exchanges, `DeregisteredByPeer` |
+  | `PurgeUnknownToTheReceiver` | a page purge at a site whose peer runs a build that cannot read it | D-9; `WaitingForUnknownPurge` |
+  | `StubWithoutItsPurge` | a revision expunged after its page reached the peer, its stub pulled before its purge, and the bound passed | D-10; `StubWithoutPurge` |
+
+- **The original faults G2 and X2** restored beside G3 (the lower chunker version ranks higher, the
+  round-seven G2) and X3. The original X2 is kept out of the run, with its reason in `faults.txt`: it
+  changes the form a message takes when it arrives after its cited source's page was purged, but such a
+  message has that page in its purge scope and is stored as a stub, and a local write citing a purged
+  page is refused as purged, so no history reaches the line it changes. Nineteen faults run.
+
+**Survey without the shapes** (seeds 1 to 150, nothing excused; the same histories as round seven):
+**149 clean.** One shape differs, finding 121, reduced (`q68`) and traced (`v868`): A backed up; 91
+days; settle; B prunes; A restored rejoining (refused by the pruned-history check); a forged copy of
+the project's creation delivered to A#2. Both deliver nothing to A#2 (118 is fixed), but the product
+records the exchange `Completed`, the model `Unreachable`. Rule: decision 52 (105): an instance with no
+incarnation takes part in no exchange, a pull into it is unreachable. Wrong: product, to check.
+
+**Survey with the shapes** (seeds 1 to 150): **108 clean.** The shapes reach what no history reached
+before and meet twelve shapes of difference, none of them in a fixed seed (they are findings for the
+next round, not excused; seeds in brackets):
+
+| No. | Shape | Seeds |
+|-----|-------|-------|
+| 122 | the `StubWithoutPurge` alert: the product names the stub's origin site, the model none. Reduced (seed 32): project, page and a second revision at A; expunge the revision at A; B pulls only the revision's change (a stub); 31 days. Decision 52 (82) named the origin for the lost-history alert; nothing says it for this one: to rule | 32, 34, 60, 62, 69, 72, 75, 100, 109, 112, 114, 129, 132, 141 |
+| 123 | removals of derived rows (`Cause=DerivedRows`, chunks and embeddings collected) recorded by the product, not by the model. Reduced (seed 24): a page at B with generations of extractor 1 and 2; settle; 91 days; the chunk collection at A, which collects the lower generation's chunks: the product records two chunk removals, the model none. K-3, `RowRemoval`: model, to check | 24, 42, 51, 59, 65, 68, 78, 83, 102, 143 |
+| 124 | a page revision's removal under the page's purge recorded by the model only | 36, 81 |
+| 125 | `GenerationOutputDiffers` raised by one side only | 40, 54, 89, 125 |
+| 126 | a change buffered as of an unknown type: the model lists its missing dependencies, the product none | 16, 58 |
+| 127 | a forged stub's change type: the product `Update`, the model `Create` | 5, 9 |
+| 128 | `ChangesPruned` differs | 44, 56 |
+| 129 | `GenerationsCollected` differs | 46 |
+| 130 | a retention run's `PurgesIssued`: the model purges a page the product does not | 21 |
+| 131 | a restored instance's high-water mark | 63 |
+| 132 | the convergence point's actions (a restore completed by one side only) | 4, 88 |
+| 133 | `Derived.Embeddings` | 107 |
+
+122 and 123 are reduced and traced (`q832`/`v832`, `q824`/`v824`); the others are listed by their first
+difference only.
+
 ## After the fixes of round six: what still differs
 
 `feature/p0-17-model-fixes-6` merged (both sides' fixes for 101 to 111, and the later rulings on 110,
@@ -577,66 +640,126 @@ buffer reason entered and left (from the buffer before and after each step), eve
 every exchange result and fence, what each job did, and every step performed. `Floors.cs` holds the
 floors; `FixedSeedTests.Every_counter_reaches_its_floor_over_the_fixed_seeds` fails below any.
 
-Over the 23 fixed seeds of round six (the floor in brackets; a floor is about two thirds of the value; round seven's seven seeds add to every value and bring the counters listed below):
+Over the 21 core seeds of round eight, the gate's list and the alerts (value and floor; every floor is in `Floors.cs`, about two thirds of the value, at least one):
 
-| Counter | Value | Counter | Value |
-|---------|------:|---------|------:|
-| D-7 Applied | 1078 (700) | Alert ChangeRejected | 490 (300) |
-| D-7 Applied from the buffer | 20 (12) | Alert ClockJumped | 152 (100) |
-| D-7 Merged | 9 (6) | Alert ClockSkewDeferred | 386 (250) |
-| D-7 Replayed | 2 (1) | Alert HlcAheadOfWallClock | 254, 121 after the merge (80) |
-| D-7 Superseded | 21 (14) | Alert LostHistory | 49 (30) |
-| D-7 NoOpStub | 8 (5) | Alert PeerBelowMinimumRuleVersion | 26 (15) |
-| D-7 Rejected(Fault / CoordinatesReused / AboveFence / SecondWrite) | 4 / 4 / 2 / 1 (2 / 2 / 1 / 1) | Alert PrunedHistory | 56 (35) |
-| D-7 Discarded(step 3) | 1 (1) | Alert SelfFenced | 459 (300) |
-| D-7 buffered ClockSkew / MissingDependencies | 82 / 10 (50 / 6) | Alert SkewAccepted | 111 (70) |
-| T-3 moved the clock | 1127 (700) | Alert WallClockParted | 220 (140) |
-| D-4 step 6 applied / step 3 discarded / Superseded | 10 / 1 / 2 (6 / 1 / 1) | Refusal Invalid / Purged / NotAdopted | 32 / 11 / 2 (20 / 7 / 1) |
-| Buffer entered / left ClockSkew | 81 / 56 (50 / 35) | Refusal ReadOnly Stopped / ClockJumped / IncarnationRetired / Maintenance | 18 / 21 / 17 / 31 (12 / 14 / 11 / 20) |
-| Buffer entered MissingDependencies | 3 (2) | Mode Maintenance / OpenDegraded / OpenIsolated | 290 / 65 / 82 (190 / 40 / 50) |
-| X-2 stub received | 8 (5) | Restore Adopted / Open / OpenDegraded / OpenIsolated / PrunedHistory / Replaying | 19 / 44 / 2 / 10 / 6 / 18 (12 / 29 / 1 / 6 / 4 / 12) |
-| X-2 local write refused as purged | 11 (7) | Exchange Completed / Unreachable / PullerStopped / RefusedRuleVersion | 1467 / 43 / 1 / 8 (950 / 28 / none / 5) |
-| X-2 purge Applied / Merged | 46 / 9 (30 / 6) | I-8 puller / responder fenced in the exchange | 5 / 11 (3 / 7) |
-| X-3 retention purged | 2 (1) | K-1 pruned | 24 (16) |
-| Job ChunkCollection / EmbeddingReconciler | 2 / 2 (1 / 1) | Step CompleteRestore / EnableReplication / ExportSeed / SeedSite | 35 / 4 / 6 / 1 (23 / 2 / 4 / 1) |
-| Restore mode rejoining: through replacing / through beside / stopped replacing / stopped beside | 4 / 6 / 11 / 7 (2 / 4 / 7 / 4) | Restore mode isolated: through replacing / through beside / stopped replacing / stopped beside | 3 / 3 / 1 / 1 (2 / 2 / 1 / 1) |
-| Restore of a backup aged under a day / a day to 90 days / over 90 days | 28 / 3 / 4 (18 / 2 / 2) | Job Retention / ChangeLogPruning after a restore or a seed | 17 / 15 (11 / 10) |
+| Counter | Value | Floor |
+|---------|------:|------:|
+| Alert BufferedUnknown | 51 | 34 |
+| Alert ChangeRejected | 225 | 150 |
+| Alert ClockJumped | 31 | 20 |
+| Alert ClockSkewDeferred | 131 | 87 |
+| Alert ClockUncorroborated | 62 | 41 |
+| Alert DeregisteredByPeer | 16 | 10 |
+| Alert GenerationOutputDiffers | 36 | 24 |
+| Alert HlcAheadOfWallClock | 515 | 343 |
+| Alert LostHistory | 31 | 20 |
+| Alert PeerBelowMinimumRuleVersion | 60 | 40 |
+| Alert PrunedHistory | 79 | 52 |
+| Alert SelfFenced | 143 | 95 |
+| Alert SkewAccepted | 87 | 58 |
+| Alert WallClockParted | 180 | 120 |
+| Buffer entered ClockSkew | 68 | 45 |
+| Buffer entered MissingDependencies | 6 | 4 |
+| Buffer entered UnknownOperation | 9 | 6 |
+| Buffer left ClockSkew | 51 | 34 |
+| Buffer left MissingDependencies | 2 | 1 |
+| Buffer left UnknownOperation | 9 | 6 |
+| D-4 deferred before judgement (ClockSkew) | 1 | 1 |
+| D-4 deferred before judgement (UnknownOperation) | 1 | 1 |
+| D-4 step 2 buffered | 1 | 1 |
+| D-4 step 3 discarded | 4 | 2 |
+| D-4 step 4 discarded | 2 | 1 |
+| D-4 step 5 discarded | 3 | 2 |
+| D-4 step 6 applied | 15 | 10 |
+| D-4 stub | 2 | 1 |
+| D-7 Applied | 908 | 605 |
+| D-7 Applied (from the buffer) | 34 | 22 |
+| D-7 Discarded(step 3) | 4 | 2 |
+| D-7 Discarded(step 4) | 2 | 1 |
+| D-7 Discarded(step 5) | 3 | 2 |
+| D-7 Merged | 6 | 4 |
+| D-7 Merged (from the buffer) | 2 | 1 |
+| D-7 NoOpPurged | 1 | 1 |
+| D-7 NoOpPurged (from the buffer) | 1 | 1 |
+| D-7 NoOpStub | 17 | 11 |
+| D-7 Rejected(AboveFence) | 1 | 1 |
+| D-7 Rejected(CoordinatesReused) | 1 | 1 |
+| D-7 Rejected(Fault) | 2 | 1 |
+| D-7 Rejected(SecondWrite) | 1 | 1 |
+| D-7 Replayed | 1 | 1 |
+| D-7 Superseded | 11 | 7 |
+| D-7 Superseded (from the buffer) | 1 | 1 |
+| D-7 buffered ClockSkew | 71 | 47 |
+| D-7 buffered MissingDependencies | 12 | 8 |
+| D-7 buffered UnknownOperation | 9 | 6 |
+| Exchange Completed | 1403 | 935 |
+| Exchange PullerStopped | 1 | 1 |
+| Exchange RefusedDeregistered | 2 | 1 |
+| Exchange RefusedRuleVersion | 13 | 8 |
+| Exchange Unreachable | 32 | 21 |
+| Restore mode isolated, stopped before the replay, beside | 1 | 1 |
+| Restore mode isolated, stopped before the replay, replacing | 3 | 2 |
+| Restore mode isolated, through, beside | 3 | 2 |
+| Restore mode isolated, through, replacing | 1 | 1 |
+| Restore mode rejoining, stopped before the replay, beside | 4 | 2 |
+| Restore mode rejoining, stopped before the replay, replacing | 13 | 8 |
+| Restore mode rejoining, through, beside | 3 | 2 |
+| Restore mode rejoining, through, replacing | 2 | 1 |
+| Restore of a backup aged a day to 90 days | 3 | 2 |
+| Restore of a backup aged over 90 days | 5 | 3 |
+| Restore of a backup aged under a day | 22 | 14 |
+| X-2 buffered change became a stub | 1 | 1 |
+| X-2 local write refused as purged | 15 | 10 |
+| X-2 purge Applied | 62 | 41 |
+| X-2 purge Merged | 8 | 5 |
+| X-2 stub received | 17 | 11 |
+| X-2 whole change with a purged scope | 1 | 1 |
 
-Which fixed seed holds what (from the survey's `reached` lines; the first seven were chosen to cover
-every restore shape at the least cost, the others are the cheaper of round one's set and hold the
-content, purge, derived and clock families):
+Which fixed seed holds what (round eight; the core set of the suite, chosen from the 108 histories of
+seeds 1 to 150 that run clean with the shapes in and nothing excused: the fewest, cheapest per new
+counter first, that reach every counter of the gate's list a clean history reaches, every restore
+mode, a seed, backups of every age and the jobs after them; the extended set, run by the faults
+script besides, is empty: the core finds every fault run). What each holds that few others do:
 
 | Seed | Holds |
 |------|-------|
-| 93 | a rejoining restore stopped before the replay and completed, replacing; a seed exported and loaded; retention and pruning after them |
-| 24 | an isolated restore through, replacing, then `replication enable`; retention after it |
-| 8 | a rejoining restore stopped and beside, opened degraded with the acknowledgement; retention after it |
-| 89 | rejoining restores through and stopped, replacing; an isolated restore beside; backups under a day, up to 90 days and over 90 days old; one refused by the pruned-history check; retention and pruning after them |
-| 37 | an isolated restore stopped before the replay, replacing; a rejoining restore through, beside |
-| 35 | a retention run that purges (X-3) |
-| 32 | an isolated restore stopped before the replay, beside |
-| 42 | finds the fault C1 (the incremental tree after a re-parent or move); added in round seven |
-| 67 | finds the fault D2 (an update before its row); added in round seven |
-| 75 | the clock refused as uncorroborated (the alert and the refusal); added in round seven |
-| 7 | an exchange whose puller was stopped; added in round seven |
-| 73 | a change buffered as of an unknown type, and its alert; added in round seven |
-| 48 | a received change whose scope is purged, a no-op (`D-7 NoOpPurged`); added in round seven |
-| 137 | an embedding set deferred for skew before its judgement; added in round seven |
-| 5, 13, 20, 23, 31, 33, 36, 41, 69, 70, 78, 84, 87, 90, 106, 117 | round one's content, purge, derived, conversation, clock and build families; several restore too |
+| 108 | a change above the fence (`D-7 Rejected(AboveFence)`); a rejoining restore stopped and completed, replacing |
+| 130 | a change waiting for its dependency (D-4 step 2) and released; a buffered change made a stub; a no-op for a purged scope from the buffer; isolated and rejoining restores run through, replacing; a backup over 90 days old |
+| 139 | the clock uncorroborated (alert and refusal); a write refused at a retired instance; a rejoining restore through, beside |
+| 115 | D-4 step 5; `D-7 NoOpPurged`, `Replayed`; a whole change with a purged scope |
+| 37 | a write refused for a jumped clock |
+| 41 | a forged fault rejected; an isolated restore stopped, replacing; a restore refused by the pruned-history check |
+| 13 | coordinates reused (rejected); an isolated restore through, beside; a backup up to 90 days old |
+| 110 | an exchange refused as deregistered, `DeregisteredByPeer` alert and refusal; an isolated restore stopped, beside |
+| 87 | D-4 step 4 |
+| 106 | D-4 step 5; a restore opened degraded |
+| 96 | a seed exported and loaded |
+| 35 | the lost-history alert |
+| 10 | a stopped puller; restores stopped, isolated and rejoining |
+| 116 | an embedding set deferred for skew before judgement |
+| 94 | an exchange refused as deregistered; a set deferred as unknown before judgement |
+| 25 | `GenerationOutputDiffers`; a seed loaded |
+| 134 | a merge from the buffer; the original fault G2's shape (two configurations) |
+| 86 | D-4 step 4; a stub embedding set; a replay refused at a retired instance |
+| 45 | a superseded write released from the buffer; a seed |
+| 85 | a second write rejected; restores of several modes; a backup over 90 days old |
+| 15 | a write refused as not adopted; a restore refused by the pruned-history check; a seed |
 
-**Not reached by the fixed seeds**, each with why:
+**Not reached by the core seeds** (round eight), each with why:
 
-- Reached since round seven by the seeds added for them (75, 7, 73, 48, 137), each with a floor:
-  `Alert ClockUncorroborated` (44) and `Refusal ReadOnly/ClockUncorroborated` (6), `Exchange
-  PullerStopped` (1), `D-7 NoOpPurged` (1), `D-7 buffered UnknownOperation` (2) with its buffer entered
-  and left, `Alert BufferedUnknown` (41), `D-4 deferred before judgement` (3).
-- The D-4 steps 4, 5, 7, 8 and 9 (in 260 clean survey histories none reached them: the generator's
-  sets rarely meet a source not allowed, a higher generation already embedded, or a lower-ranked one; a
-  macro for them is the next step); an expunge stopped part-way; `Exchange
-  RefusedDeregistered` and `NotRegistered`; `X-2 buffered change became a stub`; the alerts
-  `DeregisteredByPeer`, `PeerNotRegistered`, `WaitingForUnknownPurge`, `StubWithoutPurge`,
-  `RedactionWithoutExpunge`, `RowKeptForEmbeddingSet`, `GenerationOutputDiffers`,
-  `NoChunksWithRecordedHash`, `LogicalCounterExhausted`; the refusal `DeregisteredByPeer`.
+- Reached by the shapes only in histories that meet a difference, so no clean seed holds them: D-4 step
+  7 and step 8 (`SetOfAnotherText`, `SetWithoutItsChunks`; 7 and 6 histories, all meeting finding
+  123 or 125 first), `D-7 Discarded(step 3) (from the buffer)`, `D-7 Discarded(step 8) (from the
+  buffer)`, the alert `StubWithoutPurge` (14 histories, all meeting finding 122). Each goes into the
+  core when its finding is fixed.
+- Reached by no history: D-4 step 9 (`AwaitingGeneration`): a set pulled before its generation waits
+  as a missing dependency (D-4 step 2, which the core holds), because the set depends on the
+  generation's row; step 9 needs a generation row that exists but does not settle the set, which the
+  shapes do not build yet. An expunge stopped part-way (`X-7`): the race the shape draws completed or
+  was refused whole in every history. `Exchange NotRegistered` and the alert `PeerNotRegistered`: no
+  step makes a site unknown to its peer. The alerts `WaitingForUnknownPurge` (the shape built for it did
+  not raise it in any history; why is not yet traced), `RedactionWithoutExpunge`, `RowKeptForEmbeddingSet`, `NoChunksWithRecordedHash`,
+  `LogicalCounterExhausted`. A shape of a few steps for each is the next step.
 - Not observable through the contract (listed as gaps): which case of D-7 a `Replayed` is; a
   `Forbidden` refusal and `WaitingForBreakGlassPasswords` (phase 1A).
 
