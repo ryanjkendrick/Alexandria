@@ -14,6 +14,9 @@ namespace Alexandria.Simulation.Reference;
 
 internal sealed partial class SiteLogic
 {
+    /// <summary>The reference of an embedding row in a removal: derived from the chunk and the space, as an embedding has no identifier of its own (it is keyed by both).</summary>
+    private static EntityId EmbeddingRowId(EntityId chunk, EntityRef space) => RowIds.Derived("Embedding", Text(chunk), Text(space.Id));
+
     private static string Text(EntityId id) => id.Value.ToString("D", CultureInfo.InvariantCulture);
 
     /// <summary>G-1: a generation's identifier is derived from everything that determines its output.</summary>
@@ -633,7 +636,7 @@ internal sealed partial class SiteLogic
 
                 foreach (var vector in Store.VectorGeneration.Where(v => v.Value == gone).Select(v => v.Key).OrderBy(k => k))
                 {
-                    removed.Add(new RowRemoval("Embedding", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Embedding, vector.Chunk), PurgedEntity = purged });
+                    removed.Add(new RowRemoval("Embedding", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Embedding, EmbeddingRowId(vector.Chunk, vector.Space)), PurgedEntity = purged });
                 }
 
                 foreach (var removal in removed.Where(r => !Store.RemovalLog.Contains(r)))
@@ -817,7 +820,7 @@ internal sealed partial class SiteLogic
                 {
                     Store.Vectors.Remove(key);
                     Store.VectorGeneration.Remove(key);
-                    Store.RemovalLog.Add(new RowRemoval("Embedding", RemovalKind.DerivedRows) { Row = new EntityRef(EntityKind.Embedding, key.Chunk) }); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
+                    Store.RemovalLog.Add(new RowRemoval("Embedding", RemovalKind.DerivedRows) { Row = new EntityRef(EntityKind.Embedding, EmbeddingRowId(key.Chunk, key.Space)) }); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
                 }
             }
         }
