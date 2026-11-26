@@ -115,7 +115,9 @@ public sealed partial class SiteService
     /// <summary>
     /// One pass of the embedding reconciler (G-5, G-7), in one transaction under the exclusion: the
     /// vectors of every source in a space it is not embeddable in, and those of generations that are
-    /// not the source's semantically active one there, are removed; and every source embeddable in a
+    /// not the source's semantically active one there, are removed, except at a site not yet told
+    /// what it serves, which removes nothing on that ground (<see cref="DerivedFacts.KeptEmbedded"/>;
+    /// decisions 44 and 53); and every source embeddable in a
     /// space this site serves whose lexically active generation is not fully embedded there is queued
     /// for local embedding, where this site may compute it and need not wait for the origin. What is
     /// queued is decided again at every pass.
@@ -141,7 +143,7 @@ public sealed partial class SiteService
                     {
                         var present = await reader.GenerationStore(generation.Id, cancellationToken) is { ChunksPresent: true };
                         var hash = present ? GenerationOutput.Of((await reader.ChunksOf(generation.Id, cancellationToken)).Select(c => c.Text)) : (ContentHash?)null;
-                        held.Add(new HeldGenerationObservation(generation.Entity, present, present && facts is { IsCurrent: true } && lexical?.Id == generation.Id, hash));
+                        held.Add(new HeldGenerationObservation(generation.Entity, present, present && DerivedFacts.FullTextIndexed(facts, lexical, generation), hash));
                     }
 
                     foreach (var (space, generation) in await DerivedFacts.SemanticallyActive(rows, generations, configuration))
@@ -392,12 +394,12 @@ public sealed partial class SiteService
                 var facts = await DerivedFacts.Source(context, source);
                 var lexical = DerivedFacts.LexicallyActive(generations, configuration);
                 var embeddable = facts is null ? new HashSet<EntityId>() : await DerivedFacts.EmbeddableIn(context, facts, lexical);
-                var semantic = await DerivedFacts.SemanticallyActive(context, generations, configuration);
+                var kept = await DerivedFacts.KeptEmbedded(context, generations, configuration);
                 foreach (var generation in generations)
                 {
                     foreach (var vector in await context.EmbeddingsOf(generation.Id))
                     {
-                        if (!embeddable.Contains(vector.EmbeddingSpaceId) || semantic.GetValueOrDefault(vector.EmbeddingSpaceId)?.Id != generation.Id
+                        if (!embeddable.Contains(vector.EmbeddingSpaceId) || kept.GetValueOrDefault(vector.EmbeddingSpaceId)?.Id != generation.Id
                             || vector.OutputHash != generation.OutputHash)
                         {
                             context.RemoveDerived(vector);
