@@ -345,7 +345,7 @@ public static class Oracle
 
                         foreach (var row in (await world.Observe.Log(site)).Changes.Where(l => l.Envelope.Type.ToString()!.Contains(type, StringComparison.Ordinal)))
                         {
-                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    log {row.Envelope.Coordinates} {row.Envelope.Hlc} {row.Envelope.Operation} disposition {row.Disposition} payload {row.Envelope.Payload}");
+                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    log {row.Envelope.Coordinates} {row.Envelope.Hlc} {row.Envelope.Operation} entity {row.Envelope.EntityId} disposition {row.Disposition} payload {row.Envelope.Payload}");
                         }
                     }
                 }

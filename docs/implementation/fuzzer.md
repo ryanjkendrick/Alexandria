@@ -121,8 +121,9 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - Also skipped, as the contract defines them only so (rulings of round three): `ExportSeed` from an
   instance that has adopted no incarnation or was refused by the pruned-history check (59), and
   `Forgery.SecondWrite` of anything but a creation of a row of user history.
-- E10 (decision 50, finding 67): at an instance that has adopted no incarnation, the figures about
-  peers (`Report.Lag`, `Report.OldestHeldBackByPeer`, `PeerView.IsCurrent`) are not compared.
+- E11 (decision 51, finding 86; it replaced decision 50's E10, which left out only the figures about
+  peers): at an instance refused by the pruned-history check, or loaded and not adopted, only its
+  restore step and its alert of pruned history are compared, besides the outcomes.
 - F73, with F63 (decision 50): a rejoining restore whose only peer is itself waiting to be seeded or
   restored (its newest instance has adopted no incarnation or was refused by the pruned-history
   check) is skipped and counted as `Excluded F73: ...`.
@@ -233,6 +234,42 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   instance at a convergence point, and added E10 and F73. 89 of 150 are clean; what still differs,
   with findings 70 and 72 traced and 55 reproduced, is in "Round five: what still differs". It is
   again more than eight shapes, so the instrument was not finished.
+- **Round six** merged the fixes of round five (decision 51), replaced E10 by E11, compared the
+  policy row's origin and ran the survey with E8 off. 122 of 150 are clean; twelve shapes differ,
+  one of them the oracle's ("Round six: what still differs"), so the instrument was again not
+  finished.
+
+## Round six: what still differs
+
+Changes to the instrument: E11 replaces E10 (decision 51, finding 86): at an instance refused by the
+pruned-history check, or loaded and not adopted, only its restore step and its alert of pruned
+history are compared, besides the outcomes (that it refuses writes and takes part in no exchange).
+`ProjectModelPolicyView.Origin` is compared as part of the state. `ALEXANDRIA_FUZZ_E8=off` switches
+E8 off; the trace of `ALEXANDRIA_FUZZ_TRACE_TYPE` names each log row's entity.
+
+Survey of seeds 1 to 150 with E8 off: **122 clean**. Findings 99 and 100 did not recur (their seeds
+are clean). F63 was drawn 9 times, F73 twice. Each shape is reduced; its trace (both sides, every
+step) is `u<seed>\trace-1.txt` beside the reduced test `w<seed>\reduced-test.cs` in the run's
+scratch directory.
+
+| No. | Reduced history | Product | Model | Rule | Wrong |
+|-----|-----------------|---------|-------|------|-------|
+| 101 | page at A, settle; attachment at B; B deletes the page; chunking configuration; settle; generation of the attachment at B; settle (seed 14; also 34, 42, 46, 130, and the two embedding removals of seed 12) | the publication applied at A, its chunks held | applied, no chunks held | decision 51 (81): an applied publication stores its chunks whatever the generation's rank | model |
+| 102 | backup A; 91 days; settle; B prunes; restore A rejoining, stopped (refused); a write at A#2 (seed 65; also 63, 68, 89, 119) | refused `NotAdopted` | refused `ReadOnly`, `Maintenance` | decision 51 (86) says it refuses every write, not with which refusal | to rule |
+| 103 | seed exported at B; configuration at A; converge; 91 days; B prunes; A seeded from the old seed (refused) (seed 131; also 81, 82) | one `PrunedHistory` alert, origin B | two: origin null and origin B | decision 51 (96): the alert names the peer on every path | model |
+| 104 | space, profile, role at A; settle; page at B; settle; generation at A; a new revision at A; `PublishEmbeddings(A)` for the old revision (seed 117; seed 25 the same for a page in a project A deleted; also 74, 86) | committed with no change | writes the set | G-5 (only a current and live source is embeddable); decision 51 (85) refuses a publication that writes no vector | to rule |
+| 105 | audit at A; backup B; 91 days; settle; A prunes; restore B rejoining (refused); convergence (seed 11; also 83) | the convergence's pull from B#2 is unreachable; completing it reports no incarnation | the pull completes; completing reports incarnation #3 | decision 51 (86): such an instance takes part in no exchange | model |
+| 106 | 10 seconds; A pulls from B; backup B; restore it isolated, beside (seed 64) | B#2's running time 10 s | 0 | decision 50 (K-2): the counter is stored with every transaction the site commits; serving the pull stores A's report at B | model, to check |
+| 107 | settle; 91 days; A prunes; link down; seed exported at A; B seeded from it, not reaching A (seed 71) | `Lag[A/#1] = 0` | no lag entry | T-7 and decision 51 (89) | to rule |
+| 108 | B restored rejoining and completed; B#2's clock 90 s ahead; B deregisters A; 91 days; B prunes; page at B#2; convergence (seed 51) | the seeded A#2's HLC-ahead alert names A | names B | decision 51 (83); A#2's HLC took its physical time from its exporter at the seed, then its own stamp | to rule |
+| 109 | converge; B on rules 2, minimum 2; seed exported at A; B seeded from it, stopped; B pulls from A (refused in maintenance) (seed 47) | no alert at B#2 | `PeerBelowMinimumRuleVersion` for A, though B#2 holds no report from A (`ReportedRules` null) | the alert is about the peer's reported rules | model, to check |
+| 110 | project, settle; space, profile, role at A; page at B; settle; generation (extractor 2) at B; settle; the embedding reconciler at A (seed 77) | queues the page's revision for local embedding | queues nothing | G-7 | to check |
+| 111 | project; converge; A 3 hours ahead; page, attachment and second revision at B; settle; expunges at A; the same at A; settle; expunge at B (seed 41; also 87) | the skew alert names the deferred changes | also names a change that is not deferred (`A/#1#15`) | decision 51 (95) | model |
+| 112 | project, settle; A reboots an hour ahead (synchronised); pages at B; label at A; converge; page at B; settle; expunge the project at A (seed 143) | purges the two pages in the ascending order of its identifiers | in the ascending order of its own | each implementation mints its own random identifiers, so the order of two pages created in the history differs between the worlds | the oracle's: it must not pair purge coordinates across worlds within one expunge, and should check X-4's order in each world as an invariant |
+
+**E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
+chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
+histories needs E8; once the model stores those chunks, E8 can be dropped.
 
 ## Round five: what still differs
 
@@ -495,6 +532,7 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 
 What this package did not reach, said plainly:
 
+- **After round six** the same holds, and the oracle's fault of row 112 is not yet mended.
 - **After round five** the same holds: more than eight shapes still differ, so nothing below was
   reached in that round either.
 - **After round four** (more than eight shapes still differ, so it stopped as asked): the fixed seeds
