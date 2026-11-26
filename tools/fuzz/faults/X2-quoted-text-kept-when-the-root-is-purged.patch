@@ -1,13 +1,11 @@
 diff --git a/src/Alexandria.Replication/Apply/PurgeEffects.cs b/src/Alexandria.Replication/Apply/PurgeEffects.cs
-index 0f7d03d..af7bca7 100644
 --- a/src/Alexandria.Replication/Apply/PurgeEffects.cs
 +++ b/src/Alexandria.Replication/Apply/PurgeEffects.cs
-@@ -125,7 +125,7 @@ internal static class PurgeForms
- 
-         var stored = payload.IsRedacted || Redaction.DrawsOnAny(payload.PromptSources, e => purged.GetValueOrDefault(e))
+@@ -145,6 +145,6 @@
+         var payload = PayloadReader.Read<MessagePayload>(change);
+         var rewritten = expunged && Redaction.DrawsOn(payload.PromptSources, purged)
              ? payload.AsRedacted()
--            : payload with { Citations = Blank(payload.Citations, c => purged.ContainsKey(c.Source) || purged.ContainsKey(c.Root)) };
-+            : payload with { Citations = Blank(payload.Citations, c => purged.ContainsKey(c.Source)) };
-         return stored.Equals(payload) ? change : change.WithPayload(CoreJson.Serialize(stored));
+-            : payload with { Citations = Blank(payload.Citations, c => c.Source == purged || c.Root == purged) };
++            : payload with { Citations = Blank(payload.Citations, c => c.Source == purged) };
+         return rewritten.Equals(payload) ? null : CoreJson.Serialize(rewritten);
      }
- 
