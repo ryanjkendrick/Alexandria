@@ -519,7 +519,15 @@ public sealed partial class SiteService
                     ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
                 },
                 cancellationToken);
-            return TransactionEnd<bool>.Committed(true, counter.AsAfterReboot() with { Incarnation = null, NextSequence = new Sequence(1) });
+            // T-8 (decision 52, the fuzzer's 108): after a load the alert of an HLC ahead names the
+            // origin of the highest HLC the loaded rows hold, until an event gives the site's HLC a
+            // later physical time.
+            return TransactionEnd<bool>.Committed(true, counter.AsAfterReboot() with
+            {
+                Incarnation = null,
+                NextSequence = new Sequence(1),
+                ClockAheadOrigin = counter.LastHlc?.Site ?? counter.ClockAheadOrigin,
+            });
         }
     }
 
