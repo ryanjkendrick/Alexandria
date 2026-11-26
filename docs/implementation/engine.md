@@ -507,6 +507,31 @@ the fuzzer's 50 and follows decisions 47 and 48 unchanged: after B#2 rejoins bes
 B#1's last changes, A counts for B the rows of B's retired stream above B#2's acknowledgement, each
 aged from A's storing of it, which is the latest of its times.
 
+**As built in P0-17 (the fuzzer's fourth round, decision 50).** A change moves the receiver's clock
+once, when it is admitted (T-3): one judged again from the buffer reports no move unless it was
+deferred for skew, the one reason under which it did not move the clock on arrival
+(`Receiver.JudgeAgain`). A start judges the time it begins with at every instance with an
+incarnation (T-5): after the start's clock acceptance write, which an open instance makes, a
+site-local transaction (`SiteLocalClockAcceptance`) accepts a time within the bound or one the
+operating system reports as synchronised and keeps its readings, so an instance in maintenance for
+its replay, or fenced, is corroborated by a synchronised reboot as any other is; it writes nothing
+replicated, so a site with no peer still accepts its time only by a write's audit event. The
+running-time counter is stored by every transaction that commits and at every stop (K-2), and a
+restore starts from the counter the database holds: a backup taken after running time that no
+transaction stored holds the counter as last stored, and the restored instance starts from it, no
+reading it holds exceeding it. An expunge of a project already purged its pages, then its
+documents, each in ascending order of identifier (`GuidOrder`), then the project (X-4). The
+round's confirmations are in `FuzzerRound4Tests`.
+
+No lag is reported for a stream of a deregistered site, and its last report is not read for any
+lag (T-7, K-4, decision 50). Identifiers are ordered as RFC 9562 byte strings, the order of their
+canonical text, never by a platform's in-memory layout: every comparison of two identifiers in
+`src` goes through the identifier types' `CompareTo`, which is `GuidOrder`, and the database is asked
+to order only by sequences and removal numbers, never by an identifier column, so SQLite's and
+PostgreSQL's orders of a uuid never decide anything. At an instance that has adopted no incarnation
+the figures about peers are not defined by the contract (decision 50); the product computes them
+without throwing (`UnadoptedInstanceTests`).
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with

@@ -308,7 +308,11 @@ public enum AlertKind
     /// </summary>
     ChangeRejected,
 
-    /// <summary>G-3: two publications of one generation with different output hashes.</summary>
+    /// <summary>
+    /// G-3: two publications of one generation with different output hashes. It stands while that
+    /// generation is the lexically active one of its source; a newer generation, which is the remedy
+    /// (G-8), ends it (ruling of P0-17, finding 64).
+    /// </summary>
     GenerationOutputDiffers,
 
     /// <summary>G-8: no site can supply chunks with the recorded hash.</summary>

@@ -304,7 +304,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
     {
         StartService();
-        var (answer, deregistered) = restore.Rejoin ? await CallIncarnations(peer) : (null, false); // I-6: an isolated restore asks no peer.
+        _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
+        var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
         return await Transact(l => l.Restore(restore, answer, deregistered));
     }
 

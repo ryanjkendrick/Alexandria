@@ -201,7 +201,7 @@ internal static class Recomputation
     /// <summary>N-2, N-3: of two creations of one row, the coordinates of the lowest site id are kept, and of two from one site (two incarnations) the one with the lowest HLC. A row the seed delivered has no known creation HLC and counts as the lowest.</summary>
     private static Coordinates LowerOrigin(Coordinates a, Hlc? ha, Coordinates b, Hlc hb)
     {
-        var bySite = a.Origin.CompareTo(b.Origin);
+        var bySite = IdentifierOrder.Sites.Compare(a.Origin, b.Origin);
         if (bySite != 0)
         {
             return bySite < 0 ? a : b;
@@ -688,7 +688,7 @@ internal static class Recomputation
             var origin = OriginOf(entry.Value[0].View.Source);
             var winner = entry.Value
                 .OrderBy(c => c.View.PublishedBySiteId == origin ? 0 : 1)
-                .ThenBy(c => c.View.PublishedBySiteId)
+                .ThenBy(c => c.View.PublishedBySiteId, IdentifierOrder.Sites)
                 .ThenBy(c => c.Hlc ?? default(Hlc))
                 .First();
             return KeyValuePair.Create(entry.Key, winner.View);

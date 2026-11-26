@@ -43,7 +43,11 @@ public sealed record ReplicationState(
     /// <summary>Where a restore or seed state machine stands, while one is in progress or after it ended.</summary>
     public RestoreStep? RestoreStep { get; init; }
 
-    /// <summary>The high-water mark a restore's replay drains to, captured when the replay began.</summary>
+    /// <summary>
+    /// The high-water mark a restore's replay drains to, captured when the replay began. While the mark
+    /// is pending because the peer was out of reach (I-6) it shows nothing; it shows the mark once
+    /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66).
+    /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
 
@@ -65,6 +69,10 @@ public enum SiteMode
 /// reports it, which the site reads only while a time awaits corroboration (T-5), and the
 /// wall-clock and suspend-counting readings taken at the last corroboration: a first start, a time
 /// accepted after a reboot, or an exchange whose peer's clock agreed (T-5, T-8; rulings Q5, M4).
+/// The running-time counter is stored with every transaction the site commits and when its service
+/// stops, and a backup holds it as last stored: time a site ran without committing anything before a
+/// backup is not counted after a restore, which delays removals and loses nothing, and no reading the
+/// restored site holds exceeds its counter (K-2; ruling of P0-17, finding 72).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,

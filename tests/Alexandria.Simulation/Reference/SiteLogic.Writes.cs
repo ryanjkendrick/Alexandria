@@ -325,7 +325,7 @@ internal sealed partial class SiteLogic
             foreach (var child in seen.Rows.Pages.Values
                 .Where(p => seen.Projections.Tree[p.Page.Id].Parent is { } at && at.Id == parent)
                 .OrderBy(p => p.Position.Value, StringComparer.Ordinal)
-                .ThenBy(p => p.Page.Id))
+                .ThenBy(p => p.Page.Id, IdentifierOrder.Entities))
             {
                 result.Add(child.Page.Id);
                 Walk(child.Page.Id);

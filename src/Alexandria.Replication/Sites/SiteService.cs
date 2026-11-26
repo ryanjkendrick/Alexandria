@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Protocol;
 
@@ -75,9 +76,18 @@ public sealed partial class SiteService
         {
             await Adopt(peer, cancellationToken);
         }
-        else if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance)
+        else if (counter?.Incarnation is not null)
         {
-            await _transactions.Run(new ClockAcceptanceWrite(_environment, CurrentRunTime), cancellationToken);
+            if (state?.Mode != ServiceMode.Maintenance)
+            {
+                await _transactions.Run(new ClockAcceptanceWrite(_environment, CurrentRunTime), cancellationToken);
+            }
+
+            // An instance that may write nothing now, in maintenance for its replay or fenced, judges
+            // the time it starts with all the same: one within the bound, or one the operating system
+            // reports as synchronised, is accepted and corroborates, as at any other instance (T-5;
+            // decision 50, the fuzzer's 80). Where the write above accepted it, this finds it accepted.
+            await _transactions.Run(new SiteLocalClockAcceptance(_environment), cancellationToken);
         }
     }
 
@@ -154,6 +164,32 @@ public sealed partial class SiteService
                     ? end with { Counter = kept with { RunTime = reading } }
                     : end;
             }
+        }
+    }
+
+    /// <summary>
+    /// The guard's judgement of the time a start begins with, changing only the counter (T-5): a time
+    /// the guard corroborates, within the bound or on the operating system's flag, is accepted and its
+    /// readings kept; nothing else is written, so an instance that may not write takes it too. A site
+    /// with no peer accepts its time only with an audit event, which a write records, so it is not
+    /// accepted here.
+    /// </summary>
+    private sealed class SiteLocalClockAcceptance(SiteEnvironment environment) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            if (counter?.Incarnation is null)
+            {
+                return Task.FromResult(TransactionEnd<bool>.RolledBack(false));
+            }
+
+            var now = environment.Now();
+            var verdict = ClockGuard.Judge(counter.Evidence, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer: true);
+            return Task.FromResult(verdict.Corroborated is not null
+                ? TransactionEnd<bool>.Committed(true, counter.Accepted(now))
+                : TransactionEnd<bool>.RolledBack(false));
         }
     }
 
