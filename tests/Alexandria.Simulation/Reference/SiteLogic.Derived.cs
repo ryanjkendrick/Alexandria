@@ -14,6 +14,9 @@ namespace Alexandria.Simulation.Reference;
 
 internal sealed partial class SiteLogic
 {
+    /// <summary>The reference of an embedding row in a removal: derived from the chunk and the space, as an embedding has no identifier of its own (it is keyed by both).</summary>
+    private static EntityId EmbeddingRowId(EntityId chunk, EntityRef space) => RowIds.Derived("Embedding", Text(chunk), Text(space.Id));
+
     private static string Text(EntityId id) => id.Value.ToString("D", CultureInfo.InvariantCulture);
 
     /// <summary>G-1: a generation's identifier is derived from everything that determines its output.</summary>
@@ -379,6 +382,12 @@ internal sealed partial class SiteLogic
             {
                 return Refused<Done>(RefusalKind.Invalid);
             }
+
+            // D-4 step 7, decision 53 (119): a set of another text than the row holds, which the origin's publication makes a losing text, would be discarded.
+            if (generationRow.OutputHash != hash && generationRow.PublishedBySiteId == OriginSiteOf(rows, write.Source))
+            {
+                return Refused<Done>(RefusalKind.Invalid);
+            }
         }
 
         var vectors = Enumerable.Range(0, chunks.Texts.Count)
@@ -474,17 +483,6 @@ internal sealed partial class SiteLogic
             changed = true;
             Store.Vectors[key] = new EmbeddingView(chunk, space, publisher, hash, vector, origin);
             Store.VectorGeneration[key] = generation;
-        }
-
-        var ranked = RankedGenerations(rows, source).Reverse().ToList();
-        if (ranked.FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space)) is { } newest)
-        {
-            foreach (var key in Store.VectorGeneration.Where(e => e.Key.Space == space && ranked.Any(g => g.Generation.Id == e.Value) && e.Value != newest.Generation.Id
-                && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).ToList())
-            {
-                Store.Vectors.Remove(key);
-                Store.VectorGeneration.Remove(key);
-            }
         }
 
         // D-7: applied when it altered anything; the same set arriving again is a replay; one that lost G-4 altered nothing and is superseded.
@@ -638,7 +636,7 @@ internal sealed partial class SiteLogic
 
                 foreach (var vector in Store.VectorGeneration.Where(v => v.Value == gone).Select(v => v.Key).OrderBy(k => k))
                 {
-                    removed.Add(new RowRemoval("Embedding", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Embedding, vector.Chunk), PurgedEntity = purged });
+                    removed.Add(new RowRemoval("Embedding", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Embedding, EmbeddingRowId(vector.Chunk, vector.Space)), PurgedEntity = purged });
                 }
 
                 foreach (var removal in removed.Where(r => !Store.RemovalLog.Contains(r)))
@@ -811,6 +809,22 @@ internal sealed partial class SiteLogic
             }
         }
 
+        // G-6, decision 53 (117): the vectors of a generation that is no longer semantically active in a space go with the job, not with the set that supersedes them:
+        // until then a purge that removes them records the removal of each, those of a generation that is not the lexically active one included.
+        foreach (var group in Store.VectorGeneration.Where(e => rows.Generations.ContainsKey(e.Value)).GroupBy(e => (e.Key.Space, Source: rows.Generations[e.Value].Source)).ToList())
+        {
+            var ranked = RankedGenerations(rows, group.Key.Source).Reverse().ToList();
+            if (ranked.FirstOrDefault(g => FullyEmbedded(g.Generation.Id, group.Key.Space)) is { } newest)
+            {
+                foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList())
+                {
+                    Store.Vectors.Remove(key);
+                    Store.VectorGeneration.Remove(key);
+                    Store.RemovalLog.Add(new RowRemoval("Embedding", RemovalKind.DerivedRows) { Row = new EntityRef(EntityKind.Embedding, EmbeddingRowId(key.Chunk, key.Space)) }); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
+                }
+            }
+        }
+
         var lacking = LackingNow(rows, projections);
         foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
         {
@@ -822,9 +836,6 @@ internal sealed partial class SiteLogic
             Store.Lacking.TryAdd(key, (Now, RunTime));
         }
 
-        var buffered = Buffered();
-        var caughtUp = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered)
-            .All(p => p.LastReachedRun is not null && p.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value));
         Store.Due.Clear();
         foreach (var key in lacking.OrderBy(k => k))
         {
@@ -847,7 +858,7 @@ internal sealed partial class SiteLogic
             // G-7 (decision 52, finding 110): a site waits for an origin's vectors only while the origin's own row says it serves the space, the origin has been reached
             // within the timeout and the grace period has not run; an origin that does not serve the space has no backlog to wait for, and the site embeds locally at once.
             var originServes = origin is { } served && rows.SiteRows.TryGetValue(served, out var originRow) && originRow.ServedEmbeddingSpaces.Value.Contains(key.Space);
-            if (origin == Site || !originServes || (caughtUp && graced) || unreachable)
+            if (origin == Site || !originServes || graced || unreachable) // decision 53 (120): only while the grace period has not run, whether or not the site has caught up with the origin.
             {
                 Store.Due.Add(key);
             }

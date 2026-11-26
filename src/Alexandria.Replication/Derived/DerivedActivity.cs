@@ -149,8 +149,12 @@ internal static class DerivedActivity
     }
 
     /// <summary>
-    /// The generations of a source this site keeps active (G-6): none unless the source is current;
-    /// then its lexically active generation, and its semantically active one in each space.
+    /// The generations of a source whose chunks this site keeps (G-6): none unless the source is
+    /// current; then its lexically active generation, live or not (a site keeps the chunks of a
+    /// deleted page's current revision while it holds the page), and the one whose vectors it keeps
+    /// in each space, which is the semantically active one at a site told what it serves and, at a
+    /// site not yet told, the highest ranked fully embedded in any space (<see cref="DerivedFacts.KeptEmbedded"/>;
+    /// decisions 44 and 53). Keeping, not selection: what is kept beyond the selection is never selected.
     /// </summary>
     public static async Task<IReadOnlySet<EntityId>> ActiveGenerations(
         IDerivedReads rows, EntityRef source, IReadOnlyList<DerivationGenerationRow> generations, EntityId? configuration)
@@ -166,7 +170,7 @@ internal static class DerivedActivity
             active.Add(lexical.Id);
         }
 
-        active.UnionWith((await DerivedFacts.SemanticallyActive(rows, generations, configuration)).Values.Select(g => g.Id));
+        active.UnionWith((await DerivedFacts.KeptEmbedded(rows, generations, configuration)).Values.Select(g => g.Id));
         return active;
     }
 }

@@ -311,8 +311,9 @@ step 4, the reconciler, a local embedding and a cut-over agree. The semantically
 a source in a space is computed from the vectors held (`DerivedFacts`), and only in a space active or
 warming here: one this site no longer serves makes no generation semantically active (decision 44).
 A site that has never been given a role for any space, as a seeded site before its roles are set,
-has not yet been told what it serves: there every space counts, so its reconciler removes nothing
-on that ground and the vectors its seed carried wait for the role; step 3 still discards a received
+has not yet been told what it serves: it selects no generation as semantically active, but for
+keeping every space counts (`DerivedFacts.KeptEmbedded`, decision 53), so its reconciler removes
+nothing on that ground and the chunks and vectors its seed carried wait for the role; step 3 still discards a received
 set, nothing is queued and a local embedding is still refused. Told is holding any role row, a
 retired one included: a site that retires its only space loses that space's vectors at the
 reconciler's next run, and a restored site holds its backup's roles. A first role, and a
@@ -325,7 +326,8 @@ records of the noted sources' generations are brought up to date as the transact
 record first, then removes the chunks and vectors of every generation inactive past the minimum age
 on both clocks and cited by no message held. `RunJob(EmbeddingReconciler)`
 (`SiteService.ReconcileEmbeddings`) removes the vectors of generations not embeddable in their space
-or not semantically active there, among them every vector in a space not served here, and queues
+or not kept there (semantically active, at a site told what it serves), among them every vector in a
+space not served here, and queues
 each source whose lexically active generation is not fully embedded in a space served here that its
 project's policy lets this site's profile compute, unless the origin serves the space, was reached
 within the timeout and the grace period since the row was held has not passed, both measured on the
@@ -574,6 +576,37 @@ does (T-8). The embedding reconciler waits for an origin's vectors only while th
 says it serves the space, it was reached within the timeout, and the grace period has not run since
 this site first held the source's lexically active generation; an origin that serves no space is
 not waited for (G-7, R-7).
+
+**As built in P0-17 (the fuzzer's seventh round, decision 53).** A request or an answer refused for
+the rule version records the peer's rule versions, so that the alert of a peer below the minimum can
+stand, and nothing else of what it reports: the responder that refuses a request keeps the caller's
+versions alone, not its acknowledgement, the incarnation it is credited to or the incarnations it
+reports, and the puller that refuses an answer keeps the answer's versions and its error alone, as
+it already did (P-9). Either keeps them only when the message is credited to the incarnation it
+knows as the peer's current one, and merges nothing. A refusal received records only its error.
+
+A generation has full-text entries at a site exactly when it is the lexically active generation (P-8)
+of a source that is current and live and the site holds its chunks (G-6's first sentence;
+`DerivedFacts.FullTextIndexed`). The site keeps more than that as rows: the chunks of a deleted page's
+current revision while it holds the page (chunk collection keeps the lexically active generation of
+every current source, live or not), and a seed carries the chunks and vectors of the lexically active
+generation of every current source (the data model). Phase 0 stores no full-text index and has no
+search, so the figure is the only reader of that predicate; `FindText` is every place a text is
+stored, and a deleted page's text is found until the page is purged.
+
+Selection and keeping are two things (G-6; decisions 44 and 53). `DerivedFacts.SemanticallyActive`
+is selection, over the spaces the site serves, active or warming, only: a site that has not yet been
+told what it serves, holding no role row, has no semantically active generation, and it is what the
+derived observation reports. `DerivedFacts.KeptEmbedded` is keeping: at a site told what it serves it
+is the same, and at a site not yet told every space counts, so the reconciler removes nothing on the
+ground of what the site serves and chunk collection keeps the generation whose vectors the seed
+carried, past the minimum age and after a newer generation has become lexically active, until the
+site is told. The reconciler and chunk collection's record of activity read keeping.
+
+After a load, of a backup or a seed, the alert of an HLC ahead names the site written in the highest
+HLC the loaded rows hold only when that HLC is ahead of the wall clock at the load, and no one
+otherwise (`SiteCounter.LoadedOrigin`), so a wall clock set back after a load that was not ahead names
+the site itself (T-8). Nothing the earlier instance remembered is carried over.
 
 ## What must exist before a test can run
 
