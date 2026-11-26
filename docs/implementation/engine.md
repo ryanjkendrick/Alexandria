@@ -575,6 +575,21 @@ says it serves the space, it was reached within the timeout, and the grace perio
 this site first held the source's lexically active generation; an origin that serves no space is
 not waited for (G-7, R-7).
 
+**As built in P0-17 (the fuzzer's seventh round, decision 53).** A request or an answer refused for
+the rule version records the peer's rule versions, so that the alert of a peer below the minimum can
+stand, and nothing else of what it reports: the responder that refuses a request keeps the caller's
+versions alone, not its acknowledgement, the incarnation it is credited to or the incarnations it
+reports, and the puller that refuses an answer keeps the answer's versions and its error alone, as
+it already did (P-9). Either keeps them only when the message is credited to the incarnation it
+knows as the peer's current one, and merges nothing. A refusal received records only its error. The
+full-text figure of a held generation reads P-8's selection as it stands, with no liveness term, so a
+generation published for a deleted page's current revision counts as indexed while the site holds
+the page, its chunks kept as G-6 allows; phase 0 has no full-text or vector search, and `FindText`
+is every place a text is stored, so a deleted page's text is found until the page is purged. At a
+site that holds no space role, as a seeded site before it is told what it serves, every space counts
+for semantic activity: the vectors its seed carried keep their generation semantically active, and
+the reconciler removes none of them and queues nothing (decision 44).
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
