@@ -21,7 +21,8 @@ I2-fence-not-raised-to-the-received-sequence | ProductAgainstModel       | fixed
 R2-a-replay-counted-as-applied           | ProductAgainstModel           | fixed | D-7, R-1: a change arriving again, already seen by its identifier, is recorded applied, not replayed
 P2-keys-compared-without-normalising     | ProductAgainstModel           | fixed | P-3: a project's key is stored as requested, not in its lower-case form
 D2-an-update-before-its-row-is-not-held  | ProductAgainstModel           | fixed | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
-X2-quoted-text-kept-when-the-root-is-purged | ProductAgainstModel        | fixed | X-5: a message stored after its cited source's page was purged keeps the quoted text
+# X2-quoted-text-kept-when-the-root-is-purged (restored in round eight, not run): it changes the form a message is stored in when it arrives after its cited source's page was purged, but such a message has that page in its purge scope and is stored as a stub (X-2), and a local write citing a purged page is refused as purged, so no history reaches the line it changes. X3 stands in for it.
+# X2-quoted-text-kept-when-the-root-is-purged | ProductAgainstModel        | fixed | X-5: a message stored after its cited source's page was purged keeps the quoted text
 X3-a-received-stub-moves-the-clock       | ProductAgainstModel           | fixed | X-2, T-3: a stub received is not a no-op for the clock: it moves the receiver's HLC
 G2-the-inactive-configuration-ranks-higher | ProductAgainstModel         | fixed | P-8: a generation of another configuration ranks above the active one's
 G3-the-lower-chunker-ranks-higher        | ProductAgainstModel           | fixed | P-8: between two generations of one source with one extractor version, the lower chunker version is lexically active
