@@ -523,6 +523,15 @@ reading it holds exceeding it. An expunge of a project already purged its pages,
 documents, each in ascending order of identifier (`GuidOrder`), then the project (X-4). The
 round's confirmations are in `FuzzerRound4Tests`.
 
+No lag is reported for a stream of a deregistered site, and its last report is not read for any
+lag (T-7, K-4, decision 50). Identifiers are ordered as RFC 9562 byte strings, the order of their
+canonical text, never by a platform's in-memory layout: every comparison of two identifiers in
+`src` goes through the identifier types' `CompareTo`, which is `GuidOrder`, and the database is asked
+to order only by sequences and removal numbers, never by an identifier column, so SQLite's and
+PostgreSQL's orders of a uuid never decide anything. At an instance that has adopted no incarnation
+the figures about peers are not defined by the contract (decision 50); the product computes them
+without throwing (`UnadoptedInstanceTests`).
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
