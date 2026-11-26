@@ -75,14 +75,11 @@ public sealed class EntryPoints
             log.AppendLine(report.Summary());
             if (mode == "survey")
             {
-                // What the history reached of the restore family and the jobs, for choosing fixed seeds.
-                log.AppendLine("  reached: " + string.Join(", ", report.Coverage.Counts.Keys.Where(k =>
-                    k.StartsWith("Restore ", StringComparison.Ordinal) || k is "Step SeedSite" or "Step RestoreBackup" or "Step TakeBackup" or "Step EnableReplication"
-                    or "X-3 retention purged" or "K-1 pruned" or "Mode OpenIsolated" or "Mode OpenDegraded" or "Alert SelfFenced" or "D-4 step 6 applied"
-                    || k.StartsWith("Excluded", StringComparison.Ordinal) || k.EndsWith("after a restore or a seed", StringComparison.Ordinal)
-                    || k is "Step CompleteRestore" or "Step ExportSeed"
-                    || k.StartsWith("D-4 ", StringComparison.Ordinal) || k.Contains("ClockUncorroborated", StringComparison.Ordinal)
-                    || k is "Exchange PullerStopped" or "D-7 NoOpPurged" or "D-7 buffered UnknownOperation" or "Alert BufferedUnknown" or "D-7 Replayed")));
+                // Every counter the history reached but the plain step and mode counts, for choosing fixed seeds.
+                log.AppendLine("  reached: " + string.Join("; ", report.Coverage.Counts.Keys.Where(k =>
+                    !k.StartsWith("Step ", StringComparison.Ordinal) && !k.StartsWith("Mode ", StringComparison.Ordinal) && !k.StartsWith("Read-only ", StringComparison.Ordinal)
+                    || k is "Step SeedSite" or "Step RestoreBackup" or "Step TakeBackup" or "Step EnableReplication" or "Step CompleteRestore" or "Step ExportSeed"
+                    or "Mode OpenIsolated" or "Mode OpenDegraded")));
             }
 
             if (report.Failed)

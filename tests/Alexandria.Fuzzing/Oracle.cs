@@ -952,6 +952,9 @@ public static class Oracle
         }
 
         /// <summary>Removals as compared: what was removed and why, not the name of the table (exclusion E5), which is each implementation's.</summary>
+        /// <summary>An identifier neither world mints, so it prints as "?" in both.</summary>
+        private static readonly EntityId UnpairedEmbedding = new(new Guid("e0000000-0000-4000-8000-000000000001"));
+
         private static List<RowRemoval> Removals(ValueList<RowRemoval> removals) =>
             [.. removals.Select(r => r with
             {
@@ -959,7 +962,7 @@ public static class Oracle
 
                 // Decision 53: an embedding row's identifier is each implementation's, named from its chunk and
                 // space; the removal is compared by kind, cause and count.
-                Row = r.Row is { Kind: var kind } && kind == EntityKind.Embedding ? new EntityRef(EntityKind.Embedding, new EntityId(Guid.Empty)) : r.Row,
+                Row = r.Row is { Kind: var kind } && kind == EntityKind.Embedding ? new EntityRef(EntityKind.Embedding, UnpairedEmbedding) : r.Row,
             })];
 
         /// <summary>
