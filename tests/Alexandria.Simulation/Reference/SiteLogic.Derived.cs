@@ -489,8 +489,9 @@ internal sealed partial class SiteLogic
         }
 
         var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
+        // G-6, D-4 step 6 (ruling of P0-17, finding 81): an applied publication stores the chunks it carries whatever the generation's rank; only collection removes them, after the minimum age.
         if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash && Projections.Of(rows).Sources.TryGetValue(row.Source.Id, out var source)
-            && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent && source.IsLive)
+            && source.IsCurrent && source.IsLive)
         {
             var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
             Store.Chunks[id] = new HeldChunks(payloadHash, texts);

@@ -180,6 +180,7 @@ internal sealed partial class SiteLogic
             }.Max();
             Store.Retired[other] = (Site, new Sequence(fence));
             Store.Cursors.TryAdd(stream, new CursorRecord(held, null)); // I-7: the cursor starts at what the site holds.
+            Store.OwnStreamsAtAdoption[stream] = held;
         }
 
         Store.CurrentIncarnations[Site] = (incarnation, adoption);
@@ -477,6 +478,7 @@ internal sealed partial class SiteLogic
             }
 
             CaptureHighWaterMark(peers.SelectMany(p => p.ReportedHeads));
+            AddLoadedMarks(); // I-7: the mark holds what the loaded rows hold at every capture (ruling of P0-17, finding 87).
             Store.HwmUnknown = false;
         }
 
@@ -500,8 +502,32 @@ internal sealed partial class SiteLogic
             return Report(RestoreStep.Replaying);
         }
 
+        if (Store.OwnStreamsAtAdoption.Any(own => Received(own.Key) > own.Value))
+        {
+            WriteOwnRowAgain(); // R-7, I-9 (ruling of P0-17, finding 94): the row says what the site now is, above everything it replayed.
+        }
+
         Store.Mode = SiteMode.Open;
         Store.RestoreStep = RestoreStep.Open;
         return Report(RestoreStep.Open);
+    }
+
+    /// <summary>
+    /// R-7, I-9: a restored site that has replayed its own retired streams writes its own row again as it opens, above every HLC it
+    /// replayed, with the spaces it serves now: a space its earlier incarnation served after the backup, which it does not serve,
+    /// must not stand as the site's own fact. No actor is recorded.
+    /// </summary>
+    private void WriteOwnRowAgain()
+    {
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
+        tx.Add(
+            EntityKind.Site,
+            new EntityId(Site.Value),
+            OperationKind.Update,
+            SiteBody(
+                Store.Incarnation!.Value,
+                Store.Retired.Where(r => r.Value.Site == Site).Select(r => KeyValuePair.Create(new OriginStream(Site, r.Key), r.Value.Fence)),
+                Store.Spaces.Values.Where(Serves).Select(s => s.Space).OrderBy(s => s)),
+            noActor: true);
     }
 }

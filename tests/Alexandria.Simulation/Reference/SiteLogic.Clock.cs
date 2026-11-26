@@ -225,9 +225,11 @@ internal sealed partial class SiteLogic
         }
 
         var hlc = new Hlc(physical, logical, Site, CurrentStream.Incarnation);
-        if (physical > wall && (last is null || last.Value.PhysicalMilliseconds <= wall))
+        if (last is null || physical > last.Value.PhysicalMilliseconds)
         {
-            Store.ClockAheadOrigin = Site; // T-8: this site's own stamping put its clock ahead.
+            // T-8 (ruling of P0-17, finding 83): the stamp gave the HLC the physical time it now has, so the site is the origin the alert names,
+            // also when the wall clock is set back afterwards and only so falls behind it; what was remembered of a received change lapses.
+            Store.ClockAheadOrigin = Site;
         }
 
         Store.LastHlc = hlc;
@@ -312,32 +314,35 @@ internal sealed partial class SiteLogic
             return Refused<Done>(RefusalKind.Invalid); // T-6: the override passes only changes deferred for skew, and is refused where the named origin has none.
         }
 
+        // T-4, T-6, D-7 (ruling of P0-17, finding 98): the changes it passes are judged in stream order, one at a time, so that a revision deferred
+        // before its own purge is applied and then stubbed by the purge; it is a no-op only if it was received as a stub.
         var released = new HashSet<ChangeRecord>();
         foreach (var record in held)
         {
             record.Deferred = false;
             AdvanceTo(record.Envelope.Hlc);
             released.Add(record);
+            Rejudge(null, [], released);
         }
 
-        Rejudge(null, [], released);
         var tx = Begin(write.Actor);
         AddAudit(tx, AuditClass.Administrative, AuditActions.SkewAccepted, new EntityRef(EntityKind.Site, new EntityId(origin.Value)));
         return tx.Done(default(Done));
     }
 
-    /// <summary>X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer.</summary>
+    /// <summary>X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer, once the bound of D-10 has passed since they were stored (a stub is never deferred itself; ruling of P0-17, finding 95).</summary>
     private IEnumerable<ChangeRecord> StubsNaming(IEnumerable<ChangeRecord> purges)
     {
         var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
-        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains));
+        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains)
+            && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound);
     }
 
     /// <summary>D-10: the creations of messages held redacted, with a prompt source or its page or document named by one of these purges: reported with the purge that waits.</summary>
     private IEnumerable<RedactedMessage> RedactedNaming(IEnumerable<ChangeRecord> purges)
     {
         var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
-        return RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(named.Contains));
+        return RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(named.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound);
     }
 
     // ---- Alerts and figures (T-4, T-5, T-8) -----------------------------------------------------------
