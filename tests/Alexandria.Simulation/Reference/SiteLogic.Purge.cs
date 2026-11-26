@@ -434,7 +434,7 @@ internal sealed partial class SiteLogic
                 var times = ConversationTimes(Counted());
                 state.Targets = new Queue<EntityRef>(rows.Conversations.Values
                     .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
-                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id)
+                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
                     .Select(c => c.Conversation));
             }
 
@@ -456,8 +456,8 @@ internal sealed partial class SiteLogic
             EntityRef next = target;
             if (target.Kind == EntityKind.Project && write.Target is ExpungeTarget.Entities)
             {
-                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Page.Id).Select(p => p.Page)
-                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Document.Id).Select(d => d.Document))
+                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Page.Id, IdentifierOrder.Entities).Select(p => p.Page)
+                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Document.Id, IdentifierOrder.Entities).Select(d => d.Document))
                     .ToList();
                 if (held.Count > 0)
                 {

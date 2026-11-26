@@ -135,8 +135,8 @@ internal sealed partial class SiteLogic
             var state0 = projections.Projects[project.Project.Id];
             if (state0.IsDeleted && !state0.HasUnseenContent && RetentionMayPurge(project.Project, null, project.Deletes, project.RestoreHlc, buffered))
             {
-                var held = rows.Pages.Values.Where(p => p.ProjectId.Value == project.Project).OrderBy(p => p.Page.Id).Select(p => p.Page)
-                    .Concat(rows.Documents.Values.Where(d => d.ProjectId.Value == project.Project).OrderBy(d => d.Document.Id).Select(d => d.Document))
+                var held = rows.Pages.Values.Where(p => p.ProjectId.Value == project.Project).OrderBy(p => p.Page.Id, IdentifierOrder.Entities).Select(p => p.Page)
+                    .Concat(rows.Documents.Values.Where(d => d.ProjectId.Value == project.Project).OrderBy(d => d.Document.Id, IdentifierOrder.Entities).Select(d => d.Document))
                     .FirstOrDefault();
                 next = held.Kind.Name is null ? project.Project : held;
                 break;

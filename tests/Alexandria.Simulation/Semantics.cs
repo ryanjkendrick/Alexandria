@@ -238,6 +238,13 @@
 // - `CompleteRestore`: the open check, that the high-water mark is reached and nothing is buffered
 //   below it.
 // - `SetBuild`, `Observe.RecomputedProjections`: the full re-projection (P-1, P-9).
+// - Identifiers are ordered as RFC 9562 byte strings, which is the order of their canonical text
+//   form, and never by a platform's in-memory layout. That order breaks every tie the rules give to an
+//   identifier: two HLCs equal in time and counter (the site), the lowest site identifier of N-3, the
+//   ascending order of X-4 (finding 70).
+// - At an instance that has adopted no incarnation (one loaded and not adopted, one refused by the
+//   pruned-history check) the figures about peers (lag, the changes held back, whether a peer is
+//   current) are not defined; tests and generators do not compare them there (finding 67).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
 //   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
 //   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and

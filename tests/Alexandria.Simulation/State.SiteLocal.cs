@@ -69,6 +69,10 @@ public enum SiteMode
 /// reports it, which the site reads only while a time awaits corroboration (T-5), and the
 /// wall-clock and suspend-counting readings taken at the last corroboration: a first start, a time
 /// accepted after a reboot, or an exchange whose peer's clock agreed (T-5, T-8; rulings Q5, M4).
+/// The running-time counter is stored with every transaction the site commits and when its service
+/// stops, and a backup holds it as last stored: time a site ran without committing anything before a
+/// backup is not counted after a restore, which delays removals and loses nothing, and no reading the
+/// restored site holds exceeds its counter (K-2; ruling of P0-17, finding 72).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,

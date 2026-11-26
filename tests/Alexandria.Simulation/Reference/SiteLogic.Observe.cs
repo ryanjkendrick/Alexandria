@@ -340,9 +340,9 @@ internal sealed partial class SiteLogic
         foreach (var stream in Streams())
         {
             var applied = Applied(stream, buffered);
-            if (applied == Sequence.Zero)
+            if (applied == Sequence.Zero || (Store.Peers.TryGetValue(stream.Site, out var origin) && origin.Status == PeerStatus.Deregistered))
             {
-                continue;
+                continue; // T-7, K-4: nothing applied has no lag; a deregistered site is not a peer, and its last report is not read.
             }
 
             var heads = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.ReportedHeads.ContainsKey(stream)).Select(p => p.ReportedHeads[stream]).ToList();

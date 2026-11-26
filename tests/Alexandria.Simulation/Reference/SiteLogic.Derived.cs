@@ -405,7 +405,7 @@ internal sealed partial class SiteLogic
             .OrderBy(g => g.Configuration.Id == active ? 1 : 0)
             .ThenBy(g => g.ExtractorVersion)
             .ThenBy(g => g.ChunkerVersion)
-            .ThenBy(g => g.Configuration.Id);
+            .ThenBy(g => g.Configuration.Id, IdentifierOrder.Entities);
     }
 
     private bool FullyEmbedded(EntityId generation, EntityRef space) =>
@@ -442,7 +442,7 @@ internal sealed partial class SiteLogic
         {
             var key = new ChunkInSpace(chunk, space);
             if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash
-                && (held.OriginSiteId == originSite ? 0 : 1, held.OriginSiteId).CompareTo((publisher == originSite ? 0 : 1, publisher)) <= 0)
+                && (held.OriginSiteId == originSite ? 0 : 1).CompareTo(publisher == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, publisher)) <= 0)
             {
                 replayed &= held.Origin == origin;
                 continue;
@@ -601,17 +601,26 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         foreach (var gone in Store.Chunks.Keys.Where(g => !rows.Generations.ContainsKey(g)).Concat(Store.VectorGeneration.Values.Where(g => !rows.Generations.ContainsKey(g))).Distinct().ToList())
         {
-            // X-5, K-3: the chunks of a generation the purge removed go with it, each removal recorded under the purge of the entity purged.
-            if (Store.Chunks.TryGetValue(gone, out var held)
-                && Store.RemovalLog.LastOrDefault(r => r.Table == "DerivationGeneration" && r.Cause == RemovalKind.Purge && r.Row is { } row && row.Id == gone)?.PurgedEntity is { } purged)
+            // X-5, K-3: the chunks and the embeddings of a generation the purge removed go with it, each removal recorded under the purge of the entity purged.
+            if (Store.RemovalLog.LastOrDefault(r => r.Table == "DerivationGeneration" && r.Cause == RemovalKind.Purge && r.Row is { } row && row.Id == gone)?.PurgedEntity is { } purged)
             {
-                for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+                var removed = new List<RowRemoval>();
+                if (Store.Chunks.TryGetValue(gone, out var held))
                 {
-                    var removal = new RowRemoval("Chunk", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Chunk, ChunkId(gone, ordinal)), PurgedEntity = purged };
-                    if (!Store.RemovalLog.Contains(removal))
+                    for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
                     {
-                        Store.RemovalLog.Add(removal);
+                        removed.Add(new RowRemoval("Chunk", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Chunk, ChunkId(gone, ordinal)), PurgedEntity = purged });
                     }
+                }
+
+                foreach (var vector in Store.VectorGeneration.Where(v => v.Value == gone).Select(v => v.Key).OrderBy(k => k))
+                {
+                    removed.Add(new RowRemoval("Embedding", RemovalKind.Purge) { Row = new EntityRef(EntityKind.Embedding, vector.Chunk), PurgedEntity = purged });
+                }
+
+                foreach (var removal in removed.Where(r => !Store.RemovalLog.Contains(r)))
+                {
+                    Store.RemovalLog.Add(removal);
                 }
             }
 
