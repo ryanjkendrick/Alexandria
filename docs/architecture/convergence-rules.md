@@ -210,12 +210,15 @@ under either of two conditions.
   the site's clock ahead of its wall clock, which the site remembers, or the site itself when its
   own stamping put it there. What counts is who carried the clock ahead in time: a received change
   that raises only the logical counter, at a physical time the site's clock had already reached,
-  leaves the name as it was. The origin named is that of the event that gave the site's HLC the
-  physical time it now has: the site itself when its own stamp did, also when its wall clock was set
-  back afterwards and only so fell behind; what was remembered of an earlier received change lapses
-  once the site's own stamp is the later. A change that never moved the clock raises nothing here:
-  one deferred for skew is reported by the alert of T-4, and a recorded no-op or a stub raises
-  nothing.
+  leaves the name as it was. Said exactly: a received change counts only if its HLC was ahead of the
+  site's wall clock when it was taken, and its origin is then named until a later event of this
+  list; a load counts likewise, by the highest HLC the loaded rows hold, so that a site seeded from
+  an exporter whose clock was ahead names the exporter; the site's own stamp that is ahead when made
+  names the site; and where the HLC is ahead only because the wall clock was set back afterwards,
+  the site names itself. A stamp of the site's own that raises only the logical counter changes
+  nothing in who is named, as a received change that does so changes nothing. A change that never
+  moved the clock raises nothing here: one deferred for skew is reported by the alert of T-4, and a
+  recorded no-op or a stub raises nothing.
 - **Its wall clock has parted.** The wall clock has parted from the suspend-counting monotonic
   clock by more than the bound since the last corroboration (T-5), in either direction, whatever
   the operating system's flag says meanwhile. A wall clock that falls behind is drift too.
@@ -316,13 +319,15 @@ however late that instance's writes arrive, provided the instance reports them b
 This is what lets a site that was restored while its peer was unreachable, opened degraded and
 then lost the incarnation contest keep the writes it made meanwhile.
 
-**I-9. A restored site writes nothing before it adopts.** Between loading a backup or a seed and
-adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
-audit event, no credential. What a restore has to record is written afterwards, under the new
-incarnation. A write made earlier would take the next sequence of the old incarnation, which the
-peer may already hold for a different change. The adoption itself is the first write of the new
-incarnation: it logs the creation of the site's own `Site` row where the loaded rows hold none, as
-at the first seed of a new site, and an update of that row otherwise.
+**I-9. A restored site writes nothing before it adopts.** Until it has adopted an incarnation it
+refuses every write as not adopted, before any other refusal, and takes part in no exchange; so does
+an instance refused by the pruned-history check, which can only be seeded or restored again. Between
+loading a backup or a seed and adopting the new incarnation (I-1), a site makes no replicated write
+of any kind: no change, no audit event, no credential. What a restore has to record is written
+afterwards, under the new incarnation. A write made earlier would take the next sequence of the old
+incarnation, which the peer may already hold for a different change. The adoption itself is the
+first write of the new incarnation: it logs the creation of the site's own `Site` row where the
+loaded rows hold none, as at the first seed of a new site, and an update of that row otherwise.
 
 ## Registers and sets
 
@@ -988,10 +993,10 @@ different output hashes, the publication from the origin site of the source wins
 site id). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
 names the source. The alert stands while that generation is the lexically active one of its source;
 a newer generation, which is the remedy (G-8), ends it. A publication that is applied stores the
-chunks it carries, whatever the generation's rank; only collection removes them (G-6), so a site
-that has applied a publication holds its chunks at step 6 of D-4. With equal output hashes the same
-publication wins: the recorded publisher and coordinates follow it, and change only when the later
-publication is the winner (D-7, N-3).
+chunks it carries, whatever the generation's rank and whatever the state of its source; only
+collection removes them (G-6), so a site that has applied a publication holds its chunks at step 6
+of D-4. With equal output hashes the same publication wins: the recorded publisher and coordinates
+follow it, and change only when the later publication is the winner (D-7, N-3).
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1056,15 +1061,17 @@ over selection.
 
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
 written by each site about itself (R-7). Whether a site waits for vectors from an origin or embeds
-locally is re-decided periodically by the reconciler, never once at arrival. In particular, an
-embeddable source that still has no vectors at a site once its origin's backlog has passed it is
-embedded locally after a grace period, so a set discarded under D-4 while its source was briefly not
-embeddable is always replaced. The grace period, and the time after which an origin that cannot be
-reached is no longer waited for, are measured on the site's running-time counter (K-2), from when
-the site first held the source's lexically active generation and from when it last reached the
-origin: a wall clock that steps neither lengthens nor shortens the wait. The counter does not
-advance while a site is stopped, so after a stop a site waits up to one more such time before it
-treats its origin as out of reach.
+locally is re-decided periodically by the reconciler, never once at arrival. A site waits only while
+the origin's own row says it serves the space, the origin has been reached within the timeout, and
+the grace period has not run: an origin that does not serve the space has no backlog to wait for,
+and the site embeds locally at once. In particular, an embeddable source that still has no vectors
+at a site once its origin's backlog has passed it is embedded locally after a grace period, so a set
+discarded under D-4 while its source was briefly not embeddable is always replaced. The grace
+period, and the time after which an origin that cannot be reached is no longer waited for, are
+measured on the site's running-time counter (K-2), from when the site first held the source's
+lexically active generation and from when it last reached the origin: a wall clock that steps
+neither lengthens nor shortens the wait. The counter does not advance while a site is stopped, so
+after a stop a site waits up to one more such time before it treats its origin as out of reach.
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
@@ -1140,9 +1147,10 @@ K-3, G-6), the minimum age must have passed on both of these:
   is awake, from a monotonic clock that does not count suspend, and is never set from the wall
   clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
   stores the counter at that reading, so a backup never holds a reading that its restored site has
-  yet to reach. The counter is stored with every transaction the site commits and when its service
-  stops, and a backup holds it as last stored: time a site ran without committing anything before a
-  backup is not counted after a restore, which delays removals and hastens none.
+  yet to reach. The counter is stored with every transaction the site commits, the site-local ones
+  included (recording a peer's report when a pull is served is one), and when its service stops, and
+  a backup holds it as last stored: time a site ran without committing anything before a backup is
+  not counted after a restore, which delays removals and hastens none.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
