@@ -53,6 +53,9 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public EfSiteStore Store { get; }
 
+    /// <summary>The connection string of the site's database, as the harness's provider gives it.</summary>
+    public string ConnectionString => _database.ConnectionString;
+
     public SiteService Site { get; }
 
     public TestClock Clock { get; }
@@ -71,11 +74,12 @@ internal sealed class DirectSite : IAsyncDisposable
     /// </summary>
     /// <param name="configure">The bounds both sites are given.</param>
     /// <param name="databases">Where their databases are made: the run's provider (<see cref="TestDatabases"/>) unless given.</param>
+    /// <param name="observer">An interceptor both sites' stores are given besides their own, such as one that records their SQL.</param>
     public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(
-        Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null)
+        Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null, IInterceptor? observer = null)
     {
-        var a = await Create(SiteA, "A", machine: 1, configure, databases);
-        var b = await Create(SiteB, "B", machine: 2, configure, databases);
+        var a = await Create(SiteA, "A", machine: 1, configure, databases, observer);
+        var b = await Create(SiteB, "B", machine: 2, configure, databases, observer);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
         a.Jobs = b.Jobs = bootstrap.Jobs;
@@ -112,18 +116,19 @@ internal sealed class DirectSite : IAsyncDisposable
         await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
 
     private static async Task<DirectSite> Create(
-        SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null)
+        SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null,
+        IInterceptor? observer = null)
     {
         databases ??= TestDatabases.Provider;
-        return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure);
+        return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure, observer);
     }
 
     private static Task<DirectSite> Open(
         ISiteDatabaseProvider databases, SiteDatabase database, SiteId site, string name, TestClock clock, int randomSeed,
-        Func<SiteEnvironment, SiteEnvironment>? configure)
+        Func<SiteEnvironment, SiteEnvironment>? configure, IInterceptor? observer = null)
     {
         var hook = new TransactionHook();
-        var store = new EfSiteStore(ProductSite.SettingsOf(database) with { Interceptors = [hook] });
+        var store = new EfSiteStore(ProductSite.SettingsOf(database) with { Interceptors = observer is null ? [hook] : [hook, observer] });
         var random = new TestRandom(randomSeed);
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {

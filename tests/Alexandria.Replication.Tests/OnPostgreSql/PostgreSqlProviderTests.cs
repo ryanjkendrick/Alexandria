@@ -29,36 +29,39 @@ public sealed class PostgreSqlProviderTests
         ApplicationName = "provider-test-" + Guid.NewGuid().ToString("N"),
     }.ConnectionString);
 
+    // A world's databases are in use while it lives; disposed, each is emptied (no table left) and free for
+    // the next world, which gets one of them rather than a new one.
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
-    public async Task A_world_drops_every_database_it_made_when_it_is_disposed()
+    public async Task A_world_empties_and_frees_every_database_it_used_when_it_is_disposed()
     {
         var provider = OwnProvider();
-        await provider.Settled();
-        var before = await provider.Held();
-        string[] made;
+        IReadOnlyList<string> used;
         await using (var world = await new SimulationEngine(new ProductSite(), provider).CreateAsync(WorldSpec.TwoSites, Cancel))
         {
-            var backup = await world.Act(new TakeBackup(new SiteRef("A")));
-            Assert.NotNull(backup);
-            made = [.. (await provider.Held()).Except(before)];
-            Assert.True(made.Length >= 3, $"the world holds {made.Length} databases: two sites and a backup");
-            foreach (var name in made)
-            {
-                Assert.True(await provider.Exists(name), name);
-            }
+            await world.Act(new TakeBackup(new SiteRef("A")));
+            used = await provider.InUse();
+            Assert.Equal(3, used.Count);
+            Assert.All(used, name => Assert.True(provider.Tables(name).Result > 0, name));
         }
 
-        await provider.Settled();
-        foreach (var name in made)
+        Assert.Empty(await provider.InUse());
+        Assert.Equal(used, await provider.Free());
+        foreach (var name in used)
         {
-            Assert.False(await provider.Exists(name), $"{name} was not dropped with its world");
+            Assert.Equal(0L, await provider.Tables(name));
+        }
+
+        await using (var again = await new SimulationEngine(new ProductSite(), provider).CreateAsync(WorldSpec.TwoSites, Cancel))
+        {
+            Assert.Subset(used.ToHashSet(), (await provider.InUse()).ToHashSet());
+            Assert.True((await again.Observe.State(new SiteRef("A"))) is not null);
         }
     }
 
     // The second site's seed load fails, after both sites' databases were made: the world that was never
-    // returned drops them all the same.
+    // returned empties and frees them all the same.
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
-    public async Task A_world_that_fails_while_it_is_built_drops_what_it_made()
+    public async Task A_world_that_fails_while_it_is_built_frees_what_it_used()
     {
         var provider = OwnProvider();
         var site = new FakeSite
@@ -72,13 +75,11 @@ public sealed class PostgreSqlProviderTests
                 }
             },
         };
-        await provider.Settled();
-        var before = await provider.Held();
 
         await Assert.ThrowsAsync<NotImplementedException>(() => new SimulationEngine(site, provider).CreateAsync(WorldSpec.TwoSites, Cancel));
 
-        await provider.Settled();
-        Assert.Empty((await provider.Held()).Except(before));
+        Assert.Empty(await provider.InUse());
+        Assert.Equal(2, (await provider.Free()).Count);
         Assert.Equal(2, site.Entries("disposed").Count);
     }
 
@@ -111,9 +112,9 @@ public sealed class PostgreSqlProviderTests
             {
             }
 
-            Assert.False(await fresh.Exists(leftover), "an old database of the provider's was left");
-            Assert.True(await fresh.Exists(foreign), "a database without the provider's comment was dropped");
-            Assert.True(await fresh.Exists(current), "a database of a run that may still be going was dropped");
+            Assert.Null(await fresh.Tables(leftover));
+            Assert.NotNull(await fresh.Tables(foreign));
+            Assert.NotNull(await fresh.Tables(current));
         }
         finally
         {

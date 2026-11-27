@@ -1,7 +1,6 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using System.Threading.Channels;
 using Npgsql;
 
 namespace Alexandria.Simulation.Hosting;
@@ -10,7 +9,7 @@ namespace Alexandria.Simulation.Hosting;
 /// PostgreSQL (decision 7): each database is a database of its own on the server that the connection
 /// string in <see cref="ConnectionVariable"/> reaches, on which its user may create and drop
 /// databases. The provider starts no server. It connects to the database that string names only to
-/// create, copy and drop the databases it makes.
+/// create, copy, empty and drop the databases it makes.
 /// </summary>
 /// <remarks>
 /// <para>
@@ -20,38 +19,38 @@ namespace Alexandria.Simulation.Hosting;
 /// comment saying it was made here.
 /// </para>
 /// <para>
-/// <b>Making, copying, dropping.</b> A new database is <c>CREATE DATABASE</c> from the server's default
+/// <b>Making and copying.</b> A new database is <c>CREATE DATABASE</c> from the server's default
 /// template, as a site's own database would be; the product makes its schema. A snapshot is
 /// <c>CREATE DATABASE ... TEMPLATE</c> of the database, and a restore the same of the snapshot. A
 /// template copy fails while any other session is connected to the template, and the product pools its
 /// connections as a site does, so idle ones stay open between actions (engine.md, "For P0-19"). Every
 /// client names the connection strings it uses (<see cref="SiteDatabase.ConnectsWith"/>), and before a
 /// copy the provider closes the idle connections of each of those pools; the engine takes a backup
-/// between actions, when none is in use. Disposing a database closes them too and drops it with
-/// <c>WITH (FORCE)</c>, which ends any session still on it.
+/// between actions, when none is in use.
 /// </para>
 /// <para>
-/// <b>Dropping in the background.</b> Every <c>DROP DATABASE</c> waits for a checkpoint of the whole
-/// server, which under a run's load took half a minute on Docker Desktop: a world that waited for its
-/// drops held its test, and the run with it. So disposing a database closes its connections and hands
-/// the drop to one task of the process, which drops what it is handed in batches, each batch sharing
-/// one checkpoint, and the world goes on. A drop that fails is not lost: the next database asked of the
-/// server, and <see cref="Settled"/>, throw it. When the process exits normally it waits for the drops
-/// still to be made.
+/// <b>Disposing: emptied at once, dropped when the process ends.</b> Every <c>DROP DATABASE</c> waits for
+/// a checkpoint of the whole server. Under a run's load one took half a minute on Docker Desktop, and
+/// even six hundred drops made thirty-two at a time took three and a half minutes: a run that dropped
+/// each database as its world ended spent most of its time waiting for checkpoints. So disposing a
+/// database closes its pools, ends any session still on it, and empties it (its schema dropped and
+/// made again, its own settings reset), which needs no checkpoint; the next new database this process
+/// asks for is that one, as empty as a new one. A failure there is thrown to the disposer, and the
+/// database is not used again. When the process exits normally every database it made is dropped,
+/// many at once so that they share checkpoints.
 /// </para>
 /// <para>
 /// <b>Leftovers.</b> A run that is killed drops nothing. The first time a process uses a server, the
 /// provider drops every database whose name has the form above, whose time is more than
 /// <see cref="LeftoverAge"/> before the server's time now, and whose comment is this provider's: nothing
-/// it did not make, and nothing a run still going could be using. What a process still holds when it
-/// exits normally is dropped then.
+/// it did not make, and nothing a run still going could be using.
 /// </para>
 /// <para>
 /// <b>Connections.</b> Pooling is not turned off: a new connection for every read and transaction
-/// leaves a socket in TIME_WAIT each time, and a run of the suite exhausts the client's ephemeral ports
-/// (found on Windows, where they are held for two minutes). An idle pooled connection is closed after
+/// leaves a socket in TIME_WAIT each time, and a run of the suite exhausted the client's ephemeral ports
+/// (on Windows, which holds them for two minutes). An idle pooled connection is closed after
 /// <see cref="IdleLifetimeSeconds"/>, so that only the worlds being run hold sessions, and a database's
-/// pools are closed when it is dropped; the image's default <c>max_connections</c> of 100 is then
+/// pools are closed when it is disposed; the image's default <c>max_connections</c> of 100 is then
 /// enough for a run of every test assembly at once.
 /// </para>
 /// </remarks>
@@ -64,13 +63,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     public const string NamePrefix = "alexandria_harness_";
 
     /// <summary>The comment every database this provider makes carries.</summary>
-    public const string Marker = "Made by the Alexandria test harness; dropped with its world.";
+    public const string Marker = "Made by the Alexandria test harness; dropped when its run ends.";
 
     /// <summary>How old a database of an earlier run must be before it is taken as left over.</summary>
     public static readonly TimeSpan LeftoverAge = TimeSpan.FromHours(6);
 
     /// <summary>How long a pooled connection of a site may stay idle before it is closed.</summary>
-    public const int IdleLifetimeSeconds = 10;
+    public const int IdleLifetimeSeconds = 5;
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<Server>>> s_servers = new(StringComparer.Ordinal);
 
@@ -106,17 +105,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
     public bool RunsWritersConcurrently => true;
 
-    public async Task<SiteDatabase> Create()
-    {
-        var server = await ServerOf(_connectionString);
-        return await server.CreateDatabase(template: null);
-    }
+    public async Task<SiteDatabase> Create() => await (await ServerOf(_connectionString)).NewDatabase();
 
     public async Task<DatabaseSnapshot> Snapshot(SiteDatabase database)
     {
         var source = Require(database);
         source.CloseIdleConnections();
-        return new PostgreSqlSnapshot(await source.Server.CreateDatabase(template: source.DatabaseName));
+        return new PostgreSqlSnapshot(await source.Server.CopyOf(source.DatabaseName));
     }
 
     public async Task<SiteDatabase> Restore(DatabaseSnapshot snapshot)
@@ -127,23 +122,17 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
         }
 
-        return await copy.Copy.Server.CreateDatabase(template: copy.Copy.DatabaseName);
+        return await copy.Copy.Server.CopyOf(copy.Copy.DatabaseName);
     }
 
-    /// <summary>
-    /// The names of the databases this process has made on the server and not yet dropped, for a
-    /// test that shows a world drops what it made.
-    /// </summary>
-    public async Task<IReadOnlyList<string>> Held() => (await ServerOf(_connectionString)).Held();
+    /// <summary>The names of the databases this process has made on the server that are in use now.</summary>
+    public async Task<IReadOnlyList<string>> InUse() => (await ServerOf(_connectionString)).InUse();
 
-    /// <summary>
-    /// Waits until every database this process disposed on the server has been dropped, and throws the
-    /// first drop that failed, if any did.
-    /// </summary>
-    public async Task Settled() => await (await ServerOf(_connectionString)).Settled();
+    /// <summary>The names of the databases this process has made on the server that are empty and free for the next new one.</summary>
+    public async Task<IReadOnlyList<string>> Free() => (await ServerOf(_connectionString)).Free();
 
-    /// <summary>Whether a database of that name exists on the server.</summary>
-    public async Task<bool> Exists(string databaseName) => await (await ServerOf(_connectionString)).Exists(databaseName);
+    /// <summary>How many tables a database holds, outside the server's own schemas; null when there is no such database.</summary>
+    public async Task<long?> Tables(string databaseName) => await (await ServerOf(_connectionString)).Tables(databaseName);
 
     /// <summary>
     /// Whether <paramref name="name"/> is the name of a database this provider made, and the server time
@@ -183,50 +172,44 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             ?? throw new ArgumentException("The database was not created by this provider.", nameof(database));
     }
 
-    /// <summary>One server as this process uses it: its administration connections, its run and what it holds.</summary>
+    private static string Quoted(string name) => "\"" + name + "\"";
+
+    /// <summary>One server as this process uses it: its administration connections, its run and its databases.</summary>
     private sealed class Server
     {
-        /// <summary>The most drops made at once, sharing one checkpoint, each on a connection of its own.</summary>
-        private const int DropsAtOnce = 12;
+        /// <summary>The most drops made at once when the process ends, sharing checkpoints.</summary>
+        private const int DropsAtOnce = 16;
 
         private readonly NpgsqlDataSource _administration;
-        private readonly NpgsqlDataSource _dropping;
         private readonly NpgsqlConnectionStringBuilder _siteConnection;
         private readonly string _run;
-        private readonly ConcurrentDictionary<string, byte> _held = new(StringComparer.Ordinal);
-        private readonly Channel<string> _toDrop = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
-        private readonly ConcurrentQueue<Exception> _dropFailures = new();
-        private readonly Task _dropper;
+        private readonly ConcurrentDictionary<string, byte> _inUse = new(StringComparer.Ordinal);
+        private readonly ConcurrentQueue<string> _free = new();
+        private readonly ConcurrentDictionary<string, byte> _made = new(StringComparer.Ordinal);
         private long _lastNumber;
-        private long _dropsPending;
 
-        private Server(NpgsqlDataSource administration, NpgsqlDataSource dropping, NpgsqlConnectionStringBuilder siteConnection, string run)
+        private Server(NpgsqlDataSource administration, NpgsqlConnectionStringBuilder siteConnection, string run)
         {
             _administration = administration;
-            _dropping = dropping;
             _siteConnection = siteConnection;
             _run = run;
-            _dropper = Task.Run(DropWhatIsHanded);
         }
 
         public static async Task<Server> Open(string connectionString)
         {
             var administration = new NpgsqlConnectionStringBuilder(connectionString)
             {
-                // Connections to the database the string names, to make databases and to ask about them;
-                // under a run's load a statement can wait long, and so can a request for a connection.
+                // Connections to the database the string names, to make, copy, empty and drop databases
+                // and to ask about them. Under a run's load a statement can wait long, and so can a
+                // request for one of these connections: both waits are generous.
                 Pooling = true,
-                MaxPoolSize = 4,
+                MaxPoolSize = DropsAtOnce,
                 ConnectionIdleLifetime = IdleLifetimeSeconds,
+                ConnectionPruningInterval = 1,
                 Timeout = 300,
                 CommandTimeout = 300,
             };
             var dataSource = NpgsqlDataSource.Create(administration.ConnectionString);
-            var dropping = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(administration.ConnectionString)
-            {
-                // The drops, each of which waits for a checkpoint.
-                MaxPoolSize = DropsAtOnce,
-            }.ConnectionString);
             try
             {
                 DateTimeOffset now;
@@ -243,36 +226,43 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                     // See the remarks of the provider.
                     Pooling = true,
                     ConnectionIdleLifetime = IdleLifetimeSeconds,
-                    ConnectionPruningInterval = Math.Min(5, IdleLifetimeSeconds),
+                    ConnectionPruningInterval = 1,
                 };
-                await DropLeftovers(dataSource, dropping, now);
-                var server = new Server(dataSource, dropping, site, run);
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => server.DropHeldOnExit();
+                var server = new Server(dataSource, site, run);
+                await server.DropAll(await server.Leftovers(now));
+                AppDomain.CurrentDomain.ProcessExit += (_, _) => server.DropAllOnExit();
                 return server;
             }
             catch
             {
                 await dataSource.DisposeAsync();
-                await dropping.DisposeAsync();
                 throw;
             }
         }
 
-        public IReadOnlyList<string> Held() => [.. _held.Keys.Order(StringComparer.Ordinal)];
+        public IReadOnlyList<string> InUse() => [.. _inUse.Keys.Order(StringComparer.Ordinal)];
 
-        public async Task<PostgreSqlDatabase> CreateDatabase(string? template)
+        public IReadOnlyList<string> Free() => [.. _free.Order(StringComparer.Ordinal)];
+
+        /// <summary>An empty database: one emptied after an earlier world if there is one, otherwise a new one.</summary>
+        public async Task<PostgreSqlDatabase> NewDatabase()
         {
-            ThrowAFailedDrop();
-            var name = string.Create(
-                CultureInfo.InvariantCulture, $"{NamePrefix}{_run}_{Interlocked.Increment(ref _lastNumber)}");
-            var create = template is null
-                ? $"CREATE DATABASE \"{name}\""
-                : $"CREATE DATABASE \"{name}\" TEMPLATE \"{template}\"";
+            if (_free.TryDequeue(out var free))
+            {
+                return Hand(free);
+            }
+
+            return await Make(template: null);
+        }
+
+        /// <summary>A new database holding what <paramref name="template"/> holds now.</summary>
+        public async Task<PostgreSqlDatabase> CopyOf(string template)
+        {
             try
             {
-                await Execute(create);
+                return await Make(template);
             }
-            catch (PostgresException e) when (template is not null && e.SqlState == PostgresErrorCodes.ObjectInUse)
+            catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse)
             {
                 throw new InvalidOperationException(
                     $"The database {template} could not be copied because sessions are connected to it: a snapshot is taken "
@@ -280,98 +270,86 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                     + "not name (SiteDatabase.ConnectsWith) keeps its idle connections open.",
                     e);
             }
+        }
 
-            _held[name] = 0;
-            try
+        /// <summary>
+        /// Ends every session on the database, empties it and makes it the next new database. A database
+        /// that cannot be emptied is not used again; it is dropped when the process ends.
+        /// </summary>
+        public async Task Release(string name)
+        {
+            _inUse.TryRemove(name, out _);
+            await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
+            await Execute($"ALTER DATABASE {Quoted(name)} RESET ALL");
+            var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name, Pooling = false };
+            await using (var session = new NpgsqlConnection(connection.ConnectionString))
             {
-                await Execute($"COMMENT ON DATABASE \"{name}\" IS '{Marker}'");
-            }
-            catch
-            {
-                await DropNow(name);
-                throw;
+                await session.OpenAsync();
+                await using var command = new NpgsqlCommand(
+                    """
+                    DO $$
+                    DECLARE s name;
+                    BEGIN
+                      FOR s IN SELECT nspname FROM pg_namespace
+                               WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
+                      LOOP
+                        EXECUTE format('DROP SCHEMA %I CASCADE', s);
+                      END LOOP;
+                    END $$;
+                    CREATE SCHEMA public AUTHORIZATION pg_database_owner;
+                    GRANT USAGE ON SCHEMA public TO PUBLIC;
+                    COMMENT ON SCHEMA public IS 'standard public schema';
+                    """,
+                    session);
+                await command.ExecuteNonQueryAsync();
             }
 
+            _free.Enqueue(name);
+        }
+
+        public async Task<long?> Tables(string name)
+        {
+            await using (var exists = _administration.CreateCommand($"SELECT count(*) FROM pg_database WHERE datname = '{name}'"))
+            {
+                if ((long)(await exists.ExecuteScalarAsync())! == 0)
+                {
+                    return null;
+                }
+            }
+
+            var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name, Pooling = false };
+            await using var session = new NpgsqlConnection(connection.ConnectionString);
+            await session.OpenAsync();
+            await using var command = new NpgsqlCommand(
+                "SELECT count(*) FROM pg_class c JOIN pg_namespace n ON n.oid = c.relnamespace "
+                + "WHERE c.relkind = 'r' AND n.nspname NOT LIKE 'pg\\_%' AND n.nspname <> 'information_schema'",
+                session);
+            return (long)(await command.ExecuteScalarAsync())!;
+        }
+
+        private async Task<PostgreSqlDatabase> Make(string? template)
+        {
+            var name = string.Create(
+                CultureInfo.InvariantCulture, $"{NamePrefix}{_run}_{Interlocked.Increment(ref _lastNumber)}");
+            await Execute(template is null
+                ? $"CREATE DATABASE {Quoted(name)}"
+                : $"CREATE DATABASE {Quoted(name)} TEMPLATE {Quoted(template)}");
+            _made[name] = 0;
+            await Execute($"COMMENT ON DATABASE {Quoted(name)} IS '{Marker}'");
+            return Hand(name);
+        }
+
+        private PostgreSqlDatabase Hand(string name)
+        {
+            _inUse[name] = 0;
             var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name };
             return new PostgreSqlDatabase(this, name, connection.ConnectionString);
         }
 
-        /// <summary>Hands a database to the task that drops them; it stays held until it is dropped.</summary>
-        public void Drop(string name)
-        {
-            Interlocked.Increment(ref _dropsPending);
-            if (!_toDrop.Writer.TryWrite(name))
-            {
-                Interlocked.Decrement(ref _dropsPending);
-                throw new InvalidOperationException($"The database {name} cannot be dropped: the process is exiting.");
-            }
-        }
-
-        public async Task Settled()
-        {
-            while (Interlocked.Read(ref _dropsPending) > 0)
-            {
-                await Task.Delay(50);
-            }
-
-            ThrowAFailedDrop();
-        }
-
-        private void ThrowAFailedDrop()
-        {
-            if (_dropFailures.TryDequeue(out var failure))
-            {
-                throw new InvalidOperationException("A database the harness disposed earlier could not be dropped.", failure);
-            }
-        }
-
-        private async Task DropWhatIsHanded()
-        {
-            var batch = new List<string>(DropsAtOnce);
-            while (await _toDrop.Reader.WaitToReadAsync())
-            {
-                batch.Clear();
-                while (batch.Count < DropsAtOnce && _toDrop.Reader.TryRead(out var name))
-                {
-                    batch.Add(name);
-                }
-
-                await Task.WhenAll(batch.Select(async name =>
-                {
-                    try
-                    {
-                        await DropNow(name);
-                    }
-                    catch (Exception e)
-                    {
-                        _dropFailures.Enqueue(new InvalidOperationException($"Dropping the database {name} failed.", e));
-                    }
-                    finally
-                    {
-                        Interlocked.Decrement(ref _dropsPending);
-                    }
-                }));
-            }
-        }
-
-        private async Task DropNow(string name)
-        {
-            await using var command = _dropping.CreateCommand($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
-            await command.ExecuteNonQueryAsync();
-            _held.TryRemove(name, out _);
-        }
-
-        public async Task<bool> Exists(string name)
-        {
-            await using var command = _administration.CreateCommand("SELECT count(*) FROM pg_database WHERE datname = $1");
-            command.Parameters.Add(new NpgsqlParameter { Value = name });
-            return (long)(await command.ExecuteScalarAsync())! > 0;
-        }
-
-        private static async Task DropLeftovers(NpgsqlDataSource administration, NpgsqlDataSource dropping, DateTimeOffset now)
+        private async Task<IReadOnlyList<string>> Leftovers(DateTimeOffset now)
         {
             var found = new List<(string Name, string? Comment)>();
-            await using (var command = administration.CreateCommand(
+            await using (var command = _administration.CreateCommand(
                 "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database WHERE starts_with(datname, $1)"))
             {
                 command.Parameters.Add(new NpgsqlParameter { Value = NamePrefix });
@@ -382,37 +360,31 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                 }
             }
 
-            // Together, so that they share checkpoints.
-            foreach (var chunk in found.Where(f => IsLeftover(f.Name, f.Comment, now)).Chunk(DropsAtOnce))
+            return [.. found.Where(f => IsLeftover(f.Name, f.Comment, now)).Select(f => f.Name)];
+        }
+
+        /// <summary>Drops databases many at once, so that they share the checkpoints each drop waits for.</summary>
+        private async Task DropAll(IReadOnlyList<string> names)
+        {
+            foreach (var chunk in names.Chunk(DropsAtOnce))
             {
-                await Task.WhenAll(chunk.Select(async f =>
-                {
-                    await using var command = dropping.CreateCommand($"DROP DATABASE IF EXISTS \"{f.Name}\" WITH (FORCE)");
-                    await command.ExecuteNonQueryAsync();
-                }));
+                await Task.WhenAll(chunk.Select(name => Execute($"DROP DATABASE IF EXISTS {Quoted(name)} WITH (FORCE)")));
             }
         }
 
         /// <summary>
-        /// Best effort, when the process exits normally: the drops still to be made are waited for, and what
-        /// a test did not dispose is not left behind.
+        /// Best effort, when the process exits normally: every database this process made is dropped. What is
+        /// left, if the process is killed or this fails, is a leftover for the sweep of a later run.
         /// </summary>
-        private void DropHeldOnExit()
+        private void DropAllOnExit()
         {
-            _toDrop.Writer.TryComplete();
-            _dropper.Wait(TimeSpan.FromMinutes(2));
-            foreach (var name in _held.Keys)
+            try
             {
-                try
-                {
-                    using var command = _dropping.CreateCommand($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)");
-                    command.CommandTimeout = 5;
-                    command.ExecuteNonQuery();
-                }
-                catch (NpgsqlException)
-                {
-                    // The sweep of a later run removes it once it is old enough.
-                }
+                DropAll([.. _made.Keys]).Wait(TimeSpan.FromMinutes(5));
+            }
+            catch (AggregateException)
+            {
+                // The sweep of a later run removes what is left once it is old enough.
             }
         }
 
@@ -423,7 +395,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         }
     }
 
-    /// <summary>One database this provider made, dropped (in the background) when it is disposed.</summary>
+    /// <summary>One database this provider made, emptied and freed for the next new one when it is disposed.</summary>
     private sealed class PostgreSqlDatabase(Server server, string name, string connectionString) : SiteDatabase
     {
         private readonly ConcurrentDictionary<string, byte> _clients = new(StringComparer.Ordinal) { [connectionString] = 0 };
@@ -453,15 +425,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             }
         }
 
-        public override ValueTask DisposeAsync()
+        public override async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 CloseIdleConnections();
-                Server.Drop(DatabaseName);
+                await Server.Release(DatabaseName);
             }
-
-            return ValueTask.CompletedTask;
         }
 
         public override string ToString() => $"{Provider} {DatabaseName}";
