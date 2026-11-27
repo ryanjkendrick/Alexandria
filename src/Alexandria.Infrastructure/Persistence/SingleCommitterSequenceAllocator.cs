@@ -231,16 +231,21 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
             await Release(database, context);
         }
 
-        foreach (var request in started)
+        if (failure is null)
         {
-            if (failure is null)
+            foreach (var request in started)
             {
                 request.Deliver();
             }
-            else
-            {
-                request.Abort(failure);
-            }
+
+            return;
+        }
+
+        // Every caller of the batch learns why it failed: those whose turn had come, and those the
+        // failure stopped before their turn (a caller that cancelled has its answer already).
+        foreach (var request in batch)
+        {
+            request.AbortBatchMember(failure);
         }
     }
 
@@ -319,6 +324,16 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
 
         /// <summary>The batch did not commit: the caller learns why.</summary>
         public abstract void Abort(Exception error);
+
+        /// <summary>The batch the request was taken in did not commit: it learns why, whether or not its turn had come.</summary>
+        public void AbortBatchMember(Exception error)
+        {
+            var state = Interlocked.CompareExchange(ref _state, Closed, Queued);
+            if (state == Queued || state == Running)
+            {
+                Abort(error);
+            }
+        }
 
         /// <summary>Fails a request that is still queued, as the committer stops.</summary>
         public void FailIfQueued(Exception error)

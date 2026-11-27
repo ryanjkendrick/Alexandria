@@ -72,7 +72,7 @@ internal static class AllocatorKit
     {
         private readonly string _path = Path.Combine(Path.GetTempPath(), "alexandria-allocator-" + Path.GetRandomFileName() + ".db");
 
-        private Database(SequenceMechanism mechanism, int batchLimit, DbTransactionInterceptor? observer)
+        private Database(SequenceMechanism mechanism, int batchLimit, IReadOnlyList<IInterceptor>? interceptors)
         {
             // SQLite hands its write lock to whoever polls first, with no queue, so on a busy machine a
             // writer can be passed over again and again. A long wait keeps the tests about contention and
@@ -82,15 +82,15 @@ internal static class AllocatorKit
             {
                 Mechanism = mechanism,
                 CommitterBatchLimit = batchLimit,
-                Interceptors = observer is null ? [] : [observer],
+                Interceptors = interceptors ?? [],
             });
         }
 
         public EfSiteStore Store { get; }
 
-        public static async Task<Database> Open(SequenceMechanism mechanism, int batchLimit = 32, DbTransactionInterceptor? observer = null)
+        public static async Task<Database> Open(SequenceMechanism mechanism, int batchLimit = 32, IReadOnlyList<IInterceptor>? interceptors = null)
         {
-            var database = new Database(mechanism, batchLimit, observer);
+            var database = new Database(mechanism, batchLimit, interceptors);
             await database.Store.CreateSchema(TestContext.Current.CancellationToken);
             await database.Store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
             return database;
@@ -239,5 +239,23 @@ internal static class AllocatorKit
             Interlocked.Increment(ref _committed);
             return Task.CompletedTask;
         }
+    }
+}
+
+/// <summary>Fails the statement that takes the counter, once when armed: what a lock timeout is to the committer.</summary>
+internal sealed class CounterStatementFailure : DbCommandInterceptor
+{
+    public bool Armed { get; set; }
+
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+    {
+        if (Armed && command.CommandText.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase) && command.CommandText.Contains("\"SiteCounter\"", StringComparison.Ordinal))
+        {
+            Armed = false;
+            throw new IOException("The counter could not be taken.");
+        }
+
+        return ValueTask.FromResult(result);
     }
 }

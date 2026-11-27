@@ -17,7 +17,7 @@ public sealed class SingleCommitterTests
     public async Task What_is_queued_while_the_committer_is_busy_runs_in_batches_up_to_the_bound_and_each_batch_commits_once()
     {
         var observer = new CommitObserver();
-        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, batchLimit: 4, observer);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, batchLimit: 4, interceptors: [observer]);
         var store = database.Store;
         observer.Reset();
 
@@ -42,7 +42,7 @@ public sealed class SingleCommitterTests
     public async Task Nothing_is_acknowledged_and_nothing_is_visible_before_the_batch_has_committed()
     {
         var observer = new CommitObserver();
-        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, observer: observer);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [observer]);
         var store = database.Store;
         observer.Reset();
 
@@ -93,7 +93,7 @@ public sealed class SingleCommitterTests
     public async Task One_transactions_failure_is_its_own_and_the_next_is_given_the_counter_as_the_last_kept_one_left_it()
     {
         var observer = new CommitObserver();
-        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, observer: observer);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [observer]);
         var store = database.Store;
         observer.Reset();
 
@@ -146,7 +146,7 @@ public sealed class SingleCommitterTests
     public async Task A_batch_that_fails_to_commit_fails_every_caller_in_it_and_takes_no_sequence_and_the_committer_goes_on()
     {
         var observer = new CommitObserver();
-        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, observer: observer);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [observer]);
         var store = database.Store;
         observer.Reset();
 
@@ -174,6 +174,32 @@ public sealed class SingleCommitterTests
         // The next batch goes on from the counter as it was: no sequence was taken.
         var next = await Within(store.Transactions.Run(new ProjectWrite(5), Token));
         Assert.Equal(2, next!.Sequence);
+        AssertGapFreeAndRising((await Stored(store)).Changes);
+    }
+
+    [Fact]
+    public async Task A_batch_that_cannot_take_the_counter_fails_every_caller_in_it_even_those_whose_turn_never_came()
+    {
+        var failure = new CounterStatementFailure();
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [failure]);
+        var store = database.Store;
+
+        var gate = Signal();
+        var holder = new ProjectWrite(1) { Gate = gate.Task };
+        var held = store.Transactions.Run(holder, Token);
+        await Within(holder.Started.Task);
+        var runs = Enumerable.Range(2, 3).Select(n => store.Transactions.Run(new ProjectWrite(n), Token)).ToList();
+        failure.Armed = true;
+        gate.SetResult();
+        await Within(held);
+
+        foreach (var run in runs)
+        {
+            Assert.Equal("The counter could not be taken.", (await Assert.ThrowsAsync<IOException>(() => Within(run))).Message);
+        }
+
+        // Nothing was kept, no sequence was taken, and the committer goes on.
+        Assert.Equal(2, (await Within(store.Transactions.Run(new ProjectWrite(5), Token)))!.Sequence);
         AssertGapFreeAndRising((await Stored(store)).Changes);
     }
 
@@ -226,7 +252,7 @@ public sealed class SingleCommitterTests
     public async Task A_caller_that_cancels_after_its_transaction_has_run_still_learns_what_happened_to_it(bool commitFails)
     {
         var observer = new CommitObserver();
-        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, observer: observer);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [observer]);
         var store = database.Store;
         observer.Reset();
         var reached = Signal();
