@@ -737,7 +737,11 @@ internal sealed partial class SiteLogic
         }
     }
 
-    /// <summary>G-6: a held generation is kept while it is the lexically active generation of a current and live source, the semantically active one in a space, or cited by a message held here.</summary>
+    /// <summary>
+    /// G-6: a held generation is kept while it is the lexically active generation of a current source, live or not, the semantically active one in a space, or cited by a message held here.
+    /// Lexical activity is a projection of the source (P-8), and a delete does not change it: a delete ends the source's full-text entries and its vectors (G-5), not its chunks, which are
+    /// kept while the site holds the source (G-6's last paragraph, decision 55).
+    /// </summary>
     private bool IsActive(RegisterState rows, ProjectionState projections, EntityId generation)
     {
         if (!rows.Generations.TryGetValue(generation, out var row))
@@ -745,7 +749,7 @@ internal sealed partial class SiteLogic
             return false;
         }
 
-        if (projections.Sources.TryGetValue(row.Source.Id, out var source) && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent && source.IsLive)
+        if (projections.Sources.TryGetValue(row.Source.Id, out var source) && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent)
         {
             return true;
         }

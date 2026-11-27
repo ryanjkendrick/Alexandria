@@ -266,6 +266,58 @@ public sealed class FuzzRoundNineModelTests
         Assert.Empty(await VectorsOf(w, seeded, space, generation.OutputHash));
     }
 
+    // ---- Lexical activity over a current source, live or not: G-6, P-8 ----------------------------------------
+
+    // Not reduced by the fuzzer: found by the product's engineer reading the code, this history is mine. A publishes a generation of r1, adds r2 with a generation of its own, and deletes the page; 91
+    // days pass. Lexical activity is a projection of the source and a delete does not change it: collection keeps the chunks of the current revision's lexically active generation, and takes those of the
+    // superseded revision's (decision 55).
+    [RuleFact("G-6", "P-8")]
+    public async Task G6_collection_keeps_the_chunks_of_a_deleted_pages_current_revision_and_takes_those_of_its_superseded_revision()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "first"))).Value;
+        var superseded = (await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"), 1, 1)).Value;
+        var r2 = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page.Page, page.Revision, "second"))).Value;
+        var current = (await PublishAssertCommitted(w, w.A, r2, page.Page, configuration, Chunks("other one", "other two"), 1, 1)).Value;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, page.Page));
+        await w.Settle();
+        AssertSetup((await w.Projections(w.A)).Sources[r2.Id] is { IsCurrent: true, IsLive: false } source && source.LexicallyActiveGeneration == current.Generation, "r2 to be current, not live, and to select its generation");
+        await w.Elapse(NinetyOneDays);
+
+        var collected = await w.RunJob(w.A, SiteJob.ChunkCollection);
+
+        Assert.Contains(superseded.Generation, collected.GenerationsCollected);
+        Assert.DoesNotContain(current.Generation, collected.GenerationsCollected);
+        await AssertChunksHeld(w, w.A, current.Generation, current.OutputHash);
+    }
+
+    // Not reduced by the fuzzer: this history is mine. A publishes a generation of a page's revision and of an attachment on the page, and deletes the project; 91 days pass. A project's deletion makes
+    // none of its pages or attachments deleted (P-7): both sources stay current, and not live, so collection keeps the chunks of both lexically active generations (decision 55).
+    [RuleFact("G-6", "P-7", "P-8")]
+    public async Task G6_collection_keeps_the_chunks_of_the_current_sources_of_a_deleted_project_an_attachment_included()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "first"))).Value;
+        var attachment = (await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page.Page, "notes.txt", "attached bytes"))).Value;
+        var revision = (await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"), 1, 1)).Value;
+        var attached = (await PublishAssertCommitted(w, w.A, attachment, page.Page, configuration, Chunks("attached text"))).Value;
+        await w.ActAssertCommitted(new Delete(w.A, w.Admin, project));
+        await w.Settle();
+        var sources = (await w.Projections(w.A)).Sources;
+        AssertSetup(sources[page.Revision.Id] is { IsCurrent: true, IsLive: false } && sources[attachment.Id] is { IsCurrent: true, IsLive: false }, "both sources to be current and not live");
+        await w.Elapse(NinetyOneDays);
+
+        var collected = await w.RunJob(w.A, SiteJob.ChunkCollection);
+
+        Assert.Empty(collected.GenerationsCollected);
+        await AssertChunksHeld(w, w.A, revision.Generation, revision.OutputHash);
+        await AssertChunksHeld(w, w.A, attached.Generation, attached.OutputHash);
+    }
+
     // ---- ChangeRejected: D-7 ---------------------------------------------------------------------------
 
     // Not reduced by the fuzzer: found by the product's engineer's probe, this history is mine. One alert stands for each rejected change, read from what the site recorded at the rejection and not from

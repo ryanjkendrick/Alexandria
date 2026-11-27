@@ -150,5 +150,6 @@ internal static class ReferenceModel
         new("ChunkCollection", "Embedding", RemovalKind.DerivedRows),
         new("EmbeddingSetApplication", "Embedding", RemovalKind.DerivedRows),
         new("GenerationPublication", "Chunk", RemovalKind.DerivedRows),
+        new("GenerationPublication", "Embedding", RemovalKind.DerivedRows), // decision 54: each vector of the losing text is discarded and recorded.
     ]);
 }
