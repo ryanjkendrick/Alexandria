@@ -90,8 +90,9 @@ public sealed class PostgreSqlProviderTests
     public async Task A_provider_drops_only_its_own_leftovers_that_are_old_enough()
     {
         var connection = Environment.GetEnvironmentVariable(PostgreSqlDatabaseProvider.ConnectionVariable)!;
-        // Making and dropping databases waits for the server, under a run's load for long: the waits are generous.
-        await using var administration = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connection) { CommandTimeout = 300 }.ConnectionString);
+        // A drop waits for a checkpoint, which under a run's load on Docker Desktop took more than five
+        // minutes: the test's own statements wait for as long as the server takes, as the provider's do.
+        await using var administration = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connection) { CommandTimeout = 0 }.ConnectionString);
         var now = (DateTime)(await administration.CreateCommand("SELECT now()").ExecuteScalarAsync(Cancel))!;
         var run = Random.Shared.Next().ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
         string Name(DateTime started, int n) => string.Create(
