@@ -7,7 +7,8 @@ using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation;
-using Microsoft.Data.Sqlite;
+using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -330,14 +331,14 @@ public sealed class SiteServiceTests
         Assert.Equal((null, WriteRefusal.NotAdopted), (export.Seed, export.Refusal));
     }
 
-    /// <summary>One site's service on an in-memory database, with clocks the test moves.</summary>
+    /// <summary>One site's service on a database of the run's provider (<see cref="TestDatabases"/>), with clocks the test moves.</summary>
     private sealed class Instance : IAsyncDisposable
     {
-        private readonly SqliteConnection _keepAlive;
+        private readonly SiteDatabase _database;
 
-        private Instance(SqliteConnection keepAlive, EfSiteStore store, SiteService site, TestClock clock)
+        private Instance(SiteDatabase database, EfSiteStore store, SiteService site, TestClock clock)
         {
-            _keepAlive = keepAlive;
+            _database = database;
             Store = store;
             Site = site;
             Clock = clock;
@@ -351,25 +352,17 @@ public sealed class SiteServiceTests
 
         public static async Task<Instance> Create(SiteId site, string name, int seed)
         {
-            var connection = new SqliteConnectionStringBuilder
-            {
-                DataSource = "site-service-test-" + Path.GetRandomFileName(),
-                Mode = SqliteOpenMode.Memory,
-                Cache = SqliteCacheMode.Shared,
-                Pooling = false,
-            }.ToString();
-            var keepAlive = new SqliteConnection(connection);
-            await keepAlive.OpenAsync();
-            var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection));
+            var database = await TestDatabases.Provider.Create();
+            var store = new EfSiteStore(ProductSite.SettingsOf(database));
             var clock = new TestClock();
             var random = new TestRandom(seed);
             var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random);
-            return new Instance(keepAlive, store, new SiteService(environment, store), clock);
+            return new Instance(database, store, new SiteService(environment, store), clock);
         }
 
         public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, Cancel);
 
-        public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
+        public ValueTask DisposeAsync() => _database.DisposeAsync();
     }
 
     /// <summary>A wall clock, one boot's monotonic readings and the flag, moved only by the test.</summary>

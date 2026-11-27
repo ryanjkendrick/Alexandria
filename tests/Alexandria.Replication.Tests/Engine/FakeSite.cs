@@ -197,13 +197,20 @@ internal sealed class FakeSiteHost : ISiteHost
         Note($"{Me} starts in {procedure}: wall {clock.WallClock.GetUtcNow():O}, boot {clock.Monotonic.CurrentBoot}");
     }
 
-    public Task Stop()
+    public async Task Stop()
     {
         Check(nameof(Stop));
+        if (BeforeStop is { } before)
+        {
+            await before();
+        }
+
         IsRunning = false;
         Note($"{Me} stop");
-        return Task.CompletedTask;
     }
+
+    /// <summary>Awaited at the start of every <see cref="Stop"/>.</summary>
+    public Func<Task>? BeforeStop { get; set; }
 
     public Task<SiteBootstrap> Initialise()
     {

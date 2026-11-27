@@ -60,7 +60,7 @@ public sealed class ProductSite : ISiteProduct
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrEmpty(marker);
-        var store = new EfSiteStore(new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString));
+        var store = new EfSiteStore(SettingsOf(database));
         var found = await store.FindText(marker, CancellationToken.None);
         return new TextOccurrences(new ValueList<TextOccurrence>(found.Select(f => new TextOccurrence($"{f.Table}.{f.Column}")
         {
@@ -108,6 +108,18 @@ public sealed class ProductSite : ISiteProduct
     };
 
     internal static SiteHostNotImplementedException Missing(string member, string package) => new(member, package);
+
+    /// <summary>
+    /// The settings a site runs with on a harness database: the product's provider for it and its
+    /// connection string, and every other setting at the product's default (the row lock, and on
+    /// PostgreSQL the timeouts and keepalives of P0-18). The product's own tests build their stores
+    /// with it, so that they run on whichever database the run uses.
+    /// </summary>
+    public static SiteDatabaseSettings SettingsOf(SiteDatabase database)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        return new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString);
+    }
 }
 
 /// <summary>
@@ -117,7 +129,9 @@ public sealed class ProductSite : ISiteProduct
 public sealed partial class ProductSiteHost : ISiteHost
 {
     private readonly SiteService _site;
-    private SiteBuild _build;
+    // Both may be set by the two actions of a race on two threads (engine.md, "For P0-19"); each is
+    // published to every thread at once, and each action reads one whole value.
+    private volatile SiteBuild _build;
 
     /// <summary>
     /// The link to the peer, as a service keeps its configured peer, which reaches whichever instance
@@ -128,7 +142,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     /// a restore met would ask an instance its peer site has since replaced, and the pending mark
     /// would never be captured although the peer answers every exchange (the fuzzer's 132).
     /// </summary>
-    private IPeerLink? _peer;
+    private volatile IPeerLink? _peer;
 
     /// <summary>The peer's instance answered an exchange over this channel: it is where the peer site answers now.</summary>
     private void Reached(IPeerChannel responder) => _peer = new ChannelLink(responder);
@@ -137,7 +151,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     {
         ArgumentNullException.ThrowIfNull(context);
         Context = context;
-        var database = new SiteDatabaseSettings(ProviderOf(context.Database), context.Database.ConnectionString)
+        var database = ProductSite.SettingsOf(context.Database) with
         {
             Interceptors = [new InterleavingInterceptor(context.Interleaving)],
         };
@@ -276,6 +290,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     internal static string ProviderOf(SiteDatabase database) => database.Provider switch
     {
         SiteDatabase.Sqlite => SiteDatabaseProviders.Sqlite,
+        SiteDatabase.PostgreSql => SiteDatabaseProviders.PostgreSql,
         var other => throw new NotSupportedException($"The product site host has no mapping for the database provider '{other}' yet."),
     };
 

@@ -3,7 +3,6 @@ using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
-using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Infrastructure.Tests;
@@ -67,18 +66,19 @@ internal static class AllocatorKit
 
     public static TaskCompletionSource Signal() => new(TaskCreationOptions.RunContinuationsAsynchronously);
 
-    /// <summary>A site's database in a file, with a store on it, initialised.</summary>
+    /// <summary>
+    /// A site's database with a store on it, initialised: in a file on SQLite, so that a reader on another
+    /// connection sees only what is committed and writers on several threads really wait for each other,
+    /// or a database of its own in a run on PostgreSQL (<see cref="StoreDatabase"/>).
+    /// </summary>
     public sealed class Database : IAsyncDisposable
     {
-        private readonly string _path = Path.Combine(Path.GetTempPath(), "alexandria-allocator-" + Path.GetRandomFileName() + ".db");
+        private readonly StoreDatabase _database;
 
-        private Database(SequenceMechanism mechanism, int batchLimit, IReadOnlyList<IInterceptor>? interceptors)
+        private Database(StoreDatabase database, SequenceMechanism mechanism, int batchLimit, IReadOnlyList<IInterceptor>? interceptors)
         {
-            // SQLite hands its write lock to whoever polls first, with no queue, so on a busy machine a
-            // writer can be passed over again and again. A long wait keeps the tests about contention and
-            // not about the load of the machine they run on.
-            var connection = new SqliteConnectionStringBuilder { DataSource = _path, Pooling = false, DefaultTimeout = 300 }.ToString();
-            Store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection)
+            _database = database;
+            Store = new EfSiteStore(database.Settings with
             {
                 Mechanism = mechanism,
                 CommitterBatchLimit = batchLimit,
@@ -90,7 +90,7 @@ internal static class AllocatorKit
 
         public static async Task<Database> Open(SequenceMechanism mechanism, int batchLimit = 32, IReadOnlyList<IInterceptor>? interceptors = null)
         {
-            var database = new Database(mechanism, batchLimit, interceptors);
+            var database = new Database(await StoreDatabase.Open(sqliteFile: true), mechanism, batchLimit, interceptors);
             await database.Store.CreateSchema(TestContext.Current.CancellationToken);
             await database.Store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
             return database;
@@ -99,8 +99,7 @@ internal static class AllocatorKit
         public async ValueTask DisposeAsync()
         {
             await Store.DisposeAsync();
-            SqliteConnection.ClearAllPools();
-            File.Delete(_path);
+            await _database.DisposeAsync();
         }
     }
 

@@ -33,6 +33,9 @@ public abstract class SiteDatabase : IAsyncDisposable
     /// <summary>The provider name of in-memory SQLite.</summary>
     public const string Sqlite = "Sqlite";
 
+    /// <summary>The provider name of PostgreSQL.</summary>
+    public const string PostgreSql = "PostgreSql";
+
     /// <summary>Which database engine this is, such as <see cref="Sqlite"/>.</summary>
     public abstract string Provider { get; }
 

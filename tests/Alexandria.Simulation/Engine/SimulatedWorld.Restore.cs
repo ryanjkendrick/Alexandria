@@ -39,7 +39,7 @@ public sealed partial class SimulatedWorld
         }
 
         var model = replaced ?? source;
-        var wall = restore.WallClockOffset is { } offset ? _worldTime + offset : replaced?.Clock.Wall ?? _worldTime;
+        var wall = restore.WallClockOffset is { } offset ? WorldTime + offset : replaced?.Clock.Wall ?? WorldTime;
         var instance = await CreateInstance(source.Ref.Name, wall, model.Build, await _databases.Restore(backup.Snapshot), model);
         var report = await Bring(instance, nameof(ISiteHost.RestoreBackup), h => h.RestoreBackup(restore, ChannelToPeer(instance)));
         Record($"restore {instance}: {Describe(report)}");
@@ -84,7 +84,7 @@ public sealed partial class SimulatedWorld
         }
 
         await StopHost(rebuilt);
-        var wall = seed.WallClockOffset is { } offset ? _worldTime + offset : rebuilt.Clock.Wall;
+        var wall = seed.WallClockOffset is { } offset ? WorldTime + offset : rebuilt.Clock.Wall;
         var instance = await CreateInstance(rebuilt.Ref.Name, wall, rebuilt.Build, await _databases.Create(), rebuilt);
         var report = await Bring(instance, nameof(ISiteHost.LoadSeed), h => h.LoadSeed(held.File, ChannelToPeer(instance)));
         Record($"seed {instance}: {Describe(report)}");

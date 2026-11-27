@@ -20,8 +20,7 @@ public sealed partial class ExchangeTests
         (await pair.A.Site.CreateProject(pair.Administrator, "p", "P", Cancel)).AssertCommitted();
         await pair.B.Site.Pull(SiteA, pair.LinkFromBToA, Cancel);
         var backedUp = (await pair.A.Read(r => r.Counter(default)))!;
-        await using var restored = await Instance.Create(SiteA, "A", seed: 7);
-        pair.A.CopyDatabaseTo(restored);
+        await using var restored = await pair.A.Copy(SiteA, "A", seed: 7);
 
         using var interruption = new CancellationTokenSource();
         await Assert.ThrowsAnyAsync<OperationCanceledException>(() =>
@@ -60,8 +59,7 @@ public sealed partial class ExchangeTests
     {
         await using var pair = await Pair.Create();
         await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
-        await using var restored = await Instance.Create(SiteA, "A", seed: 8);
-        pair.A.CopyDatabaseTo(restored);
+        await using var restored = await pair.A.Copy(SiteA, "A", seed: 8);
         var written = (await pair.B.Site.CreateProject(pair.Administrator, "b", "At B after the backup", Cancel)).Changes.Single();
 
         var backedUp = (await pair.A.Read(r => r.Counter(default)))!;
@@ -97,8 +95,7 @@ public sealed partial class ExchangeTests
     {
         await using var pair = await Pair.Create();
         await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
-        await using var restored = await Instance.Create(SiteA, "A", seed: 9);
-        pair.A.CopyDatabaseTo(restored);
+        await using var restored = await pair.A.Copy(SiteA, "A", seed: 9);
         var link = new Link(pair.B.Site, SiteA);
 
         var isolated = await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: false, OpenDegradedIfUnreachable: false, StopBeforeReplay: false), link, Cancel);
@@ -140,8 +137,7 @@ public sealed partial class ExchangeTests
     {
         await using var pair = await Pair.Create();
         await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
-        await using var restored = await Instance.Create(SiteA, "A", seed: 10);
-        pair.A.CopyDatabaseTo(restored);
+        await using var restored = await pair.A.Copy(SiteA, "A", seed: 10);
         var loadedHlc = (await pair.A.Read(r => r.Counter(default)))!.LastHlc!.Value;
         var other = new IncarnationId(Guid.Parse("0a000000-0000-0000-0000-0000000000a2"));
         var merged = new Hlc(loadedHlc.PhysicalMilliseconds + (long)TimeSpan.FromMinutes(10).TotalMilliseconds, 0, SiteA, other);
@@ -162,10 +158,8 @@ public sealed partial class ExchangeTests
     {
         await using var pair = await Pair.Create();
         await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
-        await using var stalePuller = await Instance.Create(SiteA, "A", seed: 15);
-        await using var restored = await Instance.Create(SiteA, "A", seed: 16);
-        pair.A.CopyDatabaseTo(stalePuller);
-        pair.A.CopyDatabaseTo(restored);
+        await using var stalePuller = await pair.A.Copy(SiteA, "A", seed: 15);
+        await using var restored = await pair.A.Copy(SiteA, "A", seed: 16);
         await stalePuller.Site.Start(Cancel);
         var link = new Link(pair.B.Site, SiteA);
         await restored.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true), link, Cancel);
@@ -189,10 +183,8 @@ public sealed partial class ExchangeTests
     {
         await using var pair = await Pair.Create();
         await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
-        await using var lower = await Instance.Create(SiteA, "A", seed: 17);
-        await using var higher = await Instance.Create(SiteA, "A", seed: 18);
-        pair.A.CopyDatabaseTo(lower);
-        pair.A.CopyDatabaseTo(higher);
+        await using var lower = await pair.A.Copy(SiteA, "A", seed: 17);
+        await using var higher = await pair.A.Copy(SiteA, "A", seed: 18);
         var link = new Link(pair.B.Site, SiteA);
         var stop = new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true);
         await lower.Site.RestoreBackup(stop, link, Cancel);
@@ -225,10 +217,8 @@ public sealed partial class ExchangeTests
     {
         await using var pair = await Pair.Create();
         await pair.A.Site.Pull(SiteB, pair.LinkFromAToB, Cancel);
-        await using var isolated = await Instance.Create(SiteA, "A", seed: 19);
-        await using var higher = await Instance.Create(SiteA, "A", seed: 20);
-        pair.A.CopyDatabaseTo(isolated);
-        pair.A.CopyDatabaseTo(higher);
+        await using var isolated = await pair.A.Copy(SiteA, "A", seed: 19);
+        await using var higher = await pair.A.Copy(SiteA, "A", seed: 20);
         var link = new Link(pair.B.Site, SiteA);
         Assert.Equal(ServiceMode.OpenIsolated, (await isolated.Site.RestoreBackup(new RestoreOptions(false, false, false), link, Cancel)).Mode);
         var incarnation = (await isolated.Read(r => r.Counter(default)))!.Incarnation;

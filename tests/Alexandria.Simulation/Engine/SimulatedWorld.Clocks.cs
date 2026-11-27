@@ -26,7 +26,7 @@ public sealed partial class SimulatedWorld
             await Step(instance, change.Step, startStopped: false);
         }
 
-        _worldTime += change.Step switch
+        var moved = change.Step switch
         {
             ClockStep.Elapse e => e.Duration,
             ClockStep.Suspend s => s.Duration,
@@ -34,6 +34,11 @@ public sealed partial class SimulatedWorld
             ClockStep.Reboot r => r.Downtime,
             _ => TimeSpan.Zero,
         };
+        lock (_gate)
+        {
+            _worldTime += moved;
+        }
+
         return default;
     }
 
@@ -77,30 +82,32 @@ public sealed partial class SimulatedWorld
                 clock.SetSynchronised(s.IsSynchronised);
                 break;
             case ClockStep.RestartService r:
+                using (await Lifecycle(instance))
                 {
                     var wasRunning = instance.IsRunning;
-                    await StopHost(instance);
+                    await StopHeld(instance);
                     clock.Elapse(r.Downtime);
                     if (wasRunning || startStopped)
                     {
-                        await StartHost(instance);
+                        await StartHeld(instance);
                     }
-
-                    break;
                 }
 
+                break;
+
             case ClockStep.Reboot r:
+                using (await Lifecycle(instance))
                 {
                     var wasRunning = instance.IsRunning;
-                    await StopHost(instance);
+                    await StopHeld(instance);
                     clock.Reboot(r.Downtime + r.WallClockError, NewBoot(), r.OperatingSystemSynchronised);
                     if (wasRunning || startStopped)
                     {
-                        await StartHost(instance);
+                        await StartHeld(instance);
                     }
-
-                    break;
                 }
+
+                break;
 
             default:
                 throw new NotSupportedException($"The engine does not know the clock step {step.GetType().Name}.");

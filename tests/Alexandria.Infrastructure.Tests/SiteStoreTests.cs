@@ -2,11 +2,10 @@ using Alexandria.Core;
 using Alexandria.Core.Clocks;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
-using Microsoft.Data.Sqlite;
 
 namespace Alexandria.Infrastructure.Tests;
 
-// The EF Core model and the row-lock allocator on SQLite (P0-8). The specification tests reach
+// The EF Core model and the row-lock allocator on the run's database (P0-8; SQLite, or PostgreSQL in a run on it). The specification tests reach
 // them only through the simulation; these show what they cannot: every column round-trips exactly,
 // a rolled-back transaction keeps nothing, and sequences and HLCs stay in commit order when
 // transactions really contend for the counter.
@@ -67,15 +66,13 @@ public sealed class SiteStoreTests
     [Fact]
     public async Task Transactions_that_contend_for_the_counter_take_gap_free_sequences_in_the_order_of_their_hlcs()
     {
-        // A file, so that writers on several threads really wait for each other's lock.
-        var path = Path.Combine(Path.GetTempPath(), "alexandria-allocator-" + Path.GetRandomFileName() + ".db");
-        try
+        // On SQLite a file, so that writers on several threads really wait for each other's lock (few
+        // writers, few rounds and a long wait keep the test about contention and not about the load of
+        // the machine it runs on); in a run on PostgreSQL a database of its own.
+        var database = await StoreDatabase.Open(sqliteFile: true);
+        await using (database)
         {
-            // SQLite hands its write lock to whoever polls first, with no queue, so on a busy machine a
-            // writer can be passed over again and again. Few writers, few rounds and a long wait keep the
-            // test about contention and not about the load of the machine it runs on.
-            var connection = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false, DefaultTimeout = 300 }.ToString();
-            var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection));
+            var store = new EfSiteStore(database.Settings);
             await store.CreateSchema(TestContext.Current.CancellationToken);
             await store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
 
@@ -100,11 +97,6 @@ public sealed class SiteStoreTests
                     Assert.True(changes[i - 1].Hlc < changes[i].Hlc, $"sequence {i + 1} is stamped below sequence {i}");
                 }
             }
-        }
-        finally
-        {
-            SqliteConnection.ClearAllPools();
-            File.Delete(path);
         }
     }
 
@@ -430,33 +422,21 @@ public sealed class SiteStoreTests
         }
     }
 
-    /// <summary>An in-memory database kept alive by one open connection, as the simulation keeps its own.</summary>
+    /// <summary>A database of the run's provider with a store on it: in-memory SQLite, as the simulation keeps its own, or PostgreSQL.</summary>
     private sealed class MemoryDatabase : IAsyncDisposable
     {
-        private readonly SqliteConnection _keepAlive;
+        private readonly StoreDatabase _database;
 
-        private MemoryDatabase(SqliteConnection keepAlive, EfSiteStore store)
+        private MemoryDatabase(StoreDatabase database)
         {
-            _keepAlive = keepAlive;
-            Store = store;
+            _database = database;
+            Store = new EfSiteStore(database.Settings);
         }
 
         public EfSiteStore Store { get; }
 
-        public static async Task<MemoryDatabase> Open()
-        {
-            var connection = new SqliteConnectionStringBuilder
-            {
-                DataSource = "store-test-" + Path.GetRandomFileName(),
-                Mode = SqliteOpenMode.Memory,
-                Cache = SqliteCacheMode.Shared,
-                Pooling = false,
-            }.ToString();
-            var keepAlive = new SqliteConnection(connection);
-            await keepAlive.OpenAsync();
-            return new MemoryDatabase(keepAlive, new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection)));
-        }
+        public static async Task<MemoryDatabase> Open() => new(await StoreDatabase.Open());
 
-        public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
+        public ValueTask DisposeAsync() => _database.DisposeAsync();
     }
 }
