@@ -312,7 +312,9 @@ public enum AlertKind
     /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why. One
     /// alert stands for each rejected change: <see cref="Alert.Origin"/> names its origin,
     /// <see cref="Alert.Subjects"/> the entity it concerned and <see cref="Alert.Changes"/> the change
-    /// (ruling of P0-17, finding 17).
+    /// (ruling of P0-17, finding 17). It is read from what the site recorded at the rejection, not
+    /// from the change log, so pruning the change's row does not end it; it ends only when a change
+    /// rejected as above a fence is later admitted. A seeded site starts with none (decision 55).
     /// </summary>
     ChangeRejected,
 

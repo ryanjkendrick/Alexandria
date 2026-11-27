@@ -364,8 +364,8 @@ public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreRep
 
 /// <summary>
 /// Takes a seed export at an instance through the product's seed procedure: replicated rows and starting cursors.
-/// A seed carries rows, and every chunk and every vector its exporter holds, whatever the state of their sources (G-6); what the seeded site then keeps is decided by its own predicate, and what it
-/// removes it records. A row that a purge removed at the exporter before the seed was taken never reaches the seeded site, which records no removal for it: the record of removals at an instance names
+/// A seed carries rows and, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them (G-6, the data model); it carries nothing of
+/// a superseded source. A row that a purge removed at the exporter before the seed was taken never reaches the seeded site, which records no removal for it: the record of removals at an instance names
 /// rows that instance held (decision 55, findings 124 and 133).
 /// Defined only for an instance that has adopted an incarnation; on any other it is outside the contract (the
 /// action cannot carry a refusal, and the product refuses it as not adopted), and tests and generators do not do it.

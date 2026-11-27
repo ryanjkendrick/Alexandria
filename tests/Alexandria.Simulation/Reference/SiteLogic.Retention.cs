@@ -241,6 +241,12 @@ internal sealed partial class SiteLogic
 
         if (pruned.Count != 0)
         {
+            // D-7, decision 55: one alert stands for each rejected change, read from what the site recorded at the rejection: pruning the row does not end it.
+            foreach (var record in pruned.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }))
+            {
+                Store.PrunedRejections.Add(new AdmissionRejection(new ChangeRef(record.Envelope.Id, record.Envelope.Coordinates, record.Envelope.Hlc), record.Envelope.Entity));
+            }
+
             // G-3, decision 55 (125): what the alert of differing publications reads is kept before the rows it reads are folded away.
             foreach (var group in Counted().Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
             {

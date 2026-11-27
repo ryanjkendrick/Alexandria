@@ -147,6 +147,7 @@ internal static class ReferenceModel
         new("Purge", "Embedding", RemovalKind.Purge),
         new("Reconciler", "Embedding", RemovalKind.DerivedRows),
         new("ChunkCollection", "Chunk", RemovalKind.DerivedRows),
+        new("ChunkCollection", "Embedding", RemovalKind.DerivedRows),
         new("EmbeddingSetApplication", "Embedding", RemovalKind.DerivedRows),
         new("GenerationPublication", "Chunk", RemovalKind.DerivedRows),
     ]);

@@ -110,8 +110,9 @@ public sealed class FuzzRoundNineModelTests
     // ---- 129: G-6, G-5 -------------------------------------------------------------------------------
 
     // Seed 46: A publishes and embeds a generation of a revision; A adds a revision, so the first is no longer current; 91 days pass. The generation is not lexically active (its source is not current)
-    // and not semantically active in the space (its source is not embeddable there, G-5), whether or not the reconciler has removed its vectors: its chunks go with collection.
-    [RuleFact("G-6", "G-5")]
+    // and not semantically active in the space (its source is not embeddable there, G-5), whether or not the reconciler has removed its vectors: its chunks go with collection. Collection takes the
+    // vectors on them too, before the reconciler has run: a vector without its chunk can select nothing, and each is recorded as a removal of derived rows (decision 55).
+    [RuleFact("G-6", "G-5", "K-3")]
     public async Task F129_chunk_collection_collects_the_generation_of_a_source_that_stopped_being_current_though_its_vectors_are_held()
     {
         await using var w = await SpecWorld.TwoSites();
@@ -126,10 +127,15 @@ public sealed class FuzzRoundNineModelTests
         await w.Settle();
         await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page.Page, page.Revision, "edit 101"));
         await w.Elapse(NinetyOneDays);
+        AssertSetup((await VectorsOf(w, w.A, space, generation.OutputHash)).Count == 2, "A to hold the generation's vectors, the reconciler not having run");
+        var before = (await w.Removals(w.A)).Count(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Embedding);
 
         var collected = await w.RunJob(w.A, SiteJob.ChunkCollection);
 
         Assert.Contains(generation.Generation, collected.GenerationsCollected);
+        Assert.Empty(await VectorsOf(w, w.A, space, generation.OutputHash));
+        var after = (await w.Removals(w.A)).Count(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Embedding);
+        Assert.Equal(2, after - before);
     }
 
     // ---- 130: K-2 -----------------------------------------------------------------------------------
@@ -211,10 +217,10 @@ public sealed class FuzzRoundNineModelTests
 
     // ---- 133: G-6 -----------------------------------------------------------------------------------
 
-    // Seed 107: A holds the chunks and the vectors of a generation of a page of a project B has deleted. A seed carries every chunk and every vector its exporter holds, whatever the state of their sources:
-    // B, restored and seeded from A, holds them, and decides by its own predicate what it keeps.
+    // Seed 107: A holds the chunks and the vectors of the lexically active generation of a page of a project B has deleted: the source is current and not live. A seed carries, for each current source
+    // its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them (G-6, the data model, decision 55): B, seeded from A, holds them.
     [RuleFact("G-6")]
-    public async Task F133_a_seed_carries_every_chunk_and_vector_its_exporter_holds_whatever_the_state_of_their_sources()
+    public async Task F133_a_seed_carries_the_chunks_and_vectors_of_a_current_source_that_is_not_live()
     {
         await using var w = await SpecWorld.TwoSites();
         var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("cl100k", 200, 400, 20)))).Value;
@@ -235,6 +241,68 @@ public sealed class FuzzRoundNineModelTests
 
         await AssertChunksHeld(w, seeded, generation.Generation, generation.OutputHash);
         Assert.Equal(2, (await VectorsOf(w, seeded, space, generation.OutputHash)).Count);
+    }
+
+    // Not reduced by the fuzzer: this history is mine, built from the corrected sentence of 133. A holds the chunks and the vectors of a generation of a revision that a later revision superseded; a seed
+    // carries nothing of a superseded source (G-6, the data model, decision 55), so B, seeded from A, holds neither.
+    [RuleFact("G-6")]
+    public async Task F133_a_seed_carries_nothing_of_a_superseded_source()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("cl100k", 200, 400, 20)))).Value;
+        var (space, profile) = await CreateSpaceAssertCommitted(w, w.A, SpaceSpec, "embedder");
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "OPS", "OPS"))).Value;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "first"))).Value;
+        var generation = (await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"), 1, 1)).Value;
+        await EmbedAssertCommitted(w, w.A, page.Revision, page.Page, generation.Generation, space, 3);
+        await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page.Page, page.Revision, "second"));
+        AssertSetup((await w.Derived(w.A)).Generations[generation.Generation.Id].ChunksPresent, "A to hold the chunks of the superseded revision's generation");
+        AssertSetup((await VectorsOf(w, w.A, space, generation.OutputHash)).Count == 2, "A to hold the vectors of the superseded revision's generation");
+
+        var seeded = (await w.SeedFrom(await w.ExportSeed(w.A), w.B)).Instance;
+
+        await AssertChunksNotHeld(w, seeded, generation.Generation, "a seed carries nothing of a superseded source");
+        Assert.Empty(await VectorsOf(w, seeded, space, generation.OutputHash));
+    }
+
+    // ---- ChangeRejected: D-7 ---------------------------------------------------------------------------
+
+    // Not reduced by the fuzzer: found by the product's engineer's probe, this history is mine. One alert stands for each rejected change, read from what the site recorded at the rejection and not from
+    // the log (decision 55): a forged copy of a creation at other coordinates is rejected as a fault, the age passes, the peer acknowledges and the row is pruned; the alert still stands.
+    [RuleFact("D-7", "K-1")]
+    public async Task D7_the_alert_of_a_rejected_change_stands_after_its_row_is_pruned()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var creation = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Changes[0];
+        await w.Settle();
+        var forged = Assert.Single((await w.DeliverForged(w.B, creation, new Forgery.OtherCoordinates())).Delivered);
+        AssertSetup(forged.Disposition is { Kind: DispositionKind.Rejected }, "the forged copy to be rejected");
+        AssertSetup((await w.Report(w.B)).Alerts.Any(a => a.Kind == AlertKind.ChangeRejected && a.IsActive), "the alert to stand");
+        await w.Elapse(NinetyOneDays);
+        await w.Settle();
+
+        var pruned = await w.RunJob(w.B, SiteJob.ChangeLogPruning);
+
+        AssertSetup(pruned.ChangesPruned.Any(c => c.Id == forged.Change.Id), "B to prune the rejected row");
+        var alert = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.ChangeRejected));
+        Assert.Equal(forged.Change, Assert.Single(alert.Changes));
+    }
+
+    // What the alert reads is site-local, and a seed carries nothing site-local: B rejects a forged copy of a creation, and A, seeded from B, starts with no alert of a rejected change (decision 55).
+    [RuleFact("D-7")]
+    public async Task D7_a_seeded_site_starts_with_no_alert_of_a_rejected_change()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var creation = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Changes[0];
+        await w.Settle();
+        var forged = Assert.Single((await w.DeliverForged(w.B, creation, new Forgery.OtherCoordinates())).Delivered);
+        AssertSetup(forged.Disposition is { Kind: DispositionKind.Rejected }, "the forged copy to be rejected");
+        AssertSetup((await w.Report(w.B)).Alerts.Any(a => a.Kind == AlertKind.ChangeRejected && a.IsActive), "the alert to stand at the exporter");
+
+        var seeded = (await w.SeedFrom(await w.ExportSeed(w.B), w.A)).Instance;
+
+        Assert.DoesNotContain((await w.Report(seeded)).Alerts, a => a.Kind == AlertKind.ChangeRejected);
     }
 
     // ---- 135: D-10, X-7 -----------------------------------------------------------------------------

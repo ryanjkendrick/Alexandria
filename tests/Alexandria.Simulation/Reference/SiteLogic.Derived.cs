@@ -814,6 +814,12 @@ internal sealed partial class SiteLogic
             if (Now - since.Wall >= age && RunTime - since.Run >= age)
             {
                 RemoveChunks(generation);
+                // G-6, decision 55: the vectors on the chunks go with them, each recorded as a removal of derived rows: a vector without its chunk can select nothing.
+                foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).OrderBy(k => k).ToList())
+                {
+                    RemoveVector(key);
+                }
+
                 Store.Inactive.Remove(generation);
                 collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation));
             }
