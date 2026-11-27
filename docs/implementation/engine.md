@@ -644,6 +644,17 @@ keeping reads the same term (`DerivedFacts.KeptEmbedded`), so chunk collection d
 generation of such a source as semantically active, and its age runs from when its source stopped
 being embeddable (decision 55).
 
+**As built in P0-17 (the fuzzer's tenth round, decision 57).** An alert states a condition, not the
+reason a write is refused: beside the alert of the one reason a write now would be refused, the
+alert of a refusal as deregistered stands at an instance that has an incarnation and is not in
+maintenance for as long as its peer's last answer was that refusal, so an instance already retired
+shows both (K-4). The reports of lost history and of a wait on a purge buffered as unknown are, as
+those of stubs and redactions, one alert for each origin of the waiting changes, naming that origin,
+with every missing identifier those changes wait for, the waiting changes, and for the second each
+such purge (D-10). A site merges what an exchange says of incarnations only into a `Site` row it
+holds, puller and responder alike (I-5, I-9, K-1); a responder learns pruned history from its
+puller's request, which carries where its sender serves each stream from, as an answer does.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with

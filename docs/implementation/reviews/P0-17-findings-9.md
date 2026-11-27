@@ -1,6 +1,6 @@
 # P0-17, tenth part: the fuzzer's ninth round
 
-**State: open (pull request 69).** The fuzzer reduced and traced the ten differences its new
+**State: merged (pull request 69).** The fuzzer reduced and traced the ten differences its new
 shapes had left (124 to 133); none collapsed into another. With every shape in play 66 of 150
 histories ran clean, so the new ground is far from walked. Four more differences (134 to 137)
 were seen and not reduced, and belong to the next round. The lead ruled from the histories, the
