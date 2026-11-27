@@ -405,9 +405,15 @@ public sealed record ConvergeStep(int Id) : Step(Id)
     public override Family Family => Family.Converge;
 }
 
-/// <summary>A whole history: the world's seed and options, then the steps.</summary>
+/// <summary>
+/// A whole history: the world's seed and options, then the steps. With <see cref="Unregistered"/> the world
+/// starts with the first site registering no peer (<c>WorldSpec.RegisterPeers = false</c>, as the frozen case
+/// C-008 builds it), so that an exchange meets NotRegistered until a step registers the peer (round ten).
+/// </summary>
 public sealed record History(ulong Seed, bool LowerSiteIsA, IReadOnlyList<Step> Steps)
 {
+    public bool Unregistered { get; init; }
+
     private static readonly JsonSerializerOptions s_json = new()
     {
         WriteIndented = true,

@@ -42,6 +42,12 @@ public sealed record Weights
     /// </summary>
     public int MoreShapes { get; init; } = 4;
 
+    /// <summary>
+    /// The chance, in hundredths, that a history starts from a world whose first site registers no peer (round
+    /// ten). The fixed seeds draw none, so that their worlds stay as chosen.
+    /// </summary>
+    public int Unregistered { get; init; } = 10;
+
     /// <summary>How many steps a history has before its final convergence.</summary>
     public int Steps { get; init; } = 60;
 
@@ -98,6 +104,7 @@ public sealed record Weights
                 "Races" => weights with { Races = n },
                 "Shapes" => weights with { Shapes = n },
                 "MoreShapes" => weights with { MoreShapes = n },
+                "Unregistered" => weights with { Unregistered = n },
                 "Steps" => weights with { Steps = n },
                 "ConvergeEvery" => weights with { ConvergeEvery = n },
                 _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
@@ -190,7 +197,11 @@ public sealed class Generator
         }
 
         Add(new ConvergeStep(_next));
-        return new History(Seed, LowerSiteIsA: _random.Next(2) == 0, _steps);
+        var lowerSiteIsA = _random.Next(2) == 0;
+
+        // Drawn after everything else, and only with a weight, so that the histories drawn without it stay as they were.
+        var unregistered = _weights.Unregistered > 0 && _random.Next(100) < _weights.Unregistered;
+        return new History(Seed, LowerSiteIsA: lowerSiteIsA, _steps) { Unregistered = unregistered };
     }
 
     private T Last<T>() where T : Step => (T)_steps[^1];
@@ -1240,8 +1251,11 @@ public sealed class Generator
             return null;
         }
 
-        switch (N(7))
+        switch (N(8))
         {
+            case 7:
+                CitationWaitingOnAnUnknownPurge();
+                break;
             case 0:
                 SetBeforeItsGenerationAtARestore();
                 break;
@@ -1285,6 +1299,33 @@ public sealed class Generator
         _conversations.Add((conversation.Sym, null));
         var message = new AddMessageStep(_next, origin, Sym("x"), conversation.Sym, MessageRole.User, "draws " + _next.ToString(CultureInfo.InvariantCulture),
             [page.RevisionSym + "|" + page.Sym], [], null, null);
+        Add(message);
+        var expunge = new ExpungeStep(_next, origin, [page.Sym]);
+        Add(expunge);
+        Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(conversation), ChangeOf(message), ChangeOf(expunge)], 0, 0, null, false, null));
+        Add(new SetBuildStep(_next, receiver, "Current"));
+        Settle();
+    }
+
+    /// <summary>
+    /// D-9, D-10 (the alert WaitingForUnknownPurge, round ten): a message that cites a generation of a page,
+    /// and so is neither stubbed nor held redacted when the page is purged, arrives before the page; the
+    /// page's purge arrives at a build that cannot read it. The message waits for an entity a purge buffered
+    /// as unknown names. (Round nine's shape had the message draw on the page, which holds it redacted: that
+    /// is reported in the purge's own alert, not in this one.)
+    /// </summary>
+    private void CitationWaitingOnAnUnknownPurge()
+    {
+        var origin = Site();
+        var receiver = Other(origin);
+        Add(new SetBuildStep(_next, receiver, "Unknown:Page.Purge"));
+        var page = ShapePage(origin);
+        var generation = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        var conversation = new CreateConversationStep(_next, origin, Sym("c"), ConversationKind.General, null);
+        Add(conversation);
+        _conversations.Add((conversation.Sym, null));
+        var citation = string.Create(CultureInfo.InvariantCulture, $"{page.RevisionSym}|{page.Sym}|{generation.Sym}|0");
+        var message = new AddMessageStep(_next, origin, Sym("x"), conversation.Sym, MessageRole.Assistant, "cites " + _next.ToString(CultureInfo.InvariantCulture), [], [citation], null, null);
         Add(message);
         var expunge = new ExpungeStep(_next, origin, [page.Sym]);
         Add(expunge);

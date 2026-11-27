@@ -115,7 +115,7 @@ public static partial class Reducer
             text.Append("            ").Append(Literal(step)).AppendLine(",");
         }
 
-        text.AppendLine("        ]);");
+        text.AppendLine(report.History.Unregistered ? "        ]) { Unregistered = true };" : "        ]);");
         text.AppendLine("        var report = await Oracle.Run(history);");
         text.AppendLine("        Assert.False(report.Failed, report.Summary());");
         text.AppendLine("    }");

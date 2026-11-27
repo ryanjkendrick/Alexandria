@@ -1337,13 +1337,18 @@ public static class Oracle
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
                 }
 
-                // A restore or seed opens or is refused, never left replaying.
+                // A restore or seed opens, never left replaying, unless its incarnation is retired (it is fenced
+                // and can never open; the remedy is to restore again) or it stopped at pruned history (round ten,
+                // from the product's engineer: the mark stays pending while the peer is out of reach or refuses
+                // the site; the first completion the peer answers settles it; nothing else keeps it pending).
                 if (state.Mode == SiteMode.Maintenance && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
                     var stuck = state.RestoreStep;
                     var report = await world.Observe.Report(site);
-                    var refused = report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory or AlertKind.ClockUncorroborated or AlertKind.SelfFenced);
-                    if (!refused && world.Site(site.Name) == site)
+                    var retired = state.Incarnations.Any(i => i.Incarnation == state.CurrentIncarnation && !i.IsCurrent)
+                        || report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.SelfFenced);
+                    var pruned = stuck == RestoreStep.PrunedHistory || report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory);
+                    if (!retired && !pruned && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));

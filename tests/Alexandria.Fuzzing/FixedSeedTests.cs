@@ -29,7 +29,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// </summary>
     public static readonly ulong[] ExtendedSeeds = [90, 265];
 
-    public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20, MoreShapes = 0 };
+    public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20, MoreShapes = 0, Unregistered = 0 };
 
     public Dictionary<ulong, RunReport> Reports { get; } = [];
 
