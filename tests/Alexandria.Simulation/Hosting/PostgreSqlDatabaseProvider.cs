@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
+using System.Threading.Channels;
 using Npgsql;
 
 namespace Alexandria.Simulation.Hosting;
@@ -36,8 +37,11 @@ namespace Alexandria.Simulation.Hosting;
 /// database closes its pools, ends any session still on it, and empties it (its schema dropped and
 /// made again, its own settings reset), which needs no checkpoint; the next new database this process
 /// asks for is that one, as empty as a new one. A failure there is thrown to the disposer, and the
-/// database is not used again. When the process exits normally every database it made is dropped,
-/// many at once so that they share checkpoints.
+/// database is not used again. Copies (snapshots and restores) are always new databases, so the free
+/// ones would grow without bound: beyond <see cref="FreeKept"/> a disposed database is not emptied but
+/// dropped, by one task of the process that drops in batches sharing a checkpoint, and the disposer does
+/// not wait for it (a drop that fails is thrown by the next database asked for). When the process exits
+/// normally it waits for those drops and drops every database it made, many at once.
 /// </para>
 /// <para>
 /// <b>Leftovers.</b> A run that is killed drops nothing. The first time a process uses a server, the
@@ -70,6 +74,9 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
     /// <summary>How long a pooled connection of a site may stay idle before it is closed.</summary>
     public const int IdleLifetimeSeconds = 5;
+
+    /// <summary>The most emptied databases a process keeps for its next new ones; a disposed database beyond them is dropped.</summary>
+    public const int FreeKept = 32;
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<Server>>> s_servers = new(StringComparer.Ordinal);
 
@@ -177,8 +184,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     /// <summary>One server as this process uses it: its administration connections, its run and its databases.</summary>
     private sealed class Server
     {
-        /// <summary>The most drops made at once when the process ends, sharing checkpoints.</summary>
-        private const int DropsAtOnce = 16;
+        /// <summary>The most drops made at once, sharing checkpoints; the administration pool has a few connections more, to make databases meanwhile.</summary>
+        private const int DropsAtOnce = 8;
 
         private readonly NpgsqlDataSource _administration;
         private readonly NpgsqlConnectionStringBuilder _siteConnection;
@@ -186,6 +193,9 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         private readonly ConcurrentDictionary<string, byte> _inUse = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<string> _free = new();
         private readonly ConcurrentDictionary<string, byte> _made = new(StringComparer.Ordinal);
+        private readonly Channel<string> _toDrop = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
+        private readonly ConcurrentQueue<Exception> _dropFailures = new();
+        private readonly Task _dropper;
         private long _lastNumber;
 
         private Server(NpgsqlDataSource administration, NpgsqlConnectionStringBuilder siteConnection, string run)
@@ -193,6 +203,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             _administration = administration;
             _siteConnection = siteConnection;
             _run = run;
+            _dropper = Task.Run(DropWhatIsHanded);
         }
 
         public static async Task<Server> Open(string connectionString)
@@ -203,7 +214,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                 // and to ask about them. Under a run's load a statement can wait long, and so can a
                 // request for one of these connections: both waits are generous.
                 Pooling = true,
-                MaxPoolSize = DropsAtOnce,
+                MaxPoolSize = DropsAtOnce + 4,
                 ConnectionIdleLifetime = IdleLifetimeSeconds,
                 ConnectionPruningInterval = 1,
                 Timeout = 300,
@@ -247,6 +258,11 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         /// <summary>An empty database: one emptied after an earlier world if there is one, otherwise a new one.</summary>
         public async Task<PostgreSqlDatabase> NewDatabase()
         {
+            if (_dropFailures.TryDequeue(out var failure))
+            {
+                throw new InvalidOperationException("A database the harness disposed earlier could not be dropped.", failure);
+            }
+
             if (_free.TryDequeue(out var free))
             {
                 return Hand(free);
@@ -279,6 +295,11 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         public async Task Release(string name)
         {
             _inUse.TryRemove(name, out _);
+            if (_free.Count >= FreeKept && _toDrop.Writer.TryWrite(name))
+            {
+                return;
+            }
+
             await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
             await Execute($"ALTER DATABASE {Quoted(name)} RESET ALL");
             var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name, Pooling = false };
@@ -363,6 +384,33 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             return [.. found.Where(f => IsLeftover(f.Name, f.Comment, now)).Select(f => f.Name)];
         }
 
+        /// <summary>Drops what <see cref="Release"/> hands over, in batches that share a checkpoint.</summary>
+        private async Task DropWhatIsHanded()
+        {
+            var batch = new List<string>(DropsAtOnce);
+            while (await _toDrop.Reader.WaitToReadAsync())
+            {
+                batch.Clear();
+                while (batch.Count < DropsAtOnce && _toDrop.Reader.TryRead(out var name))
+                {
+                    batch.Add(name);
+                }
+
+                try
+                {
+                    await DropAll(batch);
+                    foreach (var name in batch)
+                    {
+                        _made.TryRemove(name, out _);
+                    }
+                }
+                catch (Exception e)
+                {
+                    _dropFailures.Enqueue(e);
+                }
+            }
+        }
+
         /// <summary>Drops databases many at once, so that they share the checkpoints each drop waits for.</summary>
         private async Task DropAll(IReadOnlyList<string> names)
         {
@@ -380,6 +428,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         {
             try
             {
+                _toDrop.Writer.TryComplete();
+                _dropper.Wait(TimeSpan.FromMinutes(2));
                 DropAll([.. _made.Keys]).Wait(TimeSpan.FromMinutes(5));
             }
             catch (AggregateException)

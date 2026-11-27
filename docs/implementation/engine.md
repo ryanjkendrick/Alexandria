@@ -740,11 +740,34 @@ come from the world's seed, and each instance's identifiers and chance from the 
 site name and its instance number. `SimulatedWorld.Trace` lists every action, outcome, batch and
 schedule, formatted without culture.
 
-## For P0-19
+## PostgreSQL (P0-19)
 
-Part of the engine's own state (whether an instance runs, its build, world time, a link's state)
-is changed without locks, on the assumption of one action at a time; the threaded race path needs
-locks there. Snapshotting a live PostgreSQL
-database by `CREATE DATABASE ... TEMPLATE` fails while hosts hold connections to it, so the
-provider must close or pool them out first. Disposing a world disposes every host and database
-even when one fails, and rethrows after.
+`ALEXANDRIA_TEST_PROVIDER=postgres` runs every world on `PostgreSqlDatabaseProvider`, on the
+server whose connection string is in `ALEXANDRIA_TEST_POSTGRES` (decision 7); with no connection
+string the run fails at once and names the variable. `ProductSite` maps it to the product's
+PostgreSQL provider with a site's default settings (the row lock, and the timeouts and keepalives
+of P0-18). The product's own tests and the store's tests take their databases from the same
+choice (`TestDatabases`), so that a run on PostgreSQL runs them there too.
+
+**Databases.** Each site gets a database of its own, named `alexandria_harness_`, the server's
+time when the process first used the server, a random run number and a number within the run,
+with a comment that says the harness made it. A snapshot and a restore are `CREATE DATABASE ...
+TEMPLATE`. The product pools its connections as a site does; every client names the connection
+strings it uses (`SiteDatabase.ConnectsWith`), and the provider closes the idle connections of
+those pools before it copies a database. Disposing a database closes them, ends any session left
+on it, and empties it (its schemas dropped and made again, its own settings reset); the next new
+database is that one. A process keeps at most 32 such databases, and drops the others in the
+background, in batches. A `DROP DATABASE` waits for a checkpoint of the whole server, which made a
+run that dropped each database with its world spend most of its time waiting, so every database
+the process made is dropped when it exits, many at once. The first time a process meets a server
+it drops the databases of earlier runs that it recognises as its own by name, comment and an age
+of six hours, and nothing else.
+
+**Races on two threads.** The provider says its writers run concurrently, so a race runs its two
+actions on threads of their own and the order is the database's. Whether an instance runs and its
+build are published to every thread at once, world time is kept under the world's lock, and a stop
+or start of one instance is made one at a time on that path (`SimulatedWorld.Lifecycle`); the
+cooperative scheduler takes no such lock, since a host may park inside a stop or a start. Disposing
+a world disposes every host and database even when one fails, and rethrows after. What the race
+tests assert on real threads, where an assertion was settled for the cooperative scheduler, is part
+2 of P0-19.

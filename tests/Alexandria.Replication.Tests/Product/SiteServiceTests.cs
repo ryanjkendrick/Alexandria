@@ -297,7 +297,9 @@ public sealed class SiteServiceTests
     [Fact]
     public async Task The_site_host_yields_once_before_each_transaction_so_a_race_of_two_writes_has_four_turns()
     {
-        await using var world = await Simulations.Factory.CreateAsync(WorldSpec.TwoSites, Cancel);
+        // The turns are the cooperative scheduler's, which runs a race on a provider with one writer: on
+        // SQLite, whatever provider the run uses. On PostgreSQL a race runs on two threads and has none.
+        await using var world = await Simulations.For("sqlite").CreateAsync(WorldSpec.TwoSites, Cancel);
         var a = new SiteRef("A");
 
         var report = await world.Race(new RaceSpec<WriteOutcome<EntityRef>, WriteOutcome<EntityRef>>(

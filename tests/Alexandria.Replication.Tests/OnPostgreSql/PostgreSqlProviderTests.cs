@@ -90,7 +90,8 @@ public sealed class PostgreSqlProviderTests
     public async Task A_provider_drops_only_its_own_leftovers_that_are_old_enough()
     {
         var connection = Environment.GetEnvironmentVariable(PostgreSqlDatabaseProvider.ConnectionVariable)!;
-        await using var administration = NpgsqlDataSource.Create(connection);
+        // Making and dropping databases waits for the server, under a run's load for long: the waits are generous.
+        await using var administration = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connection) { CommandTimeout = 300 }.ConnectionString);
         var now = (DateTime)(await administration.CreateCommand("SELECT now()").ExecuteScalarAsync(Cancel))!;
         var run = Random.Shared.Next().ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
         string Name(DateTime started, int n) => string.Create(
