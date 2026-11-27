@@ -244,6 +244,9 @@ public sealed class OrderCheckResult
 
     public long ChangesAfter { get; set; }
 
+    /// <summary>How many of the run's own writes were looked for in the log by what they carried: each told committed must be there, each refused must not.</summary>
+    public long WritesChecked { get; set; }
+
     /// <summary>The writes the run was told had committed, had failed, and had no answer yet when the log was read.</summary>
     public long Committed { get; set; }
 
@@ -260,7 +263,8 @@ public sealed class OrderCheckResult
 /// <summary>
 /// The order that T-1 and T-2 demand of a log, and the count the run's own answers allow: sequences with
 /// no gap and no repeat, and an HLC that never falls as the sequence rises (the changes of one write share
-/// its HLC). A run that is told a write committed
+/// its HLC; those the run's setup wrote may, and every write the tool issues makes one change, so between
+/// the changes of the run's own writes the HLC must rise strictly). A run that is told a write committed
 /// counts one change; one that failed may have committed or not (a commit whose outcome is unknown), and
 /// so may one still unanswered, which bounds the count and does not fix it.
 /// </summary>
@@ -289,6 +293,12 @@ public static class ChangeLogOrder
             {
                 // Several changes of one write share the write's HLC, so what must never happen is a fall.
                 result.Problems.Add($"Sequence {i + 1} is stamped below sequence {i}: the HLC fell.");
+            }
+            else if (i > 0 && i >= changesBefore && changes[i - 1].Hlc == changes[i].Hlc)
+            {
+                // From the run's first write on, every write makes exactly one change: two of them with
+                // one HLC are two writes stamped alike, which T-2 forbids.
+                result.Problems.Add($"Sequence {i + 1} has the HLC of sequence {i}, a different write's: two writes were stamped alike.");
             }
         }
 
@@ -355,5 +365,59 @@ public sealed record ServerLimits(int MaxConnections, int Reserved)
         var pool = Math.Min(DefaultPool, largest);
         note = $"The server allows {MaxConnections} connections ({Reserved} in reserve): each of the product's two pools, writers and readers, is bounded at {pool} (--connections), so up to {2 * pool} are open, with the tool's own {ToolOwn} more.";
         return pool;
+    }
+}
+
+/// <summary>
+/// What the tool knows of one of its own writes once it was answered: the identifier its change carries
+/// (a committed write's result) and a marker it put in the write (the audit event's target), and whether
+/// the log must hold it (told committed) or must not (refused).
+/// </summary>
+public sealed record WriteClaim(EntityId? Entity, string? Marker, bool Present);
+
+public static class WriteClaims
+{
+    /// <summary>
+    /// Holds the log to the writes the run was told the fate of, whatever the count: each told committed
+    /// is in it (by its identifier, and its marker where it has one) and each refused is not (by its
+    /// marker). A write that failed, or had no answer, is not claimed either way.
+    /// </summary>
+    public static (long Checked, List<string> Problems) Check(
+        IReadOnlySet<EntityId> entities, IReadOnlySet<string> markers, IEnumerable<WriteClaim> claims)
+    {
+        ArgumentNullException.ThrowIfNull(entities);
+        ArgumentNullException.ThrowIfNull(markers);
+        ArgumentNullException.ThrowIfNull(claims);
+        var problems = new List<string>();
+        long count = 0;
+        long missing = 0;
+        long unexpected = 0;
+        foreach (var claim in claims)
+        {
+            count++;
+            if (claim.Present)
+            {
+                if ((claim.Entity is { } entity && !entities.Contains(entity)) || (claim.Marker is { } marker && !markers.Contains(marker)))
+                {
+                    missing++;
+                }
+            }
+            else if (claim.Marker is { } refused && markers.Contains(refused))
+            {
+                unexpected++;
+            }
+        }
+
+        if (missing > 0)
+        {
+            problems.Add($"{missing} write(s) told committed are not in the log.");
+        }
+
+        if (unexpected > 0)
+        {
+            problems.Add($"{unexpected} write(s) the product refused have a change in the log.");
+        }
+
+        return (count, problems);
     }
 }

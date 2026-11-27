@@ -78,9 +78,25 @@ jobs:
           set -euo pipefail
           tool=tools/counter-load/Alexandria.CounterLoad/bin/Debug/net11.0/counter-load.dll
           for mechanism in rowlock committer; do
-            dotnet "${tool}" rate --mechanism "${mechanism}" --rate 20 --warmup 2s --duration 10s --refused-share 0.1               --json "${RUNNER_TEMP}/counter-load-rate-${mechanism}.json"
+            dotnet "${tool}" rate \
+              --mechanism "${mechanism}" \
+              --rate 20 \
+              --warmup 2s \
+              --duration 10s \
+              --refused-share 0.1 \
+              --json "${RUNNER_TEMP}/counter-load-rate-${mechanism}.json"
             for holder in idle suspend stall; do
-              dotnet "${tool}" fault --mechanism "${mechanism}" --holder "${holder}" --rate 20 --refused-share 0.1                 --lock-timeout 1s --idle-timeout 3s --fault-after 3s --after-resume 3s --max-wait 30s                 --json "${RUNNER_TEMP}/counter-load-fault-${mechanism}-${holder}.json"
+              dotnet "${tool}" fault \
+                --mechanism "${mechanism}" \
+                --holder "${holder}" \
+                --rate 20 \
+                --refused-share 0.1 \
+                --lock-timeout 1s \
+                --idle-timeout 3s \
+                --fault-after 3s \
+                --after-resume 3s \
+                --max-wait 30s \
+                --json "${RUNNER_TEMP}/counter-load-fault-${mechanism}-${holder}.json"
             done
           done
       # The reference model is a second implementation of the rules, written from the documents

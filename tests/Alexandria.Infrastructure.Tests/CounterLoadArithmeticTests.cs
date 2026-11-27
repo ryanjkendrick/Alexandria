@@ -192,11 +192,41 @@ public sealed class CounterLoadArithmeticTests
     }
 
     [Fact]
-    public void Changes_of_one_write_may_share_its_hlc_and_only_a_fall_is_a_fault()
+    public void Changes_of_one_write_may_share_its_hlc_before_the_run_but_two_writes_of_the_run_may_not()
     {
         var shared = Log(5).Select(c => c.Sequence is 3 or 4 ? (c.Sequence, Log(5)[2].Hlc) : c).ToList();
 
-        Assert.True(ChangeLogOrder.Check(shared, 0, 5, 0, 0).Ok);
+        // Changes 3 and 4 are the setup's (one write made both): a shared HLC is not a fault.
+        Assert.True(ChangeLogOrder.Check(shared, changesBefore: 4, committed: 1, failed: 0, unanswered: 0).Ok);
+
+        // From the run's first write on, each write makes one change, so a shared HLC is two writes stamped alike.
+        var alike = ChangeLogOrder.Check(shared, changesBefore: 2, committed: 3, failed: 0, unanswered: 0);
+        Assert.False(alike.Ok);
+        Assert.Contains("stamped alike", Assert.Single(alike.Problems));
+    }
+
+    private static readonly EntityId One = new(new Guid(1, 0, 0x7000, [0x80, 0, 0, 0, 0, 0, 0, 1]));
+    private static readonly EntityId Two = new(new Guid(2, 0, 0x7000, [0x80, 0, 0, 0, 0, 0, 0, 1]));
+
+    [Fact]
+    public void Each_write_told_committed_must_be_in_the_log_and_each_refused_one_must_not_whatever_the_count()
+    {
+        var entities = new HashSet<EntityId> { One };
+        var markers = new HashSet<string>(["marker-a"]);
+
+        Assert.Empty(WriteClaims.Check(entities, markers, [new WriteClaim(One, "marker-a", true), new WriteClaim(null, "marker-r", false)]).Problems);
+
+        // A write told committed whose change is missing, with a change in the log that is not any write's: the count is right and the check is not.
+        var missing = WriteClaims.Check(entities, markers, [new WriteClaim(Two, "marker-b", true)]);
+        Assert.Contains("told committed are not in the log", Assert.Single(missing.Problems));
+
+        // A write told committed with its entity present and its marker missing is missing too.
+        Assert.Single(WriteClaims.Check(entities, markers, [new WriteClaim(One, "marker-b", true)]).Problems);
+
+        // A refused write that has a change in the log.
+        var refused = WriteClaims.Check(entities, markers, [new WriteClaim(null, "marker-a", false)]);
+        Assert.Contains("refused have a change", Assert.Single(refused.Problems));
+        Assert.Equal(1, refused.Checked);
     }
 
     [Fact]

@@ -49,6 +49,7 @@ public sealed class Workload
     private long _generations;
     private long _events;
     private long _lastCommitScheduled;
+    private readonly System.Collections.Concurrent.ConcurrentQueue<WriteClaim> _claims = new();
     private long _issued;
     private long _committedCount;
     private long _refusedCount;
@@ -67,6 +68,9 @@ public sealed class Workload
     }
 
     public SiteService Site => _site;
+
+    /// <summary>What the tool knows of each of its writes that was answered, committed or refused, for the check of the change log.</summary>
+    public IReadOnlyCollection<WriteClaim> Claims => _claims;
 
     /// <summary>How many writes have been issued, and how each that has been answered ended: what the check of the change log is held to.</summary>
     public WriteTotals Totals => new(
@@ -117,13 +121,14 @@ public sealed class Workload
         Probe.Current = record;
         try
         {
-            var refusal = record.Kind switch
+            var (refusal, claim) = record.Kind switch
             {
                 WriteKind.Small => await Small(cancellationToken),
                 WriteKind.Bulky => await Bulky(cancellationToken),
                 _ => await Refused(cancellationToken),
             };
             record.Completed = Stopwatch.GetTimestamp();
+            _claims.Enqueue(claim);
             if (refusal is null)
             {
                 record.Outcome = WriteOutcome.Committed;
@@ -154,28 +159,34 @@ public sealed class Workload
         }
     }
 
-    private async Task<WriteRefusal?> Small(CancellationToken cancellationToken)
+    private async Task<(WriteRefusal?, WriteClaim)> Small(CancellationToken cancellationToken)
     {
         var number = Interlocked.Increment(ref _events);
-        var outcome = await _site.WriteAuditEvent(_administrator, AuditClass.Activity, "load.event." + (number % 8), null, cancellationToken);
-        return outcome.Refusal;
+
+        // The target names nothing that exists: it is a marker, which the audit event's payload carries, so
+        // that the write can be found in the log afterwards.
+        var marker = new EntityId(Guid.NewGuid());
+        var outcome = await _site.WriteAuditEvent(
+            _administrator, AuditClass.Activity, "load.event." + (number % 8), new EntityRef(EntityKind.Project, marker), cancellationToken);
+        return (outcome.Refusal, new WriteClaim(outcome.IsCommitted ? outcome.Result.Id : null, marker.Value.ToString(), outcome.Refusal is null));
     }
 
     /// <summary>A write the product refuses under the exclusion: an audit event with no action.</summary>
-    private async Task<WriteRefusal?> Refused(CancellationToken cancellationToken)
+    private async Task<(WriteRefusal?, WriteClaim)> Refused(CancellationToken cancellationToken)
     {
-        var outcome = await _site.WriteAuditEvent(_administrator, AuditClass.Activity, " ", null, cancellationToken);
-        return outcome.Refusal ?? throw new InvalidOperationException("The write that the product should refuse was committed.");
+        var marker = new EntityId(Guid.NewGuid());
+        var outcome = await _site.WriteAuditEvent(_administrator, AuditClass.Activity, " ", new EntityRef(EntityKind.Project, marker), cancellationToken);
+        return (outcome.Refusal ?? throw new InvalidOperationException("The write that the product should refuse was committed."), new WriteClaim(null, marker.Value.ToString(), false));
     }
 
-    private async Task<WriteRefusal?> Bulky(CancellationToken cancellationToken)
+    private async Task<(WriteRefusal?, WriteClaim)> Bulky(CancellationToken cancellationToken)
     {
         var number = Interlocked.Increment(ref _generations);
         var (source, root) = _sources[(int)(number % _sources.Count)];
 
         // A new generation each time: the chunker version is the count, so no write finds its generation held.
         var outcome = await _site.PublishGeneration(_jobs, source, root, 1, (int)(number % int.MaxValue), _configuration, _chunks, cancellationToken);
-        return outcome.Refusal;
+        return (outcome.Refusal, new WriteClaim(outcome.Result?.Generation.Id, null, outcome.Refusal is null));
     }
 
     private static T Committed<T>(LocalWriteOutcome<T> outcome) =>
@@ -190,20 +201,32 @@ public readonly record struct WriteTotals(long Issued, long Committed, long Refu
     public long Unanswered => Issued - Committed - Refused - Failed;
 }
 
+/// <summary>What the change log holds: each change's sequence and HLC, and what the writes of a run left in it to be found.</summary>
+public sealed record LogContent(IReadOnlyList<(long Sequence, Hlc Hlc)> Changes, HashSet<EntityId> Entities, HashSet<string> Markers);
+
 /// <summary>Reads back the change log a run wrote and holds it to the order T-1 and T-2 demand.</summary>
-public static class ChangeLogReader
+public static partial class ChangeLogReader
 {
-    /// <summary>The sequence and HLC of every change of the site's own stream, read in one consistent snapshot.</summary>
-    public static async Task<IReadOnlyList<(long Sequence, Hlc Hlc)>> Read(ISiteStore store, CancellationToken cancellationToken)
+    [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial System.Text.RegularExpressions.Regex Identifier();
+
+    /// <summary>
+    /// The sequence and HLC of every change of the site's own stream, read in one consistent snapshot; and,
+    /// of the changes after the first <paramref name="changesBefore"/>, the entities they are of and the
+    /// identifiers an audit event's payload carries (where the markers of the tool's own writes are).
+    /// </summary>
+    public static async Task<LogContent> Read(ISiteStore store, long changesBefore, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(store);
         return await store.ReadConsistent(
             async reader =>
             {
                 var all = new List<(long, Hlc)>();
+                var entities = new HashSet<EntityId>();
+                var markers = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 if ((await reader.Counter(cancellationToken))?.Stream is not { } stream)
                 {
-                    return all;
+                    return new LogContent(all, entities, markers);
                 }
 
                 var after = Sequence.Zero;
@@ -212,10 +235,27 @@ public static class ChangeLogReader
                     var page = await reader.ChangesOfStream(stream, after, new Sequence(long.MaxValue), 1000, cancellationToken);
                     if (page.Count == 0)
                     {
-                        return all;
+                        return new LogContent(all, entities, markers);
                     }
 
-                    all.AddRange(page.Select(c => (c.Sequence.Value, c.Hlc)));
+                    foreach (var change in page)
+                    {
+                        all.Add((change.Sequence.Value, change.Hlc));
+                        if (change.Sequence.Value <= changesBefore)
+                        {
+                            continue;
+                        }
+
+                        entities.Add(change.EntityId);
+                        if (change.EntityType == EntityKind.AuditEvent && change.Payload is { } payload)
+                        {
+                            foreach (System.Text.RegularExpressions.Match match in Identifier().Matches(payload))
+                            {
+                                markers.Add(match.Value);
+                            }
+                        }
+                    }
+
                     after = page[^1].Sequence;
                 }
             },
@@ -225,14 +265,21 @@ public static class ChangeLogReader
     /// <summary>
     /// Checks the log after a run. The totals are taken before the log is read: a write told committed by
     /// then has committed before the read, so the log holds at least those; the writes that failed or had
-    /// no answer yet may or may not have.
+    /// no answer yet may or may not have. Each write the run was told committed is looked for in it, and
+    /// each it was told was refused is looked for too, whatever the count.
     /// </summary>
     public static async Task<OrderCheckResult> Check(ISiteStore store, Workload workload, long changesBefore, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(workload);
         var totals = workload.Totals;
-        var log = await Read(store, cancellationToken);
-        return ChangeLogOrder.Check(log, changesBefore, totals.Committed, totals.Failed, totals.Unanswered);
+        var claims = workload.Claims.ToList();
+        var log = await Read(store, changesBefore, cancellationToken);
+        var result = ChangeLogOrder.Check(log.Changes, changesBefore, totals.Committed, totals.Failed, totals.Unanswered);
+        var (count, problems) = WriteClaims.Check(log.Entities, log.Markers, claims);
+        result.WritesChecked = count;
+        result.Problems.AddRange(problems);
+        result.Ok = result.Problems.Count == 0;
+        return result;
     }
 }
 

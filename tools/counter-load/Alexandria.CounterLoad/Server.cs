@@ -92,6 +92,7 @@ public sealed class TestDatabase : IAsyncDisposable
     private readonly string _admin;
     private readonly Isolation _isolation;
     private int _dropped;
+    private int _done;
 
     private TestDatabase(string admin, Isolation isolation, string name, string connection)
     {
@@ -182,6 +183,7 @@ public sealed class TestDatabase : IAsyncDisposable
                 ? $"drop database if exists \"{Name}\" with (force)"
                 : $"drop schema if exists \"{Name}\" cascade";
             await command.ExecuteNonQueryAsync();
+            Volatile.Write(ref _done, 1);
         }
         catch (Exception e)
         {
@@ -196,6 +198,13 @@ public sealed class TestDatabase : IAsyncDisposable
         try
         {
             DisposeAsync().AsTask().Wait(TimeSpan.FromSeconds(20));
+
+            // A drop that was already running, which the call above does not wait for, is given a few
+            // seconds to finish; if it has not, the name to drop by hand is said before the process goes.
+            if (!SpinWait.SpinUntil(() => Volatile.Read(ref _done) == 1, TimeSpan.FromSeconds(5)))
+            {
+                Console.Error.WriteLine($"The {_isolation.ToString().ToLowerInvariant()} '{Name}' may not have been removed; if it is still on the server, drop it by hand.");
+            }
         }
         catch (Exception)
         {

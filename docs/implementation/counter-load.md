@@ -55,12 +55,25 @@ no hook for measuring and was given none.
 
 **It also checks what it wrote.** After every run, in every mode, the tool reads back the site's change
 log and holds it to the order that T-1 and T-2 demand: the sequences are 1, 2, 3 and so on with no gap
-and no repeat, and the HLC never falls as the sequence rises (the changes of one write share its HLC).
-It also counts: the log must have gained exactly as many changes as the writes the run was told
-committed (each write the tool issues makes one change); where some writes failed or had no answer
-when the log was read, those may or may not have committed, and the count is only bounded by them. A
-log that breaks the order, or a count that does not fit, fails the run (exit status 1) whatever its
-figures, and the report says so. Since no test of the repository may need PostgreSQL, this is the one
+and no repeat, and the HLC never falls as the sequence rises. The changes of one write share its HLC, and
+those the run's setup wrote are of writes that made several; but every write the tool issues makes
+exactly one change, so **between the changes of the run's own writes the HLC must rise strictly**, and
+two of them stamped alike are a fault. It also counts: the log must have gained exactly as many changes
+as the writes the run was told committed; where some writes failed or had no answer when the log was
+read, those may or may not have committed, and the count is only bounded by them.
+
+It also **looks for its own writes in the log**, whatever the count: each audit event the tool writes
+carries a marker of its own (the identifier of its target, which is a made-up one), and each bulky write
+is known by the generation it publishes. Each write the run was told committed must be in the log, and
+each write the product refused (the share `--refused-share` asks for) must not have a change in it.
+What this does **not** catch: a write that failed, or had no answer when the log was read, is not looked
+for, since it may or may not have committed; so in a run where some writes failed or are unanswered, the
+count alone cannot tell a write told committed whose change is missing from a failed write whose
+change is present (the count is right and the writes are swapped), and only the looking-for of each
+write told committed can, which it does. A write told committed that the tool does not know by anything
+it carries cannot be looked for; the tool's own two shapes all can. A log that breaks the order, or a
+count or a write that does not fit, fails the run (exit status 1) whatever its figures, and the report
+says so. Since no test of the repository may need PostgreSQL, this is the one
 place the order is checked on the server the mechanism is meant for, under load, in the continuous
 integration job as well as in the owner's run.
 
@@ -269,7 +282,7 @@ for a statement that could run past 30 seconds, or sit idle in a transaction for
 
 | Path | Where | What could be cut | What was done |
 |---|---|---|---|
-| Pruning a stream's change log (retention) | `SiteService.Retention.cs` (`PruneStream`), `SiteDataAccess.PruneChanges` | One `DELETE` of the whole prefix below the line. A log that has gone unpruned for long (at 200 changes a second, 17 million a day) holds millions of rows below it, and one statement over them can pass 30 s on a writer connection and end the whole retention transaction. | **Cut clearly; fixed.** The prefix is removed in statements of at most 10,000 rows, each ending at the sequence of the last row of its chunk; the same rows go. A test (`PruneChangesTests`) shows more than one statement, none over 10,000 rows, and the rest of the log left. |
+| Pruning a stream's change log (retention) | `SiteService.Retention.cs` (`PruneStream`), `SiteDataAccess.PruneChanges` | One `DELETE` of the whole prefix below the line. A log that has gone unpruned for long (at 200 changes a second, 17 million a day) holds millions of rows below it, and one statement over them can pass 30 s on a writer connection and end the whole retention transaction. | **Cut clearly; fixed.** The prefix is removed in statements of at most 10,000 rows, each ending at the sequence of the last row of its chunk and **starting after the one before** (without that lower bound each statement reads again the rows the transaction has deleted already, which on PostgreSQL stay in the index until it ends, and the whole costs the square of its size: 187 s for three million rows against 3 to 4 s for the one statement; with it, 5.4 s in 600 statements, measured on PostgreSQL 19 on the development machine). The same rows go. Tests (`PruneChangesTests`) show more than one statement, none over 10,000 rows, the lower bound moving from statement to statement, and the rest of the log left. The prune still holds the exclusion for as long as it takes, which is for P0-19 with the other long work. |
 | Loading a seed; re-projecting after a release | `SiteService.Seed.cs` (`LoadSeedTransaction`), `SiteService.Projections.cs` (`ReprojectTransaction`), `Reprojection.Store` | Each table is read whole in one `SELECT` on a writer connection, then every projection is computed in the process with the transaction open, then stored. A statement could pass 30 s only for a table of many gigabytes; the computation between the last read and the first store sits idle in the transaction, for a time that grows with the size of the site. | **Arguable; left.** Neither is likely to pass 30 s on the site this product is for, but a seed is a whole site, and its size is the owner's to know. If one can, the load needs a limit of its own, which is a decision about the product's port for writers (a transaction would have to say so), not about a setting. |
 | Applying a batch of replicated changes | `Apply/ReceiveTransaction.cs` | One transaction per batch: each change is judged with short statements and an in-process judgement between them. The batch is bounded by the protocol. Re-judging the buffer and refreshing the activity read whole tables (as the derived-data jobs do). | **Arguable; left**, for the same reason as the whole-table reads above. |
 | Purging an entity; activity audit retention; collecting chunks; the embedding reconciler | `SiteService.Retention.cs`, `Writes.Purge.cs`, `SiteService.Derived.cs` | Many short statements in one transaction, with nothing between them but in-process work. There is no limit on a whole transaction (there is no `transaction_timeout` set), so a long one is not cut; it holds the exclusion for its whole length, which is another matter. | None cut. |
@@ -440,7 +453,7 @@ Read the end of each report; the files hold the same as the text.
 | `rate` | the verdict is `TargetMet`: 200 commits a second sustained (at least 99% of them, 198), the 99th percentile of the wait for the counter under 50 ms, no write failed and none was left without an answer | The line `Verdict against the target:`, then its reasons; in the JSON, `verdict.verdict`. The exit status is 0 whatever the verdict, since a miss is a result and not a failure of the tool. |
 | `rate`, not valid | `NotAMeasurement` is neither pass nor fail: `synchronous_commit` or `fsync` was off, or the run offered less than 200 a second, or was interrupted. Put it right and run it again. | The same line and the notes marked `**`. |
 | `fault` | the line `Fault verdict: writes resumed within the timeouts.`; the writes that waited failed with `retryable: CounterUnavailable` at about the lock timeout, and the timeouts allowed 36 s (the idle-in-transaction timeout, the lock timeout and a second). For the committer the waiters must also **fail retryably at about the lock timeout**: waiters that sat in the queue with no error until the holder ended (a `stall` run, as the first reading shows) are not a pass of the design's sentence, whatever the verdict line says. | The `Fault verdict:` line; in the JSON, `failed` is false and `fault.resumedWithinBound` is true; the `errors by kind` of the writes in flight during the fault. |
-| every run | `Change log checked:` says the sequences have no gap and no repeat and the HLCs never fall, and the count of changes fits the writes told committed. A run that says `ORDER BROKEN` has failed, and is a finding about the mechanism, whatever its figures. | The `Change log checked:` line; in the JSON, `order.ok`. |
+| every run | `Change log checked:` says the sequences have no gap and no repeat, the HLCs never fall and rise between the run's writes, the count of changes fits the writes told committed, and each write told committed was found and each refused one was not. A run that says `ORDER BROKEN` has failed, and is a finding about the mechanism, whatever its figures. | The `Change log checked:` line; in the JSON, `order.ok`. |
 | `max` | nothing: it judges nothing. It says how many commits a second each mechanism can sustain, and how the wait grows with the writers. | The table and `Highest sustained rate`. |
 
 `fault` with `--holder hang` is **expected to fail for the single committer**, and the failure is a
@@ -532,7 +545,11 @@ and none of them is done:
   code. The committer needs a deadline for each transaction from an injected `TimeProvider` (the
   committer reads no clock of its own); on expiry it closes the batch's connection, every caller of the
   batch hears the retryable error, and it goes on with a fresh connection. (A transaction that calls
-  `Run` from inside its own part, which would wait for itself, is refused at once; that half is done.)
+  `Run` from inside its own part, which would wait for itself, is refused at once, and only while that
+  transaction is running: work it starts that writes after it has ended is queued as any other write.
+  That half is done. A nested call made with the flow of control suppressed, or from a worker that
+  exists already and that the transaction waits for, cannot be recognised by any guard, and only this
+  deadline ends it.)
 - **A deadline for a request from when it is queued, and a bound on the queue.** `lock_timeout` applies
   only to the batch's own statement that takes the counter. A caller waits in the queue behind every
   batch ahead of it for as long as they take, with no error and no limit, and under overload the queue
