@@ -253,13 +253,23 @@ public enum AlertKind
     /// </summary>
     PeerNotRegistered,
 
-    /// <summary>D-10: a change buffered for a missing dependency beyond the bound.</summary>
+    /// <summary>
+    /// D-10: a change buffered for a missing dependency beyond the bound. One alert for each origin of the waiting changes,
+    /// naming that origin in <see cref="Alert.Origin"/>; its <see cref="Alert.Subjects"/> are the missing identifiers those
+    /// changes wait for, all of them, and its <see cref="Alert.Changes"/> the waiting changes (decision 56, finding 141).
+    /// </summary>
     LostHistory,
 
     /// <summary>D-9: a change buffered as unknown, awaiting an upgrade.</summary>
     BufferedUnknown,
 
-    /// <summary>D-10: a change waiting for an entity named by a purge that is buffered as unknown, with that purge.</summary>
+    /// <summary>
+    /// D-10: a change waiting for an entity named by a purge that is buffered as unknown, with that purge, after the bound of
+    /// lost history. It has lost history's shape: one alert for each origin of the waiting changes, naming that origin in
+    /// <see cref="Alert.Origin"/>; its <see cref="Alert.Subjects"/> are the missing identifiers those changes wait for, all of
+    /// them (not only the entity the purge names); its <see cref="Alert.Changes"/> are the waiting changes and each buffered
+    /// purge that names one of those identifiers (decision 56, finding 141).
+    /// </summary>
     WaitingForUnknownPurge,
 
     /// <summary>
@@ -345,6 +355,10 @@ public enum AlertKind
     /// </summary>
     PeerBelowMinimumRuleVersion,
 
-    /// <summary>Restore step 3: the peer no longer holds history this site needs.</summary>
+    /// <summary>
+    /// Restore step 3: the peer no longer holds history this site needs. At an open site it reads the peer's last report, made in
+    /// its pull request or its answer (K-1): a responder learns it from its puller's request as a puller does from an answer
+    /// (decision 51, finding 96; decision 56, finding 139).
+    /// </summary>
     PrunedHistory,
 }

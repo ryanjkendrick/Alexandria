@@ -154,4 +154,169 @@ public sealed class FuzzRoundTenModelTests
         report.AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
         report.AssertAlertActive(AlertKind.ClockSkewDeferred);
     }
+
+    // ---- 138: I-5, K-1 ----------------------------------------------------------------------------------
+
+    // The fuzzer's unregistered world (A never registers B; B has A registered): A writes and pulls from B, naming only changes of its own, so nothing of B's arrives. A merges what
+    // an exchange says of incarnations only into a Site row it holds: it holds none of B's, so it knows no incarnation of B. Once a pull brings B's row, it knows B's (decision 56).
+    [RuleFact("I-5", "K-1")]
+    public async Task F138_a_puller_merges_the_answers_incarnations_only_into_a_site_row_it_holds()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings))).Value;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g12", "shape 12"))).Value;
+        var publication = (await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"))).Changes[0];
+
+        var pull = await w.Pull(w.A, w.B, new PullSelection.InOrder(new ValueList<ChangeRef>([publication])));
+
+        AssertSetup(pull.Result == ExchangeResult.Completed && pull.Delivered.Count == 0, "the pull to complete and deliver nothing of B's");
+        AssertSetup(!(await w.Registers(w.A)).SiteRows.ContainsKey(siteB), "A to hold no row of B's site");
+        Assert.DoesNotContain((await w.Replication(w.A)).Incarnations, i => i.Site == siteB);
+
+        await w.Pull(w.A, w.B);
+
+        AssertSetup((await w.Registers(w.A)).SiteRows.ContainsKey(siteB), "the pull to bring B's site row");
+        Assert.Contains((await w.Replication(w.A)).Incarnations, i => i.Site == siteB && i.IsCurrent);
+    }
+
+    // ---- 139: K-1, I-7 ----------------------------------------------------------------------------------
+
+    // Seed 1 of the unregistered world: A refuses B's pull as not registered; 91 days pass and A prunes its log, which no registered peer holds back; A writes a page, is backed up
+    // and restored beside, rejoining. B's cursor of A's stream is below what A still holds. A report counts wherever it arrived: A's restored instance pulls from B, its request says
+    // where it serves A's stream from, and the alert of pruned history stands at B from that exchange, though B's own pulls of A are refused (decision 56).
+    [RuleFact("K-1", "I-7")]
+    public async Task F139_a_responder_learns_pruned_history_from_its_pullers_request()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteA = (await w.Replication(w.A)).Site;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        AssertSetup((await w.Pull(w.B, w.A)).Result == ExchangeResult.NotRegistered, "A to refuse B's pull as not registered");
+        await w.Elapse(NinetyOneDays);
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "A to prune its log");
+        await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g67", "shape 67"));
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        (await w.Report(w.B)).AssertNoActiveAlert(AlertKind.PrunedHistory);
+
+        await w.Pull(a2, w.B);
+
+        var alert = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.PrunedHistory));
+        Assert.Equal(siteA, alert.Origin);
+    }
+
+    // ---- 141: D-10 -----------------------------------------------------------------------------------
+
+    // Seed 2: B cannot read a page's purge; A writes a page and is restored beside, rejoining; A's new instance adds a revision on the page's first one, which B pulls alone: it waits
+    // for the page and its revision. A expunges the page and B pulls the purge, which waits as unknown; 31 days pass. The alert has lost history's shape (decision 56): it names the
+    // origin A, all the missing identifiers the change waits for, and the waiting change with the purge.
+    [RuleFact("D-10", "D-9")]
+    public async Task F141_the_alert_of_a_change_waiting_on_a_buffered_purge_names_its_origin_and_every_missing_identifier()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Page, OperationKind.Purge));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g51", "shape 51"))).Value;
+        var a2 = await RestoredBesideAsync(w);
+        var revision = (await w.ActAssertCommitted(new AddRevision(a2, w.Admin, page.Page, page.Revision, "after the restore 56"))).Changes[0];
+        await w.PullInOrder(w.B, a2, revision);
+        var purge = (await w.ActAssertCommitted(new Expunge(a2, w.Admin, ExpungeTarget.Of(page.Page), "reason 58"))).Changes[0];
+        await w.PullInOrder(w.B, a2, purge);
+
+        await w.Elapse(TimeSpan.FromSeconds(2678400));
+
+        var alert = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.WaitingForUnknownPurge));
+        Assert.Equal(siteA, alert.Origin);
+        Assert.Contains(page.Page, alert.Subjects);
+        Assert.Contains(page.Revision, alert.Subjects);
+        Assert.Contains(alert.Changes, c => c.Id == revision.Id);
+        Assert.Contains(alert.Changes, c => c.Id == purge.Id);
+    }
+
+    // Not reduced by the fuzzer: two changes of one origin wait on a purge buffered as unknown. They are one alert, for their origin, with both changes, the purge and the missing
+    // identifiers of both (decision 56).
+    [RuleFact("D-10", "D-9")]
+    public async Task F141_two_changes_of_one_origin_waiting_on_a_buffered_purge_are_one_alert()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Page, OperationKind.Purge));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "first"))).Value;
+        var a2 = await RestoredBesideAsync(w);
+        var one = (await w.ActAssertCommitted(new AddRevision(a2, w.Admin, page.Page, page.Revision, "one"))).Changes[0];
+        var two = (await w.ActAssertCommitted(new AddRevision(a2, w.Admin, page.Page, page.Revision, "two"))).Changes[0];
+        await w.PullInOrder(w.B, a2, two);
+        var purge = (await w.ActAssertCommitted(new Expunge(a2, w.Admin, ExpungeTarget.Of(page.Page), "reason"))).Changes[0];
+        await w.PullInOrder(w.B, a2, purge);
+        AssertSetup((await w.Replication(w.B)).Buffer.Count(e => e.Reason == BufferReason.MissingDependencies) == 2, "both revisions to wait at B");
+
+        await w.Elapse(PastTheBound);
+
+        var alert = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.WaitingForUnknownPurge));
+        Assert.Equal(siteA, alert.Origin);
+        Assert.Contains(page.Page, alert.Subjects);
+        Assert.Contains(page.Revision, alert.Subjects);
+        Assert.Contains(alert.Changes, c => c.Id == one.Id);
+        Assert.Contains(alert.Changes, c => c.Id == two.Id);
+        Assert.Contains(alert.Changes, c => c.Id == purge.Id);
+    }
+
+    // Not reduced by the fuzzer: two changes of one origin wait for a missing dependency past the bound. They are one alert of lost history, for their origin, with both changes and
+    // the missing identifiers of both (decision 56).
+    [RuleFact("D-10")]
+    public async Task F141_two_changes_of_one_origin_lost_are_one_alert_of_lost_history()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "first"))).Value;
+        var a2 = await RestoredBesideAsync(w);
+        var one = (await w.ActAssertCommitted(new AddRevision(a2, w.Admin, page.Page, page.Revision, "one"))).Changes[0];
+        var two = (await w.ActAssertCommitted(new AddRevision(a2, w.Admin, page.Page, page.Revision, "two"))).Changes[0];
+        await w.PullInOrder(w.B, a2, two);
+        AssertSetup((await w.Replication(w.B)).Buffer.Count(e => e.Reason == BufferReason.MissingDependencies) == 2, "both revisions to wait at B");
+
+        await w.Elapse(PastTheBound);
+
+        var alert = Assert.Single((await w.Report(w.B)).AssertAlertActive(AlertKind.LostHistory));
+        Assert.Equal(siteA, alert.Origin);
+        Assert.Contains(page.Page, alert.Subjects);
+        Assert.Contains(page.Revision, alert.Subjects);
+        Assert.Contains(alert.Changes, c => c.Id == one.Id);
+        Assert.Contains(alert.Changes, c => c.Id == two.Id);
+    }
+
+    // ---- 146: K-3, X-6 ----------------------------------------------------------------------------------
+
+    // Found tracing seed 122 of the earlier histories; this history is mine. B expunges a page's second revision; A pulls and holds its stub row; B expunges the page; A pulls the
+    // purge. The record of removals names rows the instance held (decision 55): A records the stub row's removal under the page's purge, as B does (decision 56).
+    [RuleFact("K-3", "X-6")]
+    public async Task F146_a_stub_row_removed_by_a_purge_that_arrives_in_a_pull_is_recorded()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "ops", "ops"))).Value;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page", "first"))).Value;
+        var second = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, page.Page, page.Revision, "second"))).Value;
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(second), "reason"));
+        await w.Pull(w.A, w.B);
+        AssertSetup((await w.Registers(w.A)).Revisions[second.Id].IsStub, "A to hold the stub row of the second revision");
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(page.Page), "reason"));
+        AssertSetup((await w.Removals(w.B)).Any(r => r.Row == second), "B to record the stub row's removal");
+
+        await w.Pull(w.A, w.B);
+
+        Assert.False((await w.Registers(w.A)).Revisions.ContainsKey(second.Id));
+        Assert.Contains(await w.Removals(w.A), r => r.Row == second && r.Cause == RemovalKind.Purge && r.PurgedEntity == page.Page);
+    }
+
+    private static async Task<SiteRef> RestoredBesideAsync(SpecWorld w)
+    {
+        var backup = await w.TakeBackup(w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true });
+        AssertSetup(restored.Step == RestoreStep.Open, "A's restored instance to open");
+        return restored.Instance;
+    }
 }

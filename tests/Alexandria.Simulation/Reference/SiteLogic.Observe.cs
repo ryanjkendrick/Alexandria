@@ -184,13 +184,17 @@ internal sealed partial class SiteLogic
         var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
             && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
             && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
-        if (waiters.Count != 0)
+        // D-10, decision 56 (141): every report of D-10 has one shape. One alert for each origin of the waiting changes, naming that origin; its subjects are the missing
+        // identifiers those changes wait for, all of them; its changes are the waiting changes and each buffered purge that names one of those identifiers.
+        foreach (var byOrigin in waiters.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
-            var named = unknownPurges.Where(p => waiters.Any(w => Recomputation.MissingDependencies(w.Envelope, existing).Contains(p.Envelope.Entity))).ToList();
+            var missing = byOrigin.SelectMany(w => Recomputation.MissingDependencies(w.Envelope, existing)).ToHashSet();
+            var named = unknownPurges.Where(p => missing.Contains(p.Envelope.Entity)).ToList();
             yield return new Alert(AlertKind.WaitingForUnknownPurge, true)
             {
-                Subjects = new ValueSet<EntityRef>(named.Select(p => p.Envelope.Entity)),
-                Changes = new ValueSet<ChangeRef>(waiters.Select(Ref).Concat(named.Select(Ref))),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(missing),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref).Concat(named.Select(Ref))),
             };
         }
     }
