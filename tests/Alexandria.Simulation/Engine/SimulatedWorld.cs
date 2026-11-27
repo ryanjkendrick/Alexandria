@@ -230,20 +230,30 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     /// <summary>
     /// Registers a new instance of a site and creates its host, not started: the procedure that
-    /// brings it into being starts it (see <see cref="Bring{T}"/>).
+    /// brings it into being starts it (see <see cref="Bring{T}"/>). The database is the instance's from
+    /// the start: if the instance cannot be registered, the database is disposed here, since the world's
+    /// disposal would not find it.
     /// </summary>
     private async Task<Instance> CreateInstance(
         string name, DateTimeOffset wall, SiteBuild build, SiteDatabase database, Instance? linksFrom)
     {
-        var siteSpec = Spec.Sites.First(s => s.Name == name);
         Instance instance;
-        lock (_gate)
+        try
         {
-            var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
-            var reference = new SiteRef(name, number);
-            var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
-            instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
-            _instances.Add(instance);
+            var siteSpec = Spec.Sites.First(s => s.Name == name);
+            lock (_gate)
+            {
+                var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
+                var reference = new SiteRef(name, number);
+                var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
+                instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
+                _instances.Add(instance);
+            }
+        }
+        catch
+        {
+            await database.DisposeAsync();
+            throw;
         }
 
         if (linksFrom is not null)
