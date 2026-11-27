@@ -71,17 +71,22 @@ internal sealed partial class SiteLogic
 
     private sealed record RedactedMessage(EntityId Message, List<EntityRef> Sources, List<EntityRef> Roots, ChangeRecord? Creation, RunningTime Since);
 
+    /// <summary>
+    /// D-10: the messages held in the redacted form. A message's creation that waits in the buffer (for skew, or for anything else) is not held: it has not been applied. The bound of
+    /// the redaction's alert runs from when the creation was applied (K-2; decision 56, finding 144).
+    /// </summary>
     private List<RedactedMessage> RedactedMessages()
     {
         var found = new List<RedactedMessage>();
         var seen = new HashSet<EntityId>();
-        foreach (var record in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && r.Form == StoredForm.Redacted && r.Envelope.Payload is not null)
+        foreach (var record in Store.Records.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && r.Form == StoredForm.Redacted && r.Envelope.Payload is not null
+                && (r.Own || r.Disposition is not null))
             .OrderBy(r => r.Arrival))
         {
             if (seen.Add(record.Envelope.EntityId))
             {
                 found.Add(new RedactedMessage(
-                    record.Envelope.EntityId, Payload.References(record.Body, "PromptSources").ToList(), Payload.References(record.Body, "PromptRoots").ToList(), record, record.StoredRunTime));
+                    record.Envelope.EntityId, Payload.References(record.Body, "PromptSources").ToList(), Payload.References(record.Body, "PromptRoots").ToList(), record, record.AppliedRunTime ?? record.StoredRunTime));
             }
         }
 

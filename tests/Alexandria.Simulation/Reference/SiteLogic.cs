@@ -294,6 +294,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
 
             record.Disposition = disposition;
+            record.AppliedRunTime = RunTime;
             if (!record.Excluded && !record.Own)
             {
                 // K-2, decision 55 (130): a record that waited in the buffer is stored when it is applied: the age of what retention and the audit retention read starts then.

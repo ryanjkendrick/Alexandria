@@ -282,10 +282,11 @@ internal sealed partial class SiteLogic
         var unknown = buffered.Where(r => !r.Deferred && Recomputation.IsUnknown(r, Build)).ToList();
         if (unknown.Count != 0)
         {
-            // X-2, D-10: a stub whose scope a purge buffered as unknown names is reported with that purge.
-            var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).Select(r => r.Envelope.Entity).ToHashSet();
-            var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(purgesWaiting.Contains));
-            var redacted = RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(purgesWaiting.Contains)).ToList(); // D-10: a redaction no expunge yet accounts for is reported with the purge that waits.
+            // X-2, D-10, decision 56 (136): a stub whose scope a purge buffered as unknown names, and a message held redacted that drew on an entity it names, join that purge's
+            // alert only once the bound has passed, as they would start their own alert; until then nothing is owed about them.
+            var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+            var stubs = StubsNaming(purgesWaiting);
+            var redacted = RedactedNaming(purgesWaiting).ToList();
             alerts.Add(new Alert(AlertKind.BufferedUnknown, true)
             {
                 Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!)).Select(Ref)),

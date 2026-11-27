@@ -268,7 +268,9 @@ public enum AlertKind
     /// their purge scopes and <see cref="Alert.Changes"/> the stubs (ruling D1, C-116). While a
     /// purge naming an entity of a stub's scope waits in the buffer, as unknown or for skew, the
     /// stub is reported with that purge instead: in its <see cref="BufferedUnknown"/> or
-    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. The alert names
+    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. A stub joins that
+    /// purge's alert only once the bound has passed, as it would start its own alert: until then
+    /// nothing is owed about it (decision 56, finding 136). The alert names
     /// the origin of the stub's change in <see cref="Alert.Origin"/>, one alert for each origin, as the
     /// alert of lost history names the origin of the waiting change (decision 54, finding 122).
     /// </summary>
@@ -276,7 +278,9 @@ public enum AlertKind
 
     /// <summary>
     /// D-10, X-7: messages held in the redacted form that no expunge accounts for. It starts when
-    /// the bound has passed in running time since the site stored the message's creation (at a
+    /// the bound has passed in running time since the site stored the message's creation, which for
+    /// a creation that waited in the buffer is when it was applied: a creation waiting in the buffer,
+    /// for skew or for anything else, is not held (decision 56, finding 144; at a
     /// seeded site, since the import, K-2) and none of the message's prompt sources, nor the page
     /// or document one belongs to, has a purge row with the expunged flag. <see cref="Alert.Subjects"/>
     /// holds each such message itself and its prompt sources, as the message names them and not the
@@ -287,7 +291,7 @@ public enum AlertKind
     /// for skew, the message is reported with that purge instead: its creation is in the
     /// <see cref="Alert.Changes"/> of the <see cref="BufferedUnknown"/> or <see cref="ClockSkewDeferred"/>
     /// alert of that purge, or, where the site holds none, the message is in its
-    /// <see cref="Alert.Subjects"/>. The
+    /// <see cref="Alert.Subjects"/>, once the bound has passed as for this alert (decision 56, finding 136). The
     /// redaction is never undone, so nothing else stops it. The alert names the origin of the message's
     /// creation in <see cref="Alert.Origin"/>, one alert for each origin, as the alerts of lost history and of
     /// an unaccounted stub do; for a message that arrived in a seed the origin is the one its row records
@@ -326,7 +330,11 @@ public enum AlertKind
     /// </summary>
     GenerationOutputDiffers,
 
-    /// <summary>G-8: no site can supply chunks with the recorded hash.</summary>
+    /// <summary>
+    /// G-8: no site can supply chunks with the recorded hash. It is raised at a site whose own derivation of the generation gave
+    /// another hash than the row records and whose peer, asked, did not supply chunks with the recorded hash; that no site holds
+    /// them is not enough (decision 56, finding 134).
+    /// </summary>
     NoChunksWithRecordedHash,
 
     /// <summary>

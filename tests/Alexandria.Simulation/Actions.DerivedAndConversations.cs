@@ -49,7 +49,9 @@ public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef S
 /// replaces a row another site published (G-3, ruling R2); elsewhere it is a re-derivation (G-8),
 /// which stores the chunks only under the recorded hash and publishes nothing.
 /// <see cref="GenerationPublished.ChunksStored"/> says whether chunks were stored, and the
-/// outcome's changes whether it published.
+/// outcome's changes whether it published. <see cref="GenerationPublished.OutputHash"/> is the hash
+/// of the text this call derived: where the row records another, <c>ChunksStored</c> is false and
+/// the caller can see that the two differ (decision 56, finding 143).
 /// Logs: <c>DerivationGeneration.PublishGeneration</c>, with its chunks, when this site publishes.
 /// </summary>
 public sealed record PublishGeneration(
@@ -68,7 +70,8 @@ public sealed record PublishGeneration(
 /// so that it can be refused as purged once the rows are gone (X-2, X-9; finding N-H1). It carries
 /// the output hash of the text it embedded: by default the
 /// hash of the chunks this site holds for the generation; a test may name another to stand for a
-/// set computed before the site learned its text lost (G-3, D-4). Vectors are generated from
+/// set computed before the site learned its text lost (G-3, D-4). Such a set writes no vector here,
+/// whoever published the row, and is refused as invalid as below (finding 140). Vectors are generated from
 /// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ. It is what the site's embedding
 /// job would do, and the job embeds only in a space the site serves, active or warming (G-6): into
 /// any other space it is refused as invalid (ruling of P0-17, finding 68). It is refused as invalid too
