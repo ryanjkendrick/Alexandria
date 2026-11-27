@@ -322,14 +322,15 @@ This is what lets a site that was restored while its peer was unreachable, opene
 then lost the incarnation contest keep the writes it made meanwhile.
 
 **I-9. A restored site writes nothing before it adopts.** Until it has adopted an incarnation it
-refuses every write as not adopted, before any other refusal, and takes part in no exchange; so does
-an instance refused by the pruned-history check, which can only be seeded or restored again. Between
-loading a backup or a seed and adopting the new incarnation (I-1), a site makes no replicated write
-of any kind: no change, no audit event, no credential. What a restore has to record is written
-afterwards, under the new incarnation. A write made earlier would take the next sequence of the old
-incarnation, which the peer may already hold for a different change. The adoption itself is the
-first write of the new incarnation: it logs the creation of the site's own `Site` row where the
-loaded rows hold none, as at the first seed of a new site, and an update of that row otherwise.
+refuses every write as not adopted, before any other refusal, and takes part in no exchange, so that
+whatever calls it or delivers to it finds it out of reach; so does an instance refused by the
+pruned-history check, which can only be seeded or restored again. Between loading a backup or a seed
+and adopting the new incarnation (I-1), a site makes no replicated write of any kind: no change, no
+audit event, no credential. What a restore has to record is written afterwards, under the new
+incarnation. A write made earlier would take the next sequence of the old incarnation, which the
+peer may already hold for a different change. The adoption itself is the first write of the new
+incarnation: it logs the creation of the site's own `Site` row where the loaded rows hold none, as
+at the first seed of a new site, and an update of that row otherwise.
 
 ## Registers and sets
 
@@ -1176,12 +1177,15 @@ no change behind it (a generation that stopped being active, G-6), both clocks s
 own record of the event. Rows that arrived in a seed count as stored at the import. This is the one
 use of the HLC in an age, and only as a bound (T-7).
 
-**K-3. The only removals of replicated rows.** A replicated row leaves a site in exactly these
-ways: (a) a purge (X); (b) retention of **activity** audit events, which are immutable, read by no
-register or projection, and removed at each site on its own schedule after the configured period
-and the peer's acknowledgement; (c) derived rows, removed under G-5 and G-6 and replaced under G-3
-and D-4. Change rows are pruned by K-1 and are not replicated entities. Everything else is kept,
-and a removal is a value (R-3).
+**K-3. The only removals of replicated rows.** A replicated row leaves a site in exactly these ways:
+(a) a purge (X); (b) retention of **activity** audit events, which are immutable, read by no
+register or projection, and removed at each site on its own schedule after the configured period and
+the peer's acknowledgement; (c) derived rows, removed under G-5 and G-6 and replaced under G-3 and
+D-4. A derived row rewritten under its own identifier has been replaced and has not left: a chunk at
+an ordinal the winning text also has (G-1), or a vector for the same chunk and space (G-4). When a
+generation's text is replaced, what leaves is each chunk at an ordinal the winner lacks and each
+vector of the losing text. Change rows are pruned by K-1 and are not replicated entities. Everything
+else is kept, and a removal is a value (R-3).
 
 **K-4. Only a registered peer holds retention.** K-1 and X-3 wait for every site in the
 `ReplicationPeer` table that has not been deregistered; a peer that is disabled or unreachable still
