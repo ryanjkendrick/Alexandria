@@ -69,10 +69,13 @@ internal sealed class DirectSite : IAsyncDisposable
     /// on a machine of its own whose clocks the test moves together; <paramref name="configure"/>
     /// sets the bounds both are given.
     /// </summary>
-    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(Func<SiteEnvironment, SiteEnvironment>? configure = null)
+    /// <param name="configure">The bounds both sites are given.</param>
+    /// <param name="databases">Where their databases are made: the run's provider (<see cref="TestDatabases"/>) unless given.</param>
+    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(
+        Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null)
     {
-        var a = await Create(SiteA, "A", machine: 1, configure);
-        var b = await Create(SiteB, "B", machine: 2, configure);
+        var a = await Create(SiteA, "A", machine: 1, configure, databases);
+        var b = await Create(SiteB, "B", machine: 2, configure, databases);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
         a.Jobs = b.Jobs = bootstrap.Jobs;
@@ -108,9 +111,10 @@ internal sealed class DirectSite : IAsyncDisposable
     public async Task<DirectSite> NewInstance() =>
         await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
 
-    private static async Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure)
+    private static async Task<DirectSite> Create(
+        SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null)
     {
-        var databases = TestDatabases.Provider;
+        databases ??= TestDatabases.Provider;
         return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure);
     }
 

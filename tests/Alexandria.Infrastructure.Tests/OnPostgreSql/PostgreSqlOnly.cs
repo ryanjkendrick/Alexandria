@@ -13,7 +13,7 @@ public static class PostgreSqlOnly
     /// The reason a test that exists only for PostgreSQL gives where no server is configured. It begins
     /// <c>PostgreSQL:</c>, which tools/ci/allowed-skips.txt allows on the runner without a server alone.
     /// </summary>
-    public const string Reason = "PostgreSQL: no server is configured (ALEXANDRIA_TEST_POSTGRES is not set).";
+    public const string Reason = TestDatabases.PostgreSqlSkipReason;
 
     /// <summary>Whether a server is configured: such a test runs wherever one is.</summary>
     public static bool Configured => TestDatabases.PostgreSqlConfigured;

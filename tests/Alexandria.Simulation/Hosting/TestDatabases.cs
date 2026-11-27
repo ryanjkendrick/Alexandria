@@ -28,6 +28,12 @@ public static class TestDatabases
         : new SqliteMemoryDatabaseProvider();
 
     /// <summary>
+    /// The reason a test that exists only for PostgreSQL is skipped where no server is configured. It
+    /// begins <c>PostgreSQL:</c>, which tools/ci/allowed-skips.txt allows on the runner without a server.
+    /// </summary>
+    public const string PostgreSqlSkipReason = "PostgreSQL: no server is configured (ALEXANDRIA_TEST_POSTGRES is not set).";
+
+    /// <summary>
     /// Whether a server is configured for the tests that exist only for PostgreSQL. They are skipped
     /// where it is not (the Windows runner has no server) with a reason that begins <c>PostgreSQL:</c>,
     /// and run wherever it is, whatever <see cref="ProviderVariable"/> says.
