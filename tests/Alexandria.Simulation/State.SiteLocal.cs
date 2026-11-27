@@ -168,7 +168,8 @@ public sealed record DerivedDataState
     /// <summary>
     /// Per source and space: the semantically active generation here (P-8, G-6), over the spaces this site serves only. Selection and keeping are two things: a site that has
     /// not yet been told what it serves has no semantically active generation and offers nothing to a semantic search, while it removes nothing on the ground of what it
-    /// serves (decision 44), so the chunks and vectors its seed carried stay until it is told (decision 53, finding 114).
+    /// serves (decision 44), so the chunks and vectors its seed carried stay until it is told (decision 53, finding 114). A generation is semantically active in a space only while its source is
+    /// embeddable there (G-5), whether or not the reconciler has yet removed its vectors (decision 55, finding 129).
     /// </summary>
     public ValueMap<SourceInSpace, EntityRef> SemanticallyActive { get; init; } = ValueMap<SourceInSpace, EntityRef>.Empty;
 

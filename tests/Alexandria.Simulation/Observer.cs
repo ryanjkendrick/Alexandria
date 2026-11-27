@@ -89,9 +89,9 @@ public sealed record ChangeLogState(ValueList<StoredChange> Changes);
 /// stub's payload of graph fields is <c>RevisionGraph</c>, as <see cref="ChangeEnvelope"/> says), its form, the site's
 /// own <c>StoredAt</c> and <c>StoredRunTime</c>, and its <c>Disposition</c> (ruling M8): null for
 /// the site's own writes and for a change still in the buffer.
-/// K-2 (decision 55, finding 130): the time a site stores a record, from which the minimum age of retention and of the audit retention runs, is when it is applied, not when it was received:
-/// a record that waited in the buffer (a delete deferred for skew, say) is stored when it is applied, because the minimum age is the time the site's users had to see the deletion and undo it,
-/// and they saw it only once it was applied.
+/// K-2 (decision 55, finding 130): what is stored when applied is the record a decision ages: a delete record, and an audit event. A record that waited in the buffer (a delete deferred for skew,
+/// say) is stored when it is applied, because the minimum age is the time the site's users had to see the deletion and undo it, and they saw it only once it was applied. A change row in the log, which
+/// is what <c>StoredAt</c> and <c>StoredRunTime</c> here are, is stored when it is received and is aged from then for pruning; it is kept while it waits in the buffer, whatever its age.
 /// </summary>
 public sealed record StoredChange(
     ChangeEnvelope Envelope,

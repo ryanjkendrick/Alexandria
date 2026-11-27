@@ -57,7 +57,10 @@ internal sealed partial class SiteLogic
         var acknowledged = AcknowledgementCounts(peer.Key, peer.Value) && peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
         if (Store.Retired.TryGetValue(stream.Incarnation, out var retired))
         {
-            return acknowledged >= retired.Fence && acknowledged >= sequence; // a row beyond what the peer holds is not acknowledged, a forged one included.
+            // K-1, decision 55 (128): the hold until the peer's cursor has reached the fence is for a retired incarnation of the peer, which the peer replays from these rows. A site's own retired
+            // stream is replayed by the site from its peer: of it a site prunes what the peer's current incarnation reports applied, once aged.
+            var fenceHeld = retired.Site == peer.Key;
+            return acknowledged >= sequence && (!fenceHeld || acknowledged >= retired.Fence); // a row beyond what the peer holds is not acknowledged, a forged one included.
         }
 
         return (stream.Site == peer.Key && Store.CurrentIncarnations.TryGetValue(peer.Key, out var current) && current.Incarnation == stream.Incarnation)

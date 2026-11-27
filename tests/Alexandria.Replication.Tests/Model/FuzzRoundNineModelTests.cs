@@ -82,6 +82,31 @@ public sealed class FuzzRoundNineModelTests
         Assert.Equal(new ChangeType(EntityKind.Message, OperationKind.Update), forged.Type);
     }
 
+    // Seed 44: B is on a build that cannot read a revision's operation; A is backed up, writes a page, and is restored beside its running instance, rejoining; 91 days pass; the sites settle and A prunes. A's
+    // own retired stream is replayed by A from its peer, so the hold until the peer's cursor reaches the fence does not apply to it: A prunes the rows the peer's current incarnation reports applied, once
+    // aged. The peer's cursor stops one short of the fence (at the revision it buffered as unknown); rows 1 to 8 are aged, and rows 9 and 10 were received only after the 91 days: they are not.
+    [RuleFact("K-1")]
+    public async Task F128_a_site_prunes_its_own_retired_stream_up_to_what_the_peers_current_incarnation_reports_applied()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteA = (await w.Replication(w.A)).Site;
+        var first = (await w.CurrentStream(w.A)).Incarnation;
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.PageRevision, OperationKind.AddRevision));
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g19", "after the backup 19"));
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false })).Instance;
+        await w.Pull(a2, w.B);
+        await w.Act(new CompleteRestore(a2));
+        await w.Elapse(NinetyOneDays);
+        await w.Settle();
+
+        var pruned = await w.RunJob(a2, SiteJob.ChangeLogPruning);
+
+        var rows = pruned.ChangesPruned.Where(c => c.Coordinates.Origin == siteA && c.Coordinates.Incarnation == first).Select(c => c.Coordinates.Sequence.Value).OrderBy(n => n).ToList();
+        Assert.Equal(Enumerable.Range(1, 8).Select(n => (long)n), rows);
+    }
+
     // ---- 129: G-6, G-5 -------------------------------------------------------------------------------
 
     // Seed 46: A publishes and embeds a generation of a revision; A adds a revision, so the first is no longer current; 91 days pass. The generation is not lexically active (its source is not current)
