@@ -403,10 +403,28 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             entry.State = EntityState.Detached;
         }
 
-        await context.Set<ChangeRow>()
-            .Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation && c.Sequence <= through)
-            .ExecuteDeleteAsync(cancellationToken);
+        // A log that has gone unpruned for long holds millions of rows below the line, and one statement
+        // that deletes them all can run past the writer connections' statement timeout and be ended with
+        // the whole transaction. So the prefix is removed in statements of bounded size, each ending at
+        // the sequence of the PruneStatementRows-th row that is left; the result is the same rows gone.
+        var below = context.Set<ChangeRow>()
+            .Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation && c.Sequence <= through);
+        while (true)
+        {
+            var edge = await below.OrderBy(c => c.Sequence).Skip(PruneStatementRows - 1).Take(1).Select(c => c.Sequence).ToListAsync(cancellationToken);
+            if (edge.Count == 0)
+            {
+                await below.ExecuteDeleteAsync(cancellationToken);
+                return;
+            }
+
+            var upTo = edge[0];
+            await below.Where(c => c.Sequence <= upTo).ExecuteDeleteAsync(cancellationToken);
+        }
     }
+
+    /// <summary>The most rows of the change log one statement of <see cref="PruneChanges"/> removes.</summary>
+    internal const int PruneStatementRows = 10_000;
 
     public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
     {
