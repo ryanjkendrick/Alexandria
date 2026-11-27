@@ -279,7 +279,8 @@ on CPU; both figures are **unverified** estimates to be measured in phase 2 (CPU
 them with measurements. At the design point of one million chunks the estimates give a few hours
 on the GPU and days to weeks on CPU, so a deployment with a large existing corpus uses the
 **initial-ingestion layout** (a discrete GPU for embeddings) until the backlog clears
-([ai-assistant.md](ai-assistant.md#embedding-placement)).
+([ai-assistant.md](ai-assistant.md#embedding-placement)). On a host with one card, as the
+reference machine is, the assistant is out of service at that site meanwhile.
 
 ### Index ownership
 
