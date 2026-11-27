@@ -28,6 +28,18 @@ public sealed class PruneChangesTests
         deletes.Reset();
         await store.Transactions.Run(new Prune(stream, new Sequence(Rows - 5)), TestContext.Current.CancellationToken);
 
+        // Each statement starts after the sequence the one before ended at, so that none reads the rows
+        // this transaction has deleted already (which on PostgreSQL stay in the index until it ends, and
+        // would make the whole cost the square of its size): the lower bound moves from statement to
+        // statement, from zero, and each is the upper bound of the one before.
+        Assert.Equal(deletes.Rows.Count, deletes.Bounds.Count);
+        Assert.Equal(0, deletes.Bounds[0].After);
+        for (var i = 1; i < deletes.Bounds.Count; i++)
+        {
+            Assert.Equal(deletes.Bounds[i - 1].UpTo, deletes.Bounds[i].After);
+            Assert.True(deletes.Bounds[i].After > deletes.Bounds[i - 1].After);
+        }
+
         Assert.True(deletes.Rows.Count >= 3, "a prefix of this size is removed by more than one statement");
         Assert.All(deletes.Rows, rows => Assert.True(rows <= 10_000, $"a statement removed {rows} rows"));
         Assert.Equal(Rows - 5, deletes.Rows.Sum());
@@ -86,6 +98,7 @@ public sealed class PruneChangesTests
     private sealed class DeleteCounter : DbCommandInterceptor
     {
         private readonly List<int> _rows = [];
+        private readonly List<(long After, long? UpTo)> _bounds = [];
 
         public IReadOnlyList<int> Rows
         {
@@ -98,11 +111,24 @@ public sealed class PruneChangesTests
             }
         }
 
+        /// <summary>The lower bound each delete was given and, if it had one, the upper bound it ended at.</summary>
+        public IReadOnlyList<(long After, long? UpTo)> Bounds
+        {
+            get
+            {
+                lock (_rows)
+                {
+                    return [.. _bounds];
+                }
+            }
+        }
+
         public void Reset()
         {
             lock (_rows)
             {
                 _rows.Clear();
+                _bounds.Clear();
             }
         }
 
@@ -111,9 +137,15 @@ public sealed class PruneChangesTests
         {
             if (command.CommandText.StartsWith("DELETE", StringComparison.OrdinalIgnoreCase) && command.CommandText.Contains("\"Change\"", StringComparison.Ordinal))
             {
+                var parameters = command.Parameters.Cast<DbParameter>().ToList();
+                var after = Convert.ToInt64(parameters.Single(p => p.ParameterName.Contains("after", StringComparison.OrdinalIgnoreCase)).Value, System.Globalization.CultureInfo.InvariantCulture);
+                var upTo = parameters.SingleOrDefault(p => p.ParameterName.Contains("upTo", StringComparison.OrdinalIgnoreCase))?.Value is { } value
+                    ? Convert.ToInt64(value, System.Globalization.CultureInfo.InvariantCulture)
+                    : (long?)null;
                 lock (_rows)
                 {
                     _rows.Add(result);
+                    _bounds.Add((after, upTo));
                 }
             }
 

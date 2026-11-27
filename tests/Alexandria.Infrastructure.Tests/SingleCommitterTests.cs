@@ -347,12 +347,37 @@ public sealed class SingleCommitterTests
         // undone must not release the counter. SQLite holds its whole write lock whatever the
         // savepoints do, so only the commands sent show it. The holder's batch is the first, the
         // other two the second.
-        var events = order.Events;
-        Assert.Equal("counter", events[0]);
-        Assert.Equal("savepoint", events[1]);
-        var rest = events.Skip(2).SkipWhile(e => e != "counter").ToList();
-        Assert.NotEmpty(rest);
-        Assert.True(rest.IndexOf("counter") < rest.IndexOf("savepoint"), "the second batch created a savepoint before it took the counter");
+        var batches = new List<List<string>> { new() };
+        foreach (var name in order.Events)
+        {
+            batches[^1].Add(name);
+            if (name == "commit")
+            {
+                batches.Add([]);
+            }
+        }
+
+        batches.RemoveAll(b => b.Count == 0);
+        Assert.Equal(2, batches.Count);
+        foreach (var batch in batches)
+        {
+            Assert.Equal("counter", batch[0]);
+            Assert.Equal("savepoint", batch[1]);
+        }
+    }
+
+    [Fact]
+    public async Task Work_a_transaction_starts_that_writes_after_the_transaction_has_ended_is_queued_like_any_other_write()
+    {
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter);
+        var store = database.Store;
+        var later = Signal();
+        var spawning = new SpawningWrite(store, later.Task);
+
+        await Within(store.Transactions.Run(spawning, Token));
+        later.SetResult();
+
+        Assert.Equal(1, (await Within(spawning.Background!))!.Sequence);
     }
 
     [Fact]

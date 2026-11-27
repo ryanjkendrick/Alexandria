@@ -24,7 +24,10 @@ namespace Alexandria.Infrastructure.Persistence;
 /// applies only to the batch's own statement that takes the counter); and a decision on how a whole
 /// request is bounded (<c>lock_timeout</c> bounds each wait for a lock, not a request). A transaction
 /// that calls <see cref="Run{T}"/> from inside its own part is refused at once, since it would wait
-/// for itself.
+/// for itself; work it starts that writes after the transaction has ended is not. A nested call made
+/// with the flow of control suppressed (<c>ExecutionContext.SuppressFlow</c>), or from a worker that
+/// already exists and that the transaction waits for, cannot be recognised by any guard: it waits for
+/// itself, and only the deadline for each transaction ends it.
 /// </para>
 /// <para>
 /// <b>Order.</b> Transactions run one at a time, in the order they were taken from the queue, each
@@ -93,8 +96,13 @@ namespace Alexandria.Infrastructure.Persistence;
 /// </summary>
 internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAsyncDisposable
 {
-    /// <summary>The allocator whose committer is running the code on this flow of control, if any: what makes a nested <c>Run</c> known.</summary>
-    private static readonly AsyncLocal<SingleCommitterSequenceAllocator?> Inside = new();
+    /// <summary>
+    /// The request whose transaction the committer is running on this flow of control, if any: what makes
+    /// a nested <c>Run</c> known. It is set only around the request's own turn, and a <c>Run</c> is refused
+    /// only while that request is still running, so that work a transaction starts and which writes after
+    /// the transaction has ended is queued like any other write.
+    /// </summary>
+    private static readonly AsyncLocal<Request?> Inside = new();
 
     private readonly Func<SiteDbContext> _contexts;
     private readonly string _provider;
@@ -118,7 +126,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
     public Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transaction);
-        if (Inside.Value == this)
+        if (Inside.Value is { } running && running.IsRunningFor(this))
         {
             throw new InvalidOperationException(
                 "A transaction of the single committer asked the same committer to run another: it would wait for itself, and every write at the site behind it. Run it after the first has ended.");
@@ -161,7 +169,6 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
 
     private async Task Commit()
     {
-        Inside.Value = this;
         var batch = new List<Request>(_batchLimit);
         try
         {
@@ -241,6 +248,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
 
                     var savepoint = "committer_" + started.Count;
                     await database.CreateSavepointAsync(savepoint, CancellationToken.None);
+                    request.BeginRun(this);
                     try
                     {
                         await request.Prepare(data!);
@@ -277,6 +285,10 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
                         // this transaction's error is the one that ended it.
                         await Undo(database, context!, savepoint, e, request);
                         request.Fail(e);
+                    }
+                    finally
+                    {
+                        request.EndRun();
                     }
                 }
             }
@@ -394,6 +406,23 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         private const int Closed = 2;
 
         private int _state;
+        private SingleCommitterSequenceAllocator? _runningFor;
+
+        /// <summary>The committer begins to run the request's transaction: a <c>Run</c> on that committer from the flow of control that runs it would wait for itself.</summary>
+        public void BeginRun(SingleCommitterSequenceAllocator committer)
+        {
+            Volatile.Write(ref _runningFor, committer);
+            Inside.Value = this;
+        }
+
+        /// <summary>The request's turn is over; work it started that goes on may <c>Run</c> as any other caller.</summary>
+        public void EndRun()
+        {
+            Volatile.Write(ref _runningFor, null);
+            Inside.Value = null;
+        }
+
+        public bool IsRunningFor(SingleCommitterSequenceAllocator committer) => ReferenceEquals(Volatile.Read(ref _runningFor), committer);
 
         /// <summary>Takes the request for its turn; false when its caller cancelled it while it was queued.</summary>
         public bool TryStart() => Interlocked.CompareExchange(ref _state, Running, Queued) == Queued;

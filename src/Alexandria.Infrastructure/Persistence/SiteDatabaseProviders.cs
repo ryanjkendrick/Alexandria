@@ -33,7 +33,10 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     /// cannot be served fails with the retryable error (<see cref="CounterLockTimeout"/> applies only to the
     /// batch's own statement that takes the counter); and a decision on how a whole request is bounded, since
     /// <c>lock_timeout</c> bounds each wait for a lock and not a request (PostgreSQL 19's
-    /// <c>transaction_timeout</c> could). A store with the committer owns a task: make it a singleton and
+    /// <c>transaction_timeout</c> could). A transaction that runs another through the same committer from
+    /// inside its own part is refused at once, but one that does it with the flow of control suppressed
+    /// or through a worker it waits for cannot be recognised, and waits for itself: only the deadline for
+    /// each transaction ends that. A store with the committer owns a task: make it a singleton and
     /// dispose it.
     /// </summary>
     public SequenceMechanism Mechanism { get; init; } = SequenceMechanism.RowLock;

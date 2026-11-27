@@ -258,6 +258,13 @@ internal sealed class ProjectRemoval(int number, bool keep = true) : ISiteTransa
     {
         var row = await writer.Find<ProjectRow>(AllocatorKit.Id(number), cancellationToken);
         writer.Remove(row!, RemovalCause.Other, null);
+        if (!keep)
+        {
+            // Saved before it is refused, so that a removal record has been written and numbered when the
+            // transaction is undone: the next removal must take the number this one had.
+            await writer.Flush(cancellationToken);
+        }
+
         return keep ? TransactionEnd<bool>.Committed(true, null) : TransactionEnd<bool>.RolledBack(false);
     }
 }
@@ -292,6 +299,27 @@ internal sealed class NestingWrite(ISiteStore store, bool inPrepare) : ISiteTran
         {
             Thrown = e;
         }
+    }
+}
+
+/// <summary>
+/// Starts work from inside its own part under the exclusion that writes through the same store only
+/// when told to, which is after the transaction has ended: not a nested call, since it waits for nothing.
+/// </summary>
+internal sealed class SpawningWrite(ISiteStore store, Task writeWhen) : ISiteTransaction<bool>
+{
+    public Task<AllocatorKit.Stamped?>? Background { get; private set; }
+
+    public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+    {
+        Background = Task.Run(async () =>
+        {
+            await writeWhen;
+            return await store.Transactions.Run(new AllocatorKit.ProjectWrite(901), CancellationToken.None);
+        });
+        return Task.FromResult(TransactionEnd<bool>.RolledBack(false));
     }
 }
 
@@ -349,6 +377,13 @@ internal sealed class CommandOrder
 
     private sealed class TransactionSide(CommandOrder order) : DbTransactionInterceptor
     {
+        public override ValueTask<InterceptionResult> TransactionCommittingAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            order.Add("commit");
+            return ValueTask.FromResult(result);
+        }
+
         public override ValueTask<InterceptionResult> CreatingSavepointAsync(
             DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
         {
