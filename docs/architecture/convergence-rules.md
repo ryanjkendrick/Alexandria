@@ -255,15 +255,17 @@ not in the map.
 
 **I-5. The evaluation order is fixed.** On every incarnation update: (1) merge the incoming retired
 map into the local one; (2) remove every key of the merged map from the candidates for that site;
-(3) the highest remaining candidate is current, and every other remaining candidate is retired
-with a fence equal to the evaluating site's received sequence for it. The candidates are the
-stored current incarnation and the incoming one, each with its adoption HLC
-(`CurrentIncarnationHlc`). The incoming one comes from an exchange: each side of an exchange tells
-the other its own current incarnation with its adoption HLC, and its retired map with the fences.
-Afterwards at most one candidate remains, and every other is in the retired map. When none remains,
-as when a request retires a site's incarnation before the site's new one is known, no incarnation
-of that site is current until an update brings one; the `Site` row goes on showing the
-incarnation it showed last, which the retired map holds.
+(3) the highest remaining candidate is current, and every other remaining candidate is retired with
+a fence equal to the evaluating site's received sequence for it. The candidates are the stored
+current incarnation and the incoming one, each with its adoption HLC (`CurrentIncarnationHlc`). The
+incoming one comes from an exchange: each side of an exchange tells the other its own current
+incarnation with its adoption HLC, and its retired map with the fences. A site merges what an
+exchange says of a site's incarnations only into a `Site` row it holds, whichever side of the
+exchange it is on: until that row arrives, as its site's own first change (I-9), it knows no
+incarnation of that site (K-1). Afterwards at most one candidate remains, and every other is in the
+retired map. When none remains, as when a request retires a site's incarnation before the site's new
+one is known, no incarnation of that site is current until an update brings one; the `Site` row goes
+on showing the incarnation it showed last, which the retired map holds.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
@@ -295,9 +297,12 @@ site opens. A responder serves every stream it holds, whoever its origin: that i
 site's own retired streams reachable. It serves a stream only from where it holds it without a gap
 (K-1): a request from below its lowest row is answered with nothing, and the handshake reports where
 each stream is served from, so that a puller which needs what was pruned learns it from the
-pruned-history check and is never sent changes across a gap. A restore whose peer has pruned, since
-the check at its adoption, what its replay still needs stops at that check and is seeded; it does
-not replay for good. It is not forwarding between three live sites, which is out of scope.
+pruned-history check and is never sent changes across a gap. A request says the same of its sender,
+and the report counts wherever it arrived (K-1): a responder that needs what its puller has pruned
+learns it from the puller's request, and need not wait until a pull of its own is answered. A
+restore whose peer has pruned, since the check at its adoption, what its replay still needs stops at
+that check and is seeded; it does not replay for good. It is not forwarding between three live
+sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -691,26 +696,30 @@ again, whichever route releases it, and a receiver that reads the change stores 
 own purge set gives.
 
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
-dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. The
-bound is measured in the site's running time (K-2) since the change was buffered, so a clock that
-jumps does not turn every buffered change into lost history. With purged entities settled by X-2 and
-D-2, the only cause left is lost history, and the outcome is to reseed the lagging site. A change
-buffered as unknown (D-9) or for clock skew (T-4) is reported as that, with its own remedy, and
-never as lost history; and the time it spent so buffered does not count towards the bound if it then
-waits on for a missing dependency: the bound runs from when it began to wait for that. An embedding
-set buffered under step 9 of D-4 (`AwaitingGeneration`) is never reported as lost history either: it
-ends under D-4's own re-judging. A change waiting for an entity named by a purge that waits in the
-buffer, as unknown or deferred for skew, is reported with that purge, after the same bound, and not
-as lost history: the purge settles it once it applies (D-2). Its buffer reason stays the missing
-dependency; that it waits on such a purge is worked out when it is reported, not stored.
+dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. One
+report is made for each origin of the waiting changes: it names that origin and holds the changes
+and every identifier they wait for. The bound is measured in the site's running time (K-2) since the
+change was buffered, so a clock that jumps does not turn every buffered change into lost history.
+With purged entities settled by X-2 and D-2, the only cause left is lost history, and the outcome is
+to reseed the lagging site. A change buffered as unknown (D-9) or for clock skew (T-4) is reported
+as that, with its own remedy, and never as lost history; and the time it spent so buffered does not
+count towards the bound if it then waits on for a missing dependency: the bound runs from when it
+began to wait for that. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
+never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
+entity named by a purge that waits in the buffer, as unknown or deferred for skew, is reported with
+that purge, after the same bound, and not as lost history: the purge settles it once it applies
+(D-2). That report has the shape of lost history's, one for each origin, with the purge beside the
+waiting changes. Its buffer reason stays the missing dependency; that it waits on such a purge is
+worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
-its purge scope, once the bound has passed and no entity of that scope is in the purge set. The
-site was sent a no-op in place of content and no purge accounts for it, which happens when the
-site that purged the entity served the stubs and was lost before it served the purge. While a
-purge naming an entity of the scope waits in this site's buffer, as unknown or for skew, the stub
-is reported with that purge and not as unaccounted for. The remedy is an administrator's: expunge
-the entity here too, or reseed.
+its purge scope, once the bound has passed and no entity of that scope is in the purge set. The site
+was sent a no-op in place of content and no purge accounts for it, which happens when the site that
+purged the entity served the stubs and was lost before it served the purge. While a purge naming an
+entity of the scope waits in this site's buffer, as unknown or for skew, the stub is reported with
+that purge and not as unaccounted for. It joins the purge's report only once the bound has passed,
+as it would start a report of its own; until then nothing is owed about it. The remedy is an
+administrator's: expunge the entity here too, or reseed.
 
 The same bound covers a redaction taken from a received change (X-7). A message held in the redacted
 form is reported, with its prompt sources, once the bound has passed since it was stored (at a
@@ -718,8 +727,10 @@ seeded site, since the import, K-2) and none of those sources, nor the page or d
 to, has a purge row with the expunged flag. The site was sent a redacted message and no expunge
 accounts for it, which happens when the site that expunged the source served the message and was
 lost before it served the purge. While a purge naming one of those entities waits in this site's
-buffer, the message is reported with that purge. The redaction stands, since it is never undone; the
-remedy is an administrator's: expunge the source here too, or accept the message as it is.
+buffer, the message is reported with that purge. The bound runs from when the message was applied
+(K-2): one that waits in the buffer, for skew or as unknown, is not held and is reported as what it
+waits for. The redaction stands, since it is never undone; the remedy is an administrator's: expunge
+the source here too, or accept the message as it is.
 
 ## Purge
 
@@ -1095,15 +1106,16 @@ generation whose row already exists (after collection under G-6, when an expunge
 revision current again) compares its output hash with the row's. If they are equal it stores the
 chunks. If they differ it stores nothing under that generation and asks its peer for the
 generation's chunk set, which the peer serves only if what it holds matches the row's hash. If no
-site can supply chunks with the recorded hash, the source has no active generation of that identity,
-an alert names it, and the remedy is the one G-3 already calls for: the extraction difference is
-fixed and the tool-chain version raised, which gives a new generation identifier that every site
-derives afresh. Until then a cut-over waits for the source as for any embeddable one (G-5), and the
-alert is what tells an administrator why. A site never holds chunks of one text under a row that
-records another, and never applies vectors to chunks it does not hold (D-4). None of this overrides
-G-3: the origin site of a source publishes its own derivation even when a row from another site is
-already there, its publication replaces that one, and it stores its chunks under the hash the row
-then records.
+site can supply chunks with the recorded hash, which a site knows only once its own derivation has
+given another hash and its peer, asked, has not supplied them, the source has no active generation
+of that identity, an alert names it, and the remedy is the one G-3 already calls for: the extraction
+difference is fixed and the tool-chain version raised, which gives a new generation identifier that
+every site derives afresh. Until then a cut-over waits for the source as for any embeddable one
+(G-5), and the alert is what tells an administrator why. A site never holds chunks of one text under
+a row that records another, and never applies vectors to chunks it does not hold (D-4). None of this
+overrides G-3: the origin site of a source publishes its own derivation even when a row from another
+site is already there, its publication replaces that one, and it stores its chunks under the hash
+the row then records.
 
 ## Retention and removal
 
@@ -1214,18 +1226,19 @@ deregistering site answers the peer's replication requests with a distinct refus
 receives that refusal fences itself read-only as under I-8 and raises an alert, since anything it
 wrote from then on would reach nobody: unlike a peer under I-8, the deregistering site pulls nothing
 more from it. That fence is not the retirement of I-8: the site's incarnation is not retired and
-nothing it wrote is above a fence. It lifts when the peer has registered the site again and an
-exchange with that peer completes; the site then writes again under the same incarnation, and what
-it wrote before is pulled if the pruned-history check still passes. A seed load or a restore whose
-read-only incarnation call meets this refusal treats the peer, for the load, as one it cannot reach
-(I-6), and is fenced by the refusal from the moment it opens, until it is registered again and an
-exchange completes. The other way round, a restore or a seed load asks nothing of a peer that its
-own loaded rows hold deregistered, and takes no mark from its answer: what the loaded rows
-themselves hold of a stream is its mark still (I-7), and is reached at once. For the load that site
-is not a peer, since the loaded site will pull nothing from it and a mark taken from its answer
-could never be reached. A site so left with no peer restores as a site with no peer does.
-Registering a peer makes it enabled. A site with no peer has no acknowledgement to wait for, and
-only the age conditions apply.
+nothing it wrote is above a fence. An instance that is retired as well reports both conditions: the
+alert of the refusal stands for as long as the peer's last answer was that refusal, whatever else
+refuses its writes. It lifts when the peer has registered the site again and an exchange with that
+peer completes; the site then writes again under the same incarnation, and what it wrote before is
+pulled if the pruned-history check still passes. A seed load or a restore whose read-only
+incarnation call meets this refusal treats the peer, for the load, as one it cannot reach (I-6), and
+is fenced by the refusal from the moment it opens, until it is registered again and an exchange
+completes. The other way round, a restore or a seed load asks nothing of a peer that its own loaded
+rows hold deregistered, and takes no mark from its answer: what the loaded rows themselves hold of a
+stream is its mark still (I-7), and is reached at once. For the load that site is not a peer, since
+the loaded site will pull nothing from it and a mark taken from its answer could never be reached. A
+site so left with no peer restores as a site with no peer does. Registering a peer makes it enabled.
+A site with no peer has no acknowledgement to wait for, and only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
