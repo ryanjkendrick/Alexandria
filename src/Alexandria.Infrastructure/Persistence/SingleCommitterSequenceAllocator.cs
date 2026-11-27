@@ -14,6 +14,19 @@ namespace Alexandria.Infrastructure.Persistence;
 /// price of the mechanism is the hand-over between the caller and the committer, and under heavy load
 /// the flush at commit is shared by the whole batch.
 /// <para>
+/// <b>Not yet fit to be chosen.</b> Nothing selects this mechanism: the row lock is the default and the
+/// choice is made on the owner's figures. Three things are missing that must be done before it may be
+/// chosen, each recorded in the load tool's document: a deadline for each transaction, so that code
+/// that never returns cannot stop every write at the site for as long as it does (a stuck
+/// <c>Prepare</c> or <c>UnderExclusion</c> is waited for, and the server's timeouts cannot return
+/// it); a deadline for a request from when it is queued, with a bound on the queue, so that a caller
+/// that cannot be served fails with the retryable error and is not left waiting (<c>lock_timeout</c>
+/// applies only to the batch's own statement that takes the counter); and a decision on how a whole
+/// request is bounded (<c>lock_timeout</c> bounds each wait for a lock, not a request). A transaction
+/// that calls <see cref="Run{T}"/> from inside its own part is refused at once, since it would wait
+/// for itself.
+/// </para>
+/// <para>
 /// <b>Order.</b> Transactions run one at a time, in the order they were taken from the queue, each
 /// given the counter as the last transaction that kept anything left it, so sequences are gap-free
 /// and HLCs rise in the order the transactions ran. That order is the order in which they become
@@ -23,16 +36,22 @@ namespace Alexandria.Infrastructure.Persistence;
 /// <para>
 /// <b>What a caller learns, and when.</b> Nothing is delivered before the batch's commit has
 /// returned. A caller then learns what happened to its own transaction: its result, a refusal (a
-/// transaction that ended with <see cref="TransactionEnd{T}.Commit"/> false), or the error it threw.
-/// A batch that fails to commit fails every caller in it with that error, and takes no sequence; the
-/// committer goes on with the next batch, which reads the counter afresh.
+/// transaction that ended with <see cref="TransactionEnd{T}.Commit"/> false), or the error it threw,
+/// and no one else's. If the batch cannot go on before its commit is attempted (the counter cannot be
+/// taken, a savepoint cannot be rolled back, the connection is lost) nothing was committed and no
+/// sequence was taken, and every caller taken into it learns that with a
+/// <see cref="CounterUnavailableException"/>, which is retryable and holds the first error as its
+/// inner exception. That includes a caller whose transaction had been kept and one whose transaction
+/// had been refused, since a refusal is computed from the writes of the earlier members, which did
+/// not commit. The one exception is the caller whose own transaction threw the error that ended the
+/// batch: it learns its own exception. If the commit itself throws, every caller learns the commit's
+/// exception, as a caller of the row lock does: its outcome may be unknown, so it is not mapped to the
+/// retryable error. The committer goes on with the next batch, which reads the counter afresh.
 /// </para>
 /// <para>
 /// <b>One transaction's failure is its own.</b> Each transaction runs inside a savepoint. One that
 /// ends without committing, or throws, is rolled back to its savepoint, its tracked entities are
-/// forgotten, and the transaction after it is given the counter as the last kept one left it. An
-/// error that leaves the batch unable to go on (the savepoint cannot be rolled back, the counter
-/// cannot be taken) is not one transaction's: it fails the whole batch.
+/// forgotten, and the transaction after it is given the counter as the last kept one left it.
 /// </para>
 /// <para>
 /// <b>Where <see cref="ISiteTransaction{T}.Prepare"/> runs.</b> On the committer's own connection,
@@ -53,16 +72,30 @@ namespace Alexandria.Infrastructure.Persistence;
 /// <para>
 /// <b>Cancellation.</b> A caller that cancels while its transaction is queued is removed: its task is
 /// cancelled at once and the committer skips it. From the moment its turn begins the transaction runs
-/// to its end whatever the caller does, and the caller learns what happened to it; the token it gave
-/// reaches the transaction's own work, which may stop itself and so end as an error of its own.
+/// to its end whatever the caller does, and the caller learns what happened to it. The caller's token
+/// is not given to <c>Prepare</c> or <c>UnderExclusion</c> from then on: they run on the connection
+/// the whole batch shares, and a token that cancels a statement there can break the connection, which
+/// would fail every other caller of the batch for one caller's cancellation.
+/// </para>
+/// <para>
+/// <b>One committer per allocator.</b> A store owns one, and so a process owns one per site database it
+/// opens; a site's web process and its worker each have their own against the one database. Each batch
+/// takes the counter row's lock, so two committers are two writers under the same exclusion and the
+/// order holds; they contend on the row as row-lock writers do.
 /// </para>
 /// <para>
 /// <b>Disposal</b> stops the committer: what is still queued fails with an
-/// <see cref="ObjectDisposedException"/>, and the batch in progress, if any, finishes and delivers.
+/// <see cref="ObjectDisposedException"/>, and the batch in progress, if any, finishes and delivers. If
+/// the committer's own loop ever fails, the queue is closed and everything queued, and every request
+/// that arrives later, fails with an <see cref="InvalidOperationException"/> holding the cause, so that
+/// nothing waits for a committer that is not running.
 /// </para>
 /// </summary>
 internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAsyncDisposable
 {
+    /// <summary>The allocator whose committer is running the code on this flow of control, if any: what makes a nested <c>Run</c> known.</summary>
+    private static readonly AsyncLocal<SingleCommitterSequenceAllocator?> Inside = new();
+
     private readonly Func<SiteDbContext> _contexts;
     private readonly string _provider;
     private readonly int _batchLimit;
@@ -70,6 +103,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
     private readonly CancellationTokenSource _stopping = new();
     private readonly Task _committer;
     private int _disposed;
+    private Exception? _loopFailure;
 
     public SingleCommitterSequenceAllocator(Func<SiteDbContext> contexts, string provider, int batchLimit)
     {
@@ -84,6 +118,12 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
     public Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken)
     {
         ArgumentNullException.ThrowIfNull(transaction);
+        if (Inside.Value == this)
+        {
+            throw new InvalidOperationException(
+                "A transaction of the single committer asked the same committer to run another: it would wait for itself, and every write at the site behind it. Run it after the first has ended.");
+        }
+
         if (cancellationToken.IsCancellationRequested)
         {
             return Task.FromCanceled<T>(cancellationToken);
@@ -94,7 +134,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         if (!_queue.Writer.TryWrite(request))
         {
             request.Abandon();
-            return Task.FromException<T>(new ObjectDisposedException(nameof(SingleCommitterSequenceAllocator)));
+            return Task.FromException<T>(Stopped());
         }
 
         return request.Result;
@@ -113,8 +153,15 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         _stopping.Dispose();
     }
 
+    /// <summary>What a request that cannot be served because the committer is not running learns.</summary>
+    private Exception Stopped() =>
+        Volatile.Read(ref _loopFailure) is { } failure
+            ? new InvalidOperationException("The single committer stopped because its own loop failed; nothing was written.", failure)
+            : new ObjectDisposedException(nameof(SingleCommitterSequenceAllocator));
+
     private async Task Commit()
     {
+        Inside.Value = this;
         var batch = new List<Request>(_batchLimit);
         try
         {
@@ -127,18 +174,31 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
                 }
 
                 await RunBatch(batch);
+                batch.Clear();
             }
         }
         catch (OperationCanceledException) when (_stopping.IsCancellationRequested)
         {
             // Stopped: what is still queued is failed below.
         }
+        catch (Exception e)
+        {
+            // The loop itself failed, which nothing in a batch should be able to do: nothing may be
+            // left waiting for a committer that is no longer running.
+            Volatile.Write(ref _loopFailure, e);
+        }
         finally
         {
-            var stopped = new ObjectDisposedException(nameof(SingleCommitterSequenceAllocator));
+            _queue.Writer.TryComplete();
+            var stopped = Stopped();
+            foreach (var request in batch)
+            {
+                request.FailIfNotAnswered(stopped);
+            }
+
             while (_queue.Reader.TryRead(out var queued))
             {
-                queued.FailIfQueued(stopped);
+                queued.FailIfNotAnswered(stopped);
             }
         }
     }
@@ -152,79 +212,90 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         var started = new List<Request>(batch.Count);
         SiteDbContext? context = null;
         IDbContextTransaction? database = null;
-        Exception? failure = null;
+        BatchEnd? failure = null;
         try
         {
-            SiteDataAccess? data = null;
-            SiteCounter? counter = null;
-            foreach (var request in batch)
+            try
             {
-                if (!request.TryStart())
+                SiteDataAccess? data = null;
+                SiteCounter? counter = null;
+                foreach (var request in batch)
                 {
-                    continue;
-                }
-
-                started.Add(request);
-                if (database is null)
-                {
-                    context = _contexts();
-                    database = await context.Database.BeginTransactionAsync(CancellationToken.None);
-                    data = new SiteDataAccess(context);
-
-                    // The counter is taken once, as the batch begins and outside every savepoint: a
-                    // rollback to a savepoint releases the locks taken after it, and the counter must
-                    // stay held until the batch commits.
-                    counter = await TakeCounter(context, data);
-                }
-
-                var savepoint = "committer_" + started.Count;
-                await database.CreateSavepointAsync(savepoint, CancellationToken.None);
-                try
-                {
-                    await request.Prepare(data!);
-                    if (context!.ChangeTracker.HasChanges())
+                    if (!request.TryStart())
                     {
-                        await context.SaveChangesAsync(CancellationToken.None);
-                    }
-
-                    var end = await request.UnderExclusion(data!, counter);
-                    if (!end.Commit)
-                    {
-                        await Undo(database, context, savepoint);
                         continue;
                     }
 
-                    var stored = end.Counter is { } next && !next.Equals(counter);
-                    if (stored)
+                    started.Add(request);
+                    if (database is null)
                     {
-                        data!.PutCounter(end.Counter!, exists: counter is not null);
+                        context = _contexts();
+                        database = await context.Database.BeginTransactionAsync(CancellationToken.None);
+                        data = new SiteDataAccess(context);
+
+                        // The counter is taken once, as the batch begins and outside every savepoint: a
+                        // rollback to a savepoint releases the locks taken after it, and the counter must
+                        // stay held until the batch commits.
+                        counter = await TakeCounter(context, data);
                     }
 
-                    await context.SaveChangesAsync(CancellationToken.None);
-                    await database.ReleaseSavepointAsync(savepoint, CancellationToken.None);
-                    context.Forget();
-                    if (stored)
+                    var savepoint = "committer_" + started.Count;
+                    await database.CreateSavepointAsync(savepoint, CancellationToken.None);
+                    try
                     {
-                        counter = await data!.Counter(CancellationToken.None);
+                        await request.Prepare(data!);
+                        if (context!.ChangeTracker.HasChanges())
+                        {
+                            await context.SaveChangesAsync(CancellationToken.None);
+                        }
+
+                        var end = await request.UnderExclusion(data!, counter);
+                        if (!end.Commit)
+                        {
+                            await Undo(database, context, savepoint);
+                            continue;
+                        }
+
+                        var stored = end.Counter is { } next && !next.Equals(counter);
+                        if (stored)
+                        {
+                            data!.PutCounter(end.Counter!, exists: counter is not null);
+                        }
+
+                        await context.SaveChangesAsync(CancellationToken.None);
+                        await database.ReleaseSavepointAsync(savepoint, CancellationToken.None);
+                        context.Forget();
+                        if (stored)
+                        {
+                            counter = await data!.Counter(CancellationToken.None);
+                        }
                     }
-                }
-                catch (Exception e) when (e is not BatchFailure)
-                {
-                    // This transaction's own failure: it keeps nothing and the others of the batch keep
-                    // everything. If the savepoint cannot be rolled back, the batch cannot go on.
-                    await Undo(database, context!, savepoint, e);
-                    request.Fail(e);
+                    catch (Exception e) when (e is not BatchFailure)
+                    {
+                        // This transaction's own failure: it keeps nothing and the others of the batch keep
+                        // everything. If the savepoint cannot be rolled back, the batch cannot go on, and
+                        // this transaction's error is the one that ended it.
+                        await Undo(database, context!, savepoint, e, request);
+                        request.Fail(e);
+                    }
                 }
             }
-
-            if (database is not null)
+            catch (Exception e)
             {
-                await database.CommitAsync(CancellationToken.None);
+                failure = e is BatchFailure b ? new BatchEnd(b.InnerException!, b.Owner, AtCommit: false) : new BatchEnd(e, null, AtCommit: false);
             }
-        }
-        catch (Exception e)
-        {
-            failure = e is BatchFailure { InnerException: { } cause } ? cause : e;
+
+            if (failure is null && database is not null)
+            {
+                try
+                {
+                    await database.CommitAsync(CancellationToken.None);
+                }
+                catch (Exception e)
+                {
+                    failure = new BatchEnd(e, null, AtCommit: true);
+                }
+            }
         }
         finally
         {
@@ -245,9 +316,13 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         // failure stopped before their turn (a caller that cancelled has its answer already).
         foreach (var request in batch)
         {
-            request.AbortBatchMember(failure);
+            request.AbortBatchMember(failure.AtCommit || ReferenceEquals(request, failure.Owner) ? failure.Cause : Retryable(failure.Cause));
         }
     }
+
+    /// <summary>The error of a batch that ended before its commit was attempted: nothing was committed, and the write may be tried again.</summary>
+    private static CounterUnavailableException Retryable(Exception first) =>
+        new("The batch this write was taken into could not go on before its commit; the write kept nothing and took no sequence, and may be tried again.", first);
 
     private async Task<SiteCounter?> TakeCounter(SiteDbContext context, SiteDataAccess data)
     {
@@ -257,16 +332,16 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         }
         catch (Exception e)
         {
-            throw new BatchFailure(e);
+            throw new BatchFailure(e, null);
         }
     }
 
     /// <summary>
     /// Rolls the batch back to a transaction's savepoint and forgets what it tracked. If that cannot be
-    /// done the connection is gone and the batch fails; its callers are told what went wrong first, the
-    /// error of the transaction that was running when the connection was lost if there was one.
+    /// done the connection is gone and the batch fails; the error of the transaction that was running
+    /// when the connection was lost is the one the batch's callers are told of first, if there was one.
     /// </summary>
-    private static async Task Undo(IDbContextTransaction database, SiteDbContext context, string savepoint, Exception? cause = null)
+    private static async Task Undo(IDbContextTransaction database, SiteDbContext context, string savepoint, Exception? cause = null, Request? owner = null)
     {
         try
         {
@@ -274,7 +349,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         }
         catch (Exception e)
         {
-            throw new BatchFailure(cause ?? e);
+            throw new BatchFailure(cause ?? e, cause is null ? null : owner);
         }
 
         context.Forget();
@@ -300,8 +375,14 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         }
     }
 
-    /// <summary>An error that fails the whole batch and not one transaction of it.</summary>
-    private sealed class BatchFailure(Exception cause) : Exception(cause.Message, cause);
+    /// <summary>An error that fails the whole batch and not one transaction of it; the owner is the request whose own transaction threw it, if any.</summary>
+    private sealed class BatchFailure(Exception cause, Request? owner) : Exception(cause.Message, cause)
+    {
+        public Request? Owner { get; } = owner;
+    }
+
+    /// <summary>How a batch ended without committing: the first error, the request whose transaction threw it, and whether it was the commit.</summary>
+    private sealed record BatchEnd(Exception Cause, Request? Owner, bool AtCommit);
 
     private readonly record struct Ended(bool Commit, SiteCounter? Counter);
 
@@ -340,10 +421,11 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
             }
         }
 
-        /// <summary>Fails a request that is still queued, as the committer stops.</summary>
-        public void FailIfQueued(Exception error)
+        /// <summary>Fails a request that has not been answered, as the committer stops.</summary>
+        public void FailIfNotAnswered(Exception error)
         {
-            if (Interlocked.CompareExchange(ref _state, Closed, Queued) == Queued)
+            var state = Interlocked.CompareExchange(ref _state, Closed, Queued);
+            if (state == Queued || state == Running)
             {
                 Abort(error);
             }
@@ -389,11 +471,12 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
 
         public void Abandon() => _registration.Dispose();
 
-        public override Task Prepare(ISiteWriter writer) => _transaction.Prepare(writer, _token);
+        // The caller's token is not given on once the turn has begun: see the class's remarks.
+        public override Task Prepare(ISiteWriter writer) => _transaction.Prepare(writer, CancellationToken.None);
 
         public override async Task<Ended> UnderExclusion(ISiteWriter writer, SiteCounter? counter)
         {
-            var end = await _transaction.UnderExclusion(writer, counter, _token);
+            var end = await _transaction.UnderExclusion(writer, counter, CancellationToken.None);
             _result = end.Result;
             return new Ended(end.Commit, end.Counter);
         }

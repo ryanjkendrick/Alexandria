@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
 using static Alexandria.Infrastructure.Tests.AllocatorKit;
 
@@ -193,14 +194,195 @@ public sealed class SingleCommitterTests
         gate.SetResult();
         await Within(held);
 
+        // Nothing was committed, so each learns the retryable error, with the first error inside it.
         foreach (var run in runs)
         {
-            Assert.Equal("The counter could not be taken.", (await Assert.ThrowsAsync<IOException>(() => Within(run))).Message);
+            var error = await Assert.ThrowsAsync<CounterUnavailableException>(() => Within(run));
+            Assert.Equal("The counter could not be taken.", Assert.IsType<IOException>(error.InnerException).Message);
         }
 
         // Nothing was kept, no sequence was taken, and the committer goes on.
         Assert.Equal(2, (await Within(store.Transactions.Run(new ProjectWrite(5), Token)))!.Sequence);
         AssertGapFreeAndRising((await Stored(store)).Changes);
+    }
+
+    [Fact]
+    public async Task A_batch_that_cannot_undo_a_transaction_tells_the_one_that_threw_its_own_error_and_every_other_caller_the_retryable_one()
+    {
+        var failure = new SavepointRollbackFailure(nth: 2);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [failure]);
+        var store = database.Store;
+
+        var gate = Signal();
+        var holder = new ProjectWrite(1) { Gate = gate.Task };
+        var held = store.Transactions.Run(holder, Token);
+        await Within(holder.Started.Task);
+
+        // The refused one is undone; the next, which throws, is undone with a savepoint that cannot be
+        // rolled back to, and its error is the one that ends the batch. Nothing the batch holds was
+        // committed.
+        var kept = store.Transactions.Run(new ProjectWrite(2), Token);
+        var refused = store.Transactions.Run(new ProjectWrite(3) { Ends = Ending.RollBack }, Token);
+        var threw = store.Transactions.Run(new ProjectWrite(4) { Ends = Ending.Throw }, Token);
+        var never = store.Transactions.Run(new ProjectWrite(5), Token);
+        gate.SetResult();
+        await Within(held);
+
+        foreach (var run in new[] { kept, refused, never })
+        {
+            var error = await Assert.ThrowsAsync<CounterUnavailableException>(() => Within(run));
+            Assert.Equal("The write failed.", Assert.IsType<InvalidOperationException>(error.InnerException).Message);
+        }
+
+        Assert.Equal("The write failed.", (await Assert.ThrowsAsync<InvalidOperationException>(() => Within(threw))).Message);
+
+        // Nothing of the batch was kept, no sequence was taken, and the committer goes on.
+        var (changes, _, counter) = await Stored(store);
+        Assert.Equal([Id(1)], changes.Select(c => c.EntityId));
+        Assert.Equal(new Sequence(2), counter!.NextSequence);
+        Assert.Equal(2, (await Within(store.Transactions.Run(new ProjectWrite(6), Token)))!.Sequence);
+    }
+
+    [Fact]
+    public async Task A_caller_whose_own_transaction_threw_and_was_undone_hears_the_retryable_error_if_the_batch_later_cannot_go_on()
+    {
+        var failure = new SavepointRollbackFailure(nth: 2);
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [failure]);
+        var store = database.Store;
+
+        var gate = Signal();
+        var holder = new ProjectWrite(1) { Gate = gate.Task };
+        var held = store.Transactions.Run(holder, Token);
+        await Within(holder.Started.Task);
+
+        // The first to throw is undone cleanly. The refusal after it cannot be undone, which no
+        // transaction's own error caused, so every caller of the batch hears the retryable error.
+        var threw = store.Transactions.Run(new ProjectWrite(2) { Ends = Ending.Throw }, Token);
+        var refused = store.Transactions.Run(new ProjectWrite(3) { Ends = Ending.RollBack }, Token);
+        gate.SetResult();
+        await Within(held);
+
+        foreach (var run in new[] { threw, refused })
+        {
+            var error = await Assert.ThrowsAsync<CounterUnavailableException>(() => Within(run));
+            Assert.IsType<IOException>(error.InnerException);
+        }
+    }
+
+    [Fact]
+    public async Task A_caller_cancelled_while_its_transaction_runs_does_not_reach_the_connection_and_no_other_caller_is_told_it_was_cancelled()
+    {
+        var breaker = new ConnectionBreaker();
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: [breaker]);
+        var store = database.Store;
+
+        var gate = Signal();
+        var holder = new ProjectWrite(1) { Gate = gate.Task };
+        var held = store.Transactions.Run(holder, Token);
+        await Within(holder.Started.Task);
+        using var cancel = new CancellationTokenSource();
+        var gateOfMiddle = Signal();
+        var middle = new ProjectWrite(3) { Gate = gateOfMiddle.Task };
+        var beforeRun = store.Transactions.Run(new ProjectWrite(2), Token);
+        var middleRun = store.Transactions.Run(middle, cancel.Token);
+        var afterRun = store.Transactions.Run(new ProjectWrite(4), Token);
+        gate.SetResult();
+        await Within(held);
+
+        // The middle caller gives up while its transaction is in its part under the exclusion, and the
+        // transaction then goes on to its statements. The caller's token must not reach them: a token
+        // that cancels a statement on the batch's shared connection can break the connection, and
+        // then every caller of the batch is failed for one caller's cancellation.
+        await Within(middle.Started.Task);
+        await cancel.CancelAsync();
+        gateOfMiddle.SetResult();
+
+        Assert.Equal(2, (await Within(beforeRun))!.Sequence);
+        Assert.Equal(3, (await Within(middleRun))!.Sequence);
+        Assert.Equal(4, (await Within(afterRun))!.Sequence);
+        Assert.False(middle.TokenCancelledAfterGate);
+        Assert.False(breaker.SawCancelledToken);
+        AssertGapFreeAndRising((await Stored(store)).Changes);
+    }
+
+    [Fact]
+    public async Task A_run_made_from_inside_a_transaction_of_the_committer_throws_at_once_and_the_committer_goes_on()
+    {
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter);
+        var store = database.Store;
+
+        foreach (var inPrepare in new[] { true, false })
+        {
+            var nesting = new NestingWrite(store, inPrepare);
+
+            Assert.False(await Within(store.Transactions.Run(nesting, Token)));
+
+            Assert.Contains("wait for itself", Assert.IsType<InvalidOperationException>(nesting.Thrown).Message);
+        }
+
+        Assert.Equal(1, (await Within(store.Transactions.Run(new ProjectWrite(1), Token)))!.Sequence);
+    }
+
+    [Fact]
+    public async Task The_counter_is_taken_before_the_first_savepoint_of_each_batch()
+    {
+        var order = new CommandOrder();
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter, interceptors: order.Interceptors);
+        var store = database.Store;
+        order.Clear();
+
+        var gate = Signal();
+        var holder = new ProjectWrite(1) { Gate = gate.Task };
+        var held = store.Transactions.Run(holder, Token);
+        await Within(holder.Started.Task);
+        var second = store.Transactions.Run(new ProjectWrite(2) { Ends = Ending.RollBack }, Token);
+        var third = store.Transactions.Run(new ProjectWrite(3), Token);
+        gate.SetResult();
+        await Within(held);
+        await Within(second);
+        await Within(third);
+
+        // A rollback to a savepoint releases a lock taken after it, so the statement that takes the
+        // counter must come before the first savepoint, and the first transaction of a batch that is
+        // undone must not release the counter. SQLite holds its whole write lock whatever the
+        // savepoints do, so only the commands sent show it. The holder's batch is the first, the
+        // other two the second.
+        var events = order.Events;
+        Assert.Equal("counter", events[0]);
+        Assert.Equal("savepoint", events[1]);
+        var rest = events.Skip(2).SkipWhile(e => e != "counter").ToList();
+        Assert.NotEmpty(rest);
+        Assert.True(rest.IndexOf("counter") < rest.IndexOf("savepoint"), "the second batch created a savepoint before it took the counter");
+    }
+
+    [Fact]
+    public async Task Removals_of_rows_made_in_one_batch_are_numbered_without_a_gap_across_a_transaction_that_is_undone()
+    {
+        await using var database = await Database.Open(SequenceMechanism.SingleCommitter);
+        var store = database.Store;
+        foreach (var n in new[] { 1, 2, 3 })
+        {
+            await Within(store.Transactions.Run(new ProjectWrite(n), Token));
+        }
+
+        var gate = Signal();
+        var holder = new ProjectWrite(4) { Gate = gate.Task };
+        var held = store.Transactions.Run(holder, Token);
+        await Within(holder.Started.Task);
+        var first = store.Transactions.Run(new ProjectRemoval(1), Token);
+        var undone = store.Transactions.Run(new ProjectRemoval(3, keep: false), Token);
+        var second = store.Transactions.Run(new ProjectRemoval(2), Token);
+        gate.SetResult();
+        await Within(held);
+        Assert.True(await Within(first));
+        Assert.False(await Within(undone));
+        Assert.True(await Within(second));
+
+        var removals = await store.Read(r => r.Removals(Token), Token);
+        Assert.Equal([1L, 2L], removals.Select(r => r.Number));
+        Assert.Equal([Id(1), Id(2)], removals.Select(r => r.Row.Id));
+        var (_, projects, _) = await Stored(store);
+        Assert.Contains(projects, p => p.Id == Id(3));
     }
 
     [Fact]

@@ -160,6 +160,9 @@ internal static class AllocatorKit
         /// <summary>The counter's next sequence as the transaction was given it; null if it was given none.</summary>
         public long? SawNext { get; private set; }
 
+        /// <summary>Whether the token the transaction was given was cancelled when it came to its writes, after its gate.</summary>
+        public bool? TokenCancelledAfterGate { get; private set; }
+
         public List<string> Trace { get; } = [];
 
         public async Task Prepare(ISiteWriter writer, CancellationToken cancellationToken)
@@ -183,6 +186,7 @@ internal static class AllocatorKit
                 await Gate;
             }
 
+            TokenCancelledAfterGate = cancellationToken.IsCancellationRequested;
             Assert.NotNull(await writer.Find<ProjectRow>(PreparedId, cancellationToken));
             var stamp = Stamp.Decide(counter!, Now(), TimeSpan.FromSeconds(60), () => true, hasPeer: true).Stamp!;
             var coordinates = stamp.Take();
@@ -240,6 +244,164 @@ internal static class AllocatorKit
             return Task.CompletedTask;
         }
     }
+}
+
+/// <summary>
+/// Removes a project row, so that the save records the removal of a replicated row, and ends as asked:
+/// kept, or rolled back after the removal was made.
+/// </summary>
+internal sealed class ProjectRemoval(int number, bool keep = true) : ISiteTransaction<bool>
+{
+    public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+    public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+    {
+        var row = await writer.Find<ProjectRow>(AllocatorKit.Id(number), cancellationToken);
+        writer.Remove(row!, RemovalCause.Other, null);
+        return keep ? TransactionEnd<bool>.Committed(true, null) : TransactionEnd<bool>.RolledBack(false);
+    }
+}
+
+/// <summary>
+/// A transaction that asks the store to run another, from inside its own preparation or its own part
+/// under the exclusion, and records what that call did.
+/// </summary>
+internal sealed class NestingWrite(ISiteStore store, bool inPrepare) : ISiteTransaction<bool>
+{
+    public Exception? Thrown { get; private set; }
+
+    public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => inPrepare ? Nest(cancellationToken) : Task.CompletedTask;
+
+    public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+    {
+        if (!inPrepare)
+        {
+            await Nest(cancellationToken);
+        }
+
+        return TransactionEnd<bool>.RolledBack(false);
+    }
+
+    private async Task Nest(CancellationToken cancellationToken)
+    {
+        try
+        {
+            await store.Transactions.Run(new AllocatorKit.ProjectWrite(900), cancellationToken);
+        }
+        catch (Exception e)
+        {
+            Thrown = e;
+        }
+    }
+}
+
+/// <summary>
+/// Records, in order, the statement that takes the counter and the creation of each savepoint, to
+/// show on a database that does not hold the counter whatever happens that the committer takes it
+/// before the first savepoint: on SQLite every other test would pass either way.
+/// </summary>
+internal sealed class CommandOrder
+{
+    private readonly List<string> _events = [];
+
+    public IReadOnlyList<string> Events
+    {
+        get
+        {
+            lock (_events)
+            {
+                return [.. _events];
+            }
+        }
+    }
+
+    public void Clear()
+    {
+        lock (_events)
+        {
+            _events.Clear();
+        }
+    }
+
+    public IReadOnlyList<IInterceptor> Interceptors => [new CommandSide(this), new TransactionSide(this)];
+
+    private void Add(string name)
+    {
+        lock (_events)
+        {
+            _events.Add(name);
+        }
+    }
+
+    private sealed class CommandSide(CommandOrder order) : DbCommandInterceptor
+    {
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+        {
+            if (command.CommandText.StartsWith("UPDATE", StringComparison.OrdinalIgnoreCase) && command.CommandText.Contains("\"SiteCounter\"", StringComparison.Ordinal))
+            {
+                order.Add("counter");
+            }
+
+            return ValueTask.FromResult(result);
+        }
+    }
+
+    private sealed class TransactionSide(CommandOrder order) : DbTransactionInterceptor
+    {
+        public override ValueTask<InterceptionResult> CreatingSavepointAsync(
+            DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default)
+        {
+            order.Add("savepoint");
+            return ValueTask.FromResult(result);
+        }
+    }
+}
+
+/// <summary>
+/// Breaks the connection, as Npgsql does when a server does not answer a cancel request in time, if a
+/// command is run with a token that has been cancelled.
+/// </summary>
+internal sealed class ConnectionBreaker : DbCommandInterceptor
+{
+    private int _sawCancelled;
+
+    public bool SawCancelledToken => Volatile.Read(ref _sawCancelled) != 0;
+
+    private void Check(CancellationToken cancellationToken)
+    {
+        if (cancellationToken.IsCancellationRequested)
+        {
+            Interlocked.Exchange(ref _sawCancelled, 1);
+            throw new IOException("The connection broke when a statement was cancelled.");
+        }
+    }
+
+    public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default)
+    {
+        Check(cancellationToken);
+        return ValueTask.FromResult(result);
+    }
+
+    public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+        DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+    {
+        Check(cancellationToken);
+        return ValueTask.FromResult(result);
+    }
+}
+
+/// <summary>Fails a rollback to a savepoint, the nth made after it is armed: the connection is lost as the batch undoes a transaction.</summary>
+internal sealed class SavepointRollbackFailure(int nth) : DbTransactionInterceptor
+{
+    private int _rollbacks;
+
+    public override ValueTask<InterceptionResult> RollingBackToSavepointAsync(
+        DbTransaction transaction, TransactionEventData eventData, InterceptionResult result, CancellationToken cancellationToken = default) =>
+        Interlocked.Increment(ref _rollbacks) == nth
+            ? throw new IOException("The connection was lost while the batch was undone.")
+            : ValueTask.FromResult(result);
 }
 
 /// <summary>Fails the statement that takes the counter, once when armed: what a lock timeout is to the committer.</summary>

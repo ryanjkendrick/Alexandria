@@ -24,7 +24,18 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     /// <summary>Interceptors the composition root adds to every context, such as one that observes transactions.</summary>
     public IReadOnlyList<IInterceptor> Interceptors { get; init; } = [];
 
-    /// <summary>Which mechanism allocates sequences and the HLC; the row lock unless the composition root says otherwise.</summary>
+    /// <summary>
+    /// Which mechanism allocates sequences and the HLC; the row lock unless the composition root says
+    /// otherwise. <b>The single committer is not to be chosen yet.</b> Three things must be done first, each
+    /// recorded in the load tool's document: a deadline for each transaction it runs (code that never
+    /// returns stops every write at the site for as long as it does, and the server's timeouts cannot return
+    /// it); a deadline for a request from when it is queued, and a bound on the queue, so that a caller that
+    /// cannot be served fails with the retryable error (<see cref="CounterLockTimeout"/> applies only to the
+    /// batch's own statement that takes the counter); and a decision on how a whole request is bounded, since
+    /// <c>lock_timeout</c> bounds each wait for a lock and not a request (PostgreSQL 19's
+    /// <c>transaction_timeout</c> could). A store with the committer owns a task: make it a singleton and
+    /// dispose it.
+    /// </summary>
     public SequenceMechanism Mechanism { get; init; } = SequenceMechanism.RowLock;
 
     /// <summary>
@@ -42,6 +53,10 @@ public sealed record SiteDatabaseSettings(string Provider, string ConnectionStri
     /// <c>lock_timeout</c> of a writer connection: how long a statement waits for a lock, the
     /// statement that takes the counter above all, before it fails and the write fails with a
     /// <see cref="Alexandria.Core.Storage.CounterUnavailableException"/> (5 seconds, the design's default).
+    /// It bounds each wait for a lock, not the whole request: a wait for the counter waits for the row's
+    /// tuple lock and then for the holder's transaction, each under it. Zero turns it off, and a wait for
+    /// the counter then ends at <see cref="WriterStatementTimeout"/> with an error that is not the
+    /// retryable one.
     /// </summary>
     public TimeSpan CounterLockTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
@@ -93,7 +108,10 @@ public static class SiteDatabaseProviders
     /// <summary>
     /// Configures a context's provider. A connection for writers (every write transaction) starts with
     /// the writer timeouts too; one for readers has the keepalives and the idle-in-transaction limit
-    /// only, so that a long consistent read is not cut by a statement timeout meant for writes.
+    /// only, so that a long consistent read is not cut by a statement timeout meant for writes. The two
+    /// connection strings differ, and Npgsql keeps one pool for each string: a process has up to two
+    /// pools, each bounded by the connection string's <c>Maximum Pool Size</c>, so the connections it
+    /// may open are twice that, and a server's <c>max_connections</c> must allow both.
     /// </summary>
     internal static DbContextOptionsBuilder<SiteDbContext> Use(this DbContextOptionsBuilder<SiteDbContext> builder, SiteDatabaseSettings settings, bool forWriters) =>
         settings.Provider switch
