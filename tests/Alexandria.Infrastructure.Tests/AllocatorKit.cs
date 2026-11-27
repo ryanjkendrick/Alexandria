@@ -82,7 +82,7 @@ internal static class AllocatorKit
             {
                 Mechanism = mechanism,
                 CommitterBatchLimit = batchLimit,
-                Interceptors = interceptors ?? [],
+                Interceptors = [.. database.Settings.Interceptors, .. interceptors ?? []],
             });
         }
 

@@ -113,12 +113,18 @@ public sealed class ProductSite : ISiteProduct
     /// The settings a site runs with on a harness database: the product's provider for it and its
     /// connection string, and every other setting at the product's default (the row lock, and on
     /// PostgreSQL the timeouts and keepalives of P0-18). The product's own tests build their stores
-    /// with it, so that they run on whichever database the run uses.
+    /// with it, so that they run on whichever database the run uses. Its interceptors record every
+    /// statement sent to the database (<see cref="SiteDatabase.Executed"/>), for the guard on ordering
+    /// that a run on PostgreSQL checks at disposal: a caller adds interceptors of its own to them, never
+    /// in place of them.
     /// </summary>
     public static SiteDatabaseSettings SettingsOf(SiteDatabase database)
     {
         ArgumentNullException.ThrowIfNull(database);
-        var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString);
+        var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
+        {
+            Interceptors = [new StatementRecorder(database)],
+        };
         if (settings.Provider == SiteDatabaseProviders.PostgreSql)
         {
             // The store connects with the timeouts added to the string, one string for writers and one
@@ -160,9 +166,10 @@ public sealed partial class ProductSiteHost : ISiteHost
     {
         ArgumentNullException.ThrowIfNull(context);
         Context = context;
-        var database = ProductSite.SettingsOf(context.Database) with
+        var settings = ProductSite.SettingsOf(context.Database);
+        var database = settings with
         {
-            Interceptors = [new InterleavingInterceptor(context.Interleaving)],
+            Interceptors = [.. settings.Interceptors, new InterleavingInterceptor(context.Interleaving)],
         };
         var sources = context.Sources;
         var environment = new SiteEnvironment(

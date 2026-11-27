@@ -27,7 +27,7 @@ public sealed class WriterTransactionTests
         var probe = new IsolationProbe();
         foreach (var mechanism in new[] { SequenceMechanism.RowLock, SequenceMechanism.SingleCommitter })
         {
-            await using var store = new EfSiteStore(database.Settings with { Mechanism = mechanism, Interceptors = [probe] });
+            await using var store = new EfSiteStore(database.Settings with { Mechanism = mechanism, Interceptors = [.. database.Settings.Interceptors, probe] });
             if (mechanism == SequenceMechanism.RowLock)
             {
                 await store.CreateSchema(Cancel);
@@ -123,19 +123,26 @@ public sealed class WriterTransactionTests
         }, Cancel)).ToList();
 
         var reads = 0;
-        while (writers.Any(w => !w.IsCompleted))
+        try
         {
-            var (changes, counter, projects) = await store.ReadConsistent(
-                async r => (await r.Changes(default), await r.Counter(default), await r.All<ProjectRow>(default)),
-                Cancel);
-            AssertGapFreeAndRising(changes);
-            Assert.Equal(changes.Count + 1, counter!.NextSequence.Value);
-            Assert.Equal(changes.Count * 2, projects.Count); // each write stores a project before the counter and one under it
-            reads++;
+            while (writers.Any(w => !w.IsCompleted))
+            {
+                var (changes, counter, projects) = await store.ReadConsistent(
+                    async r => (await r.Changes(default), await r.Counter(default), await r.All<ProjectRow>(default)),
+                    Cancel);
+                AssertGapFreeAndRising(changes);
+                Assert.Equal(changes.Count + 1, counter!.NextSequence.Value);
+                Assert.Equal(changes.Count * 2, projects.Count); // each write stores a project before the counter and one under it
+                reads++;
+            }
+        }
+        finally
+        {
+            // No writer is left running against a database that is about to be emptied and handed on.
+            await stop.CancelAsync();
+            await Within(Task.WhenAll(writers));
         }
 
-        await stop.CancelAsync();
-        await Within(Task.WhenAll(writers));
         Assert.True(reads > 1, $"only {reads} consistent read was taken while the writers ran");
     }
 

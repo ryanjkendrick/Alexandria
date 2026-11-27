@@ -128,7 +128,11 @@ internal sealed class DirectSite : IAsyncDisposable
         Func<SiteEnvironment, SiteEnvironment>? configure, IInterceptor? observer = null)
     {
         var hook = new TransactionHook();
-        var store = new EfSiteStore(ProductSite.SettingsOf(database) with { Interceptors = observer is null ? [hook] : [hook, observer] });
+        var settings = ProductSite.SettingsOf(database);
+        var store = new EfSiteStore(settings with
+        {
+            Interceptors = observer is null ? [.. settings.Interceptors, hook] : [.. settings.Interceptors, hook, observer],
+        });
         var random = new TestRandom(randomSeed);
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {
