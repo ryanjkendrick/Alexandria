@@ -1,8 +1,8 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text.RegularExpressions;
-using System.Threading.Channels;
 using Npgsql;
+using Xunit;
 
 namespace Alexandria.Simulation.Hosting;
 
@@ -10,14 +10,15 @@ namespace Alexandria.Simulation.Hosting;
 /// PostgreSQL (decision 7): each database is a database of its own on the server that the connection
 /// string in <see cref="ConnectionVariable"/> reaches, on which its user may create and drop
 /// databases. The provider starts no server. It connects to the database that string names only to
-/// create, copy, empty and drop the databases it makes.
+/// create, copy, empty, rename and drop the databases it makes, and to say that its run is alive.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <b>Names.</b> Every database is named <c>alexandria_harness_</c>, the server's time when this
-/// process first used the server (UTC, to the second), a random run number and a number within the
-/// run, so that no other run, on this machine or another, can collide with it; and it carries a
-/// comment saying it was made here.
+/// <b>Runs and names.</b> A process's first use of a server begins a run, named <c>alexandria_harness_</c>,
+/// the server's time then (UTC, to the second) and a random number. The run holds one session for as long
+/// as the process lives, whose application name is the run's name: that session is what says the run is
+/// alive. Every database is named after its run and a number within it, so that no other run can collide
+/// with it, and carries a comment saying the harness made it.
 /// </para>
 /// <para>
 /// <b>Making and copying.</b> A new database is <c>CREATE DATABASE</c> from the server's default
@@ -30,35 +31,31 @@ namespace Alexandria.Simulation.Hosting;
 /// between actions, when none is in use.
 /// </para>
 /// <para>
-/// <b>Disposing: emptied at once, dropped when the process ends.</b> Every <c>DROP DATABASE</c> waits for
-/// a checkpoint of the whole server. Under a run's load one took half a minute on Docker Desktop, and
-/// even six hundred drops made thirty-two at a time took three and a half minutes: a run that dropped
-/// each database as its world ended spent most of its time waiting for checkpoints. So disposing a
-/// database closes its pools, ends any session still on it, and empties it (its schema dropped and
-/// made again, its own settings reset), which needs no checkpoint; the next new database this process
-/// asks for is that one, as empty as a new one. A failure there is thrown to the disposer, and the
-/// database is not used again. Copies (snapshots and restores) are always new databases, so the free
-/// ones grow with them: a whole run of the suite made about a thousand, some eight gigabytes. Beyond
-/// <see cref="FreeKept"/>, a guard on the server's disk, a disposed database is not emptied but dropped,
-/// by one task of the process that drops in batches sharing a checkpoint, and the disposer does not wait
-/// for it (a drop that fails is thrown by the next database asked for). The guard is set above what a
-/// run makes: drops made during a run on Docker Desktop backed up behind checkpoints for minutes, and
-/// the ports of the connections that waited ran out. When the process exits normally it waits for those
-/// drops and drops every database it made, many at once.
+/// <b>Disposing: emptied and renamed, never dropped by its own run.</b> Every <c>DROP DATABASE</c> waits
+/// for a checkpoint of the whole server, which under a run's load took from one to eleven minutes. So
+/// disposing a database closes its pools, ends any session still on it, empties it (its schemas dropped
+/// and made again, its own settings reset), and renames it to a new name of its run, so that a client
+/// still holding the old connection string reaches nothing, as after a drop. The next new database the
+/// process asks for is that one. A failure there is thrown to the disposer, and the database is not used
+/// again. Copies are always new databases, so a whole run makes about a thousand.
 /// </para>
 /// <para>
-/// <b>Leftovers.</b> A run that is killed drops nothing. The first time a process uses a server, the
-/// provider drops every database whose name has the form above, whose time is more than
-/// <see cref="LeftoverAge"/> before the server's time now, and whose comment is this provider's: nothing
-/// it did not make, and nothing a run still going could be using.
+/// <b>Leftovers, by liveness.</b> Nothing is done at the process's exit: the test runner gives a process
+/// about ten seconds to end, and drops there failed every run. A run's databases are dropped by a later
+/// run instead: at its first contact with a server, a process starts, in the background, the drop of every
+/// database whose name has the provider's form, whose comment is the provider's (or missing, for one made
+/// by a process killed before it could mark it), and whose run holds no session. No test waits for it,
+/// and nothing a live run uses, or that the provider did not make, is touched.
 /// </para>
 /// <para>
-/// <b>Connections.</b> Pooling is not turned off: a new connection for every read and transaction
-/// leaves a socket in TIME_WAIT each time, and a run of the suite exhausted the client's ephemeral ports
-/// (on Windows, which holds them for two minutes). An idle pooled connection is closed after
-/// <see cref="IdleLifetimeSeconds"/>, so that only the worlds being run hold sessions, and a database's
-/// pools are closed when it is disposed; the image's default <c>max_connections</c> of 100 is then
-/// enough for a run of every test assembly at once.
+/// <b>Connections.</b> Pooling is kept: a new connection for every read and transaction left a socket in
+/// TIME_WAIT each time and ran the client out of ephemeral ports. What a run may open is bounded by the
+/// server's own limit, not by the machine: each pool a site's database is reached by holds at most
+/// <see cref="SitePoolSize"/> connections, a test is taken to use up to <see cref="DatabasesPerTest"/> such
+/// databases at once, and a test is admitted, at its first database, only while every admitted test of the
+/// run fits in the run's share of the server's connections (its limit, less the reserved ones, less what
+/// other clients hold, shared among the harness's live runs). A test waits for room, never while it holds
+/// a database; where not even one test fits, the first database fails at once and says why.
 /// </para>
 /// </remarks>
 public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
@@ -66,20 +63,28 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     /// <summary>The environment variable that holds the connection string (decision 7).</summary>
     public const string ConnectionVariable = "ALEXANDRIA_TEST_POSTGRES";
 
-    /// <summary>How every database this provider makes is named at the start.</summary>
+    /// <summary>How every run and every database this provider makes is named at the start.</summary>
     public const string NamePrefix = "alexandria_harness_";
 
     /// <summary>The comment every database this provider makes carries.</summary>
-    public const string Marker = "Made by the Alexandria test harness; dropped when its run ends.";
-
-    /// <summary>How old a database of an earlier run must be before it is taken as left over.</summary>
-    public static readonly TimeSpan LeftoverAge = TimeSpan.FromHours(6);
+    public const string Marker = "Made by the Alexandria test harness; dropped by a later run once its own has ended.";
 
     /// <summary>How long a pooled connection of a site may stay idle before it is closed.</summary>
     public const int IdleLifetimeSeconds = 5;
 
-    /// <summary>The most emptied databases a process keeps for its next new ones; a disposed database beyond them is dropped.</summary>
-    public const int FreeKept = 2048;
+    /// <summary>The most connections each pool of a site's database holds (the product keeps one for writers and one for readers).</summary>
+    public const int SitePoolSize = 2;
+
+    /// <summary>How many sites' databases a test is taken to hold connections to at once (two sites and a restored instance).</summary>
+    public const int DatabasesPerTest = 3;
+
+    /// <summary>The connections a test is taken to need at most.</summary>
+    public const int ConnectionsPerTest = DatabasesPerTest * 2 * SitePoolSize;
+
+    /// <summary>The connections a run holds itself: its session of liveness and its pool for making and dropping databases.</summary>
+    public const int ConnectionsPerRun = 1 + AdministrationPoolSize;
+
+    private const int AdministrationPoolSize = 8;
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<Server>>> s_servers = new(StringComparer.Ordinal);
 
@@ -115,13 +120,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
     public bool RunsWritersConcurrently => true;
 
-    public async Task<SiteDatabase> Create() => await (await ServerOf(_connectionString)).NewDatabase();
+    public async Task<SiteDatabase> Create() => await (await ServerOf(_connectionString)).NewDatabase(Owner());
 
     public async Task<DatabaseSnapshot> Snapshot(SiteDatabase database)
     {
         var source = Require(database);
         source.CloseIdleConnections();
-        return new PostgreSqlSnapshot(await source.Server.CopyOf(source.DatabaseName));
+        return new PostgreSqlSnapshot(await source.Server.CopyOf(source.DatabaseName, Owner()));
     }
 
     public async Task<SiteDatabase> Restore(DatabaseSnapshot snapshot)
@@ -132,8 +137,27 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
         }
 
-        return await copy.Copy.Server.CopyOf(copy.Copy.DatabaseName);
+        return await copy.Copy.Server.CopyOf(copy.Copy.DatabaseName, Owner());
     }
+
+    /// <summary>
+    /// Ends this process's run on the server before the process ends: its session of liveness is closed,
+    /// so that its databases are a later run's to drop. For a test that makes a run of its own; the run of
+    /// a test process ends with the process.
+    /// </summary>
+    public async Task EndRun()
+    {
+        if (s_servers.TryRemove(_connectionString, out var server))
+        {
+            await (await server.Value).End();
+        }
+    }
+
+    /// <summary>The name of this process's run on the server.</summary>
+    public async Task<string> Run() => (await ServerOf(_connectionString)).RunName;
+
+    /// <summary>The sweep of earlier runs' databases this process began at its first contact; it completes when the sweep has.</summary>
+    public async Task<SweepResult> Swept() => await (await ServerOf(_connectionString)).Sweep;
 
     /// <summary>The names of the databases this process has made on the server that are in use now.</summary>
     public async Task<IReadOnlyList<string>> InUse() => (await ServerOf(_connectionString)).InUse();
@@ -141,36 +165,48 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     /// <summary>The names of the databases this process has made on the server that are empty and free for the next new one.</summary>
     public async Task<IReadOnlyList<string>> Free() => (await ServerOf(_connectionString)).Free();
 
+    /// <summary>How many tests the run may hold databases for at once now, from the server's limit; and how many it does.</summary>
+    public async Task<(int Capacity, int Admitted)> Admission() => await (await ServerOf(_connectionString)).Admission();
+
     /// <summary>How many tables a database holds, outside the server's own schemas; null when there is no such database.</summary>
     public async Task<long?> Tables(string databaseName) => await (await ServerOf(_connectionString)).Tables(databaseName);
 
-    /// <summary>
-    /// Whether <paramref name="name"/> is the name of a database this provider made, and the server time
-    /// its run started. Exposed for the provider's own tests.
-    /// </summary>
-    public static bool TryParseName(string name, out DateTimeOffset runStarted)
+    /// <summary>Whether <paramref name="name"/> is the name of a database this provider made; if so, the name of its run.</summary>
+    public static bool TryParseName(string name, out string run)
     {
-        runStarted = default;
         var match = NameRegex().Match(name ?? string.Empty);
-        return match.Success && DateTimeOffset.TryParseExact(
-            match.Groups["stamp"].Value, StampFormat, CultureInfo.InvariantCulture,
-            DateTimeStyles.AssumeUniversal | DateTimeStyles.AdjustToUniversal, out runStarted);
+        run = match.Success ? match.Groups["run"].Value : string.Empty;
+        return match.Success;
     }
 
     /// <summary>
-    /// Whether a database of an earlier run is left over: its name has this provider's form, its run
-    /// started more than <see cref="LeftoverAge"/> before <paramref name="serverNow"/>, and its comment is
-    /// this provider's.
+    /// Whether a database is left over by an ended run: its name has this provider's form, its comment is
+    /// this provider's or missing, and its run is not among <paramref name="liveRuns"/> (the runs that hold
+    /// a session).
     /// </summary>
-    public static bool IsLeftover(string name, string? comment, DateTimeOffset serverNow) =>
-        TryParseName(name, out var started)
-        && serverNow - started > LeftoverAge
-        && string.Equals(comment, Marker, StringComparison.Ordinal);
+    public static bool IsLeftover(string name, string? comment, IReadOnlySet<string> liveRuns)
+    {
+        ArgumentNullException.ThrowIfNull(liveRuns);
+        return TryParseName(name, out var run)
+            && (comment is null || string.Equals(comment, Marker, StringComparison.Ordinal))
+            && !liveRuns.Contains(run);
+    }
+
+    /// <summary>
+    /// How many tests a run may hold databases for at once: the server's limit, less its reserved
+    /// connections and what clients other than the harness hold, shared among the harness's live runs,
+    /// less what the run holds itself, in tests of <see cref="ConnectionsPerTest"/> connections.
+    /// </summary>
+    public static int Capacity(int maxConnections, int reserved, int otherClients, int liveRuns) =>
+        (((maxConnections - reserved - otherClients) / Math.Max(1, liveRuns)) - ConnectionsPerRun) / ConnectionsPerTest;
 
     private const string StampFormat = "yyyyMMddHHmmss";
 
-    [GeneratedRegex(@"^alexandria_harness_(?<stamp>\d{14})_[0-9a-f]{8}_\d+$", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"^(?<run>alexandria_harness_\d{14}_[0-9a-f]{8})_\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex NameRegex();
+
+    /// <summary>The test a database is made for: databases of one test share its admission.</summary>
+    private static object Owner() => TestContext.Current.Test ?? new object();
 
     private static Task<Server> ServerOf(string connectionString) =>
         s_servers.GetOrAdd(connectionString, c => new Lazy<Task<Server>>(() => Server.Open(c))).Value;
@@ -184,151 +220,198 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
     private static string Quoted(string name) => "\"" + name + "\"";
 
-    /// <summary>One server as this process uses it: its administration connections, its run and its databases.</summary>
+    /// <summary>What the sweep of earlier runs' databases found and did.</summary>
+    public sealed record SweepResult(IReadOnlyList<string> Dropped, Exception? Failure);
+
+    /// <summary>One server as this process uses it: its run, its administration connections and its databases.</summary>
     private sealed class Server
     {
-        /// <summary>The most drops made at once, sharing checkpoints; the administration pool has a few connections more, to make databases meanwhile.</summary>
         private const int DropsAtOnce = 8;
 
         private readonly NpgsqlDataSource _administration;
+        private readonly NpgsqlConnection _liveness;
         private readonly NpgsqlConnectionStringBuilder _siteConnection;
-        private readonly string _run;
         private readonly ConcurrentDictionary<string, byte> _inUse = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<string> _free = new();
-        private readonly ConcurrentDictionary<string, byte> _made = new(StringComparer.Ordinal);
-        private readonly Channel<string> _toDrop = Channel.CreateUnbounded<string>(new UnboundedChannelOptions { SingleReader = true });
-        private readonly ConcurrentQueue<Exception> _dropFailures = new();
-        private readonly Task _dropper;
+        private readonly Lock _gate = new();
+        private readonly Dictionary<object, int> _admitted = new(ReferenceEqualityComparer.Instance);
         private long _lastNumber;
+        private (DateTime At, int Capacity) _capacity;
 
-        private Server(NpgsqlDataSource administration, NpgsqlConnectionStringBuilder siteConnection, string run)
+        private Server(NpgsqlDataSource administration, NpgsqlConnection liveness, NpgsqlConnectionStringBuilder siteConnection, string run)
         {
             _administration = administration;
+            _liveness = liveness;
             _siteConnection = siteConnection;
-            _run = run;
-            _dropper = Task.Run(DropWhatIsHanded);
+            RunName = run;
+            Sweep = Task.Run(SweepEndedRuns);
         }
+
+        public string RunName { get; }
+
+        /// <summary>The run's session of liveness, held open for the life of the process.</summary>
+        public NpgsqlConnection Liveness => _liveness;
+
+        public Task<SweepResult> Sweep { get; }
 
         public static async Task<Server> Open(string connectionString)
         {
             var administration = new NpgsqlConnectionStringBuilder(connectionString)
             {
-                // Connections to the database the string names, to make, copy, empty and drop databases
-                // and to ask about them. Under a run's load a statement can wait long, and so can a
-                // request for one of these connections: both waits are generous.
+                // To make, copy, empty, rename and drop databases and to ask about them. Under a run's load a
+                // statement can wait long, and so can a request for one of these connections.
                 Pooling = true,
-                MaxPoolSize = DropsAtOnce + 4,
+                MaxPoolSize = AdministrationPoolSize,
                 ConnectionIdleLifetime = IdleLifetimeSeconds,
                 ConnectionPruningInterval = 1,
                 Timeout = 300,
                 CommandTimeout = 300,
             };
-            var dataSource = NpgsqlDataSource.Create(administration.ConnectionString);
-            try
+            DateTime now;
+            await using (var first = new NpgsqlConnection(administration.ConnectionString))
             {
-                DateTimeOffset now;
-                await using (var command = dataSource.CreateCommand("SELECT now()"))
-                {
-                    now = new DateTimeOffset((DateTime)(await command.ExecuteScalarAsync())!, TimeSpan.Zero);
-                }
+                await first.OpenAsync();
+                await using var command = new NpgsqlCommand("SELECT now()", first);
+                now = (DateTime)(await command.ExecuteScalarAsync())!;
+            }
 
-                var run = string.Create(
-                    CultureInfo.InvariantCulture,
-                    $"{now.UtcDateTime.ToString(StampFormat, CultureInfo.InvariantCulture)}_{Random.Shared.Next():x8}");
-                var site = new NpgsqlConnectionStringBuilder(connectionString)
-                {
-                    // See the remarks of the provider.
-                    Pooling = true,
-                    ConnectionIdleLifetime = IdleLifetimeSeconds,
-                    ConnectionPruningInterval = 1,
-                };
-                var server = new Server(dataSource, site, run);
-                await server.DropAll(await server.Leftovers(now));
-                AppDomain.CurrentDomain.ProcessExit += (_, _) => server.DropAllOnExit();
-                return server;
-            }
-            catch
+            var run = string.Create(
+                CultureInfo.InvariantCulture,
+                $"{NamePrefix}{now.ToUniversalTime().ToString(StampFormat, CultureInfo.InvariantCulture)}_{Random.Shared.Next():x8}");
+            administration.ApplicationName = run + " administration";
+
+            // The run's session of liveness: open for the life of the process and never closed by it, so that
+            // it ends with the process however the process ends. The keepalive keeps an idle session open.
+            var liveness = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(connectionString)
             {
-                await dataSource.DisposeAsync();
-                throw;
-            }
+                Pooling = false,
+                ApplicationName = run,
+                KeepAlive = 30,
+            }.ConnectionString);
+            await liveness.OpenAsync();
+            var site = new NpgsqlConnectionStringBuilder(connectionString)
+            {
+                // See the remarks of the provider.
+                Pooling = true,
+                MaxPoolSize = SitePoolSize,
+                Timeout = 300,
+                ConnectionIdleLifetime = IdleLifetimeSeconds,
+                ConnectionPruningInterval = 1,
+            };
+            return new Server(NpgsqlDataSource.Create(administration.ConnectionString), liveness, site, run);
         }
 
         public IReadOnlyList<string> InUse() => [.. _inUse.Keys.Order(StringComparer.Ordinal)];
 
+        public async Task End()
+        {
+            await Sweep;
+            await _liveness.DisposeAsync();
+            await _administration.DisposeAsync();
+        }
+
         public IReadOnlyList<string> Free() => [.. _free.Order(StringComparer.Ordinal)];
 
         /// <summary>An empty database: one emptied after an earlier world if there is one, otherwise a new one.</summary>
-        public async Task<PostgreSqlDatabase> NewDatabase()
+        public async Task<PostgreSqlDatabase> NewDatabase(object owner)
         {
-            if (_dropFailures.TryDequeue(out var failure))
+            await Admit(owner);
+            try
             {
-                throw new InvalidOperationException("A database the harness disposed earlier could not be dropped.", failure);
+                return _free.TryDequeue(out var free) ? Hand(free, owner) : await Make(template: null, owner);
             }
-
-            if (_free.TryDequeue(out var free))
+            catch
             {
-                return Hand(free);
+                Leave(owner);
+                throw;
             }
-
-            return await Make(template: null);
         }
 
         /// <summary>A new database holding what <paramref name="template"/> holds now.</summary>
-        public async Task<PostgreSqlDatabase> CopyOf(string template)
+        public async Task<PostgreSqlDatabase> CopyOf(string template, object owner)
         {
+            await Admit(owner);
             try
             {
-                return await Make(template);
+                return await Make(template, owner);
             }
             catch (PostgresException e) when (e.SqlState == PostgresErrorCodes.ObjectInUse)
             {
+                Leave(owner);
                 throw new InvalidOperationException(
                     $"The database {template} could not be copied because sessions are connected to it: a snapshot is taken "
                     + "between actions, when no instance has a connection in use; a client that connects with a string it did "
                     + "not name (SiteDatabase.ConnectsWith) keeps its idle connections open.",
                     e);
             }
+            catch
+            {
+                Leave(owner);
+                throw;
+            }
         }
 
         /// <summary>
-        /// Ends every session on the database, empties it and makes it the next new database. A database
-        /// that cannot be emptied is not used again; it is dropped when the process ends.
+        /// Checks what was sent to the database, ends every session on it, empties it, renames it and makes it
+        /// the next new database. A database that cannot be emptied is not used again; a later run drops it.
+        /// What the check found is thrown after the database is freed.
         /// </summary>
-        public async Task Release(string name)
+        public async Task Release(string name, object owner, IReadOnlyCollection<string> statements)
         {
             _inUse.TryRemove(name, out _);
-            if (_free.Count >= FreeKept && _toDrop.Writer.TryWrite(name))
+            try
             {
-                return;
-            }
+                await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
+                await Execute($"ALTER DATABASE {Quoted(name)} RESET ALL");
+                IReadOnlyList<string> offences;
+                var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name, Pooling = false };
+                await using (var session = new NpgsqlConnection(connection.ConnectionString))
+                {
+                    await session.OpenAsync();
+                    offences = statements.Count == 0 ? [] : SqlOrderingGuard.Offences(statements, await ColumnTypes(session));
+                    await using var command = new NpgsqlCommand(
+                        """
+                        DO $$
+                        DECLARE s name;
+                        BEGIN
+                          FOR s IN SELECT nspname FROM pg_namespace
+                                   WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
+                          LOOP
+                            EXECUTE format('DROP SCHEMA %I CASCADE', s);
+                          END LOOP;
+                        END $$;
+                        CREATE SCHEMA public AUTHORIZATION pg_database_owner;
+                        GRANT USAGE ON SCHEMA public TO PUBLIC;
+                        COMMENT ON SCHEMA public IS 'standard public schema';
+                        """,
+                        session);
+                    await command.ExecuteNonQueryAsync();
+                }
 
-            await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
-            await Execute($"ALTER DATABASE {Quoted(name)} RESET ALL");
-            var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name, Pooling = false };
-            await using (var session = new NpgsqlConnection(connection.ConnectionString))
+                var renamed = NextName();
+                await Execute($"ALTER DATABASE {Quoted(name)} RENAME TO {Quoted(renamed)}");
+                _free.Enqueue(renamed);
+                if (offences.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        "A statement sent to a site's database orders, or compares by size, a column whose order is not the "
+                        + "model's on both databases (P0-19, part 1, item 5):" + Environment.NewLine
+                        + string.Join(Environment.NewLine, offences.Distinct(StringComparer.Ordinal)));
+                }
+            }
+            finally
             {
-                await session.OpenAsync();
-                await using var command = new NpgsqlCommand(
-                    """
-                    DO $$
-                    DECLARE s name;
-                    BEGIN
-                      FOR s IN SELECT nspname FROM pg_namespace
-                               WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
-                      LOOP
-                        EXECUTE format('DROP SCHEMA %I CASCADE', s);
-                      END LOOP;
-                    END $$;
-                    CREATE SCHEMA public AUTHORIZATION pg_database_owner;
-                    GRANT USAGE ON SCHEMA public TO PUBLIC;
-                    COMMENT ON SCHEMA public IS 'standard public schema';
-                    """,
-                    session);
-                await command.ExecuteNonQueryAsync();
+                Leave(owner);
             }
+        }
 
-            _free.Enqueue(name);
+        public async Task<(int Capacity, int Admitted)> Admission()
+        {
+            var capacity = await CurrentCapacity(force: true);
+            lock (_gate)
+            {
+                return (capacity, _admitted.Count);
+            }
         }
 
         public async Task<long?> Tables(string name)
@@ -351,99 +434,189 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             return (long)(await command.ExecuteScalarAsync())!;
         }
 
-        private async Task<PostgreSqlDatabase> Make(string? template)
+        /// <summary>
+        /// Admits a test at its first database: it waits while the run's admitted tests fill its share of the
+        /// server's connections. A test that already holds a database never waits, so no test waits on another
+        /// that waits on it. Where not even one test fits, it fails at once.
+        /// </summary>
+        private async Task Admit(object owner)
         {
-            var name = string.Create(
-                CultureInfo.InvariantCulture, $"{NamePrefix}{_run}_{Interlocked.Increment(ref _lastNumber)}");
+            var waitedSince = DateTime.UtcNow;
+            while (true)
+            {
+                var capacity = await CurrentCapacity(force: false);
+                if (capacity < 1)
+                {
+                    capacity = await CurrentCapacity(force: true);
+                    if (capacity < 1)
+                    {
+                        throw new InvalidOperationException(
+                            $"The PostgreSQL server cannot give this run room for one test: a test may hold up to {ConnectionsPerTest} "
+                            + $"connections ({DatabasesPerTest} sites' databases, two pools each of at most {SitePoolSize}) and the run "
+                            + $"{ConnectionsPerRun} of its own, and the server's max_connections, less its reserved connections and what "
+                            + "other clients hold, shared among the harness's live runs, leaves less. Raise max_connections, or run fewer "
+                            + "test processes against the server at once.");
+                    }
+                }
+
+                lock (_gate)
+                {
+                    if (_admitted.TryGetValue(owner, out var held))
+                    {
+                        _admitted[owner] = held + 1;
+                        return;
+                    }
+
+                    if (_admitted.Count < capacity)
+                    {
+                        _admitted[owner] = 1;
+                        return;
+                    }
+                }
+
+                if (DateTime.UtcNow - waitedSince > TimeSpan.FromMinutes(30))
+                {
+                    throw new InvalidOperationException(
+                        $"A test waited thirty minutes for room on the PostgreSQL server: the run admits {capacity} tests at once "
+                        + "from the server's connection limit, and none of those holding databases released them.");
+                }
+
+                await Task.Delay(100);
+            }
+        }
+
+        private void Leave(object owner)
+        {
+            lock (_gate)
+            {
+                if (_admitted.TryGetValue(owner, out var held))
+                {
+                    if (held <= 1)
+                    {
+                        _admitted.Remove(owner);
+                    }
+                    else
+                    {
+                        _admitted[owner] = held - 1;
+                    }
+                }
+            }
+        }
+
+        /// <summary>The run's capacity in tests, read from the server at most every two seconds.</summary>
+        private async Task<int> CurrentCapacity(bool force)
+        {
+            var (at, cached) = _capacity;
+            if (!force && DateTime.UtcNow - at < TimeSpan.FromSeconds(2))
+            {
+                return cached;
+            }
+
+            await using var command = _administration.CreateCommand(
+                $$"""
+                SELECT current_setting('max_connections')::int,
+                       current_setting('superuser_reserved_connections')::int + current_setting('reserved_connections')::int,
+                       (SELECT count(*) FROM pg_stat_activity
+                        WHERE backend_type = 'client backend'
+                          AND NOT starts_with(coalesce(application_name, ''), '{{NamePrefix}}')
+                          AND NOT starts_with(coalesce(datname, ''), '{{NamePrefix}}'))::int,
+                       (SELECT count(DISTINCT application_name) FROM pg_stat_activity
+                        WHERE application_name ~ '^{{NamePrefix}}[0-9]{14}_[0-9a-f]{8}$')::int
+                """);
+            await using var reader = await command.ExecuteReaderAsync();
+            await reader.ReadAsync();
+            var capacity = Capacity(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3));
+            _capacity = (DateTime.UtcNow, capacity);
+            return capacity;
+        }
+
+        private string NextName() => string.Create(CultureInfo.InvariantCulture, $"{RunName}_{Interlocked.Increment(ref _lastNumber)}");
+
+        private async Task<PostgreSqlDatabase> Make(string? template, object owner)
+        {
+            var name = NextName();
             await Execute(template is null
                 ? $"CREATE DATABASE {Quoted(name)}"
                 : $"CREATE DATABASE {Quoted(name)} TEMPLATE {Quoted(template)}");
-            _made[name] = 0;
             await Execute($"COMMENT ON DATABASE {Quoted(name)} IS '{Marker}'");
-            return Hand(name);
+            return Hand(name, owner);
         }
 
-        private PostgreSqlDatabase Hand(string name)
+        private PostgreSqlDatabase Hand(string name, object owner)
         {
             _inUse[name] = 0;
             var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name };
-            return new PostgreSqlDatabase(this, name, connection.ConnectionString);
+            return new PostgreSqlDatabase(this, name, connection.ConnectionString, owner);
         }
 
-        private async Task<IReadOnlyList<string>> Leftovers(DateTimeOffset now)
+        private static async Task<IReadOnlyDictionary<string, IReadOnlySet<string>>> ColumnTypes(NpgsqlConnection session)
         {
-            var found = new List<(string Name, string? Comment)>();
-            await using (var command = _administration.CreateCommand(
-                "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database WHERE starts_with(datname, $1)"))
+            await using var command = new NpgsqlCommand(
+                "SELECT column_name, data_type FROM information_schema.columns WHERE table_schema = 'public'", session);
+            await using var reader = await command.ExecuteReaderAsync();
+            var types = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+            while (await reader.ReadAsync())
             {
-                command.Parameters.Add(new NpgsqlParameter { Value = NamePrefix });
-                await using var reader = await command.ExecuteReaderAsync();
-                while (await reader.ReadAsync())
+                if (!types.TryGetValue(reader.GetString(0), out var set))
                 {
-                    found.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+                    types[reader.GetString(0)] = set = new HashSet<string>(StringComparer.Ordinal);
                 }
+
+                set.Add(reader.GetString(1));
             }
 
-            return [.. found.Where(f => IsLeftover(f.Name, f.Comment, now)).Select(f => f.Name)];
-        }
-
-        /// <summary>Drops what <see cref="Release"/> hands over, in batches that share a checkpoint.</summary>
-        private async Task DropWhatIsHanded()
-        {
-            var batch = new List<string>(DropsAtOnce);
-            while (await _toDrop.Reader.WaitToReadAsync())
-            {
-                batch.Clear();
-                while (batch.Count < DropsAtOnce && _toDrop.Reader.TryRead(out var name))
-                {
-                    batch.Add(name);
-                }
-
-                try
-                {
-                    await DropAll(batch);
-                    foreach (var name in batch)
-                    {
-                        _made.TryRemove(name, out _);
-                    }
-                }
-                catch (Exception e)
-                {
-                    _dropFailures.Enqueue(e);
-                }
-            }
-        }
-
-        /// <summary>Drops databases many at once, so that they share the checkpoints each drop waits for.</summary>
-        private async Task DropAll(IReadOnlyList<string> names)
-        {
-            foreach (var chunk in names.Chunk(DropsAtOnce))
-            {
-                await Task.WhenAll(chunk.Select(async name =>
-                {
-                    // A drop waits for a checkpoint, for as long as the server takes to make one.
-                    await using var command = _administration.CreateCommand($"DROP DATABASE IF EXISTS {Quoted(name)} WITH (FORCE)");
-                    command.CommandTimeout = 0;
-                    await command.ExecuteNonQueryAsync();
-                }));
-            }
+            return types.ToDictionary(t => t.Key, t => (IReadOnlySet<string>)t.Value, StringComparer.Ordinal);
         }
 
         /// <summary>
-        /// Best effort, when the process exits normally: every database this process made is dropped. What is
-        /// left, if the process is killed or this fails, is a leftover for the sweep of a later run.
+        /// Drops, in the background, the databases of runs that have ended: the provider's form of name, its
+        /// comment or none, and no session of their run. Its own run's are never among them.
         /// </summary>
-        private void DropAllOnExit()
+        private async Task<SweepResult> SweepEndedRuns()
         {
             try
             {
-                _toDrop.Writer.TryComplete();
-                _dropper.Wait(TimeSpan.FromMinutes(2));
-                DropAll([.. _made.Keys]).Wait(TimeSpan.FromMinutes(5));
+                var live = new HashSet<string>(StringComparer.Ordinal) { RunName };
+                await using (var command = _administration.CreateCommand(
+                    "SELECT DISTINCT application_name FROM pg_stat_activity WHERE starts_with(application_name, $1)"))
+                {
+                    command.Parameters.Add(new NpgsqlParameter { Value = NamePrefix });
+                    await using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        live.Add(reader.GetString(0));
+                    }
+                }
+
+                var found = new List<(string Name, string? Comment)>();
+                await using (var command = _administration.CreateCommand(
+                    "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database WHERE starts_with(datname, $1)"))
+                {
+                    command.Parameters.Add(new NpgsqlParameter { Value = NamePrefix });
+                    await using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        found.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+                    }
+                }
+
+                var leftovers = found.Where(f => IsLeftover(f.Name, f.Comment, live)).Select(f => f.Name).ToList();
+                foreach (var chunk in leftovers.Chunk(DropsAtOnce))
+                {
+                    await Task.WhenAll(chunk.Select(async name =>
+                    {
+                        // A drop waits for a checkpoint, for as long as the server takes to make one.
+                        await using var drop = _administration.CreateCommand($"DROP DATABASE IF EXISTS {Quoted(name)} WITH (FORCE)");
+                        drop.CommandTimeout = 0;
+                        await drop.ExecuteNonQueryAsync();
+                    }));
+                }
+
+                return new SweepResult(leftovers, null);
             }
-            catch (AggregateException)
+            catch (Exception e)
             {
-                // The sweep of a later run removes what is left once it is old enough.
+                return new SweepResult([], e);
             }
         }
 
@@ -454,10 +627,14 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         }
     }
 
-    /// <summary>One database this provider made, emptied and freed for the next new one when it is disposed.</summary>
-    private sealed class PostgreSqlDatabase(Server server, string name, string connectionString) : SiteDatabase
+    /// <summary>
+    /// One database this provider made: emptied, renamed and freed for the next new one when it is disposed,
+    /// after the statements sent to it are checked (<see cref="SqlOrderingGuard"/>).
+    /// </summary>
+    private sealed class PostgreSqlDatabase(Server server, string name, string connectionString, object owner) : SiteDatabase
     {
         private readonly ConcurrentDictionary<string, byte> _clients = new(StringComparer.Ordinal) { [connectionString] = 0 };
+        private readonly ConcurrentDictionary<string, byte> _statements = new(StringComparer.Ordinal);
         private int _disposed;
 
         public Server Server { get; } = server;
@@ -472,6 +649,12 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         {
             ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
             _clients[connectionString] = 0;
+        }
+
+        public override void Executed(string statement)
+        {
+            ArgumentNullException.ThrowIfNull(statement);
+            _statements.TryAdd(statement, 0);
         }
 
         /// <summary>Closes the idle connections of every pool a client named; one in use is closed when it is returned.</summary>
@@ -489,7 +672,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 CloseIdleConnections();
-                await Server.Release(DatabaseName);
+                await Server.Release(DatabaseName, owner, [.. _statements.Keys]);
             }
         }
 

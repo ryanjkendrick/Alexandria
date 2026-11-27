@@ -19,42 +19,86 @@ public sealed class PostgreSqlProviderTests
 {
     private static CancellationToken Cancel => TestContext.Current.CancellationToken;
 
+    private static string Connection => Environment.GetEnvironmentVariable(PostgreSqlDatabaseProvider.ConnectionVariable)!;
+
     /// <summary>
     /// A provider on the configured server that no other test of this process uses: another connection
-    /// string is another server to the provider, so what it holds is this test's alone.
+    /// string is another server to the provider, and so a run of its own, whose databases are this test's
+    /// alone. The test ends the run when it is done (<see cref="PostgreSqlDatabaseProvider.EndRun"/>).
     /// </summary>
-    private static PostgreSqlDatabaseProvider OwnProvider() => new(new NpgsqlConnectionStringBuilder(
-        Environment.GetEnvironmentVariable(PostgreSqlDatabaseProvider.ConnectionVariable)!)
+    private static PostgreSqlDatabaseProvider OwnProvider() => new(new NpgsqlConnectionStringBuilder(Connection)
     {
         ApplicationName = "provider-test-" + Guid.NewGuid().ToString("N"),
     }.ConnectionString);
 
-    // A world's databases are in use while it lives; disposed, each is emptied (no table left) and free for
-    // the next world, which gets one of them rather than a new one.
+    // A world's databases are in use while it lives; disposed, each is emptied (no table left), renamed and
+    // free for the next world, which gets one of them rather than a new one.
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
-    public async Task A_world_empties_and_frees_every_database_it_used_when_it_is_disposed()
+    public async Task A_world_empties_renames_and_frees_every_database_it_used_when_it_is_disposed()
     {
         var provider = OwnProvider();
-        IReadOnlyList<string> used;
-        await using (var world = await new SimulationEngine(new ProductSite(), provider).CreateAsync(WorldSpec.TwoSites, Cancel))
+        try
         {
-            await world.Act(new TakeBackup(new SiteRef("A")));
-            used = await provider.InUse();
-            Assert.Equal(3, used.Count);
-            Assert.All(used, name => Assert.True(provider.Tables(name).Result > 0, name));
-        }
+            IReadOnlyList<string> used;
+            await using (var world = await new SimulationEngine(new ProductSite(), provider).CreateAsync(WorldSpec.TwoSites, Cancel))
+            {
+                await world.Act(new TakeBackup(new SiteRef("A")));
+                used = await provider.InUse();
+                Assert.Equal(3, used.Count);
+                foreach (var name in used)
+                {
+                    Assert.True(await provider.Tables(name) > 0, name);
+                }
+            }
 
-        Assert.Empty(await provider.InUse());
-        Assert.Equal(used, await provider.Free());
-        foreach (var name in used)
-        {
-            Assert.Equal(0L, await provider.Tables(name));
-        }
+            Assert.Empty(await provider.InUse());
+            var free = await provider.Free();
+            Assert.Equal(3, free.Count);
+            Assert.Empty(free.Intersect(used));
+            foreach (var name in used)
+            {
+                Assert.Null(await provider.Tables(name));
+            }
 
-        await using (var again = await new SimulationEngine(new ProductSite(), provider).CreateAsync(WorldSpec.TwoSites, Cancel))
+            foreach (var name in free)
+            {
+                Assert.Equal(0L, await provider.Tables(name));
+            }
+
+            await using (var again = await new SimulationEngine(new ProductSite(), provider).CreateAsync(WorldSpec.TwoSites, Cancel))
+            {
+                Assert.Subset(free.ToHashSet(), (await provider.InUse()).ToHashSet());
+                Assert.NotNull(await again.Observe.State(new SiteRef("A")));
+            }
+        }
+        finally
         {
-            Assert.Subset(used.ToHashSet(), (await provider.InUse()).ToHashSet());
-            Assert.True((await again.Observe.State(new SiteRef("A"))) is not null);
+            await provider.EndRun();
+        }
+    }
+
+    // The review's P1: a client that still holds a disposed database's connection string (a test that
+    // left work running when it failed) reaches nothing, as after a drop, rather than the next world's
+    // database.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_disposed_databases_connection_string_reaches_nothing()
+    {
+        var provider = OwnProvider();
+        try
+        {
+            var first = await provider.Create();
+            var stale = first.ConnectionString;
+            await first.DisposeAsync();
+            await using var next = await provider.Create();
+
+            Assert.NotEqual(stale, next.ConnectionString);
+            await using var connection = new NpgsqlConnection(stale);
+            var refused = await Assert.ThrowsAsync<PostgresException>(() => connection.OpenAsync(Cancel));
+            Assert.Equal(PostgresErrorCodes.InvalidCatalogName, refused.SqlState);
+        }
+        finally
+        {
+            await provider.EndRun();
         }
     }
 
@@ -64,66 +108,60 @@ public sealed class PostgreSqlProviderTests
     public async Task A_world_that_fails_while_it_is_built_frees_what_it_used()
     {
         var provider = OwnProvider();
-        var site = new FakeSite
-        {
-            OnCreate = host =>
-            {
-                host.TransactionsPerWrite = 0;
-                if (host.Me.Name == "B")
-                {
-                    host.Missing.Add(nameof(host.LoadSeed));
-                }
-            },
-        };
-
-        await Assert.ThrowsAsync<NotImplementedException>(() => new SimulationEngine(site, provider).CreateAsync(WorldSpec.TwoSites, Cancel));
-
-        Assert.Empty(await provider.InUse());
-        Assert.Equal(2, (await provider.Free()).Count);
-        Assert.Equal(2, site.Entries("disposed").Count);
-    }
-
-    // Three databases of the provider's form: one of an earlier run, old enough, with the provider's
-    // comment; one as old without it; one of a run started now. A provider that meets the server for the
-    // first time drops the first alone.
-    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
-    public async Task A_provider_drops_only_its_own_leftovers_that_are_old_enough()
-    {
-        var connection = Environment.GetEnvironmentVariable(PostgreSqlDatabaseProvider.ConnectionVariable)!;
-        // A drop waits for a checkpoint, which under a run's load on Docker Desktop took more than five
-        // minutes: the test's own statements wait for as long as the server takes, as the provider's do.
-        await using var administration = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(connection) { CommandTimeout = 0 }.ConnectionString);
-        var now = (DateTime)(await administration.CreateCommand("SELECT now()").ExecuteScalarAsync(Cancel))!;
-        var run = Random.Shared.Next().ToString("x8", System.Globalization.CultureInfo.InvariantCulture);
-        string Name(DateTime started, int n) => string.Create(
-            System.Globalization.CultureInfo.InvariantCulture, $"{PostgreSqlDatabaseProvider.NamePrefix}{started:yyyyMMddHHmmss}_{run}_{n}");
-        var old = now - PostgreSqlDatabaseProvider.LeftoverAge - TimeSpan.FromMinutes(5);
-        var (leftover, foreign, current) = (Name(old, 1), Name(old, 2), Name(now, 3));
-        foreach (var name in new[] { leftover, foreign, current })
-        {
-            await administration.CreateCommand($"CREATE DATABASE \"{name}\"").ExecuteNonQueryAsync(Cancel);
-        }
-
-        await administration.CreateCommand($"COMMENT ON DATABASE \"{leftover}\" IS '{PostgreSqlDatabaseProvider.Marker}'").ExecuteNonQueryAsync(Cancel);
-        await administration.CreateCommand($"COMMENT ON DATABASE \"{current}\" IS '{PostgreSqlDatabaseProvider.Marker}'").ExecuteNonQueryAsync(Cancel);
         try
         {
-            // Another connection string is another server to the provider, which it has not met in this process.
-            var fresh = new PostgreSqlDatabaseProvider(new NpgsqlConnectionStringBuilder(connection) { ApplicationName = "leftover-test-" + run }.ConnectionString);
-            await using (await fresh.Create())
+            var site = new FakeSite
             {
-            }
+                OnCreate = host =>
+                {
+                    host.TransactionsPerWrite = 0;
+                    if (host.Me.Name == "B")
+                    {
+                        host.Missing.Add(nameof(host.LoadSeed));
+                    }
+                },
+            };
 
-            Assert.Null(await fresh.Tables(leftover));
-            Assert.NotNull(await fresh.Tables(foreign));
-            Assert.NotNull(await fresh.Tables(current));
+            await Assert.ThrowsAsync<NotImplementedException>(() => new SimulationEngine(site, provider).CreateAsync(WorldSpec.TwoSites, Cancel));
+
+            Assert.Empty(await provider.InUse());
+            Assert.Equal(2, (await provider.Free()).Count);
+            Assert.Equal(2, site.Entries("disposed").Count);
+            Assert.Equal(0, (await provider.Admission()).Admitted);
         }
         finally
         {
-            foreach (var name in new[] { leftover, foreign, current })
-            {
-                await administration.CreateCommand($"DROP DATABASE IF EXISTS \"{name}\" WITH (FORCE)").ExecuteNonQueryAsync(Cancel);
-            }
+            await provider.EndRun();
+        }
+    }
+
+    // A database of a run that holds no session, with the provider's comment, is dropped by the sweep a new
+    // run begins in the background at its first contact; none of a run that holds one (this process's own
+    // runs among them) is. Which databases are the sweep's is shown without a server by the name tests; here
+    // one database is made and dropped, so that the test waits for one checkpoint at most.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_new_run_drops_in_the_background_the_databases_of_runs_that_have_ended_and_no_others()
+    {
+        var mine = await TestDatabases.PostgreSql.Run();
+        await using var administration = NpgsqlDataSource.Create(new NpgsqlConnectionStringBuilder(Connection) { CommandTimeout = 0 }.ConnectionString);
+        var ended = string.Create(
+            System.Globalization.CultureInfo.InvariantCulture,
+            $"{PostgreSqlDatabaseProvider.NamePrefix}20200101000000_{Random.Shared.Next():x8}_1");
+        await administration.CreateCommand($"CREATE DATABASE \"{ended}\"").ExecuteNonQueryAsync(Cancel);
+        await administration.CreateCommand($"COMMENT ON DATABASE \"{ended}\" IS '{PostgreSqlDatabaseProvider.Marker}'").ExecuteNonQueryAsync(Cancel);
+        var fresh = OwnProvider();
+        try
+        {
+            var swept = await fresh.Swept();
+
+            Assert.Null(swept.Failure);
+            Assert.Contains(ended, swept.Dropped);
+            Assert.DoesNotContain(swept.Dropped, d => PostgreSqlDatabaseProvider.TryParseName(d, out var run) && (run == mine || run == fresh.Run().Result));
+            Assert.Equal(0L, (long)(await administration.CreateCommand($"SELECT count(*) FROM pg_database WHERE datname = '{ended}'").ExecuteScalarAsync(Cancel))!);
+        }
+        finally
+        {
+            await fresh.EndRun();
         }
     }
 
@@ -147,12 +185,19 @@ public sealed class PostgreSqlProviderTests
         }, Cancel)).ToList();
 
         var exports = new List<SeedDocument>();
-        while (writers.Any(w => !w.IsCompleted))
+        try
         {
-            exports.Add(SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!));
+            while (writers.Any(w => !w.IsCompleted))
+            {
+                exports.Add(SeedDocument.FromBytes((await a.Site.ExportSeed(Cancel)).Seed!));
+            }
+        }
+        finally
+        {
+            // No writer is left running against a database that is about to be emptied and handed on.
+            await Task.WhenAll(writers);
         }
 
-        await Task.WhenAll(writers);
         Assert.True(exports.Count > 1, $"only {exports.Count} export was taken while the writes ran");
         var stream = (await a.Read(r => r.Counter(default)))!;
         foreach (var seed in exports)

@@ -15,17 +15,31 @@ public static class TestDatabases
     /// <summary>The value of <see cref="ProviderVariable"/>, trimmed and in lower case; empty when it is not set.</summary>
     public static string Selected => Environment.GetEnvironmentVariable(ProviderVariable)?.Trim().ToLowerInvariant() ?? string.Empty;
 
-    /// <summary>Whether this run is on PostgreSQL.</summary>
-    public static bool OnPostgreSql => Selected == "postgres";
+    /// <summary>Whether this run is on PostgreSQL; a value of <see cref="ProviderVariable"/> that names no provider fails.</summary>
+    public static bool OnPostgreSql => IsPostgreSql(Selected);
 
     /// <summary>
     /// The databases of a product or store test. The reference model has no database, so a run of it
     /// uses SQLite for the tests that need one. Asked for PostgreSQL with no connection string, it fails
-    /// at once (<see cref="PostgreSqlDatabaseProvider.FromEnvironment"/>).
+    /// at once (<see cref="PostgreSqlDatabaseProvider.FromEnvironment"/>); a value that names no provider
+    /// fails too, and never means SQLite.
     /// </summary>
-    public static ISiteDatabaseProvider Provider => OnPostgreSql
-        ? PostgreSqlDatabaseProvider.FromEnvironment()
+    public static ISiteDatabaseProvider Provider =>
+        For(Selected, Environment.GetEnvironmentVariable(PostgreSqlDatabaseProvider.ConnectionVariable));
+
+    /// <summary>As <see cref="Provider"/>, for a value of <see cref="ProviderVariable"/> and a connection string given rather than read.</summary>
+    public static ISiteDatabaseProvider For(string? selected, string? postgres) => IsPostgreSql(selected)
+        ? PostgreSqlDatabaseProvider.From(postgres)
         : new SqliteMemoryDatabaseProvider();
+
+    /// <summary>Whether a value of <see cref="ProviderVariable"/> means PostgreSQL; one that names no provider fails.</summary>
+    public static bool IsPostgreSql(string? selected) => selected?.Trim().ToLowerInvariant() switch
+    {
+        null or "" or "sqlite" or "reference" => false,
+        "postgres" => true,
+        _ => throw new InvalidOperationException(
+            $"{ProviderVariable} is '{selected}'; it is 'sqlite' (the default), 'reference' (the model of P0-7) or 'postgres'."),
+    };
 
     /// <summary>
     /// The reason a test that exists only for PostgreSQL is skipped where no server is configured. It

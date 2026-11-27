@@ -246,7 +246,8 @@
           "Alexandria.Core": "[1.0.0, )",
           "Alexandria.Infrastructure": "[1.0.0, )",
           "Alexandria.Replication": "[1.0.0, )",
-          "Microsoft.Data.Sqlite": "[11.0.0, )"
+          "Microsoft.Data.Sqlite": "[11.0.0, )",
+          "xunit.v3.extensibility.core": "[4.0.3, )"
         }
       },
       "alexandria.testing": {

@@ -54,6 +54,14 @@ public abstract class SiteDatabase : IAsyncDisposable
     {
     }
 
+    /// <summary>
+    /// Records a statement a client sent to the database. The PostgreSQL provider checks what was sent when
+    /// the database is disposed (<see cref="SqlOrderingGuard"/>); the SQLite provider keeps nothing.
+    /// </summary>
+    public virtual void Executed(string statement)
+    {
+    }
+
     public override string ToString() => Provider;
 }
 
