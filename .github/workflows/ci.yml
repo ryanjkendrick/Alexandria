@@ -19,8 +19,9 @@ jobs:
   linux:
     name: Build and test (Linux)
     runs-on: ubuntu-24.04
-    # The specification suite runs twice here, on SQLite and on PostgreSQL (P0-19).
-    timeout-minutes: 75
+    # The specification suite runs twice here, on SQLite and on PostgreSQL (P0-19); see the limit of
+    # the step that runs it on PostgreSQL.
+    timeout-minutes: 240
     services:
       postgres:
         # Official PostgreSQL 19 image, pinned by digest (tag kept for readers).
@@ -142,9 +143,11 @@ jobs:
       # of its own, made and dropped by the harness, and a race on two threads (P0-19). No results file is
       # written, so the checks of skipped tests above read only the run on SQLite; a pending case is
       # skipped here as it is there. The step has a limit of its own, so that a hang in it cannot take the
-      # rest of the job's time.
+      # rest of the job's time: the tests take about 127 minutes on one thread on PostgreSQL (measured on
+      # Docker Desktop), about 32 on four cores and 64 on two (docs/implementation/engine.md, "PostgreSQL
+      # (P0-19)"), and the limit is the single-thread time with room until the runner is measured.
       - name: Specification tests against PostgreSQL
-        timeout-minutes: 45
+        timeout-minutes: 150
         env:
           ALEXANDRIA_TEST_PROVIDER: postgres
         run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec."
