@@ -9,9 +9,11 @@ namespace Alexandria.Infrastructure.Persistence;
 /// the one <c>SiteCounter</c> row, which locks it until commit on PostgreSQL and holds the write
 /// lock on SQLite (whose write transactions begin immediate), reads the counter under that lock,
 /// does its stamped work, stores the counter and commits. A rollback undoes the counter with
-/// everything else, so a refused or failed write takes no sequence.
+/// everything else, so a refused or failed write takes no sequence. On PostgreSQL a wait for the
+/// counter that outlasts the writer connection's <c>lock_timeout</c> fails with a
+/// <see cref="CounterUnavailableException"/>.
 /// </summary>
-internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts) : ISequenceAllocator
+internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, string provider) : ISequenceAllocator
 {
     public async Task<T> Run<T>(ISiteTransaction<T> transaction, CancellationToken cancellationToken)
     {
@@ -27,9 +29,7 @@ internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts) : I
         }
 
         // The exclusion: a write to the counter row, held until the transaction ends.
-        var locked = await context.Set<SiteCounter>()
-            .ExecuteUpdateAsync(s => s.SetProperty(c => c.NextSequence, c => c.NextSequence), cancellationToken);
-        var counter = locked == 0 ? null : await data.Counter(cancellationToken);
+        var counter = await CounterExclusion.Take(context, data, provider, cancellationToken);
 
         var end = await transaction.UnderExclusion(data, counter, cancellationToken);
         if (!end.Commit)

@@ -2,63 +2,46 @@ using System.Data;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Microsoft.EntityFrameworkCore;
-using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Infrastructure.Persistence;
 
-/// <summary>Where a site's database is and how to reach it, as a composition root gives it.</summary>
-/// <param name="Provider">One of <see cref="SiteDatabaseProviders"/>.</param>
-/// <param name="ConnectionString">The provider's connection string.</param>
-public sealed record SiteDatabaseSettings(string Provider, string ConnectionString)
-{
-    /// <summary>Interceptors the composition root adds to every context, such as one that observes transactions.</summary>
-    public IReadOnlyList<IInterceptor> Interceptors { get; init; } = [];
-}
-
 /// <summary>
-/// The provider seam: the only place a provider is named. Everything else in the model is the same
-/// on both.
+/// <see cref="ISiteStore"/> on EF Core: a context per read or transaction. Which mechanism allocates
+/// sequences is the settings' choice (<see cref="SiteDatabaseSettings.Mechanism"/>); nothing else
+/// learns which is in use. A store with the single committer owns a task that runs it, which
+/// disposing the store stops.
 /// </summary>
-public static class SiteDatabaseProviders
+public sealed class EfSiteStore : ISiteStore, IAsyncDisposable
 {
-    public const string Sqlite = "Sqlite";
-
-    public const string PostgreSql = "PostgreSql";
-
-    internal static DbContextOptionsBuilder<SiteDbContext> Use(this DbContextOptionsBuilder<SiteDbContext> builder, SiteDatabaseSettings settings) =>
-        settings.Provider switch
-        {
-            Sqlite => builder.UseSqlite(settings.ConnectionString),
-            PostgreSql => builder.UseNpgsql(settings.ConnectionString),
-            _ => throw new NotSupportedException($"There is no site database provider named '{settings.Provider}'."),
-        };
-
-    /// <summary>
-    /// The isolation of a consistent read: repeatable read on PostgreSQL, which reads one snapshot for
-    /// the whole transaction; SQLite's transactions are serializable whatever is asked.
-    /// </summary>
-    internal static IsolationLevel ConsistentReadIsolation(string provider) =>
-        provider == PostgreSql ? IsolationLevel.RepeatableRead : IsolationLevel.Serializable;
-}
-
-/// <summary><see cref="ISiteStore"/> on EF Core: a context per read or transaction.</summary>
-public sealed class EfSiteStore : ISiteStore
-{
-    private readonly DbContextOptions<SiteDbContext> _options;
+    private readonly DbContextOptions<SiteDbContext> _readerOptions;
+    private readonly DbContextOptions<SiteDbContext> _writerOptions;
     private readonly IsolationLevel _consistentRead;
 
     public EfSiteStore(SiteDatabaseSettings settings)
     {
         ArgumentNullException.ThrowIfNull(settings);
-        _options = new DbContextOptionsBuilder<SiteDbContext>()
-            .Use(settings)
+        _readerOptions = new DbContextOptionsBuilder<SiteDbContext>()
+            .Use(settings, forWriters: false)
+            .AddInterceptors(settings.Interceptors)
+            .Options;
+        _writerOptions = new DbContextOptionsBuilder<SiteDbContext>()
+            .Use(settings, forWriters: true)
             .AddInterceptors(settings.Interceptors)
             .Options;
         _consistentRead = SiteDatabaseProviders.ConsistentReadIsolation(settings.Provider);
-        Transactions = new RowLockSequenceAllocator(NewContext);
+        Transactions = settings.Mechanism switch
+        {
+            SequenceMechanism.RowLock => new RowLockSequenceAllocator(NewWriterContext, settings.Provider),
+            SequenceMechanism.SingleCommitter => new SingleCommitterSequenceAllocator(NewWriterContext, settings.Provider, settings.CommitterBatchLimit),
+            _ => throw new NotSupportedException($"There is no sequence mechanism {settings.Mechanism}."),
+        };
     }
 
     public ISequenceAllocator Transactions { get; }
+
+    /// <summary>Stops the single committer, if the store has one, and fails the writes still queued to it.</summary>
+    public ValueTask DisposeAsync() =>
+        Transactions is IAsyncDisposable committer ? committer.DisposeAsync() : ValueTask.CompletedTask;
 
     public async Task CreateSchema(CancellationToken cancellationToken)
     {
@@ -138,7 +121,9 @@ public sealed class EfSiteStore : ISiteStore
         where T : class =>
         [.. await context.Set<T>().ToListAsync(cancellationToken)];
 
-    private SiteDbContext NewContext() => new(_options);
+    private SiteDbContext NewContext() => new(_readerOptions);
+
+    private SiteDbContext NewWriterContext() => new(_writerOptions);
 }
 
 /// <summary>One place a text is stored: a table and column, with the replicated row or the change row it is in.</summary>
