@@ -1240,7 +1240,7 @@ public sealed class Generator
             return null;
         }
 
-        switch (N(4))
+        switch (N(7))
         {
             case 0:
                 SetBeforeItsGenerationAtARestore();
@@ -1249,7 +1249,16 @@ public sealed class Generator
                 SetOfTheWinningTextAtARestore();
                 break;
             case 2:
-                SetForChunksNoSiteCanSupply();
+                SetForChunksNoSiteCanSupply(keptWaiting: false);
+                break;
+            case 3:
+                SetForChunksNoSiteCanSupply(keptWaiting: true);
+                break;
+            case 4:
+                ChangeWaitingOnAnUnknownPurge();
+                break;
+            case 5:
+                RedactionArrivingBeforeItsExpunge();
                 break;
             default:
                 ExpungeStoppedByAFence();
@@ -1257,6 +1266,53 @@ public sealed class Generator
         }
 
         return null;
+    }
+
+    /// <summary>
+    /// D-9, D-10 (the alert WaitingForUnknownPurge): a message drawing on a page arrives before the page, and
+    /// the page's purge arrives at a build that cannot read it, so the message waits for an entity a purge
+    /// buffered as unknown names; then the build is brought back and the sites settle. (Round eight's shape
+    /// for this alert sent the purge alone, with no change waiting on it, so it raised none.)
+    /// </summary>
+    private void ChangeWaitingOnAnUnknownPurge()
+    {
+        var origin = Site();
+        var receiver = Other(origin);
+        Add(new SetBuildStep(_next, receiver, "Unknown:Page.Purge"));
+        var page = ShapePage(origin);
+        var conversation = new CreateConversationStep(_next, origin, Sym("c"), ConversationKind.General, null);
+        Add(conversation);
+        _conversations.Add((conversation.Sym, null));
+        var message = new AddMessageStep(_next, origin, Sym("x"), conversation.Sym, MessageRole.User, "draws " + _next.ToString(CultureInfo.InvariantCulture),
+            [page.RevisionSym + "|" + page.Sym], [], null, null);
+        Add(message);
+        var expunge = new ExpungeStep(_next, origin, [page.Sym]);
+        Add(expunge);
+        Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(conversation), ChangeOf(message), ChangeOf(expunge)], 0, 0, null, false, null));
+        Add(new SetBuildStep(_next, receiver, "Current"));
+        Settle();
+    }
+
+    /// <summary>
+    /// D-10, X-7 (the alert RedactionWithoutExpunge): a message redacted at its origin by the expunge of the
+    /// page it drew on reaches the other site, redacted, before the expunge does, and the bound passes.
+    /// </summary>
+    private void RedactionArrivingBeforeItsExpunge()
+    {
+        var origin = Site();
+        var receiver = Other(origin);
+        var page = ShapePage(origin);
+        var conversation = new CreateConversationStep(_next, origin, Sym("c"), ConversationKind.General, null);
+        Add(conversation);
+        _conversations.Add((conversation.Sym, null));
+        Settle();
+        var message = new AddMessageStep(_next, origin, Sym("x"), conversation.Sym, MessageRole.User, "draws " + _next.ToString(CultureInfo.InvariantCulture),
+            [page.RevisionSym + "|" + page.Sym], [], null, null);
+        Add(message);
+        Add(new ExpungeStep(_next, origin, [page.Sym]));
+        Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(message)], 0, 0, null, false, null));
+        Add(new ClockChangeStep(_next, null, "Elapse", 31 * 86400, false, 0));
+        Settle();
     }
 
     /// <summary>
@@ -1318,7 +1374,11 @@ public sealed class Generator
     /// derive another text (the alert NoChunksWithRecordedHash); a newer generation replaces it, and the set
     /// is discarded at step 8.
     /// </summary>
-    private void SetForChunksNoSiteCanSupply()
+    /// <remarks>
+    /// With <paramref name="keptWaiting"/>, the set is left waiting past the minimum age, acknowledged, and the
+    /// sites prune (K-1, D-4: the alert RowKeptForEmbeddingSet), before the newer generation ends the wait.
+    /// </remarks>
+    private void SetForChunksNoSiteCanSupply(bool keptWaiting)
     {
         var origin = Site();
         var other = Other(origin);
@@ -1341,6 +1401,14 @@ public sealed class Generator
         Link(true);
         Add(new PullStep(_next, origin, other, "Through", [ChangeOf(set)], 0, 0, null, false, null));
         Settle();
+        if (keptWaiting)
+        {
+            Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+            Settle();
+            Add(new RunJobStep(_next, origin, SiteJob.ChangeLogPruning));
+            Add(new RunJobStep(_next, other, SiteJob.ChangeLogPruning));
+        }
+
         ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk zed"]);
         ShapeGeneration(other, page, 1, ActiveConfiguration(), ["chunk double"]);
         Settle();
