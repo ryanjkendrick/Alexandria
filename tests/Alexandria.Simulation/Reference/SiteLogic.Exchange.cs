@@ -487,7 +487,10 @@ internal sealed partial class SiteLogic
         };
     }
 
-    /// <summary>A seed carries the chunks of the lexically active generation of each current source (G-6).</summary>
+    /// <summary>
+    /// G-6, the data model, decision 55 (133, corrected): a seed carries, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them;
+    /// it carries nothing of a superseded source.
+    /// </summary>
     private Dictionary<EntityId, HeldChunks> SeedChunks()
     {
         if (Store.Chunks.Count == 0)
@@ -498,7 +501,7 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         var sources = Projections.Of(rows).Sources;
         return Store.Chunks
-            .Where(c => rows.Generations.TryGetValue(c.Key, out var g) && sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent && s.IsLive)
+            .Where(c => rows.Generations.TryGetValue(c.Key, out var g) && sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent)
             .ToDictionary(c => c.Key, c => c.Value);
     }
 }

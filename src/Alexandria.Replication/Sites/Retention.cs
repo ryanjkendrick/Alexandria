@@ -351,6 +351,9 @@ internal static class LostHistory
             }
         }
 
+        // One alert for each origin, holding every stub of that origin and the entities of their
+        // scopes (decisions 54 and 55, the fuzzer's 122).
+        var stubs = new ByOrigin();
         foreach (var stub in await reader.Stubs(cancellationToken))
         {
             var change = stub.ToEnvelope();
@@ -363,10 +366,15 @@ internal static class LostHistory
             var key = new ChangeKey(stub.Id, stub.Coordinates, stub.Hlc);
             if (!WithWaitingPurge(alerts, waitingPurges, scope.Select(e => e.Id), key))
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.StubWithoutPurge) { Origin = stub.OriginSite, Subjects = [.. scope], Changes = [key] });
+                stubs.Add(stub.OriginSite, scope, key);
             }
         }
 
+        stubs.Report(SiteAlertKind.StubWithoutPurge, alerts);
+
+        // One alert for each origin of a message's creation, holding every such message of that
+        // origin with its prompt sources (decision 55, the fuzzer's 135).
+        var redactions = new ByOrigin();
         foreach (var message in await reader.RedactedMessages(cancellationToken))
         {
             if (Redaction.DrawsOnAny(message.PromptSources, e => expunged.Contains(e.Id)))
@@ -392,12 +400,45 @@ internal static class LostHistory
             var key = row is null ? (ChangeKey?)null : new ChangeKey(row.Id, row.Coordinates, row.Hlc);
             if (!WithWaitingPurge(alerts, waitingPurges, accountable, key, message.Entity))
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.RedactionWithoutExpunge)
+                redactions.Add(message.OriginSite, [message.Entity, .. sources], key);
+            }
+        }
+
+        redactions.Report(SiteAlertKind.RedactionWithoutExpunge, alerts);
+    }
+
+    /// <summary>What one kind of report of D-10 gathers for each origin: its subjects and its changes, one alert for each origin in the order of their identifiers.</summary>
+    private sealed class ByOrigin
+    {
+        private readonly SortedDictionary<SiteId, (List<EntityRef> Subjects, List<ChangeKey> Changes)> _origins = [];
+
+        public void Add(SiteId origin, IEnumerable<EntityRef> subjects, ChangeKey? change)
+        {
+            if (!_origins.TryGetValue(origin, out var held))
+            {
+                held = ([], []);
+                _origins[origin] = held;
+            }
+
+            foreach (var subject in subjects)
+            {
+                if (!held.Subjects.Contains(subject))
                 {
-                    Origin = message.OriginSite,
-                    Subjects = [message.Entity, .. sources],
-                    Changes = key is { } change ? [change] : [],
-                });
+                    held.Subjects.Add(subject);
+                }
+            }
+
+            if (change is { } key)
+            {
+                held.Changes.Add(key);
+            }
+        }
+
+        public void Report(SiteAlertKind kind, List<SiteAlert> alerts)
+        {
+            foreach (var (origin, held) in _origins)
+            {
+                alerts.Add(new SiteAlert(kind) { Origin = origin, Subjects = [.. held.Subjects], Changes = [.. held.Changes] });
             }
         }
     }

@@ -18,6 +18,11 @@ public sealed partial class ProductSiteHost
     {
         ArgumentNullException.ThrowIfNull(responder);
         var handshake = await _site.OpenPull(PeerOf(responder), new ChannelLink(responder));
+        if (handshake.Outcome != ExchangeOutcome.Unreachable)
+        {
+            Reached(responder);
+        }
+
         return new PullHandshake(Map(handshake.Outcome))
         {
             Streams = new ValueList<StreamExtent>(handshake.Streams.Select(s => new StreamExtent(s.Stream, s.After, s.Through))),
@@ -64,6 +69,11 @@ public sealed partial class ProductSiteHost
     {
         ArgumentNullException.ThrowIfNull(responder);
         var pull = await _site.Pull(PeerOf(responder), new ChannelLink(responder));
+        if (pull.Outcome != ExchangeOutcome.Unreachable)
+        {
+            Reached(responder);
+        }
+
         return new DeliveryReport(Context.Instance, responder.Peer, Map(pull.Outcome), Map(pull.Delivered))
         {
             FromBuffer = Map(pull.FromBuffer),
@@ -84,7 +94,7 @@ public sealed partial class ProductSiteHost
         ArgumentNullException.ThrowIfNull(original);
         ArgumentNullException.ThrowIfNull(forgery);
         var received = await _site.ReceiveOutOfStream(Forge(original, forgery));
-        return new BatchOutcome(ExchangeResult.Completed, Map(received.Received)) { FromBuffer = Map(received.FromBuffer) };
+        return new BatchOutcome(Map(received.Outcome), Map(received.Received)) { FromBuffer = Map(received.FromBuffer) };
     }
 
     /// <summary>

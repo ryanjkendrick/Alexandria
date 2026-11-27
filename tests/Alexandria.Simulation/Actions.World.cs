@@ -49,7 +49,13 @@ public enum SiteJob
     /// <summary>Prunes change rows K-1 allows.</summary>
     ChangeLogPruning,
 
-    /// <summary>Removes the chunks of generations G-6 no longer keeps.</summary>
+    /// <summary>
+    /// Removes the chunks of generations G-6 no longer keeps, and the vectors on them. Lexical activity is over a current source, live or not (P-8): the delete of a page, a
+    /// document or a project ends a current source's full-text entries and its vectors (G-5), not its chunks, which are kept while the site holds the source. Collection takes the
+    /// chunks of a generation whose source is not current (a superseded revision, or an attachment deleted by its own registers or with its page, P-7) or that lost to another
+    /// generation of its source, once the minimum age has passed and no citation held here references it; never those of the lexically active generation of a current source
+    /// (decision 55). An attachment current again when its page is restored gets its chunks back by G-8.
+    /// </summary>
     ChunkCollection,
 
     /// <summary>Removes vectors of sources no longer embeddable and decides what is due for local embedding (G-5, G-7).</summary>
@@ -273,9 +279,10 @@ public abstract record Forgery
     /// A new change identifier, at coordinates of the original's stream that its origin will never
     /// reach, writing other content to the row the original created by an operation that is not a
     /// creation: for a row of user history, a second write (R-5). D-7 judges creations only. It is
-    /// defined only for a creation of a row of user history: tests and generators forge it from nothing
-    /// else (not from a purge, a stub or any other change); what a site does with such an input is
-    /// outside the contract.
+    /// defined for a creation of a row of user history, a creation held as a stub included, which gives
+    /// an update all the same (decision 55, finding 127); tests and generators forge it from nothing
+    /// else (not from a purge or any other change); what a site does with such an input is outside the
+    /// contract.
     /// </summary>
     public sealed record SecondWrite : Forgery;
 
@@ -363,6 +370,9 @@ public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreRep
 
 /// <summary>
 /// Takes a seed export at an instance through the product's seed procedure: replicated rows and starting cursors.
+/// A seed carries rows and, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them (G-6, the data model); it carries nothing of
+/// a superseded source. A row that a purge removed at the exporter before the seed was taken never reaches the seeded site, which records no removal for it: the record of removals at an instance names
+/// rows that instance held (decision 55, findings 124 and 133).
 /// Defined only for an instance that has adopted an incarnation; on any other it is outside the contract (the
 /// action cannot carry a refusal, and the product refuses it as not adopted), and tests and generators do not do it.
 /// </summary>

@@ -89,6 +89,9 @@ public sealed record ChangeLogState(ValueList<StoredChange> Changes);
 /// stub's payload of graph fields is <c>RevisionGraph</c>, as <see cref="ChangeEnvelope"/> says), its form, the site's
 /// own <c>StoredAt</c> and <c>StoredRunTime</c>, and its <c>Disposition</c> (ruling M8): null for
 /// the site's own writes and for a change still in the buffer.
+/// K-2 (decision 55, finding 130): what is stored when applied is the record a decision ages: a delete record, and an audit event. A record that waited in the buffer (a delete deferred for skew,
+/// say) is stored when it is applied, because the minimum age is the time the site's users had to see the deletion and undo it, and they saw it only once it was applied. A change row in the log, which
+/// is what <c>StoredAt</c> and <c>StoredRunTime</c> here are, is stored when it is received and is aged from then for pruning; it is kept while it waits in the buffer, whatever its age.
 /// </summary>
 public sealed record StoredChange(
     ChangeEnvelope Envelope,
@@ -265,7 +268,9 @@ public enum AlertKind
     /// their purge scopes and <see cref="Alert.Changes"/> the stubs (ruling D1, C-116). While a
     /// purge naming an entity of a stub's scope waits in the buffer, as unknown or for skew, the
     /// stub is reported with that purge instead: in its <see cref="BufferedUnknown"/> or
-    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub.
+    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. The alert names
+    /// the origin of the stub's change in <see cref="Alert.Origin"/>, one alert for each origin, as the
+    /// alert of lost history names the origin of the waiting change (decision 54, finding 122).
     /// </summary>
     StubWithoutPurge,
 
@@ -283,7 +288,10 @@ public enum AlertKind
     /// <see cref="Alert.Changes"/> of the <see cref="BufferedUnknown"/> or <see cref="ClockSkewDeferred"/>
     /// alert of that purge, or, where the site holds none, the message is in its
     /// <see cref="Alert.Subjects"/>. The
-    /// redaction is never undone, so nothing else stops it.
+    /// redaction is never undone, so nothing else stops it. The alert names the origin of the message's
+    /// creation in <see cref="Alert.Origin"/>, one alert for each origin, as the alerts of lost history and of
+    /// an unaccounted stub do; for a message that arrived in a seed the origin is the one its row records
+    /// (N-3; decision 55, finding 135).
     /// </summary>
     RedactionWithoutExpunge,
 
@@ -304,14 +312,17 @@ public enum AlertKind
     /// history (R-5), or a fault of D-7. Every rejection is reported; its disposition says why. One
     /// alert stands for each rejected change: <see cref="Alert.Origin"/> names its origin,
     /// <see cref="Alert.Subjects"/> the entity it concerned and <see cref="Alert.Changes"/> the change
-    /// (ruling of P0-17, finding 17).
+    /// (ruling of P0-17, finding 17). It is read from what the site recorded at the rejection, not
+    /// from the change log, so pruning the change's row does not end it; it ends only when a change
+    /// rejected as above a fence is later admitted. A seeded site starts with none (decision 55).
     /// </summary>
     ChangeRejected,
 
     /// <summary>
     /// G-3: two publications of one generation with different output hashes. It stands while that
     /// generation is the lexically active one of its source; a newer generation, which is the remedy
-    /// (G-8), ends it (ruling of P0-17, finding 64).
+    /// (G-8), ends it (ruling of P0-17, finding 64). It is read from what the site holds, not from the
+    /// change log: pruning the change rows does not end it (decision 55, finding 125).
     /// </summary>
     GenerationOutputDiffers,
 

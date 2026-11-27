@@ -452,6 +452,15 @@ internal sealed partial class SiteLogic
             }
         }
 
+        if (Store.HwmUnknown && Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList() is { Count: > 0 } answered)
+        {
+            // I-6, I-7, decision 55 (131): a mark pending because the peer was out of reach is what the peer's answer said once it answers, whether or not that answer retires this
+            // instance's incarnation: the marks are shown, though the instance stays fenced and replaying.
+            CaptureHighWaterMark(answered.SelectMany(p => p.ReportedHeads));
+            AddLoadedMarks();
+            Store.HwmUnknown = false;
+        }
+
         if (IsFenced)
         {
             Store.RestoreStep = RestoreStep.Replaying;

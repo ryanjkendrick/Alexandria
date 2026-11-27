@@ -46,9 +46,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var logic = new SiteLogic(context, copy);
         var counterBefore = (copy.RunTimeBase, copy.AwakeAtStart);
         var committedBefore = Fingerprint(copy);
+        var stubRows = logic.HeldStubRows();
         logic.Checkpoint();
         var result = work(logic);
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
+        logic.RecordStubRowRemovals(stubRows);
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
         logic.NoteWaiting();
         logic.LearnPending();
