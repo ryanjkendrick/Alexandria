@@ -115,8 +115,10 @@ public sealed record ContentProjection(
 /// <summary>
 /// For one source: whether it is current (P-4; an attachment is its own current source while not
 /// deleted, ruling N6) and live (P-5, P-6, P-7), its lexically active generation (P-8), and the
-/// spaces it is embeddable in (G-5). Lexical activity is over a current source, live or not: a
-/// delete does not change it (decision 55).
+/// spaces it is embeddable in (G-5). Lexical activity is over a current source, live or not: the
+/// delete of a page, a document or a project does not change it (decision 55). An attachment is
+/// deleted by its own registers or with its page (<see cref="ProjectionState.AttachmentIsDeleted"/>),
+/// and is then not current; in a deleted project it stays current and is not live.
 /// </summary>
 public sealed record SourceProjection(
     EntityRef Source,

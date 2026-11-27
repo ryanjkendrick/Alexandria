@@ -739,8 +739,9 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// G-6: a held generation is kept while it is the lexically active generation of a current source, live or not, the semantically active one in a space, or cited by a message held here.
-    /// Lexical activity is a projection of the source (P-8), and a delete does not change it: a delete ends the source's full-text entries and its vectors (G-5), not its chunks, which are
-    /// kept while the site holds the source (G-6's last paragraph, decision 55).
+    /// Lexical activity is a projection of the source (P-8), and the delete of a page, a document or a project does not change it: it ends a current source's full-text entries and its
+    /// vectors (G-5), not its chunks, which are kept while the site holds the source (G-6's last paragraph, decision 55). An attachment deleted by its own registers or with its page is
+    /// not current (P-7, the contract's attachment liveness), so its chunks go once aged.
     /// </summary>
     private bool IsActive(RegisterState rows, ProjectionState projections, EntityId generation)
     {

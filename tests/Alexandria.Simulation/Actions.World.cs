@@ -50,10 +50,11 @@ public enum SiteJob
     ChangeLogPruning,
 
     /// <summary>
-    /// Removes the chunks of generations G-6 no longer keeps, and the vectors on them. Lexical activity is over a current source, live or not (P-8): a delete ends the source's
-    /// full-text entries and its vectors (G-5), not its chunks, which are kept while the site holds the source. Collection takes the chunks of a generation whose revision is
-    /// superseded or that lost to another generation of its source, once the minimum age has passed and no citation held here references it; never those of the lexically active
-    /// generation of a current source (decision 55).
+    /// Removes the chunks of generations G-6 no longer keeps, and the vectors on them. Lexical activity is over a current source, live or not (P-8): the delete of a page, a
+    /// document or a project ends a current source's full-text entries and its vectors (G-5), not its chunks, which are kept while the site holds the source. Collection takes the
+    /// chunks of a generation whose source is not current (a superseded revision, or an attachment deleted by its own registers or with its page, P-7) or that lost to another
+    /// generation of its source, once the minimum age has passed and no citation held here references it; never those of the lexically active generation of a current source
+    /// (decision 55). An attachment current again when its page is restored gets its chunks back by G-8.
     /// </summary>
     ChunkCollection,
 

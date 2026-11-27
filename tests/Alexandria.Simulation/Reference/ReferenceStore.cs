@@ -145,6 +145,40 @@ internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool S
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
 
+/// <summary>
+/// K-3: the record of removals at a site. It records only a removal whose cause and table the model's own list declares (<see cref="ReferenceModel.AssertDeclared"/>): any
+/// other is a fault of the model, and is thrown, so that the list stays true in every history run through the model.
+/// </summary>
+internal sealed class RemovalRecord : IEnumerable<RowRemoval>
+{
+    private readonly List<RowRemoval> _removals;
+
+    public RemovalRecord() => _removals = [];
+
+    private RemovalRecord(List<RowRemoval> removals) => _removals = removals;
+
+    public void Add(RowRemoval removal)
+    {
+        ReferenceModel.AssertDeclared(removal);
+        _removals.Add(removal);
+    }
+
+    /// <summary>Adds each in turn, so that a filter over this record sees the ones added before it.</summary>
+    public void AddRange(IEnumerable<RowRemoval> removals)
+    {
+        foreach (var removal in removals)
+        {
+            Add(removal);
+        }
+    }
+
+    public RemovalRecord Copy() => new([.. _removals]);
+
+    public IEnumerator<RowRemoval> GetEnumerator() => _removals.GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 /// <summary>A registered peer (K-4): site-local.</summary>
 internal sealed class PeerRecord
 {
@@ -339,7 +373,7 @@ internal sealed class ReferenceStore
     public bool DeregisteredByPeer { get; set; }
 
     /// <summary>K-3: the record, made at run time, of removals whose rows pruning has folded away: what was removed and by what cause.</summary>
-    public List<RowRemoval> RemovalLog { get; private set; } = [];
+    public RemovalRecord RemovalLog { get; private set; } = new();
 
     public TimeSpan? CorroboratedSinceBoot { get; set; }
 
@@ -417,7 +451,7 @@ internal sealed class ReferenceStore
         PendingAdoption = PendingAdoption,
         SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
-        RemovalLog = [.. RemovalLog],
+        RemovalLog = RemovalLog.Copy(),
         RunTimeBase = RunTimeBase,
         AwakeAtStart = AwakeAtStart,
         Running = Running,
