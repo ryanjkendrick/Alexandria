@@ -59,6 +59,27 @@ jobs:
         if: success() || failure()
         shell: pwsh
         run: ./tools/ci/check-test-results.ps1
+      # The counter load tool (tools/counter-load, docs/implementation/counter-load.md) against the
+      # PostgreSQL service above, for each mechanism of the sequence allocator: a short run at a low
+      # rate, and fault runs in which a holder takes the counter and idles, or is suspended by the
+      # operating system, with the timeouts shortened so that they end quickly. The step fails if
+      # the tool fails or if writes do not resume within the timeouts; it never fails on the target,
+      # which a shared runner cannot measure. No xUnit test needs PostgreSQL.
+      - name: Counter load tool against PostgreSQL
+        env:
+          ALEXANDRIA_LOAD_POSTGRES: ${{ env.ALEXANDRIA_TEST_POSTGRES }}
+        run: |
+          set -euo pipefail
+          tool=tools/counter-load/Alexandria.CounterLoad/bin/Debug/net11.0/counter-load.dll
+          for mechanism in rowlock committer; do
+            dotnet "${tool}" rate --mechanism "${mechanism}" --rate 20 --warmup 2s --duration 10s \
+              --json "${RUNNER_TEMP}/counter-load-rate-${mechanism}.json"
+            for holder in idle suspend; do
+              dotnet "${tool}" fault --mechanism "${mechanism}" --holder "${holder}" --rate 20 \
+                --lock-timeout 1s --idle-timeout 3s --fault-after 3s --after-resume 3s --max-wait 30s \
+                --json "${RUNNER_TEMP}/counter-load-fault-${mechanism}-${holder}.json"
+            done
+          done
       # The reference model is a second implementation of the rules, written from the documents
       # without sight of the product. Every specification test runs against it here, the pending
       # ones included, so that a new test and the model are compared before the product reaches

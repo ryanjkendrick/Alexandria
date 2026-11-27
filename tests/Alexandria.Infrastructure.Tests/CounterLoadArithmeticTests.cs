@@ -1,0 +1,249 @@
+using Alexandria.CounterLoad;
+
+namespace Alexandria.Infrastructure.Tests;
+
+// The arithmetic of the counter load tool (tools/counter-load), which needs no database: when
+// arrivals are due, what a percentile is, how a duration is read, and when a run meets the target.
+public sealed class CounterLoadArithmeticTests
+{
+    private const long Second = 10_000_000;
+
+    [Fact]
+    public void Arrivals_are_evenly_spaced_from_the_first_at_the_start()
+    {
+        Assert.Equal(0, ArrivalSchedule.OffsetTicks(0, 200, Second));
+        Assert.Equal(50_000, ArrivalSchedule.OffsetTicks(1, 200, Second));
+        Assert.Equal(Second, ArrivalSchedule.OffsetTicks(200, 200, Second));
+        Assert.Equal(60 * Second, ArrivalSchedule.OffsetTicks(12_000, 200, Second));
+    }
+
+    [Fact]
+    public void An_arrivals_offset_is_computed_from_its_index_so_that_rounding_never_accumulates()
+    {
+        // A third of a second is not a whole number of ticks; the thirty-millionth arrival must still be on time.
+        Assert.Equal(10_000_000 * 1_000_000L, ArrivalSchedule.OffsetTicks(3_000_000, 3, Second));
+        Assert.Equal(3_333_333, ArrivalSchedule.OffsetTicks(1, 3, Second));
+        Assert.Equal(6_666_667, ArrivalSchedule.OffsetTicks(2, 3, Second));
+    }
+
+    [Theory]
+    [InlineData(-1, 0)]
+    [InlineData(0, 1)]
+    [InlineData(49_999, 1)]
+    [InlineData(50_000, 2)]
+    [InlineData(99_999, 2)]
+    [InlineData(100_000, 3)]
+    [InlineData(Second, 201)]
+    public void The_arrivals_due_by_a_time_are_those_whose_offset_has_passed(long elapsed, long due)
+    {
+        Assert.Equal(due, ArrivalSchedule.DueBy(elapsed, 200, Second));
+    }
+
+    [Fact]
+    public void The_arrivals_due_agree_with_the_offsets_at_awkward_rates()
+    {
+        foreach (var rate in new[] { 3.0, 7.5, 33.3, 199.9, 200.0 })
+        {
+            for (long index = 0; index < 500; index++)
+            {
+                var offset = ArrivalSchedule.OffsetTicks(index, rate, Second);
+                Assert.True(ArrivalSchedule.DueBy(offset, rate, Second) >= index + 1, $"arrival {index} at rate {rate} is due at its offset");
+                Assert.True(ArrivalSchedule.DueBy(offset - 1, rate, Second) <= index + 1, $"arrival {index} at rate {rate} is not due before its offset");
+            }
+        }
+    }
+
+    [Theory]
+    [InlineData(60, 200, 12_000)]
+    [InlineData(5, 20, 100)]
+    [InlineData(1, 0.5, 1)]
+    [InlineData(10, 0.5, 5)]
+    [InlineData(0, 200, 0)]
+    public void The_arrivals_of_a_stretch_are_those_scheduled_before_its_end(double seconds, double rate, long count)
+    {
+        Assert.Equal(count, ArrivalSchedule.CountIn(seconds, rate));
+    }
+
+    [Fact]
+    public void A_rate_that_is_not_positive_is_refused()
+    {
+        Assert.Throws<ArgumentOutOfRangeException>(() => ArrivalSchedule.OffsetTicks(1, 0, Second));
+        Assert.Throws<ArgumentOutOfRangeException>(() => ArrivalSchedule.DueBy(1, -1, Second));
+    }
+
+    [Fact]
+    public void A_percentile_is_the_nearest_rank()
+    {
+        var hundred = Enumerable.Range(1, 100).Select(n => (double)n).ToList();
+
+        Assert.Equal(50, Percentiles.NearestRank(hundred, 50));
+        Assert.Equal(99, Percentiles.NearestRank(hundred, 99));
+        Assert.Equal(100, Percentiles.NearestRank(hundred, 99.9m));
+        Assert.Equal(100, Percentiles.NearestRank(hundred, 100));
+        Assert.Equal(1, Percentiles.NearestRank(hundred, 0));
+        Assert.Equal(1, Percentiles.NearestRank(hundred, 1));
+
+        var thousand = Enumerable.Range(1, 1000).Select(n => (double)n).ToList();
+        Assert.Equal(990, Percentiles.NearestRank(thousand, 99));
+        Assert.Equal(999, Percentiles.NearestRank(thousand, 99.9m));
+        Assert.Equal(500, Percentiles.NearestRank(thousand, 50));
+    }
+
+    [Fact]
+    public void A_percentile_of_few_values_is_one_of_them_and_of_none_is_zero()
+    {
+        Assert.Equal(7, Percentiles.NearestRank([7], 99.9m));
+        Assert.Equal(0, Percentiles.NearestRank([], 50));
+        Assert.Equal(Summary.Empty, Percentiles.Summarise([]));
+        Assert.Throws<ArgumentOutOfRangeException>(() => Percentiles.NearestRank([1], 101));
+    }
+
+    [Fact]
+    public void A_summary_sorts_its_values_and_reports_the_maximum_and_the_mean()
+    {
+        var summary = Percentiles.Summarise([9, 1, 5, 3, 7]);
+
+        Assert.Equal(new Summary(5, 5, 9, 9, 9, 5), summary);
+    }
+
+    [Theory]
+    [InlineData("500ms", 0.5)]
+    [InlineData("5s", 5)]
+    [InlineData("5", 5)]
+    [InlineData("1.5s", 1.5)]
+    [InlineData("2m", 120)]
+    [InlineData("1h", 3600)]
+    [InlineData(" 30S ", 30)]
+    [InlineData("0", 0)]
+    public void A_duration_is_a_number_with_a_unit_or_seconds(string text, double seconds)
+    {
+        Assert.Equal(TimeSpan.FromSeconds(seconds), Durations.Parse(text));
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("fast")]
+    [InlineData("-5s")]
+    [InlineData("5x")]
+    [InlineData("s")]
+    public void Anything_else_is_not_a_duration(string text)
+    {
+        Assert.False(Durations.TryParse(text, out _));
+        Assert.Throws<FormatException>(() => Durations.Parse(text));
+    }
+
+    private static VerdictResult Judge(
+        double offered = 200, double achieved = 200, double waitP99 = 10, long commits = 12_000, long errors = 0, string? sync = "on", string? fsync = "on") =>
+        TargetVerdict.Evaluate(new TargetCriteria(), offered, achieved, waitP99, commits, errors, sync, fsync);
+
+    [Fact]
+    public void A_run_that_sustains_the_rate_with_the_wait_under_the_limit_meets_the_target()
+    {
+        Assert.Equal(Verdict.TargetMet, Judge().Verdict);
+        Assert.Equal(Verdict.TargetMet, Judge(achieved: 198, waitP99: 49.999).Verdict);
+    }
+
+    [Fact]
+    public void A_run_that_falls_short_of_the_rate_misses_the_target()
+    {
+        var result = Judge(achieved: 197.9);
+
+        Assert.Equal(Verdict.TargetMissed, result.Verdict);
+        Assert.Contains("under the target", Assert.Single(result.Reasons));
+    }
+
+    [Fact]
+    public void A_wait_at_the_limit_or_over_it_misses_the_target()
+    {
+        Assert.Equal(Verdict.TargetMissed, Judge(waitP99: 50).Verdict);
+        Assert.Equal(Verdict.TargetMissed, Judge(waitP99: 120).Verdict);
+    }
+
+    [Fact]
+    public void A_write_that_failed_misses_the_target_and_every_miss_is_reported()
+    {
+        var result = Judge(achieved: 100, waitP99: 80, errors: 3);
+
+        Assert.Equal(Verdict.TargetMissed, result.Verdict);
+        Assert.Equal(3, result.Reasons.Count);
+    }
+
+    [Theory]
+    [InlineData("off", "on")]
+    [InlineData("OFF", "on")]
+    [InlineData("on", "off")]
+    public void A_server_that_does_not_flush_at_commit_is_not_a_measurement_whatever_the_numbers(string sync, string fsync)
+    {
+        var result = Judge(sync: sync, fsync: fsync);
+
+        Assert.Equal(Verdict.NotAMeasurement, result.Verdict);
+        Assert.Contains("flush", Assert.Single(result.Reasons));
+    }
+
+    [Theory]
+    [InlineData("on")]
+    [InlineData("remote_write")]
+    [InlineData("remote_apply")]
+    [InlineData("local")]
+    [InlineData(null)]
+    public void Any_setting_that_waits_for_a_flush_leaves_the_numbers_to_decide(string? sync)
+    {
+        Assert.Equal(Verdict.TargetMet, Judge(sync: sync).Verdict);
+    }
+
+    [Fact]
+    public void A_run_that_offered_less_than_the_target_is_not_a_measurement_of_it()
+    {
+        var result = Judge(offered: 20, achieved: 20);
+
+        Assert.Equal(Verdict.NotAMeasurement, result.Verdict);
+        Assert.Contains("less than the target", Assert.Single(result.Reasons));
+    }
+
+    [Fact]
+    public void A_run_in_which_nothing_committed_has_no_verdict()
+    {
+        Assert.Equal(Verdict.NoData, Judge(achieved: 0, commits: 0, waitP99: 0).Verdict);
+    }
+
+    [Fact]
+    public void Arguments_are_options_with_values_and_every_parameter_read_is_remembered_with_its_default()
+    {
+        var arguments = Arguments.Parse(["rate", "--rate", "150", "--duration=30s", "--mechanism", "committer"]);
+
+        Assert.Equal("rate", arguments.Verb);
+        Assert.Equal(150, arguments.Double("rate", 200));
+        Assert.Equal(TimeSpan.FromSeconds(30), arguments.Duration("duration", TimeSpan.FromSeconds(60)));
+        Assert.Equal("committer", arguments.String("mechanism", string.Empty));
+        Assert.Equal(5, arguments.Int("warmup-seconds", 5));
+        arguments.RequireAllRead();
+        Assert.Equal("150", arguments.Effective["rate"]);
+        Assert.Equal("5", arguments.Effective["warmup-seconds"]);
+    }
+
+    [Fact]
+    public void An_option_nobody_reads_a_repeated_option_and_a_wrong_value_are_refused()
+    {
+        var unread = Arguments.Parse(["rate", "--typo", "1"]);
+        Assert.Throws<UsageException>(unread.RequireAllRead);
+
+        Assert.Throws<UsageException>(() => Arguments.Parse(["rate", "--rate", "1", "--rate", "2"]));
+        Assert.Throws<UsageException>(() => Arguments.Parse(["rate", "200"]));
+        Assert.Throws<UsageException>(() => Arguments.Parse(["rate", "--rate", "x"]).Double("rate", 1));
+        Assert.Throws<UsageException>(() => Arguments.Parse(["rate", "--writers", "1,0"]).Ints("writers", [1]));
+        Assert.Throws<UsageException>(() => Arguments.Parse(["rate", "--bulky-share", "2"]).Double("bulky-share", 0.1, 0, 1));
+        Assert.Throws<UsageException>(() => Arguments.Parse([]));
+    }
+
+    [Fact]
+    public void The_connection_string_and_the_password_in_it_are_removed_from_anything_that_is_printed()
+    {
+        Redaction.Register("Host=db.example;Username=app;Password=hunter2-xyz;Database=postgres");
+
+        var scrubbed = Redaction.Scrub("failed for Host=db.example;Username=app;Password=hunter2-xyz;Database=postgres, and hunter2-xyz was rejected");
+
+        Assert.DoesNotContain("hunter2-xyz", scrubbed);
+        Assert.DoesNotContain("Password", scrubbed);
+        Assert.Contains("***", scrubbed);
+    }
+}
