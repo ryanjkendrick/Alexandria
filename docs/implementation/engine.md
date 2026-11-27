@@ -620,6 +620,20 @@ vectors of the losing text). A chunk of an ordinal the winner also has keeps its
 is replaced in place, and so is a vector replaced under G-4, whose identifier is its chunk's and its
 space's: neither is a removal.
 
+**As built in P0-17 (the fuzzer's ninth round, decision 55).** The host keeps its link to the peer as
+a service keeps its configured peer, which reaches whichever instance of the peer site answers there
+now: the link a restore, a seed or `replication enable` was given, then the responder of each later
+exchange the instance reached (`ProductSiteHost.Reached`). Completing a restore whose mark is pending
+asks the peer over that link, so once a peer site restored since then answers an exchange, the next
+completion takes the mark from its answer and the load goes on as for any peer that was out of reach
+(K-4, I-6; the fuzzer's 132, where a link bound for good to the instance the restore met asked a
+replaced instance for ever). A restore is pending in four ways, each of which the first answer of its
+peer to the incarnation call of a completion settles: its peer out of reach, refused as not
+registered, or refused as deregistered (the mark pending; the answer captures it, finds pruned
+history, or adopts afresh where the peer holds a later incarnation of this site); and its
+incarnation retired by an answer (fenced; it replays for ever and only a new restore ends it, I-8).
+A captured mark is left by a pull that applies through it.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
