@@ -373,6 +373,28 @@ the purge's `BufferedUnknown` alert, which is what the model does.
 | 135 | `RedactionWithoutExpunge` | names the message's origin | names none (as 122) |
 | 136 | `BufferedUnknown` with changes waiting on the unknown purge | names the purge only | names the purge and the changes waiting on it |
 
+**Survey with every shape** (seeds 1 to 150, the default weights with `Steps=40,ConvergeEvery=20`, so
+both shape families drawn; these histories differ from round eight's, since the new family changes
+every draw): **66 clean.** Besides 122 to 136, the new shapes meet a restore left replaying in both
+implementations (the invariant, seeds 29, 35, 42, 73, 87, 101, 127, 145; in the product alone at 60
+and 126), not yet reduced. What the new shapes reach, in all histories and in the clean ones:
+
+| Counter | Histories | Clean |
+|---------|----------:|------:|
+| D-4 step 9 buffered (`AwaitingGeneration`) | 35 | 12 |
+| `AwaitingGeneration` entered and left | 14 | 2 |
+| D-4 step 7 discarded | 11 | 3 |
+| D-4 step 8 discarded | 12 | 2 |
+| X-7 expunge stopped part-way kept its purges | 7 | 6 |
+| Alert StubWithoutPurge | 18 | 2 |
+| Alert NoChunksWithRecordedHash | 12 | 0 (meets 134) |
+| Alert RedactionWithoutExpunge | 13 | 0 (meets 135) |
+| Alert RowKeptForEmbeddingSet | 5 | 0 |
+| Alert WaitingForUnknownPurge | 0 | 0 (see above) |
+
+So every gate counter but `WaitingForUnknownPurge` is now reached by the search, and step 9, steps 7
+and 8 and the partial expunge in clean histories, which the next choice of the fixed seeds can take.
+
 **Not reached this round:** `Exchange NotRegistered` and `PeerNotRegistered`: every history starts
 from a world whose sites register each other (`WorldSpec.TwoSites`); the frozen case C-008 builds it
 with `RegisterPeers = false`, which a history cannot ask for today. The smallest addition: a field of
