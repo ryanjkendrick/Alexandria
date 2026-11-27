@@ -318,7 +318,7 @@ internal sealed partial class SiteLogic
         }
 
         // D-7, I-2: one alert for each rejected change, naming its origin and its entity.
-        foreach (var (rejection, entity) in Store.AdmissionRejections.Select(r => (r.Change, r.Entity))
+        foreach (var (rejection, entity) in Store.AdmissionRejections.Concat(Store.PrunedRejections).Select(r => (r.Change, r.Entity))
             .Concat(Store.Records.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }).Select(r => (Ref(r), r.Envelope.Entity))))
         {
             alerts.Add(new Alert(AlertKind.ChangeRejected, true)

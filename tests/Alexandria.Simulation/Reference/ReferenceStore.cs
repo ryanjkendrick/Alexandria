@@ -360,6 +360,12 @@ internal sealed class ReferenceStore
     /// <summary>Changes turned away at admission: they leave no log row, and the report names them.</summary>
     public List<AdmissionRejection> AdmissionRejections { get; private set; } = [];
 
+    /// <summary>
+    /// D-7, decision 55: the changes judged rejected whose rows pruning has folded away: the alert of a rejected change is read from what the site recorded at the rejection, not from
+    /// the log. None is ever admitted later (only a change rejected above a fence is, and that one left no row), and a seed carries none.
+    /// </summary>
+    public List<AdmissionRejection> PrunedRejections { get; private set; } = [];
+
     public SiteBuild? Build { get; set; }
 
     public ReferenceStore Clone() => new()
@@ -420,6 +426,7 @@ internal sealed class ReferenceStore
         RestoreStep = RestoreStep,
         HighWaterMark = new(HighWaterMark),
         AdmissionRejections = [.. AdmissionRejections],
+        PrunedRejections = [.. PrunedRejections],
         Build = Build,
     };
 
@@ -483,6 +490,7 @@ internal sealed class ReferenceStore
         RestoreStep = other.RestoreStep;
         HighWaterMark = other.HighWaterMark;
         AdmissionRejections = other.AdmissionRejections;
+        PrunedRejections = other.PrunedRejections;
         Build = other.Build;
     }
 }

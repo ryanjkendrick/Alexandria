@@ -488,8 +488,8 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// G-6, decision 55 (133): a seed carries every chunk its exporter holds, and every vector, whatever the state of their sources; what the seeded site then keeps is decided by its own
-    /// predicate, and what it removes it records. A chunk is carried only under a generation row the seed carries.
+    /// G-6, the data model, decision 55 (133, corrected): a seed carries, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them;
+    /// it carries nothing of a superseded source.
     /// </summary>
     private Dictionary<EntityId, HeldChunks> SeedChunks()
     {
@@ -499,6 +499,9 @@ internal sealed partial class SiteLogic
         }
 
         var rows = Rows();
-        return Store.Chunks.Where(c => rows.Generations.ContainsKey(c.Key)).ToDictionary(c => c.Key, c => c.Value);
+        var sources = Projections.Of(rows).Sources;
+        return Store.Chunks
+            .Where(c => rows.Generations.TryGetValue(c.Key, out var g) && sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent)
+            .ToDictionary(c => c.Key, c => c.Value);
     }
 }
