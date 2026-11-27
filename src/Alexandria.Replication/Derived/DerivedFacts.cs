@@ -173,10 +173,13 @@ internal static class DerivedFacts
 
     /// <summary>
     /// Selection: the semantically active generation of a source in each space this site serves,
-    /// active or warming (P-8, G-6), the highest ranked of its generations that are fully embedded
-    /// there; what a semantic search would read. A space neither active nor warming here makes no
-    /// generation semantically active, so a site that has not yet been told what it serves has none
-    /// (decision 53, the fuzzer's 114). It is site-local, and not claimed to converge. What the site
+    /// active or warming, where the source is embeddable (P-8, G-5, G-6), the highest ranked of its
+    /// generations that are fully embedded there; what a semantic search would read. A space neither
+    /// active nor warming here makes no generation semantically active, so a site that has not yet
+    /// been told what it serves has none (decision 53, the fuzzer's 114); nor does a space the source
+    /// is not embeddable in, so a superseded or deleted source, or one its project's policy keeps from
+    /// the space, selects nothing there, whether or not the reconciler has yet removed its vectors
+    /// (decision 55, the fuzzer's 129). It is site-local, and not claimed to converge. What the site
     /// keeps is <see cref="KeptEmbedded"/>.
     /// </summary>
     public static Task<IReadOnlyDictionary<EntityId, DerivationGenerationRow>> SemanticallyActive(
@@ -185,7 +188,9 @@ internal static class DerivedFacts
 
     /// <summary>
     /// Keeping: the generation of a source whose vectors, and so whose chunks, this site keeps in each
-    /// space on the ground of what it serves (G-6). At a site told what it serves it is the
+    /// space on the ground of what it serves (G-6), in the spaces the source is embeddable in, as for
+    /// selection: a source that is not embeddable in a space keeps no generation active there (G-5;
+    /// decision 55), and its vectors go with the reconciler. At a site told what it serves it is the
     /// semantically active one, so the reconciler removes the vectors held in a space neither active
     /// nor warming here and its generations' chunks go by the usual ages (decision 44). A site that has
     /// never been given a role for any space, as a seeded site until its roles are set, removes
@@ -200,20 +205,35 @@ internal static class DerivedFacts
         HighestFullyEmbedded(rows, generations, activeConfiguration, everySpaceUntilTold: true);
 
     /// <summary>
-    /// The highest ranked of a source's generations fully embedded in each space that counts: the
-    /// spaces this site serves; and, where <paramref name="everySpaceUntilTold"/>, every space at a
+    /// The highest ranked of a source's generations, <paramref name="generations"/> being those of one
+    /// source, fully embedded in each space that counts: of the spaces the source is embeddable in
+    /// (G-5), those this site serves; and, where <paramref name="everySpaceUntilTold"/>, every one at a
     /// site that holds no role row.
     /// </summary>
     private static async Task<IReadOnlyDictionary<EntityId, DerivationGenerationRow>> HighestFullyEmbedded(
         IDerivedReads rows, IReadOnlyList<DerivationGenerationRow> generations, EntityId? activeConfiguration, bool everySpaceUntilTold)
     {
+        var active = new Dictionary<EntityId, DerivationGenerationRow>();
+        if (generations.Count == 0)
+        {
+            return active;
+        }
+
+        var source = generations[0].Source;
+        if (generations.Any(g => g.Source != source))
+        {
+            throw new ArgumentException("The generations of one source are judged together.", nameof(generations));
+        }
+
+        var facts = await Source(rows, source);
+        var embeddable = facts is null ? new HashSet<EntityId>() : await EmbeddableIn(rows, facts, LexicallyActive(generations, activeConfiguration));
         var roles = await rows.SpaceRoles();
         var served = roles.Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming).Select(r => r.SpaceId).ToHashSet();
         var everySpace = everySpaceUntilTold && roles.Count == 0;
-        var active = new Dictionary<EntityId, DerivationGenerationRow>();
         foreach (var generation in generations)
         {
-            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct().Where(s => everySpace || served.Contains(s)).ToList();
+            var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct()
+                .Where(s => embeddable.Contains(s) && (everySpace || served.Contains(s))).ToList();
             foreach (var space in spaces)
             {
                 if (!await FullyEmbedded(rows, generation, space))
