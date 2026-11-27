@@ -341,7 +341,7 @@ internal sealed partial class SiteLogic
             [write.Source, write.Root]);
         if (Store.Chunks.TryGetValue(id, out var old) && old.Hash != hash)
         {
-            DropGeneration(id);
+            DropGeneration(id, rewrittenOrdinals: write.Chunks.Count);
         }
 
         Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
@@ -417,21 +417,22 @@ internal sealed partial class SiteLogic
 
     // ---- What a site holds (G-4, G-6, G-8) --------------------------------------------------------------------------
 
-    /// <summary>K-3, decision 54 (123): a derived row that leaves the site is recorded with the removal that took it, as a removal of derived rows.</summary>
-    private void RecordDerivedRemoval(string table, EntityRef row)
-    {
-        var removal = new RowRemoval(table, RemovalKind.DerivedRows) { Row = row };
-        if (!Store.RemovalLog.Contains(removal))
-        {
-            Store.RemovalLog.Add(removal);
-        }
-    }
+    /// <summary>
+    /// K-3, decision 54 (123): a derived row that leaves the site is recorded with the removal that took it, as a removal of derived rows. Each removal is recorded as it happens: a row
+    /// of the same identifier may be written again and leave again, and the record then holds two.
+    /// </summary>
+    private void RecordDerivedRemoval(string table, EntityRef row) =>
+        Store.RemovalLog.Add(new RowRemoval(table, RemovalKind.DerivedRows) { Row = row });
 
-    private void RemoveChunks(EntityId generation)
+    /// <summary>
+    /// Removes a generation's chunks. Replaced is not removed (decision 54): where a winning text replaces them, a chunk at an ordinal the winner also has is rewritten under its own
+    /// identifier and records nothing, so only ordinals from <paramref name="rewrittenOrdinals"/> are recorded.
+    /// </summary>
+    private void RemoveChunks(EntityId generation, int rewrittenOrdinals = 0)
     {
         if (Store.Chunks.Remove(generation, out var held))
         {
-            for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+            for (var ordinal = rewrittenOrdinals; ordinal < held.Texts.Count; ordinal++)
             {
                 RecordDerivedRemoval("Chunk", new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)));
             }
@@ -448,11 +449,11 @@ internal sealed partial class SiteLogic
         Store.VectorGeneration.Remove(key);
     }
 
-    private void DropGeneration(EntityId generation, bool record = true)
+    private void DropGeneration(EntityId generation, bool record = true, int rewrittenOrdinals = 0)
     {
         if (record)
         {
-            RemoveChunks(generation);
+            RemoveChunks(generation, rewrittenOrdinals);
         }
         else
         {
@@ -507,14 +508,25 @@ internal sealed partial class SiteLogic
     {
         var changed = false;
         var replayed = true;
+        var incoming = vectors.ToList();
         foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation && e.Key.Space == space && Store.Vectors[e.Key].OutputHash != hash).Select(e => e.Key).OrderBy(k => k).ToList())
         {
-            RemoveVector(key);
+            if (incoming.Any(v => v.Chunk == key.Chunk))
+            {
+                // G-4, decision 54: a stored vector replaced by another for the same chunk and space has not left: nothing is recorded.
+                Store.Vectors.Remove(key);
+                Store.VectorGeneration.Remove(key);
+            }
+            else
+            {
+                RemoveVector(key);
+            }
+
             changed = true;
         }
 
         var originSite = OriginSiteOf(rows, source);
-        foreach (var (chunk, vector) in vectors)
+        foreach (var (chunk, vector) in incoming)
         {
             var key = new ChunkInSpace(chunk, space);
             if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash
@@ -543,12 +555,13 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
         if (Store.Chunks.TryGetValue(id, out var held) && held.Hash != row.OutputHash)
         {
-            DropGeneration(id);
+            // G-3, decision 54: the winner's chunks, where this publication is the winner, rewrite those at their ordinals; the rest of the loser's are removed.
+            DropGeneration(id, rewrittenOrdinals: payloadHash == row.OutputHash ? (record.Body["Chunks"] as JsonArray)?.Count ?? 0 : 0);
         }
 
-        var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
         // G-6, D-4 step 6 (ruling of P0-17, finding 81): an applied publication stores the chunks it carries whatever the generation's rank; only collection removes them, after the minimum age.
         // Decision 51 (81), decision 52 (101): and whatever the state of its source (deleted, not current).
         if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash)

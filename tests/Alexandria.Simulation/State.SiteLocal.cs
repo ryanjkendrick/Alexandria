@@ -214,6 +214,11 @@ public readonly record struct ChunkInSpace(EntityId Chunk, EntityRef Space) : IC
 /// One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060). The reference of an <c>Embedding</c> row's removal is derived by each implementation
 /// from the chunk and the space, since an embedding has no identifier of its own (it is keyed by both): it is not compared across implementations, and a test compares the kind of
 /// the row, the cause and the number of removals (decision 53, finding 117).
+/// The record names rows that leave a site: replaced is not removed (decision 54, finding 123). A derived row rewritten under its own identifier has not left: a chunk at an ordinal
+/// the winning text also has (a chunk's identifier is its generation and ordinal, G-1), or a vector for the same chunk and space (G-4). When a generation's text is replaced (G-3), by a
+/// publication received or by a local one, each chunk at an ordinal the winner lacks is removed and recorded, each chunk at an ordinal the winner has is rewritten and records nothing,
+/// and each vector of the losing text is discarded and recorded, all as derived rows. Each removal is recorded as it happens, so a row that is written again under the same identifier and
+/// leaves again is recorded twice.
 /// </summary>
 public sealed record RowRemoval(string Table, RemovalKind Cause)
 {

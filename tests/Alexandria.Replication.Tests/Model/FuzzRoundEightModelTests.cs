@@ -70,4 +70,56 @@ public sealed class FuzzRoundEightModelTests
         AssertSetup(report.VectorsRemoved.Count == 1, "the reconciler to remove the vectors of the old revision");
         Assert.Equal(2, (await w.Removals(w.A)).Count(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Embedding));
     }
+
+    // ---- Replaced is not removed, and the space no longer served: K-3, decision 54 ----------------------------
+
+    // The probe: A creates the page and both sites serve the space; B publishes a generation ("one", "two", "three") and embeds it; the sites settle; A, the origin, publishes the same
+    // generation with another text ("one", "four"); the sites settle. At each site the chunk at the ordinal the winner lacks is removed and recorded, the two the winner has are
+    // rewritten and record nothing, and each of the three vectors of the losing text is discarded and recorded, all as derived rows. A site that received the publication and the
+    // origin that made it record the same.
+    [RuleFact("K-3", "G-3")]
+    public async Task F123_a_replaced_text_records_the_chunks_it_removes_and_the_vectors_it_discards_and_nothing_for_a_chunk_rewritten()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var old = (await PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Chunks("one", "two", "three"))).Value;
+        await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, old.Generation, d.Space);
+        await w.Settle();
+        AssertSetup((await VectorsOf(w, w.A, d.Space, old.OutputHash)).Count == 3, "A to hold B's three vectors");
+
+        var replaced = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("one", "four"))).Value;
+        await w.Settle();
+
+        AssertSetup(replaced.Generation == old.Generation && replaced.OutputHash != old.OutputHash, "A's text to replace the one generation's text");
+        foreach (var site in new[] { w.A, w.B })
+        {
+            var removals = (await w.Removals(site)).Where(r => r.Cause == RemovalKind.DerivedRows).ToList();
+            Assert.Equal(1, removals.Count(r => r.Row is { } row && row.Kind == EntityKind.Chunk));
+            Assert.Equal(3, removals.Count(r => r.Row is { } row && row.Kind == EntityKind.Embedding));
+        }
+    }
+
+    // The same probe, then: A embeds the new text, retires the space and runs the reconciler. A keeps no vectors in a space it no longer serves, and records the removal of each as derived rows.
+    [RuleFact("K-3", "G-6")]
+    public async Task F123_the_reconciler_records_the_removal_of_each_vector_held_in_a_space_that_is_no_longer_served()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var old = (await PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Chunks("one", "two", "three"))).Value;
+        await EmbedAssertCommitted(w, w.B, d.Revision, d.Page, old.Generation, d.Space);
+        await w.Settle();
+        var replaced = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("one", "four"))).Value;
+        await w.Settle();
+        await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, replaced.Generation, d.Space);
+        var before = (await w.Removals(w.A)).Count(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Embedding);
+        var held = (await w.Derived(w.A)).Embeddings.Count(e => e.Key.Space == d.Space);
+        AssertSetup(held == 2, "A to hold the two vectors of its new text");
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, d.Space, d.Profile, EmbeddingSpaceRole.Retired));
+
+        await w.RunJob(w.A, SiteJob.EmbeddingReconciler);
+
+        Assert.DoesNotContain((await w.Derived(w.A)).Embeddings, e => e.Key.Space == d.Space);
+        var after = (await w.Removals(w.A)).Count(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Embedding);
+        Assert.Equal(held, after - before);
+    }
 }
