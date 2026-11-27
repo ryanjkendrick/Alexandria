@@ -38,10 +38,13 @@ namespace Alexandria.Simulation.Hosting;
 /// made again, its own settings reset), which needs no checkpoint; the next new database this process
 /// asks for is that one, as empty as a new one. A failure there is thrown to the disposer, and the
 /// database is not used again. Copies (snapshots and restores) are always new databases, so the free
-/// ones would grow without bound: beyond <see cref="FreeKept"/> a disposed database is not emptied but
-/// dropped, by one task of the process that drops in batches sharing a checkpoint, and the disposer does
-/// not wait for it (a drop that fails is thrown by the next database asked for). When the process exits
-/// normally it waits for those drops and drops every database it made, many at once.
+/// ones grow with them: a whole run of the suite made about a thousand, some eight gigabytes. Beyond
+/// <see cref="FreeKept"/>, a guard on the server's disk, a disposed database is not emptied but dropped,
+/// by one task of the process that drops in batches sharing a checkpoint, and the disposer does not wait
+/// for it (a drop that fails is thrown by the next database asked for). The guard is set above what a
+/// run makes: drops made during a run on Docker Desktop backed up behind checkpoints for minutes, and
+/// the ports of the connections that waited ran out. When the process exits normally it waits for those
+/// drops and drops every database it made, many at once.
 /// </para>
 /// <para>
 /// <b>Leftovers.</b> A run that is killed drops nothing. The first time a process uses a server, the
@@ -76,7 +79,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     public const int IdleLifetimeSeconds = 5;
 
     /// <summary>The most emptied databases a process keeps for its next new ones; a disposed database beyond them is dropped.</summary>
-    public const int FreeKept = 32;
+    public const int FreeKept = 2048;
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<Server>>> s_servers = new(StringComparer.Ordinal);
 
@@ -416,7 +419,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         {
             foreach (var chunk in names.Chunk(DropsAtOnce))
             {
-                await Task.WhenAll(chunk.Select(name => Execute($"DROP DATABASE IF EXISTS {Quoted(name)} WITH (FORCE)")));
+                await Task.WhenAll(chunk.Select(async name =>
+                {
+                    // A drop waits for a checkpoint, for as long as the server takes to make one.
+                    await using var command = _administration.CreateCommand($"DROP DATABASE IF EXISTS {Quoted(name)} WITH (FORCE)");
+                    command.CommandTimeout = 0;
+                    await command.ExecuteNonQueryAsync();
+                }));
             }
         }
 

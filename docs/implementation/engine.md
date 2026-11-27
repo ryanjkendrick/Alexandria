@@ -756,8 +756,8 @@ TEMPLATE`. The product pools its connections as a site does; every client names 
 strings it uses (`SiteDatabase.ConnectsWith`), and the provider closes the idle connections of
 those pools before it copies a database. Disposing a database closes them, ends any session left
 on it, and empties it (its schemas dropped and made again, its own settings reset); the next new
-database is that one. A process keeps at most 32 such databases, and drops the others in the
-background, in batches. A `DROP DATABASE` waits for a checkpoint of the whole server, which made a
+database is that one. Copies are always new, so a whole run makes about a thousand; beyond 2048
+kept, a guard on the server's disk, a disposed database is dropped in the background. A `DROP DATABASE` waits for a checkpoint of the whole server, which made a
 run that dropped each database with its world spend most of its time waiting, so every database
 the process made is dropped when it exits, many at once. The first time a process meets a server
 it drops the databases of earlier runs that it recognises as its own by name, comment and an age
