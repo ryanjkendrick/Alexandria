@@ -96,6 +96,23 @@ public sealed class Arguments
         return value;
     }
 
+    /// <summary>A whole number the run may leave to be worked out, which is then recorded with <see cref="Set"/>.</summary>
+    public int? OptionalInt(string name, int minimum, int maximum)
+    {
+        if (Take(name) is not { } text)
+        {
+            return null;
+        }
+
+        var value = ParseInt(name, text);
+        Check(name, value, minimum, maximum);
+        Note(name, value.ToString(CultureInfo.InvariantCulture));
+        return value;
+    }
+
+    /// <summary>Records what a parameter came to when the run worked it out, so that the report lists the value used.</summary>
+    public void Set(string name, string value) => Note(name, value);
+
     public double Double(string name, double fallback, double minimum = double.MinValue, double maximum = double.MaxValue)
     {
         var value = fallback;

@@ -461,6 +461,7 @@ internal static class FaultRun
     private static void Analyse(FaultResult result, IReadOnlyList<WriteRecord> records, long start)
     {
         var held = start + (long)(result.HolderHeldAtSeconds * Stopwatch.Frequency);
+        var runEnd = Stopwatch.GetTimestamp();
 
         // A commit that is answered within a tenth of a second of the holder taking the counter may be
         // the write that held it before, being told: it is not one that got past the holder.
@@ -481,11 +482,11 @@ internal static class FaultRun
         // others ran before it or after the writes resumed.
         var inFlight = records.Where(r => r.Scheduled < resumedAt && (r.Outcome == WriteOutcome.Pending || r.Completed > held)).ToList();
         var inFlightSet = inFlight.ToHashSet();
-        result.BeforeFault = WindowResult.OfGroup([.. records.Where(r => r.Scheduled < held && !inFlightSet.Contains(r))], Seconds(held - start));
-        result.DuringFault = WindowResult.OfGroup(inFlight, Seconds(resumedAt - held));
+        result.BeforeFault = WindowResult.OfGroup([.. records.Where(r => r.Scheduled < held && !inFlightSet.Contains(r))], Seconds(held - start), runEnd);
+        result.DuringFault = WindowResult.OfGroup(inFlight, Seconds(resumedAt - held), runEnd);
         if (firstAfter is not null)
         {
-            result.AfterFault = WindowResult.OfGroup([.. records.Where(r => r.Scheduled >= resumedAt)], Seconds(end - resumedAt));
+            result.AfterFault = WindowResult.OfGroup([.. records.Where(r => r.Scheduled >= resumedAt)], Seconds(end - resumedAt), runEnd);
         }
     }
 

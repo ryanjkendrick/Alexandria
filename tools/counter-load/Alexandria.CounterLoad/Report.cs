@@ -39,6 +39,9 @@ public sealed class RunReport
 
     public FaultResult? Fault { get; set; }
 
+    /// <summary>What the check of the change log after the run found: whether the sequences and HLCs the run wrote kept the order T-1 and T-2 demand.</summary>
+    public OrderCheckResult? Order { get; set; }
+
     public VerdictResult? Verdict { get; set; }
 
     /// <summary>Whether the run failed as a tool: it could not run, or a fault run saw writes not resume.</summary>
@@ -79,18 +82,24 @@ public sealed class LatencySet
     /// <summary>From the start of the product's procedure to the hand-over to the allocator.</summary>
     public Summary BeforeAllocator { get; set; } = Summary.Empty;
 
-    public static LatencySet Of(IReadOnlyCollection<WriteRecord> records)
+    /// <summary>
+    /// Summarises the writes scheduled in a window, whatever became of each. The wait and the whole write
+    /// include the writes that failed (at the time they failed) and those with no answer when the run
+    /// ended (at the time the run ended), since those are the slowest and a target about a tail cannot
+    /// leave them out; the parts of a write that finished are of the writes that were answered.
+    /// </summary>
+    public static LatencySet Of(IReadOnlyCollection<WriteRecord> records, long runEnd)
     {
-        var reached = records.Where(r => r.Reached).ToList();
+        var finished = records.Where(r => r.Reached && r.Completed != 0 && r.Outcome is WriteOutcome.Committed or WriteOutcome.Refused).ToList();
         return new LatencySet
         {
-            WaitFromSchedule = Percentiles.Summarise(reached.Select(r => r.WaitFromScheduleMs)),
-            WaitFromEntry = Percentiles.Summarise(reached.Select(r => r.WaitFromEntryMs)),
-            Whole = Percentiles.Summarise(records.Select(r => r.TotalMs)),
-            IssueLateness = Percentiles.Summarise(reached.Select(r => r.IssueLatenessMs)),
-            BeforeAllocator = Percentiles.Summarise(reached.Select(r => r.BeforeAllocatorMs)),
-            UnderExclusion = Percentiles.Summarise(reached.Select(r => r.UnderExclusionMs)),
-            AfterExclusion = Percentiles.Summarise(reached.Select(r => r.AfterExclusionMs)),
+            WaitFromSchedule = Percentiles.Summarise(records.Select(r => r.WaitFromScheduleAt(runEnd))),
+            WaitFromEntry = Percentiles.Summarise(records.Select(r => r.WaitFromEntryAt(runEnd))),
+            Whole = Percentiles.Summarise(records.Select(r => r.TotalAt(runEnd))),
+            IssueLateness = Percentiles.Summarise(records.Where(r => r.Issued != 0).Select(r => r.IssueLatenessMs)),
+            BeforeAllocator = Percentiles.Summarise(finished.Select(r => r.BeforeAllocatorMs)),
+            UnderExclusion = Percentiles.Summarise(finished.Select(r => r.UnderExclusionMs)),
+            AfterExclusion = Percentiles.Summarise(finished.Select(r => r.AfterExclusionMs)),
         };
     }
 }
@@ -119,7 +128,7 @@ public sealed class WindowResult
 
     public long Failed { get; set; }
 
-    /// <summary>Writes scheduled in the window that had no answer when the run ended.</summary>
+    /// <summary>Writes scheduled in the window that had no answer when the run ended. Any makes the target not met.</summary>
     public long Unanswered { get; set; }
 
     public LatencySet Latency { get; set; } = new();
@@ -137,22 +146,22 @@ public sealed class WindowResult
     /// Measures the writes of a run against the window [<paramref name="from"/>, <paramref name="to"/>)
     /// of <see cref="Stopwatch"/> ticks: latencies of those scheduled in it, the rate of those answered in it.
     /// </summary>
-    public static WindowResult Of(IReadOnlyList<WriteRecord> records, long from, long to)
+    public static WindowResult Of(IReadOnlyList<WriteRecord> records, long from, long to, long runEnd)
     {
         var scheduled = records.Where(r => r.Scheduled >= from && r.Scheduled < to).ToList();
         var seconds = (to - from) / (double)Stopwatch.Frequency;
         var inWindow = records.Count(r => r.Outcome == WriteOutcome.Committed && r.Completed >= from && r.Completed < to);
-        return Summarise(scheduled, inWindow, seconds);
+        return Summarise(scheduled, inWindow, seconds, runEnd);
     }
 
     /// <summary>
     /// Measures a group of writes picked by something other than their scheduled time, such as those in
     /// flight during a fault: the rate is their commits over <paramref name="seconds"/>.
     /// </summary>
-    public static WindowResult OfGroup(IReadOnlyList<WriteRecord> group, double seconds) =>
-        Summarise(group, group.Count(r => r.Outcome == WriteOutcome.Committed), seconds);
+    public static WindowResult OfGroup(IReadOnlyList<WriteRecord> group, double seconds, long runEnd) =>
+        Summarise(group, group.Count(r => r.Outcome == WriteOutcome.Committed), seconds, runEnd);
 
-    private static WindowResult Summarise(IReadOnlyList<WriteRecord> scheduled, int commitsInWindow, double seconds)
+    private static WindowResult Summarise(IReadOnlyList<WriteRecord> scheduled, int commitsInWindow, double seconds, long runEnd)
     {
         var answered = scheduled.Where(r => r.Outcome != WriteOutcome.Pending).ToList();
         var committed = answered.Where(r => r.Outcome == WriteOutcome.Committed).ToList();
@@ -165,7 +174,7 @@ public sealed class WindowResult
             Failed = answered.Count(r => r.Outcome == WriteOutcome.Failed),
             Unanswered = scheduled.Count - answered.Count,
             CommitsPerSecond = seconds > 0 ? commitsInWindow / seconds : 0,
-            Latency = LatencySet.Of(answered.Where(r => r.Outcome != WriteOutcome.Failed).ToList()),
+            Latency = LatencySet.Of(scheduled, runEnd),
             FailedAfter = Percentiles.Summarise(answered.Where(r => r.Outcome == WriteOutcome.Failed).Select(r => r.TotalMs)),
         };
         foreach (var group in answered.Where(r => r.Outcome == WriteOutcome.Failed).GroupBy(r => r.Detail ?? "unknown"))
@@ -180,7 +189,7 @@ public sealed class WindowResult
 
         foreach (var group in committed.GroupBy(r => r.Kind))
         {
-            result.ByKind[group.Key.ToString()] = new KindResult { Commits = group.Count(), Latency = LatencySet.Of(group.ToList()) };
+            result.ByKind[group.Key.ToString()] = new KindResult { Commits = group.Count(), Latency = LatencySet.Of(group.ToList(), runEnd) };
         }
 
         return result;

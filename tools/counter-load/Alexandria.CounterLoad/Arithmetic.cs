@@ -1,4 +1,5 @@
 using System.Globalization;
+using Alexandria.Core;
 
 namespace Alexandria.CounterLoad;
 
@@ -164,7 +165,8 @@ public static class TargetVerdict
     /// a lower rate than the target, or when the server does not flush at commit
     /// (<c>synchronous_commit</c> off, or <c>fsync</c> off); otherwise it misses the target if the
     /// commits achieved a second fall short, the 99th percentile of the wait is at the limit or over,
-    /// or any write failed.
+    /// any write failed, or any write scheduled in the window had no answer when the run ended: a write
+    /// left waiting is the slowest there is, and a tail cannot be judged without it.
     /// </summary>
     public static VerdictResult Evaluate(
         TargetCriteria target,
@@ -173,6 +175,7 @@ public static class TargetVerdict
         double waitP99Milliseconds,
         long commits,
         long errors,
+        long unanswered,
         string? synchronousCommit,
         string? fsync)
     {
@@ -219,8 +222,138 @@ public static class TargetVerdict
             misses.Add($"{errors} write(s) failed.");
         }
 
+        if (unanswered > 0)
+        {
+            misses.Add($"{unanswered} write(s) scheduled in the window had no answer when the run ended.");
+        }
+
         return misses.Count == 0
             ? new VerdictResult(Verdict.TargetMet, [$"{achievedRate:0.##} commits a second, 99th percentile of the wait {waitP99Milliseconds:0.###} ms."])
             : new VerdictResult(Verdict.TargetMissed, misses);
+    }
+}
+
+/// <summary>What the check of the change log found.</summary>
+public sealed class OrderCheckResult
+{
+    /// <summary>True if the sequences are 1, 2, 3 and so on, the HLCs rise with them, and the number of changes is what the run's writes account for.</summary>
+    public bool Ok { get; set; }
+
+    /// <summary>The changes in the log when the run began, and when it was checked.</summary>
+    public long ChangesBefore { get; set; }
+
+    public long ChangesAfter { get; set; }
+
+    /// <summary>The writes the run was told had committed, had failed, and had no answer yet when the log was read.</summary>
+    public long Committed { get; set; }
+
+    public long Failed { get; set; }
+
+    public long Unanswered { get; set; }
+
+    /// <summary>Whether the number of changes written had to equal the number of commits exactly: it does when no write failed or is unanswered.</summary>
+    public bool Exact { get; set; }
+
+    public List<string> Problems { get; set; } = [];
+}
+
+/// <summary>
+/// The order that T-1 and T-2 demand of a log, and the count the run's own answers allow: sequences with
+/// no gap and no repeat, and an HLC that never falls as the sequence rises (the changes of one write share
+/// its HLC). A run that is told a write committed
+/// counts one change; one that failed may have committed or not (a commit whose outcome is unknown), and
+/// so may one still unanswered, which bounds the count and does not fix it.
+/// </summary>
+public static class ChangeLogOrder
+{
+    public static OrderCheckResult Check(
+        IReadOnlyList<(long Sequence, Hlc Hlc)> changes, long changesBefore, long committed, long failed, long unanswered)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var result = new OrderCheckResult
+        {
+            ChangesBefore = changesBefore,
+            ChangesAfter = changes.Count,
+            Committed = committed,
+            Failed = failed,
+            Unanswered = unanswered,
+            Exact = failed == 0 && unanswered == 0,
+        };
+        for (var i = 0; i < changes.Count && result.Problems.Count < 5; i++)
+        {
+            if (changes[i].Sequence != i + 1)
+            {
+                result.Problems.Add($"The change at position {i + 1} has sequence {changes[i].Sequence}: the log has a gap or a repeat.");
+            }
+            else if (i > 0 && changes[i - 1].Hlc > changes[i].Hlc)
+            {
+                // Several changes of one write share the write's HLC, so what must never happen is a fall.
+                result.Problems.Add($"Sequence {i + 1} is stamped below sequence {i}: the HLC fell.");
+            }
+        }
+
+        var written = changes.Count - changesBefore;
+        if (result.Exact && written != committed)
+        {
+            result.Problems.Add($"The run was told {committed} write(s) committed and the log gained {written} change(s).");
+        }
+        else if (!result.Exact && (written < committed || written > committed + failed + unanswered))
+        {
+            result.Problems.Add($"The run was told {committed} write(s) committed, {failed} failed and {unanswered} unanswered, and the log gained {written} change(s): more or fewer than those allow.");
+        }
+
+        result.Ok = result.Problems.Count == 0;
+        return result;
+    }
+}
+
+/// <summary>
+/// What the server allows in connections, and what the tool may therefore open. The product keeps one
+/// pool of connections for writers and one for readers (the two connection strings differ, and Npgsql
+/// keeps a pool for each string), each bounded by the same maximum, so a run may open twice the bound;
+/// and the tool itself holds a few more (its own administration, the monitor, a holder, a read of the
+/// server's settings).
+/// </summary>
+/// <param name="MaxConnections">The server's <c>max_connections</c>.</param>
+/// <param name="Reserved">The connections it keeps back for superusers and reserved roles.</param>
+public sealed record ServerLimits(int MaxConnections, int Reserved)
+{
+    /// <summary>Connections the tool holds besides the two pools.</summary>
+    public const int ToolOwn = 6;
+
+    /// <summary>The pool bound used when none is asked for.</summary>
+    public const int DefaultPool = 64;
+
+    /// <summary>The most each of the two pools may be bounded at.</summary>
+    public int LargestPool => (MaxConnections - Reserved - ToolOwn) / 2;
+
+    /// <summary>
+    /// The bound for each pool: the one asked for if the server can have it, the default (or the largest
+    /// the server can have, if smaller) if none was, and a refusal if the server cannot have the one asked for.
+    /// </summary>
+    public int PoolFor(int? requested, out string? note)
+    {
+        var largest = LargestPool;
+        if (largest < 2)
+        {
+            throw new UsageException(
+                $"The server allows {MaxConnections} connections and keeps {Reserved} in reserve: too few for the two pools of the product and the tool's own. Raise max_connections.");
+        }
+
+        if (requested is { } asked)
+        {
+            if (asked > largest)
+            {
+                throw new UsageException(
+                    $"--connections {asked} bounds each of two pools, so up to {2 * asked} connections, and the tool opens {ToolOwn} more; the server allows {MaxConnections} and keeps {Reserved} in reserve. At most --connections {largest} fits.");
+            }
+
+            note = null;
+            return asked;
+        }
+
+        var pool = Math.Min(DefaultPool, largest);
+        note = $"The server allows {MaxConnections} connections ({Reserved} in reserve): each of the product's two pools, writers and readers, is bounded at {pool} (--connections), so up to {2 * pool} are open, with the tool's own {ToolOwn} more.";
+        return pool;
     }
 }

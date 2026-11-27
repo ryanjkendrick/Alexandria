@@ -49,7 +49,7 @@ public static class OpenLoop
 
                     var record = new WriteRecord
                     {
-                        Kind = random.NextDouble() < shape.BulkyShare ? WriteKind.Bulky : WriteKind.Small,
+                        Kind = shape.Pick(random),
                         Scheduled = due,
                     };
                     records.Add(record);
@@ -121,7 +121,7 @@ public static class ClosedLoop
             {
                 var record = new WriteRecord
                 {
-                    Kind = random.NextDouble() < shape.BulkyShare ? WriteKind.Bulky : WriteKind.Small,
+                    Kind = shape.Pick(random),
                     Scheduled = Stopwatch.GetTimestamp(),
                 };
                 records.Enqueue(record);

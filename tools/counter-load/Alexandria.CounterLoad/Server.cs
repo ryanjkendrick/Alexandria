@@ -1,6 +1,7 @@
 using System.Globalization;
 using System.Runtime.InteropServices;
 using Alexandria.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore;
 using Npgsql;
 
 namespace Alexandria.CounterLoad;
@@ -139,7 +140,28 @@ public sealed class TestDatabase : IAsyncDisposable
 
         var database = new TestDatabase(admin.ConnectionString, isolation, name, run.ConnectionString);
         CleanUpAtExit.Register(database);
+        if (isolation == Isolation.Schema)
+        {
+            // The product creates its tables with EnsureCreated, which on PostgreSQL takes a database that
+            // has a table in any schema for one that is already made and creates nothing, so in the case
+            // schema isolation is for (a database that is not new) it would create no table here. The
+            // model's own create script is run in the schema instead; EnsureCreated then finds the tables.
+            await CreateTables(database.ConnectionString, cancellationToken);
+        }
+
         return database;
+    }
+
+    private static async Task CreateTables(string connectionString, CancellationToken cancellationToken)
+    {
+        var options = new DbContextOptionsBuilder<SiteDbContext>().UseNpgsql(connectionString).Options;
+        await using var context = new SiteDbContext(options);
+        var script = context.Database.GenerateCreateScript();
+        await using var open = new NpgsqlConnection(connectionString);
+        await open.OpenAsync(cancellationToken);
+        await using var command = open.CreateCommand();
+        command.CommandText = script;
+        await command.ExecuteNonQueryAsync(cancellationToken);
     }
 
     /// <summary>Removes the database or schema. Safe to call more than once, from any thread.</summary>
@@ -151,13 +173,21 @@ public sealed class TestDatabase : IAsyncDisposable
         }
 
         NpgsqlConnection.ClearAllPools();
-        await using var open = new NpgsqlConnection(_admin);
-        await open.OpenAsync();
-        await using var command = open.CreateCommand();
-        command.CommandText = _isolation == Isolation.Database
-            ? $"drop database if exists \"{Name}\" with (force)"
-            : $"drop schema if exists \"{Name}\" cascade";
-        await command.ExecuteNonQueryAsync();
+        try
+        {
+            await using var open = new NpgsqlConnection(_admin);
+            await open.OpenAsync();
+            await using var command = open.CreateCommand();
+            command.CommandText = _isolation == Isolation.Database
+                ? $"drop database if exists \"{Name}\" with (force)"
+                : $"drop schema if exists \"{Name}\" cascade";
+            await command.ExecuteNonQueryAsync();
+        }
+        catch (Exception e)
+        {
+            throw new InvalidOperationException(
+                $"The {_isolation.ToString().ToLowerInvariant()} '{Name}' could not be removed; drop it by hand. {Redaction.Scrub(e.GetType().Name + ": " + e.Message)}", e);
+        }
     }
 
     /// <summary>The drop, as a last resort when the process is going and nothing awaits.</summary>
@@ -205,7 +235,7 @@ internal static class CleanUpAtExit
         }
     }
 
-    private static void DropAll()
+    internal static void DropAll()
     {
         TestDatabase[] all;
         lock (Registered)
@@ -238,6 +268,14 @@ public static class Interrupt
         Console.CancelKeyPress += (_, e) =>
         {
             e.Cancel = true;
+            if (Source.IsCancellationRequested)
+            {
+                // The second interrupt: a run that is stuck while it unwinds is ended, after a last
+                // attempt to remove what it made.
+                CleanUpAtExit.DropAll();
+                Environment.Exit(130);
+            }
+
             Request();
         };
     }
@@ -311,6 +349,28 @@ public sealed record ServerFacts(
         }
 
         return new ServerFacts(version, values, loopback);
+    }
+}
+
+/// <summary>Reads what the server allows in connections, before anything is created on it.</summary>
+public static class ServerLimitsReader
+{
+    public static async Task<ServerLimits> Read(string connection, CancellationToken cancellationToken)
+    {
+        var admin = new NpgsqlConnectionStringBuilder(connection) { ApplicationName = "counter-load-admin", Pooling = false };
+        await using var open = new NpgsqlConnection(admin.ConnectionString);
+        await open.OpenAsync(cancellationToken);
+        var maximum = await Setting(open, "max_connections", cancellationToken);
+        var reserved = await Setting(open, "superuser_reserved_connections", cancellationToken) + await Setting(open, "reserved_connections", cancellationToken);
+        return new ServerLimits(maximum, reserved);
+    }
+
+    private static async Task<int> Setting(NpgsqlConnection open, string name, CancellationToken cancellationToken)
+    {
+        await using var command = open.CreateCommand();
+        command.CommandText = "select current_setting($1, true)";
+        command.Parameters.AddWithValue(name);
+        return await command.ExecuteScalarAsync(cancellationToken) is string text && int.TryParse(text, NumberStyles.Integer, CultureInfo.InvariantCulture, out var value) ? value : 0;
     }
 }
 

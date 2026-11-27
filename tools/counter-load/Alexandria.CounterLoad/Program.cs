@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Text.Json;
 using Alexandria.Core;
 using Alexandria.Infrastructure.Persistence;
@@ -76,7 +77,8 @@ public static class Program
             arguments.Int("chunks", 100, 1, 100_000),
             arguments.Int("chunk-characters", 600, 1, 1_000_000),
             arguments.Int("sources", 32, 1, 10_000),
-            arguments.Int("seed", 1));
+            arguments.Int("seed", 1),
+            arguments.Double("refused-share", 0, 0, 0.9));
         var settingsTemplate = new SiteDatabaseSettings(SiteDatabaseProviders.PostgreSql, string.Empty)
         {
             Mechanism = mechanism,
@@ -85,7 +87,7 @@ public static class Program
             WriterStatementTimeout = arguments.Duration("statement-timeout", TimeSpan.FromSeconds(30)),
             IdleInTransactionTimeout = arguments.Duration("idle-timeout", TimeSpan.FromSeconds(30)),
         };
-        var poolSize = arguments.Int("connections", 64, 2, 10_000);
+        var requestedPool = arguments.OptionalInt("connections", 2, 10_000);
         var isolation = arguments.String("isolation", "database").ToLowerInvariant() switch
         {
             "database" => Isolation.Database,
@@ -137,6 +139,15 @@ public static class Program
             Parameters = arguments.Effective,
         };
 
+        var limits = await ServerLimitsReader.Read(connection, Interrupt.Token);
+        var poolSize = limits.PoolFor(requestedPool, out var connectionsNote);
+        arguments.Set("connections", poolSize.ToString(CultureInfo.InvariantCulture));
+        report.Parameters = arguments.Effective;
+        if (connectionsNote is not null)
+        {
+            Console.Error.WriteLine(connectionsNote);
+        }
+
         await using var database = await TestDatabase.Create(connection, isolation, poolSize, CancellationToken.None);
         report.Place = database.Name;
         report.PlaceKind = isolation.ToString().ToLowerInvariant();
@@ -148,20 +159,26 @@ public static class Program
             await using var store = new MeasuredStore(new EfSiteStore(settings));
             var site = new SiteService(ToolEnvironment(), store);
             var workload = await Workload.Prepare(site, shape, Interrupt.Token);
+            var changesBefore = (await ChangeLogReader.Read(store, Interrupt.Token)).Count;
 
             switch (verb)
             {
                 case "rate":
                     report.Rate = await RunRate(workload, shape, rate, warmup, duration, drain);
-                    report.Verdict = TargetVerdict.Evaluate(
-                        new TargetCriteria(),
-                        rate,
-                        report.Rate.Window.CommitsPerSecond,
-                        report.Rate.Window.Latency.WaitFromSchedule.P99,
-                        report.Rate.Window.Commits,
-                        report.Rate.Window.Failed,
-                        report.Server.Setting("synchronous_commit"),
-                        report.Server.Setting("fsync"));
+                    report.Verdict = Interrupt.Token.IsCancellationRequested
+                        ? new VerdictResult(Verdict.NotAMeasurement, ["The run was interrupted before it finished, so it measured less than it set out to."])
+                        : shape.RefusedShare > 0
+                            ? new VerdictResult(Verdict.NotAMeasurement, ["The run included writes the product refuses, which are not commits: it checks the order of the log and measures nothing against the target."])
+                            : TargetVerdict.Evaluate(
+                            new TargetCriteria(),
+                            rate,
+                            report.Rate.Window.CommitsPerSecond,
+                            report.Rate.Window.Latency.WaitFromSchedule.P99,
+                            report.Rate.Window.Commits,
+                            report.Rate.Window.Failed,
+                            report.Rate.Window.Unanswered,
+                            report.Server.Setting("synchronous_commit"),
+                            report.Server.Setting("fsync"));
                     break;
                 case "max":
                     report.Max = await RunMax(workload, shape, writers, warmup, duration);
@@ -177,6 +194,15 @@ public static class Program
                     }
 
                     break;
+            }
+
+            // Whatever the mode and whatever the figures: the log the run wrote must hold the order T-1 and
+            // T-2 demand, and the number of changes the writes the run was told committed account for.
+            report.Order = await ChangeLogReader.Check(store, workload, changesBefore, CancellationToken.None);
+            if (!report.Order.Ok)
+            {
+                report.Failed = true;
+                report.FailureReason = (report.FailureReason is null ? string.Empty : report.FailureReason + " ") + "The change log the run wrote broke the order: " + string.Join(' ', report.Order.Problems);
             }
 
             RunNotes.Add(report);
@@ -198,6 +224,7 @@ public static class Program
         var total = warmup + duration;
         var arrivals = ArrivalSchedule.CountIn(total.TotalSeconds, rate);
         var (records, start) = await OpenLoop.Run(workload, rate, arrivals, shape, drain, OpenLoop.StartAhead(), Interrupt.Token);
+        var runEnd = Stopwatch.GetTimestamp();
         var from = start + (long)(warmup.TotalSeconds * Stopwatch.Frequency);
         var to = start + (long)(total.TotalSeconds * Stopwatch.Frequency);
         return new RateResult
@@ -205,7 +232,7 @@ public static class Program
             OfferedPerSecond = rate,
             WarmupSeconds = warmup.TotalSeconds,
             DurationSeconds = duration.TotalSeconds,
-            Window = WindowResult.Of(records, from, to),
+            Window = WindowResult.Of(records, from, to, runEnd),
         };
     }
 
@@ -223,7 +250,7 @@ public static class Program
             var records = await ClosedLoop.Run(workload, count, shape, warmup + duration, Interrupt.Token);
             var from = begun + (long)(warmup.TotalSeconds * Stopwatch.Frequency);
             var to = begun + (long)((warmup + duration).TotalSeconds * Stopwatch.Frequency);
-            var level = new MaxLevel { Writers = count, Window = WindowResult.Of(records, from, to) };
+            var level = new MaxLevel { Writers = count, Window = WindowResult.Of(records, from, to, Stopwatch.GetTimestamp()) };
             result.Levels.Add(level);
             if (level.Window.CommitsPerSecond > result.BestCommitsPerSecond)
             {
@@ -363,9 +390,10 @@ internal static class Usage
           --duration 60s            measured time (max: 15s per level)       --warmup 5s (max: 3s)      --drain 30s
           --writers 1,2,4,8,16,32   writers of each level (max)
           --bulky-share 0.1         share of writes that publish a generation with its chunks; the rest are audit events
+          --refused-share 0         share of writes the product refuses, to undo a transaction as often (CI only; not a measurement)
           --chunks 100              chunks in a bulky write                  --chunk-characters 600     --sources 32
           --lock-timeout 5s         lock_timeout of the writer connections   --statement-timeout 30s    --idle-timeout 30s
-          --batch-limit 32          the committer's bound on a batch         --connections 64           pool size
+          --batch-limit 32          the committer's bound on a batch         --connections auto         bound of each of the two pools
           --isolation database      or schema
           --holder idle             fault: idle | suspend | stall | hang     --fault-after 5s           --after-resume 5s
           --max-wait 120s           fault: give up waiting for writes to resume   --hold-limit 90s      fault hang: when it lets go

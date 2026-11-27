@@ -1,3 +1,5 @@
+using System.Diagnostics;
+using Alexandria.Core;
 using Alexandria.CounterLoad;
 
 namespace Alexandria.Infrastructure.Tests;
@@ -133,8 +135,128 @@ public sealed class CounterLoadArithmeticTests
     }
 
     private static VerdictResult Judge(
-        double offered = 200, double achieved = 200, double waitP99 = 10, long commits = 12_000, long errors = 0, string? sync = "on", string? fsync = "on") =>
-        TargetVerdict.Evaluate(new TargetCriteria(), offered, achieved, waitP99, commits, errors, sync, fsync);
+        double offered = 200, double achieved = 200, double waitP99 = 10, long commits = 12_000, long errors = 0, long unanswered = 0, string? sync = "on", string? fsync = "on") =>
+        TargetVerdict.Evaluate(new TargetCriteria(), offered, achieved, waitP99, commits, errors, unanswered, sync, fsync);
+
+    [Fact]
+    public void A_run_that_left_a_write_unanswered_never_meets_the_target_however_good_the_rest()
+    {
+        var result = Judge(unanswered: 1);
+
+        Assert.Equal(Verdict.TargetMissed, result.Verdict);
+        Assert.Contains("no answer", Assert.Single(result.Reasons));
+    }
+
+    private static WriteRecord Record(long scheduled, WriteOutcome outcome, long reached = 0, long completed = 0) =>
+        new() { Kind = WriteKind.Small, Scheduled = scheduled, Outcome = outcome, ExclusionStart = reached, ExclusionEnd = reached == 0 ? 0 : completed, Completed = completed };
+
+    [Fact]
+    public void The_wait_of_a_write_that_failed_or_was_never_answered_is_counted_at_the_time_it_had_waited()
+    {
+        var one = Stopwatch.Frequency / 1000;
+        long runEnd = 10_000 * one;
+        var committed = Record(0, WriteOutcome.Committed, reached: 5 * one, completed: 9 * one);
+        var failed = Record(0, WriteOutcome.Failed, completed: 5_000 * one);
+        var unanswered = Record(1_000 * one, WriteOutcome.Pending);
+
+        var latency = LatencySet.Of([committed, failed, unanswered], runEnd);
+
+        // The slowest of the three is the one nobody answered: 9 seconds from its schedule to the end of the run.
+        Assert.Equal(3, latency.WaitFromSchedule.Count);
+        Assert.Equal(9_000, latency.WaitFromSchedule.Max, 3);
+        Assert.Equal(5_000, latency.WaitFromSchedule.P50, 3);
+        Assert.Equal(9_000, latency.Whole.Max, 3);
+    }
+
+    [Fact]
+    public void A_wait_in_which_the_slowest_writes_are_the_ones_left_out_cannot_be_reported()
+    {
+        // 98 writes answered fast, 2 of 100 never answered: the 99th percentile must be the long wait.
+        var one = Stopwatch.Frequency / 1000;
+        var records = Enumerable.Range(0, 98).Select(i => Record(i * one, WriteOutcome.Committed, reached: (i + 1) * one, completed: (i + 2) * one)).ToList();
+        records.Add(Record(0, WriteOutcome.Pending));
+        records.Add(Record(0, WriteOutcome.Pending));
+
+        var latency = LatencySet.Of(records, 60_000 * one);
+
+        Assert.Equal(60_000, latency.WaitFromSchedule.P99, 3);
+    }
+
+    [Fact]
+    public void A_log_with_its_sequences_in_order_and_its_hlcs_rising_is_in_order_and_the_count_of_commits_is_what_it_gained()
+    {
+        var result = ChangeLogOrder.Check(Log(5), changesBefore: 2, committed: 3, failed: 0, unanswered: 0);
+
+        Assert.True(result.Ok);
+        Assert.True(result.Exact);
+    }
+
+    [Fact]
+    public void Changes_of_one_write_may_share_its_hlc_and_only_a_fall_is_a_fault()
+    {
+        var shared = Log(5).Select(c => c.Sequence is 3 or 4 ? (c.Sequence, Log(5)[2].Hlc) : c).ToList();
+
+        Assert.True(ChangeLogOrder.Check(shared, 0, 5, 0, 0).Ok);
+    }
+
+    [Fact]
+    public void A_gap_a_repeat_or_a_falling_hlc_in_the_log_is_found()
+    {
+        var gap = Log(5).Where(c => c.Sequence != 3).ToList();
+        var repeat = Log(5).Append(Log(5)[4]).ToList();
+        var falling = Log(5).Select(c => c.Sequence == 4 ? (c.Sequence, new Hlc(1, 0, AllocatorKit.Site, AllocatorKit.Incarnation)) : c).ToList();
+
+        foreach (var broken in new[] { gap, repeat, falling })
+        {
+            Assert.False(ChangeLogOrder.Check(broken, 0, broken.Count, 0, 0).Ok);
+        }
+    }
+
+    [Fact]
+    public void The_count_must_equal_the_commits_when_every_write_was_answered_and_is_bounded_when_some_were_not()
+    {
+        // Every write answered: one change short, or one over, is a failure.
+        Assert.False(ChangeLogOrder.Check(Log(5), 0, committed: 6, failed: 0, unanswered: 0).Ok);
+        Assert.False(ChangeLogOrder.Check(Log(5), 0, committed: 4, failed: 0, unanswered: 0).Ok);
+
+        // A write that failed or is unanswered may have committed: the log may hold up to that many more, and no fewer than were told.
+        Assert.True(ChangeLogOrder.Check(Log(5), 0, committed: 4, failed: 1, unanswered: 0).Ok);
+        Assert.True(ChangeLogOrder.Check(Log(5), 0, committed: 4, failed: 0, unanswered: 1).Ok);
+        Assert.True(ChangeLogOrder.Check(Log(5), 0, committed: 5, failed: 1, unanswered: 1).Ok);
+        Assert.False(ChangeLogOrder.Check(Log(5), 0, committed: 3, failed: 1, unanswered: 0).Ok);
+        Assert.False(ChangeLogOrder.Check(Log(5), 0, committed: 6, failed: 1, unanswered: 1).Ok);
+    }
+
+    private static List<(long Sequence, Hlc Hlc)> Log(int count) =>
+        [.. Enumerable.Range(1, count).Select(n => ((long)n, new Hlc(1, (uint)n, AllocatorKit.Site, AllocatorKit.Incarnation)))];
+
+    [Fact]
+    public void The_shapes_of_writes_are_drawn_in_the_shares_asked_for_and_a_zero_refused_share_draws_none()
+    {
+        var random = new Random(7);
+        var shape = new WorkloadShape(BulkyShare: 0.2, Chunks: 1, ChunkCharacters: 1, Sources: 1, Seed: 7, RefusedShare: 0.1);
+        var kinds = Enumerable.Range(0, 20_000).Select(_ => shape.Pick(random)).ToList();
+
+        Assert.InRange(kinds.Count(k => k == WriteKind.Refused) / 20_000.0, 0.09, 0.11);
+        Assert.InRange(kinds.Count(k => k == WriteKind.Bulky) / 20_000.0, 0.19, 0.21);
+
+        var none = new WorkloadShape(0.2, 1, 1, 1, 7);
+        Assert.DoesNotContain(Enumerable.Range(0, 5_000).Select(_ => none.Pick(random)), k => k == WriteKind.Refused);
+    }
+
+    [Fact]
+    public void Each_of_the_two_pools_is_bounded_so_that_both_and_the_tools_own_connections_fit_in_what_the_server_allows()
+    {
+        var limits = new ServerLimits(MaxConnections: 100, Reserved: 3);
+
+        Assert.Equal(45, limits.LargestPool);
+        Assert.Equal(45, limits.PoolFor(null, out var note));
+        Assert.Contains("bounded at 45", note);
+        Assert.Equal(20, limits.PoolFor(20, out _));
+        Assert.Equal(64, new ServerLimits(500, 3).PoolFor(null, out _));
+        Assert.Throws<UsageException>(() => limits.PoolFor(46, out _));
+        Assert.Throws<UsageException>(() => new ServerLimits(10, 3).PoolFor(null, out _));
+    }
 
     [Fact]
     public void A_run_that_sustains_the_rate_with_the_wait_under_the_limit_meets_the_target()

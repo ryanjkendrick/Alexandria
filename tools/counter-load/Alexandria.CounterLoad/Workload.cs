@@ -13,7 +13,17 @@ namespace Alexandria.CounterLoad;
 /// <param name="ChunkCharacters">Characters in a chunk.</param>
 /// <param name="Sources">Pages whose revisions the bulky writes publish generations of, so that no one source collects a long history.</param>
 /// <param name="Seed">Seeds the choice of shape.</param>
-public sealed record WorkloadShape(double BulkyShare, int Chunks, int ChunkCharacters, int Sources, int Seed);
+/// <param name="RefusedShare">The share of writes the product refuses (an audit event with no action), so that a transaction is undone as often as the share says: under the single committer that is a rollback to a savepoint inside a batch. Zero for a measurement of the target, which a refused write is not a commit of.</param>
+public sealed record WorkloadShape(double BulkyShare, int Chunks, int ChunkCharacters, int Sources, int Seed, double RefusedShare = 0)
+{
+    /// <summary>Which shape the next write takes, from a draw of the run's random source.</summary>
+    public WriteKind Pick(Random random)
+    {
+        ArgumentNullException.ThrowIfNull(random);
+        var draw = random.NextDouble();
+        return draw < RefusedShare ? WriteKind.Refused : draw < RefusedShare + BulkyShare ? WriteKind.Bulky : WriteKind.Small;
+    }
+}
 
 /// <summary>
 /// The writes the tool issues, through the product's own procedures on <see cref="SiteService"/>: a
@@ -39,6 +49,10 @@ public sealed class Workload
     private long _generations;
     private long _events;
     private long _lastCommitScheduled;
+    private long _issued;
+    private long _committedCount;
+    private long _refusedCount;
+    private long _failedCount;
 
     private Workload(
         SiteService site, EntityRef administrator, EntityRef jobs, EntityId configuration,
@@ -53,6 +67,10 @@ public sealed class Workload
     }
 
     public SiteService Site => _site;
+
+    /// <summary>How many writes have been issued, and how each that has been answered ended: what the check of the change log is held to.</summary>
+    public WriteTotals Totals => new(
+        Volatile.Read(ref _issued), Volatile.Read(ref _committedCount), Volatile.Read(ref _refusedCount), Volatile.Read(ref _failedCount));
 
     /// <summary>The latest scheduled time among the writes that have committed: how a fault run sees writes resume.</summary>
     public long LastCommitScheduled => Volatile.Read(ref _lastCommitScheduled);
@@ -95,14 +113,21 @@ public sealed class Workload
     {
         ArgumentNullException.ThrowIfNull(record);
         record.Issued = Stopwatch.GetTimestamp();
+        Interlocked.Increment(ref _issued);
         Probe.Current = record;
         try
         {
-            var refusal = record.Kind == WriteKind.Small ? await Small(cancellationToken) : await Bulky(cancellationToken);
+            var refusal = record.Kind switch
+            {
+                WriteKind.Small => await Small(cancellationToken),
+                WriteKind.Bulky => await Bulky(cancellationToken),
+                _ => await Refused(cancellationToken),
+            };
             record.Completed = Stopwatch.GetTimestamp();
             if (refusal is null)
             {
                 record.Outcome = WriteOutcome.Committed;
+                Interlocked.Increment(ref _committedCount);
                 long seen;
                 while ((seen = Volatile.Read(ref _lastCommitScheduled)) < record.Scheduled
                     && Interlocked.CompareExchange(ref _lastCommitScheduled, record.Scheduled, seen) != seen)
@@ -112,6 +137,7 @@ public sealed class Workload
             else
             {
                 record.Outcome = WriteOutcome.Refused;
+                Interlocked.Increment(ref _refusedCount);
                 record.Detail = refusal.Kind + (refusal.ReadOnly is { } cause ? ":" + cause : string.Empty);
             }
         }
@@ -119,6 +145,7 @@ public sealed class Workload
         {
             record.Completed = Stopwatch.GetTimestamp();
             record.Outcome = WriteOutcome.Failed;
+            Interlocked.Increment(ref _failedCount);
             record.Detail = ErrorKind.Of(e);
         }
         finally
@@ -132,6 +159,13 @@ public sealed class Workload
         var number = Interlocked.Increment(ref _events);
         var outcome = await _site.WriteAuditEvent(_administrator, AuditClass.Activity, "load.event." + (number % 8), null, cancellationToken);
         return outcome.Refusal;
+    }
+
+    /// <summary>A write the product refuses under the exclusion: an audit event with no action.</summary>
+    private async Task<WriteRefusal?> Refused(CancellationToken cancellationToken)
+    {
+        var outcome = await _site.WriteAuditEvent(_administrator, AuditClass.Activity, " ", null, cancellationToken);
+        return outcome.Refusal ?? throw new InvalidOperationException("The write that the product should refuse was committed.");
     }
 
     private async Task<WriteRefusal?> Bulky(CancellationToken cancellationToken)
@@ -148,6 +182,58 @@ public sealed class Workload
         outcome.IsCommitted && outcome.Result is { } result
             ? result
             : throw new InvalidOperationException($"A write of the setup was refused: {outcome.Refusal?.Kind}. The run's database is not as a new one should be.");
+}
+
+/// <summary>Writes issued, and how those answered ended.</summary>
+public readonly record struct WriteTotals(long Issued, long Committed, long Refused, long Failed)
+{
+    public long Unanswered => Issued - Committed - Refused - Failed;
+}
+
+/// <summary>Reads back the change log a run wrote and holds it to the order T-1 and T-2 demand.</summary>
+public static class ChangeLogReader
+{
+    /// <summary>The sequence and HLC of every change of the site's own stream, read in one consistent snapshot.</summary>
+    public static async Task<IReadOnlyList<(long Sequence, Hlc Hlc)>> Read(ISiteStore store, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(store);
+        return await store.ReadConsistent(
+            async reader =>
+            {
+                var all = new List<(long, Hlc)>();
+                if ((await reader.Counter(cancellationToken))?.Stream is not { } stream)
+                {
+                    return all;
+                }
+
+                var after = Sequence.Zero;
+                while (true)
+                {
+                    var page = await reader.ChangesOfStream(stream, after, new Sequence(long.MaxValue), 1000, cancellationToken);
+                    if (page.Count == 0)
+                    {
+                        return all;
+                    }
+
+                    all.AddRange(page.Select(c => (c.Sequence.Value, c.Hlc)));
+                    after = page[^1].Sequence;
+                }
+            },
+            cancellationToken);
+    }
+
+    /// <summary>
+    /// Checks the log after a run. The totals are taken before the log is read: a write told committed by
+    /// then has committed before the read, so the log holds at least those; the writes that failed or had
+    /// no answer yet may or may not have.
+    /// </summary>
+    public static async Task<OrderCheckResult> Check(ISiteStore store, Workload workload, long changesBefore, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(workload);
+        var totals = workload.Totals;
+        var log = await Read(store, cancellationToken);
+        return ChangeLogOrder.Check(log, changesBefore, totals.Committed, totals.Failed, totals.Unanswered);
+    }
 }
 
 /// <summary>Names the kind of a failure, for counting errors by kind.</summary>

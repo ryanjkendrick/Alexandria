@@ -53,6 +53,17 @@ through `SiteService`. Two shapes of write, in a ratio the caller chooses:
 The waits are measured by a decorator that the tool puts around the store's allocator. The product has
 no hook for measuring and was given none.
 
+**It also checks what it wrote.** After every run, in every mode, the tool reads back the site's change
+log and holds it to the order that T-1 and T-2 demand: the sequences are 1, 2, 3 and so on with no gap
+and no repeat, and the HLC never falls as the sequence rises (the changes of one write share its HLC).
+It also counts: the log must have gained exactly as many changes as the writes the run was told
+committed (each write the tool issues makes one change); where some writes failed or had no answer
+when the log was read, those may or may not have committed, and the count is only bounded by them. A
+log that breaks the order, or a count that does not fit, fails the run (exit status 1) whatever its
+figures, and the report says so. Since no test of the repository may need PostgreSQL, this is the one
+place the order is checked on the server the mechanism is meant for, under load, in the continuous
+integration job as well as in the owner's run.
+
 It does **not** measure: a real mix of the product's writes (the two shapes stand for the cheapest
 and one of the dearest); the web tier, authentication or the network between the product and its
 users; replication (nothing pulls); a server under other load; a database in a different place than
@@ -70,7 +81,20 @@ handing over**, starts at the moment the allocator was given the transaction and
 so that a tool that was late issuing a write shows. The figure the verdict uses is the first, **from
 the scheduled time**.
 
+The writes counted are **every write scheduled in the measured window, whatever became of it**: one
+that was committed or refused counts at the wait it had; one that failed before it reached the
+exclusion counts at the time it had waited when it failed; one that had no answer when the run ended
+counts at the time it had waited by then. A percentile of waits that left out the slowest writes would
+be a figure that only a run that was not struggling could meet.
+
 What it includes, and it is **not all waiting**:
+
+- **The tool's lateness and the product's own procedure.** The time from the scheduled time includes
+  how late the tool began to issue the write (the report shows it separately, and it should be about a
+  millisecond) and the time the product's procedure takes before it hands its transaction to the
+  allocator (shown as "product: before the allocator"). Neither is in the list below, and neither is
+  waiting. This errs towards a miss and never a false pass, but it is the same quantity for both
+  mechanisms only as far as those two are the same for both.
 
 - **Row lock**: waiting for a pooled connection, the round trip that begins the transaction, saving
   what `Prepare` wrote, and the statement that takes the counter: the wait for the previous holder to
@@ -81,6 +105,14 @@ What it includes, and it is **not all waiting**:
   of it in the batch, and their saves), the batch's begin and counter statement, and the savepoint
   taken for the write. Its own `Prepare` runs on the committer's connection, inside the batch, and is
   subtracted.
+
+**What the wait leaves out for the committer.** The wait ends where the write's own part under the
+exclusion begins. For the committer the rest of the write's own batch, and the commit that makes the
+whole batch durable, come after that, so a caller is acknowledged later than its wait says: "from its end
+to the answer" holds that time (up to a batch of the bound's size, each ahead of the commit, and the
+flush), and "whole write" has it in. For the row lock the commit follows at once. So a committer judged
+on the wait alone looks better than it is; read its whole write beside it, and judge the committer on
+the whole write as well as on the wait.
 
 For both, the report also gives the time the part under the exclusion took, and the time from its end
 to the answer (the save, the commit and its flush; for the committer, the rest of the batch). The
@@ -110,10 +142,12 @@ percentile and the maximum, errors by kind, and a verdict against the target.
 The **verdict** is one of:
 
 - `TargetMet`: commits achieved at least 99% of 200 a second, the 99th percentile of the wait under
-  50 ms, and no write failed;
-- `TargetMissed`, with every reason;
+  50 ms, no write failed, and **every write scheduled in the window was answered**;
+- `TargetMissed`, with every reason. A write left without an answer when the run ended is a reason by
+  itself: it is the slowest write there is, and the target is about a tail;
 - `NotAMeasurement`: `synchronous_commit` or `fsync` is off (the target is about the flush at each
-  commit), or the run offered less than 200 a second;
+  commit), or the run offered less than 200 a second, or it was interrupted, or it included writes the
+  product refuses (`--refused-share`, used by the continuous integration job to undo transactions);
 - `NoData`.
 
 ### `max`: a closed loop
@@ -148,14 +182,26 @@ The holders (`--holder`):
 
 **What the fault means for the committer.** There is one committer at a site, and every write passes
 through it, so the committer's own transaction is the holder. What can freeze it is a stuck call to the
-database (`stall`: the server ends the session and the committer's batch fails, every caller in it with
-the error, and the committer goes on) or code that never returns (`hang`: the server ends the session
-too, but the committer is waiting for the code, and every write behind it waits, for as long as the
-code does, with no error to the callers and no retryable failure at the lock timeout, since they wait
-in the queue and not on a lock). Another process holding the counter (`idle`, `suspend`) makes the
-committer's batches fail with the retryable error, each after the lock timeout. Only the first kind is
-in the design's timeouts. The numbers of a `hang` run show the cost of the second, which a committer
-needs a deadline of its own for; see "What the numbers choose" below.
+database (`stall`: the server ends the session; the caller whose transaction was running hears the
+server's own error, every other caller of that batch hears the retryable `CounterUnavailableException`
+with that error inside it, and the committer goes on with the next batch) or code that never returns
+(`hang`: the server ends the session too, but the committer is waiting for the code, and every write
+behind it waits, for as long as the code does, with no error to the callers and no retryable failure at
+the lock timeout, since they wait in the queue and not on a lock). Another process holding the counter
+(`idle`, `suspend`) makes the committer's batches fail with the retryable error, each after the lock
+timeout. Only the first kind is in the design's timeouts. The numbers of a `hang` run show the cost of
+the second, which a committer needs a deadline of its own for; see "Before the single committer may be
+chosen" below.
+
+**What each caller of a failed batch hears.** A transaction that throws is undone alone and its caller
+hears its own exception, and no one else does. A batch that cannot go on before its commit is attempted
+(the counter cannot be taken, a savepoint cannot be rolled back, the connection is lost) committed
+nothing: every caller taken into it hears `CounterUnavailableException`, retryable, with the first
+error inside it, whether its own transaction had been kept, refused or not yet run (a refusal is
+computed from the writes of earlier members that did not commit, so it is not a truth to deliver). The
+one exception is the caller whose own transaction threw the error that ended the batch, who hears it.
+A commit that throws is told to every caller as it is, since its outcome may be unknown and a write
+whose outcome is unknown is not safe to try again.
 
 **On each platform.** `suspend` suspends the child with `NtSuspendProcess` on Windows, which is the
 path that was run while the tool was written, and with `SIGSTOP` and `SIGCONT` (`kill`, from libc) on
@@ -197,8 +243,44 @@ timeout or more (the longest seen was three times it, with several writers waiti
 design's sentence, that a request which cannot take the counter within the timeout fails, holds for
 each wait and not for the sum; the report shows the longest.
 
+A lock timeout of zero turns `lock_timeout` off, and a wait for the counter then ends at the statement
+timeout (SQLSTATE 57014), which is **not** mapped to the retryable error: a caller sees the provider's own
+exception. Do not set it to zero where the retryable error is wanted.
+
 The startup parameters need a server or a pooler that accepts them: PgBouncer in transaction mode
 refuses unknown startup parameters unless it is told to ignore them.
+
+**Two pools.** The writer connections and the reader connections have different connection strings
+(the writer's carries `lock_timeout` and `statement_timeout`, which a long consistent read must not
+have), and Npgsql keeps one pool for each string. A process may therefore open up to twice the pool's
+bound, and the server's `max_connections` must allow both. The tool's `--connections` is the bound of
+**each** of the two pools; it reads `max_connections` and the reserved connections before it creates
+anything, prints what it found, takes the largest bound that fits (at most 64) when none is asked for,
+and refuses a bound the server cannot have, naming the largest that fits (the tool itself holds six more
+connections).
+
+### Do the timeouts cut work the product does legitimately?
+
+Every transaction of the product (everything that goes through `ISequenceAllocator`) runs on a writer
+connection, which carries all the timeouts; reads (`Read`, `ReadConsistent`) and the creation of the
+schema run on reader connections, which carry the idle-in-transaction limit, the keepalives and
+`tcp_user_timeout` but no statement timeout. Read from the code, for each path that uses a connection
+for a statement that could run past 30 seconds, or sit idle in a transaction for 30 seconds:
+
+| Path | Where | What could be cut | What was done |
+|---|---|---|---|
+| Pruning a stream's change log (retention) | `SiteService.Retention.cs` (`PruneStream`), `SiteDataAccess.PruneChanges` | One `DELETE` of the whole prefix below the line. A log that has gone unpruned for long (at 200 changes a second, 17 million a day) holds millions of rows below it, and one statement over them can pass 30 s on a writer connection and end the whole retention transaction. | **Cut clearly; fixed.** The prefix is removed in statements of at most 10,000 rows, each ending at the sequence of the last row of its chunk; the same rows go. A test (`PruneChangesTests`) shows more than one statement, none over 10,000 rows, and the rest of the log left. |
+| Loading a seed; re-projecting after a release | `SiteService.Seed.cs` (`LoadSeedTransaction`), `SiteService.Projections.cs` (`ReprojectTransaction`), `Reprojection.Store` | Each table is read whole in one `SELECT` on a writer connection, then every projection is computed in the process with the transaction open, then stored. A statement could pass 30 s only for a table of many gigabytes; the computation between the last read and the first store sits idle in the transaction, for a time that grows with the size of the site. | **Arguable; left.** Neither is likely to pass 30 s on the site this product is for, but a seed is a whole site, and its size is the owner's to know. If one can, the load needs a limit of its own, which is a decision about the product's port for writers (a transaction would have to say so), not about a setting. |
+| Applying a batch of replicated changes | `Apply/ReceiveTransaction.cs` | One transaction per batch: each change is judged with short statements and an in-process judgement between them. The batch is bounded by the protocol. Re-judging the buffer and refreshing the activity read whole tables (as the derived-data jobs do). | **Arguable; left**, for the same reason as the whole-table reads above. |
+| Purging an entity; activity audit retention; collecting chunks; the embedding reconciler | `SiteService.Retention.cs`, `Writes.Purge.cs`, `SiteService.Derived.cs` | Many short statements in one transaction, with nothing between them but in-process work. There is no limit on a whole transaction (there is no `transaction_timeout` set), so a long one is not cut; it holds the exclusion for its whole length, which is another matter. | None cut. |
+| Restore from a backup; adoption; the open check | `SiteService.Restore.cs` | A few small statements. The backup itself is the database's own tool and does not use the product's connections. | None cut. |
+| Creating the schema | `EfSiteStore.CreateSchema` | One statement a table, on a reader connection, which has no statement timeout. | None cut. |
+| Exporting a seed; serving a peer's request for changes | `SiteService.Seed.cs` (`ExportSeed`), `SiteService.Exchange.cs`, on `ReadConsistent` | Reader connections: no statement timeout. The idle limit applies, and in-process work after the last read and before the transaction ends (building the seed's rows) sits idle in the transaction; a gap over 30 s ends the session and the export fails with a connection error. | **Arguable; left**, as the seed load above. |
+
+Nothing in a transaction waits for anything outside the database (a peer, an inference service, a file,
+the user): the only waits are for the server, so the idle limit can be met by a transaction that does
+its in-process work between statements and no more. A write that hashes a password does it under the
+exclusion (`Writes.Access.cs`): a cost to the exclusion of a few tenths of a second, not a timeout.
 
 ## Running it on another host
 
@@ -261,6 +343,10 @@ Windows may ask before it runs a file it has not seen.
 - **The server's settings as they will be in service.** `synchronous_commit` and `fsync` must be `on`
   (their defaults); a run with either off is reported as not a measurement of the target. Do not
   change the server to suit the tool.
+- **A `max_connections` that allows the tool's two pools.** The tool reads it before it creates
+  anything, prints what it found and the bound it uses for each pool (45 where `max_connections` is the
+  default 100), and refuses a `--connections` the server cannot have. If the production server is set
+  higher, run at its own setting and say so.
 - **A role that may create a database** (`CREATEDB`; it need not be a superuser). The tool creates a
   database of its own with a random name, `alexandria_load_<hex>`, works only there and drops it at the
   end. It needs a few hundred megabytes free on the data drive while it runs.
@@ -288,11 +374,13 @@ Windows may ask before it runs a file it has not seen.
 
 ### The commands
 
-Make an empty directory, change into it, and run these **one after another, never at the same time**.
-Each takes the design's target as its default (200 a second for 60 seconds, after 5 seconds of warm-up),
-so nothing but the mechanism and the mode is named. Put the drive and the machine in the label, between
-quotes, so that it travels with every report. On Windows the file is `counter-load.exe`; on Linux it is
-`./counter-load`.
+Make an empty directory, **copy the file into it, change into it**, and run these from there **one after
+another, never at the same time**. A shell does not look for a program in the directory it is in, so the
+file is called by its path: `.\counter-load.exe` in PowerShell, `./counter-load` in `sh`. (The commands
+below are written `counter-load`; write the one that suits.) Each takes the design's target as its
+default (200 a second for 60 seconds, after 5 seconds of warm-up), so nothing but the mechanism and the
+mode is named. Put the drive and the machine in the label, between quotes, so that it travels with every
+report.
 
 | Mode, mechanism | The command | About |
 |---|---|---|
@@ -309,11 +397,16 @@ quotes, so that it travels with every report. On Windows the file is `counter-lo
 | `fault`, committer, stalled holder | `counter-load fault --mechanism committer --holder stall --label "<label>" --json fault-committer-stall.json` | 1 minute |
 | `fault`, committer, hung holder | `counter-load fault --mechanism committer --holder hang --label "<label>" --json fault-committer-hang.json` | 1 to 2 minutes |
 
-Save what each command prints as well as the file it writes: add `| tee rate-rowlock.txt` in `sh`, or
-`| Tee-Object rate-rowlock.txt` in PowerShell, to the end of the command, with the name of the run.
-The whole set takes about twenty minutes. If a run is interrupted (Ctrl+C), the tool drops its database
-before it exits; if it is killed, it said at the start which database it made (`alexandria_load_...`),
-and that one is to be dropped by hand.
+Save what each command prints as well as the file it writes. The tool prints its report on standard
+output and the name of the database it works in, and every failure message, on standard error, so
+join the two: add `2>&1 | tee rate-rowlock.txt` in `sh`, or `2>&1 | Tee-Object rate-rowlock.txt` in
+PowerShell, to the end of the command, with the name of the run. **Piping through `tee` hides the
+tool's exit status**, so where this page says the exit status, read the line it names instead (the
+`Fault verdict:` line, and the `Change log checked:` line, which says `ORDER BROKEN` if a run failed
+for that). The whole set takes about twenty minutes. If a run is interrupted (Ctrl+C), the tool drops
+its database before it exits; a second Ctrl+C ends it after one last try at the drop. If it is killed,
+it said at the start which database it made (`alexandria_load_...`), and that one is to be dropped by
+hand; if the drop at the end fails, the message names it.
 
 ### Where the report lands
 
@@ -344,21 +437,23 @@ Read the end of each report; the files hold the same as the text.
 
 | Run | Pass | Where to see it |
 |---|---|---|
-| `rate` | the verdict is `TargetMet`: 200 commits a second sustained (at least 99% of them, 198), the 99th percentile of the wait for the counter under 50 ms, and no write failed | The line `Verdict against the target:`, then its reasons; in the JSON, `verdict.verdict`. The exit status is 0 whatever the verdict, since a miss is a result and not a failure of the tool. |
-| `rate`, not valid | `NotAMeasurement` is neither pass nor fail: `synchronous_commit` or `fsync` was off, or the run offered less than 200 a second. Put it right and run it again. | The same line and the notes marked `**`. |
-| `fault` | the line `Fault verdict: writes resumed within the timeouts.` and the exit status 0; the writes that waited failed with `retryable: CounterUnavailable` at about the lock timeout, and the timeouts allowed 36 s (the idle-in-transaction timeout, the lock timeout and a second) | The `Fault verdict:` line; in the JSON, `failed` is false and `fault.resumedWithinBound` is true. |
+| `rate` | the verdict is `TargetMet`: 200 commits a second sustained (at least 99% of them, 198), the 99th percentile of the wait for the counter under 50 ms, no write failed and none was left without an answer | The line `Verdict against the target:`, then its reasons; in the JSON, `verdict.verdict`. The exit status is 0 whatever the verdict, since a miss is a result and not a failure of the tool. |
+| `rate`, not valid | `NotAMeasurement` is neither pass nor fail: `synchronous_commit` or `fsync` was off, or the run offered less than 200 a second, or was interrupted. Put it right and run it again. | The same line and the notes marked `**`. |
+| `fault` | the line `Fault verdict: writes resumed within the timeouts.`; the writes that waited failed with `retryable: CounterUnavailable` at about the lock timeout, and the timeouts allowed 36 s (the idle-in-transaction timeout, the lock timeout and a second). For the committer the waiters must also **fail retryably at about the lock timeout**: waiters that sat in the queue with no error until the holder ended (a `stall` run, as the first reading shows) are not a pass of the design's sentence, whatever the verdict line says. | The `Fault verdict:` line; in the JSON, `failed` is false and `fault.resumedWithinBound` is true; the `errors by kind` of the writes in flight during the fault. |
+| every run | `Change log checked:` says the sequences have no gap and no repeat and the HLCs never fall, and the count of changes fits the writes told committed. A run that says `ORDER BROKEN` has failed, and is a finding about the mechanism, whatever its figures. | The `Change log checked:` line; in the JSON, `order.ok`. |
 | `max` | nothing: it judges nothing. It says how many commits a second each mechanism can sustain, and how the wait grows with the writers. | The table and `Highest sustained rate`. |
 
 `fault` with `--holder hang` is **expected to fail for the single committer**, and the failure is a
-finding and not a fault of the run: see "What the numbers choose", point 4.
+finding and not a fault of the run: see "Before the single committer may be chosen".
 
 ### What the results choose
 
 Read the two `rate` verdicts and the `fault` verdicts together, by the rules under "What the numbers
 choose" below. In short: if the row lock is `TargetMet` and its `idle`, `suspend` and `stall` faults
 resume within the timeouts, **the row lock stays and nothing is built**. If the row lock misses and the
-committer is `TargetMet` with its `idle`, `suspend` and `stall` faults resuming, the committer is the
-choice, with the work that point 4 names. If both miss, read the table of the parts of the write (the
+committer is `TargetMet` with its `idle`, `suspend` and `stall` faults resuming, the committer is a
+candidate, and **may be chosen only once the work under "Before the single committer may be chosen" is
+done**. If both miss, read the table of the parts of the write (the
 part under the exclusion and the time from its end to the answer) before choosing anything, as point 2
 says: the cost may be in the product's write and not in the mechanism.
 
@@ -379,7 +474,8 @@ in the report, so that two runs can be compared.
 | `--sources` | 32 | the pages the bulky writes publish generations of |
 | `--lock-timeout`, `--statement-timeout`, `--idle-timeout` | 5 s, 30 s, 30 s | the product's timeouts |
 | `--batch-limit` | 32 | the most transactions the committer runs in one database transaction |
-| `--connections` | 64 | the pool's size, which bounds the writes in flight |
+| `--connections` | the largest that fits, at most 64 | the bound of **each** of the product's two pools (writers and readers), so up to twice that many connections, and the tool's own six more; it is read against the server's `max_connections` and a bound the server cannot have is refused. The writer pool bounds the writes in flight |
+| `--refused-share` | 0 | the share of writes the product refuses (an audit event with no action), so that transactions are undone as often; for the continuous integration job, which makes the run not a measurement of the target |
 | `--isolation` | `database` | `database` or `schema` |
 | `--holder` | `idle` | `fault`: `idle`, `suspend`, `stall` or `hang` |
 | `--fault-after`, `--after-resume`, `--max-wait`, `--hold-limit` | 5 s, 5 s, 120 s, 90 s | `fault`: when the holder starts, how long to go on after writes resume, when to give up, when `hang` lets go |
@@ -416,16 +512,49 @@ in the report, so that two runs can be compared.
    round trips it makes is a cost of the product's write, and the committer shares it: the committer
    runs those parts one after another too. What the committer saves is the flush, shared by a batch.
 3. **Run the same under the committer.** If it meets the target where the row lock missed it, and the
-   `stall` and `idle` fault runs resume within the timeouts, the committer is the choice. Its `max`
-   curve shows where a batch pays: with one writer a batch is one write and it costs the hand-over
-   without saving a flush.
-4. **A `hang` run decides what the committer needs besides.** The committer's `hang` result is a
-   failure by construction: a stopped transaction stops every write, and the server's timeouts cannot
-   return its code. If the numbers choose the committer, it needs a deadline on the code it runs
-   (which needs a clock, and so an injected one, and a deadline for what it runs) before the
-   design's fault test can be met, and the specification suite and the fuzzer are brought to it then:
-   the suite's race tests rely on two transactions interleaving, which a committer never does, and the
-   fuzzer's races must be recast as orders of queueing.
+   `stall` and `idle` fault runs resume within the timeouts **with the waiters failing retryably at about
+   the lock timeout**, the committer is a candidate. Judge it on the whole write as well as on the wait
+   (see "What the wait leaves out for the committer"). Its `max` curve shows where a batch pays: with one
+   writer a batch is one write and it costs the hand-over without saving a flush.
+4. **A `hang` run decides what the committer needs besides.** The committer's `hang` result is a failure
+   by construction: a stopped transaction stops every write, and the server's timeouts cannot return its
+   code.
+
+## Before the single committer may be chosen
+
+Nothing selects the single committer: the row lock is the default, and the figures above are what would
+change that. **The committer is not fit to be chosen as it stands.** Each of these must be done first,
+and none of them is done:
+
+- **A deadline for each transaction it runs.** Code that never returns (a stuck `Prepare` or
+  `UnderExclusion`) stops every write at the site for as long as it does, with no error to the callers,
+  and disposing the store waits for it too. The server's timeouts end the session but cannot return the
+  code. The committer needs a deadline for each transaction from an injected `TimeProvider` (the
+  committer reads no clock of its own); on expiry it closes the batch's connection, every caller of the
+  batch hears the retryable error, and it goes on with a fresh connection. (A transaction that calls
+  `Run` from inside its own part, which would wait for itself, is refused at once; that half is done.)
+- **A deadline for a request from when it is queued, and a bound on the queue.** `lock_timeout` applies
+  only to the batch's own statement that takes the counter. A caller waits in the queue behind every
+  batch ahead of it for as long as they take, with no error and no limit, and under overload the queue
+  grows without limit (the first reading shows more than 6,000 writes left unanswered). The design says a request
+  that cannot take the counter in time fails with a retryable error; under the committer it must fail at
+  its own deadline, and a full queue must refuse at once.
+- **How a whole request is bounded.** `lock_timeout` bounds each wait for a lock and not the request
+  (see above), under both mechanisms; PostgreSQL 19's `transaction_timeout` could bound a whole
+  transaction. Which of these is the design's sentence is a decision for the owner of the design, and
+  the committer's queue wait is on top of it.
+- **The specification suite and the fuzzer are brought to it.** The suite's race tests rely on two
+  transactions interleaving, which a committer never does, and the fuzzer's races must be recast as
+  orders of queueing.
+
+Two things to know besides. **One committer per site** means one per store, and a site's web process and
+its worker each have their own against the one database: each batch takes the counter row's lock, so two
+committers are two writers under the same exclusion and the order holds, contending on the row as
+row-lock writers do. And **the order of locks** is for P0-19: the committer takes the counter before any
+other lock, because the counter is taken as a batch begins, which is the reverse of the design's order
+(advisory locks first, then the counter) once a write takes an advisory lock (none does yet); another
+connection that takes an advisory lock and then the counter could deadlock with it. P0-19 decides this
+for both mechanisms.
 
 The first pull request's tests show that both mechanisms take sequences and HLCs in the order the
 writes ran and keep one write's failure to itself; the numbers are what the owner's run adds.
@@ -433,10 +562,13 @@ writes ran and keep one write's failure to itself; the numbers are what the owne
 ## A first reading, on the development machine
 
 **These figures are not the deciding ones.** They were taken on the development machine, with the
-tool built in the Release configuration, on 27 November 2026, to show that every mode works for both
-mechanisms and what a report holds. The reference machine's processor and drive are not these, and
-the counter's wait is bound by the drive's flush more than by the processor (see "Which numbers
-decide, and which do not"). The deciding figures are the owner's run, above.
+tool built in the Release configuration, on 27 November 2026, from the code as it stands after the
+review of the first pull requests (the figures of the first version of this section were taken before
+the fixes, with a tool that left failed and unanswered writes out of its percentiles, and are replaced
+by these). They show that every mode works for both mechanisms and what a report holds. The reference
+machine's processor and drive are not these, and the counter's wait is bound by the drive's flush more
+than by the processor (see "Which numbers decide, and which do not"). The deciding figures are the
+owner's run, above.
 
 **What it was taken on.**
 
@@ -444,63 +576,75 @@ decide, and which do not"). The deciding figures are the owner's run, above.
 - The server: the official PostgreSQL 19.0 image, by the digest the continuous integration job pins,
   in a container under Docker Desktop, published on `127.0.0.1` only, with the server's default
   settings: `synchronous_commit` on, `fsync` on, `wal_sync_method` `fdatasync`, `shared_buffers`
-  128 MB, `max_connections` 100. The tool ran on the same machine, outside the container.
+  128 MB, `max_connections` 100. The tool ran on the same machine, outside the container, and bounded
+  each of its two pools at 45 connections, which is what `max_connections` of 100 allows.
 - The drive: the container's data directory sits inside Docker Desktop's virtual disk, a file
   (`docker_data.vhdx`) on a consumer NVMe solid-state drive of the machine. So a flush from the server
   goes through the container's virtual disk to that file, which is not the way a server on the
   reference machine will reach its drive, and the flush time of the drive itself is not separated
   from that of the virtualisation in these figures.
-- Nothing else of note was running, and the runs were taken one after another.
+- Nothing else of note was running, and the runs were taken one after another. **The figures move
+  from run to run on this machine more than the differences between the mechanisms do**: the same
+  `rate` run at 50 a second, taken a second time after twenty-five minutes of heavy writing in the same
+  session, had a 99th percentile of the wait of 2.0 s for the row lock and 4.6 s for the committer
+  (the 99th percentile of the commit and its flush alone was 1.8 s), where the run below, taken a few minutes later,
+  had 83 ms and 69 ms. A flush that stalls for seconds is what a virtual disk under a long load does.
+  Read the shape and not the digits.
 
 **`rate`, 200 a second for 60 seconds after 5 seconds of warm-up.** Neither mechanism kept up, so
-both missed the target by a wide margin, and the waits are the queue that grew through the whole run:
+both missed the target by a wide margin, and the waits are the queue that grew through the whole run.
+The percentiles count every write scheduled in the window: those that failed at the time they failed
+and those without an answer at the time the run ended.
 
-| Mechanism | Commits a second | Wait for the counter, 50th | 99th | Failed | Verdict |
-|---|---|---|---|---|---|
-| Row lock | 55.8 | 38.6 s | 63.6 s | 2234 (the pool's wait for a connection timed out) | `TargetMissed` |
-| Single committer | 69.3 | 37.8 s | 61.4 s | 0 (6421 unanswered at the end) | `TargetMissed` |
+| Mechanism | Commits a second | Wait for the counter, 50th | 99th | Failed | Unanswered | Verdict |
+|---|---|---|---|---|---|---|
+| Row lock | 40.5 | 52.2 s | 61.7 s | 2939 (the pool's wait for a connection timed out) | 6042 | `TargetMissed` |
+| Single committer | 69.9 | 42.8 s | 63.1 s | 0 | 6708 | `TargetMissed` |
 
 **`rate`, 50 a second (a run at a rate that both kept up with, not the target and so
 `NotAMeasurement`), to show the waits when there is no backlog:**
 
 | Mechanism | Commits a second | Wait, 50th | 99th | 99.9th | Part under the exclusion, 50th | From its end to the answer, 50th and 99th |
 |---|---|---|---|---|---|---|
-| Row lock | 50.1 | 2.1 ms | 119 ms | 364 ms | 6.0 ms | 4.3 ms, 10.5 ms |
-| Single committer | 50.0 | 2.3 ms | 52 ms | 79 ms | 5.7 ms | 5.1 ms, 37.4 ms |
+| Row lock | 50.1 | 2.3 ms | 83 ms | 202 ms | 6.1 ms | 4.1 ms, 6.2 ms |
+| Single committer | 50.0 | 2.6 ms | 69 ms | 112 ms | 6.0 ms | 5.2 ms, 46 ms |
 
 **`max`**, commits a second at 1, 2, 4, 8, 16 and 32 writers:
 
 | Mechanism | 1 | 2 | 4 | 8 | 16 | 32 | Highest |
 |---|---|---|---|---|---|---|---|
-| Row lock | 70.5 | 77.7 | 73.7 | 66.9 | 67.0 | 65.1 | 77.7, with 2 writers |
-| Single committer | 69.6 | 77.7 | 62.2 | 45.7 | 61.5 | 79.3 | 79.3, with 32 writers |
+| Row lock | 61.9 | 67.7 | 66.1 | 59.1 | 54.7 | 53.1 | 67.7, with 2 writers |
+| Single committer | 57.1 | 58.6 | 71.5 | 66.7 | 67.2 | 70.7 | 71.5, with 4 writers |
 
-**What these show, and no more.** Here both mechanisms top out at about 70 to 80 commits a second, and
-one writer alone reaches 70: a write takes about 11 to 14 ms from start to answer, of which about 6 ms
+**What these show, and no more.** Here both mechanisms top out at about 60 to 70 commits a second, and
+one writer alone reaches 60: a write takes 13 to 15 ms from start to answer, of which about 6 to 7 ms
 is the part under the exclusion (the product's own round trips) and about 4 to 5 ms is the commit and
 its flush. A mechanism can hold the exclusion for no less than the part under it, and the committer
 runs those parts one after another too, so it does not do better than the row lock here: what it saves
-is the flush, shared by a batch, which is the smaller part. Where it did better (the 50 a second run,
-and under overload) the gain was in the tail. Whether the flush is the larger part on the reference
-machine (on a slower drive it would be), and so whether the committer pays there, is for the owner's
-run to say.
+is the flush, shared by a batch, which is the smaller part. The committer's gain, where there is one,
+is in the tail and under overload, where it has no connection per write to run out of. Whether the
+flush is the larger part on the reference machine (on a slower drive it would be), and so whether the
+committer pays there, is for the owner's run to say.
 
 **`fault`**, with the design's timeouts (lock timeout 5 s, idle-in-transaction timeout 30 s, so that
 writes must resume within 36 s), writers at 20 a second, a holder taking the counter 5 s into the run:
 
 | Mechanism | Holder | No write committed for | Within 36 s | What the waiting writers got |
 |---|---|---|---|---|
-| Row lock | idle | 30.0 s | yes | 315 failed with the retryable error (median 8.7 s from schedule, longest 15.5 s); 286 committed after the session ended |
-| Row lock | suspended | 30.0 s | yes | 315 failed, as above |
-| Row lock | stalled, hung | 30.0 s | yes | 310 failed, the rest committed; for the row lock `hang` is the same as `stall`, since nothing in the process holds more than the database session |
-| Single committer | idle | 30.5 s | yes | 129 failed with the retryable error (median 13.4 s, longest 20.2 s: each batch failed after its own lock timeout); 480 committed after the session ended |
-| Single committer | suspended | 30.7 s | yes | 129 failed, as above |
-| Single committer | stalled | 30.7 s | yes | the stalled write failed with the server's error that its session was ended (not the retryable error); 614 others waited in the queue, with no error, for 19.8 s at the median and 30.0 s at most, and committed |
-| Single committer | hung | 90.5 s | **no** | no write failed; 1810 waited, 55 s at the median, and committed when the tool let the holder go at its hold limit of 90 s. The tool exited with status 1, by design |
+| Row lock | idle | 30.0 s | yes | 220 failed with the retryable error (median 10.6 s from schedule, longest 18.4 s); 381 committed after the session ended |
+| Row lock | suspended | 30.0 s | yes | 220 failed, as above |
+| Row lock | stalled, hung | 30.0 s | yes | 215 failed, the rest committed; for the row lock `hang` is the same as `stall`, since nothing in the process holds more than the database session |
+| Single committer | idle | 30.4 s | yes | 129 failed with the retryable error (median 13.4 s, longest 20.2 s: each batch failed after its own lock timeout); 478 committed after the session ended |
+| Single committer | suspended | 30.4 s | yes | 129 failed, as above |
+| Single committer | stalled | 30.5 s | yes | **no writer failed**: the 610 in flight waited in the queue, with no error, for 18.3 s at the median and 30.1 s at most, and committed once the committer went on. That is the committer's missing deadline for a request, below, and not the retryable failure at the lock timeout that the design describes |
+| Single committer | hung | 90.7 s | **no** | no write failed; 1814 waited (56.9 s at the median) and committed when the tool let the holder go at its hold limit of 90 s. The tool exited with status 1, by design |
 
 In every case that ended without the holder's code, the server ended the holder's session at the
-idle-in-transaction timeout (30.1 s after it took the counter), whether it was idle or its process was
-suspended by the operating system. **A holder whose network path is cut without a close was not
-run** (see "The modes"). The published Windows single file was run for `rate` and for `fault` with a
-suspended holder (which starts a copy of the same file as the holder), and it behaved as the build from
-source does.
+idle-in-transaction timeout (30.0 to 30.1 s after it took the counter), whether it was idle or its
+process was suspended by the operating system. **A holder whose network path is cut without a close was
+not run** (see "The modes"). Every one of these runs read the change log back afterwards: the
+sequences have no gap and no repeat, the HLCs never fall, and the number of changes fits the writes
+told committed (exactly, in the `rate` and `max` runs that answered every write). The published Windows
+single file was run for `rate` (also with `--isolation schema` into a database that already held a
+table) and for `fault` with a suspended holder (which starts a copy of the same file as the holder), and
+it behaved as the build from source does.

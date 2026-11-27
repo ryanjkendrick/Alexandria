@@ -42,6 +42,28 @@ public sealed class WriteRecord
     /// <summary>The wait for the counter, measured from the moment the allocator was handed the transaction.</summary>
     public double WaitFromEntryMs => ToMs(ExclusionStart - Entered - InPrepare);
 
+    /// <summary>
+    /// The tick at which the write stopped, whatever became of it: its answer or its error, or, if it has
+    /// neither, the tick the run ended at, which is as long as it is known to have waited.
+    /// </summary>
+    public long StoppedAt(long runEnd) => Completed == 0 || Outcome == WriteOutcome.Pending ? runEnd : Completed;
+
+    /// <summary>
+    /// The wait for the counter from the scheduled time of a write whatever became of it, so that a
+    /// percentile of waits can only be too low if the run is too short and never because the slowest writes
+    /// were left out: a write that reached the exclusion waited until it did; one that failed first waited
+    /// until it failed; one never answered waited until the run ended.
+    /// </summary>
+    public double WaitFromScheduleAt(long runEnd) =>
+        Reached ? WaitFromScheduleMs : Math.Max(0, ToMs(StoppedAt(runEnd) - Scheduled - InPrepare));
+
+    /// <summary>As <see cref="WaitFromScheduleAt"/>, from the moment the allocator was handed the transaction (from the schedule if it never was).</summary>
+    public double WaitFromEntryAt(long runEnd) =>
+        Reached ? WaitFromEntryMs : Entered == 0 ? WaitFromScheduleAt(runEnd) : Math.Max(0, ToMs(StoppedAt(runEnd) - Entered - InPrepare));
+
+    /// <summary>The whole write from its scheduled time to its answer, its error, or the end of the run.</summary>
+    public double TotalAt(long runEnd) => Math.Max(0, ToMs(StoppedAt(runEnd) - Scheduled));
+
     /// <summary>How late the tool began to issue the write: a check on the tool, not on the system measured.</summary>
     public double IssueLatenessMs => ToMs(Issued - Scheduled);
 
@@ -64,6 +86,9 @@ public enum WriteKind
 {
     Small,
     Bulky,
+
+    /// <summary>A write the product refuses, which is undone: it commits nothing.</summary>
+    Refused,
 }
 
 public enum WriteOutcome

@@ -58,6 +58,16 @@ public static class TextReport
             Fault(line, fault);
         }
 
+        if (report.Order is { } order)
+        {
+            line(string.Empty);
+            var count = order.ChangesAfter - order.ChangesBefore;
+            line(order.Ok
+                ? $"Change log checked: {order.ChangesAfter} changes, sequences 1 to {order.ChangesAfter} with no gap and no repeat, HLCs never falling; the run wrote {count} for {order.Committed} committed write(s)" +
+                    (order.Exact ? "." : $" ({order.Failed} failed and {order.Unanswered} unanswered may or may not have committed).")
+                : "Change log checked: ORDER BROKEN. " + string.Join(' ', order.Problems));
+        }
+
         line(string.Empty);
         if (report.Verdict is { } verdict)
         {
