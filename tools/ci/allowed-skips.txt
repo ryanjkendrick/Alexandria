@@ -1,4 +1,9 @@
 # Tests that may be reported as not executed for a reason other than the pending list.
 # One per line:  full test name prefix | reason
-# None today. Tests that need PostgreSQL will be listed here when they exist, and only for
-# the runner that has no database.
+#
+# The tests that exist only for PostgreSQL (P0-19). Each is skipped, with a reason that begins
+# "PostgreSQL:", where ALEXANDRIA_TEST_POSTGRES names no server, which on CI is the Windows runner
+# alone; this is the exception decision 12 said would need granting, granted by P0-19's brief for that
+# and nothing else. The Linux job has the server and fails if any of them is skipped there.
+Alexandria.Infrastructure.Tests.OnPostgreSql. | PostgreSQL: needs a server, which the Windows runner has not
+Alexandria.Replication.Tests.OnPostgreSql. | PostgreSQL: needs a server, which the Windows runner has not

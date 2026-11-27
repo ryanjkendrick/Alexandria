@@ -19,7 +19,8 @@ jobs:
   linux:
     name: Build and test (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The specification suite runs twice here, on SQLite and on PostgreSQL (P0-19).
+    timeout-minutes: 75
     services:
       postgres:
         # Official PostgreSQL 19 image, pinned by digest (tag kept for readers).
@@ -59,6 +60,32 @@ jobs:
         if: success() || failure()
         shell: pwsh
         run: ./tools/ci/check-test-results.ps1
+      # allowed-skips.txt excuses the tests that exist only for PostgreSQL, for the Windows runner, which
+      # has no server. This runner has one, so here not one of them may be skipped (P0-19).
+      - name: Check that no test for PostgreSQL was skipped on the runner that has it
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $offences = @()
+          foreach ($file in Get-ChildItem -Recurse -Filter '*.trx' -File | Where-Object { $_.Directory.Name -eq 'TestResults' }) {
+            [xml] $doc = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($result in $doc.SelectNodes("//*[local-name()='UnitTestResult']")) {
+              $outcome = $result.GetAttribute('outcome')
+              if ($outcome -eq 'Passed' -or $outcome -eq 'Failed') { continue }
+              $name = $result.GetAttribute('testName')
+              $node = $result.SelectSingleNode(".//*[local-name()='ErrorInfo']/*[local-name()='Message']")
+              $message = if ($null -ne $node) { $node.InnerText.Trim() } else { '' }
+              if ($message.StartsWith('PostgreSQL:', [System.StringComparison]::Ordinal) -or $name -match '\.OnPostgreSql\.') {
+                $offences += "${name}: $message"
+              }
+            }
+          }
+          if ($offences.Count -gt 0) {
+            Write-Host "::error::$($offences.Count) test(s) for PostgreSQL did not run on the runner that has the server:"
+            $offences | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          Write-Host 'Every test for PostgreSQL ran.'
       # The counter load tool (tools/counter-load, docs/implementation/counter-load.md) against the
       # PostgreSQL service above, for each mechanism of the sequence allocator: a short run at a low
       # rate, and fault runs in which a holder takes the counter and idles, is suspended by the
@@ -68,8 +95,8 @@ jobs:
       # the committer, a rollback to a savepoint inside a batch). Every run reads back the change log it
       # wrote and fails unless its sequences have no gap and its HLCs never fall. The step fails if the
       # tool fails or if writes do not resume within the timeouts; it never fails on the target, which a
-      # shared runner cannot measure. No xUnit test needs PostgreSQL. The step has a limit of its own so
-      # that a hang in it cannot take the rest of the job's time.
+      # shared runner cannot measure. The step has a limit of its own so that a hang in it cannot take the
+      # rest of the job's time.
       - name: Counter load tool against PostgreSQL
         timeout-minutes: 10
         env:
@@ -109,6 +136,17 @@ jobs:
         env:
           ALEXANDRIA_TEST_PROVIDER: reference
           ALEXANDRIA_IGNORE_PENDING: "1"
+        run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec."
+      # Gate 0 asks that every case passes on PostgreSQL too (decision 7). The specification suite runs
+      # again with the provider postgres against the service above: each site of each world on a database
+      # of its own, made and dropped by the harness, and a race on two threads (P0-19). No results file is
+      # written, so the checks of skipped tests above read only the run on SQLite; a pending case is
+      # skipped here as it is there. The step has a limit of its own, so that a hang in it cannot take the
+      # rest of the job's time.
+      - name: Specification tests against PostgreSQL
+        timeout-minutes: 45
+        env:
+          ALEXANDRIA_TEST_PROVIDER: postgres
         run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec."
       - name: Upload test results
         if: always()
