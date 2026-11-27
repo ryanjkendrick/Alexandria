@@ -36,6 +36,12 @@ public sealed record Weights
     /// <summary>The macros of round eight (<see cref="Generator"/>, "Shapes"): one of eleven short shapes per draw.</summary>
     public int Shapes { get; init; } = 6;
 
+    /// <summary>
+    /// The macros of round nine (<see cref="Generator"/>, "More shapes"). The fixed seeds draw none
+    /// (<see cref="FixedSeedRuns.Weights"/>) until they are chosen again, so that their histories stay as chosen.
+    /// </summary>
+    public int MoreShapes { get; init; } = 4;
+
     /// <summary>How many steps a history has before its final convergence.</summary>
     public int Steps { get; init; } = 60;
 
@@ -56,6 +62,7 @@ public sealed record Weights
         Family.Exchange => Exchange,
         Family.Races => Races,
         Family.Shapes => Shapes,
+        Family.MoreShapes => MoreShapes,
         _ => 0,
     };
 
@@ -90,6 +97,7 @@ public sealed record Weights
                 "Exchange" => weights with { Exchange = n },
                 "Races" => weights with { Races = n },
                 "Shapes" => weights with { Shapes = n },
+                "MoreShapes" => weights with { MoreShapes = n },
                 "Steps" => weights with { Steps = n },
                 "ConvergeEvery" => weights with { ConvergeEvery = n },
                 _ => throw new ArgumentException($"ALEXANDRIA_FUZZ_WEIGHTS names no family {kv[0]}."),
@@ -249,6 +257,7 @@ public sealed class Generator
         Family.Exchange => DrawExchange(),
         Family.Races => DrawRace(),
         Family.Shapes => DrawShape(),
+        Family.MoreShapes => DrawMoreShape(),
         _ => null,
     };
 
@@ -1218,6 +1227,153 @@ public sealed class Generator
         Add(new ExpungeStep(_next, origin, [revision.Sym]));
         Add(new PullStep(_next, Other(origin), origin, "InOrder", [ChangeOf(revision)], 0, 0, null, false, null));
         Add(new ClockChangeStep(_next, null, "Elapse", 31 * 86400, false, 0));
+        Settle();
+    }
+
+    // ---- More shapes: the macros of round nine ------------------------------------------------------
+
+    private Step? DrawMoreShape()
+    {
+        if (!_derivedSetUp)
+        {
+            SetUpDerived();
+            return null;
+        }
+
+        switch (N(4))
+        {
+            case 0:
+                SetBeforeItsGenerationAtARestore();
+                break;
+            case 1:
+                SetOfTheWinningTextAtARestore();
+                break;
+            case 2:
+                SetForChunksNoSiteCanSupply();
+                break;
+            default:
+                ExpungeStoppedByAFence();
+                break;
+        }
+
+        return null;
+    }
+
+    /// <summary>
+    /// D-4 step 9, then 6 (the frozen case C-035): a restored site replays its peer's set of a generation
+    /// before its own generation, which its backup predates; the set waits for the generation and is
+    /// applied when it arrives.
+    /// </summary>
+    private void SetBeforeItsGenerationAtARestore()
+    {
+        var site = Site();
+        var page = ShapePage(site);
+        Settle();
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, site, backup));
+        _backups.Add(backup);
+        var generation = ShapeGeneration(site, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
+        Settle();
+        var set = ShapeEmbeddings(Other(site), page, generation);
+        Settle();
+        Add(new RestoreBackupStep(_next, backup, Rejoin: true, Stop: true, Replace: true, Degraded: false, OffsetSeconds: null));
+        _instances[site == "A" ? 0 : 1]++;
+        Add(new PullStep(_next, site, Other(site), "InOrder", [ChangeOf(set), ChangeOf(generation)], 0, 0, null, false, null));
+        Add(new CompleteRestoreStep(_next, site));
+        Settle();
+    }
+
+    /// <summary>
+    /// D-4 step 9, not 7 (C-035): the generation published at both sites with differing text while cut
+    /// off; the origin's text wins, the other site embeds it; the origin, restored, replays the other
+    /// site's stream: its row of the other text comes first, and the set of the origin's text waits until
+    /// the origin's own generation replaces that row.
+    /// </summary>
+    private void SetOfTheWinningTextAtARestore()
+    {
+        var origin = Site();
+        var other = Other(origin);
+        var page = ShapePage(origin);
+        Settle();
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, origin, backup));
+        _backups.Add(backup);
+        Link(false);
+        ShapeGeneration(other, page, 1, ActiveConfiguration(), ["chunk why"]);
+        Add(new ClockChangeStep(_next, null, "Elapse", 1, false, 0));
+        var own = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk ex"]);
+        Link(true);
+        Settle();
+        var set = ShapeEmbeddings(other, page, own);
+        Settle();
+        Add(new RestoreBackupStep(_next, backup, Rejoin: true, Stop: true, Replace: true, Degraded: false, OffsetSeconds: null));
+        _instances[origin == "A" ? 0 : 1]++;
+        Add(new PullStep(_next, origin, other, "InOrder", [ChangeOf(set), ChangeOf(own)], 0, 0, null, false, null));
+        Add(new CompleteRestoreStep(_next, origin));
+        Settle();
+    }
+
+    /// <summary>
+    /// D-4 step 9, then 8 (C-106): a set for a generation whose chunks no site can supply waits; both sites
+    /// derive another text (the alert NoChunksWithRecordedHash); a newer generation replaces it, and the set
+    /// is discarded at step 8.
+    /// </summary>
+    private void SetForChunksNoSiteCanSupply()
+    {
+        var origin = Site();
+        var other = Other(origin);
+        var page = ShapePage(origin);
+        Settle();
+        var generation = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk ex"]);
+        Settle();
+        var set = ShapeEmbeddings(other, page, generation);
+        Link(false);
+        var atOrigin = new AddRevisionStep(_next, origin, Sym("r"), page.Sym, page.RevisionSym, [], true, "at the origin " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(atOrigin);
+        var atOther = new AddRevisionStep(_next, other, Sym("r"), page.Sym, page.RevisionSym, [], true, "at the other " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(atOther);
+        Add(new RunJobStep(_next, other, SiteJob.EmbeddingReconciler));
+        Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+        Add(new RunJobStep(_next, origin, SiteJob.ChunkCollection));
+        Add(new RunJobStep(_next, other, SiteJob.ChunkCollection));
+        Add(new ExpungeStep(_next, origin, [atOrigin.Sym]));
+        Add(new ExpungeStep(_next, other, [atOther.Sym]));
+        Link(true);
+        Add(new PullStep(_next, origin, other, "Through", [ChangeOf(set)], 0, 0, null, false, null));
+        Settle();
+        ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk zed"]);
+        ShapeGeneration(other, page, 1, ActiveConfiguration(), ["chunk double"]);
+        Settle();
+        ShapeGeneration(origin, page, 2, ActiveConfiguration(), ["chunk three"]);
+        Settle();
+    }
+
+    /// <summary>
+    /// X-7: an expunge of a project at a stale instance, raced against the exchange that tells it it is
+    /// retired (I-8), so that it fences itself between two purges; then the expunge issued again at the
+    /// site's current instance.
+    /// </summary>
+    private void ExpungeStoppedByAFence()
+    {
+        var site = Site();
+        var project = ShapeProject(site);
+        ShapePage(site, project);
+        ShapePage(site, project);
+        ShapePage(site, project);
+        Settle();
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, site, backup));
+        _backups.Add(backup);
+        Add(new RestoreBackupStep(_next, backup, Rejoin: true, Stop: false, Replace: false, Degraded: true, OffsetSeconds: null));
+        var index = site == "A" ? 0 : 1;
+        _instances[index]++;
+        var stale = site + "#" + (_instances[index] - 1).ToString(CultureInfo.InvariantCulture);
+        Add(new PullStep(_next, Other(site), site, "Everything", [], 0, 0, null, false, null));
+        var id = _next;
+        var pull = new PullStep(id, stale, Other(site), "Everything", [], 0, 0, null, false, null);
+        var expunge = new ExpungeStep(id + 1, stale, [project]);
+        Add(new RaceStep(id + 2, pull, expunge, 1 + N(2), N(1000)));
+        Add(new ExpungeStep(_next, site, [project]));
         Settle();
     }
 

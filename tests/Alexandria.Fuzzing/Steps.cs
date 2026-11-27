@@ -92,6 +92,9 @@ public enum Family
 
     /// <summary>The macros of round eight: short shapes of the review lists the other families do not reach.</summary>
     Shapes,
+
+    /// <summary>The macros of round nine (D-4 step 9, an expunge stopped part-way, an unknown purge), drawn apart so that the fixed seeds' histories stay as chosen.</summary>
+    MoreShapes,
 }
 
 // ---- Content ------------------------------------------------------------------------------------
