@@ -44,6 +44,16 @@ public abstract class SiteDatabase : IAsyncDisposable
 
     public abstract ValueTask DisposeAsync();
 
+    /// <summary>
+    /// Tells the database that a client connects to it with <paramref name="connectionString"/>, which may
+    /// differ from <see cref="ConnectionString"/> (a client adds its own settings). A provider whose clients
+    /// pool their connections closes the idle ones of each such string before it copies or drops the
+    /// database. The SQLite provider needs nothing.
+    /// </summary>
+    public virtual void ConnectsWith(string connectionString)
+    {
+    }
+
     public override string ToString() => Provider;
 }
 

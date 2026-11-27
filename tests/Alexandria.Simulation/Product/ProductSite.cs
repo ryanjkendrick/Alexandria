@@ -118,7 +118,16 @@ public sealed class ProductSite : ISiteProduct
     public static SiteDatabaseSettings SettingsOf(SiteDatabase database)
     {
         ArgumentNullException.ThrowIfNull(database);
-        return new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString);
+        var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString);
+        if (settings.Provider == SiteDatabaseProviders.PostgreSql)
+        {
+            // The store connects with the timeouts added to the string, one string for writers and one
+            // for readers, and pools each: the provider closes those pools before it copies or drops.
+            database.ConnectsWith(SiteDatabaseProviders.PostgreSqlConnection(settings, forWriters: true));
+            database.ConnectsWith(SiteDatabaseProviders.PostgreSqlConnection(settings, forWriters: false));
+        }
+
+        return settings;
     }
 }
 

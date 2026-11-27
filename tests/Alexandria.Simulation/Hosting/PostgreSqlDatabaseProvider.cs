@@ -22,10 +22,12 @@ namespace Alexandria.Simulation.Hosting;
 /// <b>Making, copying, dropping.</b> A new database is <c>CREATE DATABASE</c> from the server's default
 /// template, as a site's own database would be; the product makes its schema. A snapshot is
 /// <c>CREATE DATABASE ... TEMPLATE</c> of the database, and a restore the same of the snapshot. A
-/// template copy fails while any other session is connected to the template, so the connection strings
-/// this provider gives the product turn pooling off: a connection is open only while the product reads
-/// or writes, and the engine takes a backup between actions, when the instance has none open. Disposing
-/// a database drops it with <c>WITH (FORCE)</c>, which ends any session still on it.
+/// template copy fails while any other session is connected to the template, and the product pools its
+/// connections as a site does, so idle ones stay open between actions (engine.md, "For P0-19"). Every
+/// client names the connection strings it uses (<see cref="SiteDatabase.ConnectsWith"/>), and before a
+/// copy the provider closes the idle connections of each of those pools; the engine takes a backup
+/// between actions, when none is in use. Disposing a database closes them too and drops it with
+/// <c>WITH (FORCE)</c>, which ends any session still on it.
 /// </para>
 /// <para>
 /// <b>Leftovers.</b> A run that is killed drops nothing. The first time a process uses a server, the
@@ -35,10 +37,12 @@ namespace Alexandria.Simulation.Hosting;
 /// exits normally is dropped then.
 /// </para>
 /// <para>
-/// <b>Connections.</b> Without pooling, the product holds a connection only for one read or one
-/// transaction, so a world holds at most one for each action running (two in a race) and the
-/// provider's own administration a few more; a run of every test assembly at once stays far below the
-/// image's default <c>max_connections</c> of 100.
+/// <b>Connections.</b> Pooling is not turned off: a new connection for every read and transaction
+/// leaves a socket in TIME_WAIT each time, and a run of the suite exhausts the client's ephemeral ports
+/// (found on Windows, where they are held for two minutes). An idle pooled connection is closed after
+/// <see cref="IdleLifetimeSeconds"/>, so that only the worlds being run hold sessions, and a database's
+/// pools are closed when it is dropped; the image's default <c>max_connections</c> of 100 is then
+/// enough for a run of every test assembly at once.
 /// </para>
 /// </remarks>
 public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
@@ -54,6 +58,9 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
     /// <summary>How old a database of an earlier run must be before it is taken as left over.</summary>
     public static readonly TimeSpan LeftoverAge = TimeSpan.FromHours(6);
+
+    /// <summary>How long a pooled connection of a site may stay idle before it is closed.</summary>
+    public const int IdleLifetimeSeconds = 10;
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<Server>>> s_servers = new(StringComparer.Ordinal);
 
@@ -98,6 +105,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     public async Task<DatabaseSnapshot> Snapshot(SiteDatabase database)
     {
         var source = Require(database);
+        source.CloseIdleConnections();
         return new PostgreSqlSnapshot(await source.Server.CreateDatabase(template: source.DatabaseName));
     }
 
@@ -179,10 +187,14 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         {
             var administration = new NpgsqlConnectionStringBuilder(connectionString)
             {
-                // A few connections to the database the string names, for CREATE and DROP DATABASE only.
+                // Connections to the database the string names, for CREATE and DROP DATABASE only. The
+                // server makes and drops databases one at a time, so under a run's load a statement can
+                // wait long, and so can a request for one of these connections: both waits are generous.
                 Pooling = true,
-                MaxPoolSize = 4,
-                CommandTimeout = 120,
+                MaxPoolSize = 8,
+                ConnectionIdleLifetime = IdleLifetimeSeconds,
+                Timeout = 300,
+                CommandTimeout = 300,
             };
             var dataSource = NpgsqlDataSource.Create(administration.ConnectionString);
             try
@@ -198,8 +210,10 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                     $"{now.UtcDateTime.ToString(StampFormat, CultureInfo.InvariantCulture)}_{Random.Shared.Next():x8}");
                 var site = new NpgsqlConnectionStringBuilder(connectionString)
                 {
-                    // See the remarks of the provider: a template copy needs the source free of sessions.
-                    Pooling = false,
+                    // See the remarks of the provider.
+                    Pooling = true,
+                    ConnectionIdleLifetime = IdleLifetimeSeconds,
+                    ConnectionPruningInterval = Math.Min(5, IdleLifetimeSeconds),
                 };
                 var server = new Server(dataSource, site, run);
                 await server.DropLeftovers(now);
@@ -230,7 +244,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             {
                 throw new InvalidOperationException(
                     $"The database {template} could not be copied because sessions are connected to it: a snapshot is taken "
-                    + "while no instance holds a connection (the provider's connection strings have no pool).",
+                    + "between actions, when no instance has a connection in use; a client that connects with a string it did "
+                    + "not name (SiteDatabase.ConnectsWith) keeps its idle connections open.",
                     e);
             }
 
@@ -310,6 +325,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     /// <summary>One database this provider made, dropped when it is disposed.</summary>
     private sealed class PostgreSqlDatabase(Server server, string name, string connectionString) : SiteDatabase
     {
+        private readonly ConcurrentDictionary<string, byte> _clients = new(StringComparer.Ordinal) { [connectionString] = 0 };
         private int _disposed;
 
         public Server Server { get; } = server;
@@ -320,10 +336,27 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
         public override string ConnectionString { get; } = connectionString;
 
+        public override void ConnectsWith(string connectionString)
+        {
+            ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
+            _clients[connectionString] = 0;
+        }
+
+        /// <summary>Closes the idle connections of every pool a client named; one in use is closed when it is returned.</summary>
+        public void CloseIdleConnections()
+        {
+            foreach (var client in _clients.Keys)
+            {
+                using var connection = new NpgsqlConnection(client);
+                NpgsqlConnection.ClearPool(connection);
+            }
+        }
+
         public override async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
+                CloseIdleConnections();
                 await Server.Drop(DatabaseName);
             }
         }
