@@ -159,12 +159,14 @@ internal sealed partial class SiteLogic
         }
 
         var held = stubs.Where(s => !accounted.Contains(s) && !waiting.Any(w => Names(w, s)) && RunTime - s.StoredRunTime > Context.Settings.LostHistoryBound).ToList();
-        if (held.Count != 0)
+        // Decision 54 (122): the alert of a stub that no purge accounts for names the origin of the stub's change, as the alert of lost history names the origin of the waiting change.
+        foreach (var byOrigin in held.GroupBy(s => s.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
             yield return new Alert(AlertKind.StubWithoutPurge, true)
             {
-                Subjects = new ValueSet<EntityRef>(held.SelectMany(s => s.Envelope.PurgeScope.Entities)),
-                Changes = new ValueSet<ChangeRef>(held.Select(Ref)),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(s => s.Envelope.PurgeScope.Entities)),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref)),
             };
         }
 

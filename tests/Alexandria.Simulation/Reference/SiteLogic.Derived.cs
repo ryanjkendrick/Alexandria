@@ -417,13 +417,59 @@ internal sealed partial class SiteLogic
 
     // ---- What a site holds (G-4, G-6, G-8) --------------------------------------------------------------------------
 
-    private void DropGeneration(EntityId generation)
+    /// <summary>K-3, decision 54 (123): a derived row that leaves the site is recorded with the removal that took it, as a removal of derived rows.</summary>
+    private void RecordDerivedRemoval(string table, EntityRef row)
     {
-        Store.Chunks.Remove(generation);
-        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).ToList())
+        var removal = new RowRemoval(table, RemovalKind.DerivedRows) { Row = row };
+        if (!Store.RemovalLog.Contains(removal))
         {
-            Store.Vectors.Remove(key);
-            Store.VectorGeneration.Remove(key);
+            Store.RemovalLog.Add(removal);
+        }
+    }
+
+    private void RemoveChunks(EntityId generation)
+    {
+        if (Store.Chunks.Remove(generation, out var held))
+        {
+            for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+            {
+                RecordDerivedRemoval("Chunk", new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)));
+            }
+        }
+    }
+
+    private void RemoveVector(ChunkInSpace key)
+    {
+        if (Store.Vectors.Remove(key))
+        {
+            RecordDerivedRemoval("Embedding", new EntityRef(EntityKind.Embedding, EmbeddingRowId(key.Chunk, key.Space)));
+        }
+
+        Store.VectorGeneration.Remove(key);
+    }
+
+    private void DropGeneration(EntityId generation, bool record = true)
+    {
+        if (record)
+        {
+            RemoveChunks(generation);
+        }
+        else
+        {
+            Store.Chunks.Remove(generation);
+        }
+
+        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).OrderBy(k => k).ToList())
+        {
+            if (record)
+            {
+                RemoveVector(key);
+            }
+            else
+            {
+                Store.Vectors.Remove(key);
+                Store.VectorGeneration.Remove(key);
+            }
         }
     }
 
@@ -461,10 +507,9 @@ internal sealed partial class SiteLogic
     {
         var changed = false;
         var replayed = true;
-        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation && e.Key.Space == space && Store.Vectors[e.Key].OutputHash != hash).Select(e => e.Key).ToList())
+        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation && e.Key.Space == space && Store.Vectors[e.Key].OutputHash != hash).Select(e => e.Key).OrderBy(k => k).ToList())
         {
-            Store.Vectors.Remove(key);
-            Store.VectorGeneration.Remove(key);
+            RemoveVector(key);
             changed = true;
         }
 
@@ -645,7 +690,7 @@ internal sealed partial class SiteLogic
                 }
             }
 
-            DropGeneration(gone);
+            DropGeneration(gone, record: false); // recorded above, under the purge.
             Store.Inactive.Remove(gone);
         }
 
@@ -750,7 +795,7 @@ internal sealed partial class SiteLogic
 
             if (Now - since.Wall >= age && RunTime - since.Run >= age)
             {
-                Store.Chunks.Remove(generation);
+                RemoveChunks(generation);
                 Store.Inactive.Remove(generation);
                 collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation));
             }
@@ -780,10 +825,9 @@ internal sealed partial class SiteLogic
         {
             if (!projections.Sources.TryGetValue(key.Source.Id, out var source) || !source.EmbeddableIn.Contains(key.Space))
             {
-                foreach (var vector in Store.VectorGeneration.Where(e => e.Key.Space == key.Space && rows.Generations.TryGetValue(e.Value, out var g) && g.Source == key.Source).Select(e => e.Key).ToList())
+                foreach (var vector in Store.VectorGeneration.Where(e => e.Key.Space == key.Space && rows.Generations.TryGetValue(e.Value, out var g) && g.Source == key.Source).Select(e => e.Key).OrderBy(k => k).ToList())
                 {
-                    Store.Vectors.Remove(vector);
-                    Store.VectorGeneration.Remove(vector);
+                    RemoveVector(vector);
                 }
 
                 removed.Add(key);
@@ -796,10 +840,9 @@ internal sealed partial class SiteLogic
             foreach (var group in Store.VectorGeneration.Where(e => !(Store.Spaces.TryGetValue(e.Key.Space.Id, out var at) && Serves(at)) && rows.Generations.ContainsKey(e.Value))
                 .GroupBy(e => new SourceInSpace(rows.Generations[e.Value].Source, e.Key.Space)).OrderBy(g => g.Key).ToList())
             {
-                foreach (var vector in group.Select(e => e.Key).ToList())
+                foreach (var vector in group.Select(e => e.Key).OrderBy(k => k).ToList())
                 {
-                    Store.Vectors.Remove(vector);
-                    Store.VectorGeneration.Remove(vector);
+                    RemoveVector(vector);
                 }
 
                 if (!removed.Contains(group.Key))
@@ -818,9 +861,7 @@ internal sealed partial class SiteLogic
             {
                 foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList())
                 {
-                    Store.Vectors.Remove(key);
-                    Store.VectorGeneration.Remove(key);
-                    Store.RemovalLog.Add(new RowRemoval("Embedding", RemovalKind.DerivedRows) { Row = new EntityRef(EntityKind.Embedding, EmbeddingRowId(key.Chunk, key.Space)) }); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
+                    RemoveVector(key); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
                 }
             }
         }

@@ -265,7 +265,9 @@ public enum AlertKind
     /// their purge scopes and <see cref="Alert.Changes"/> the stubs (ruling D1, C-116). While a
     /// purge naming an entity of a stub's scope waits in the buffer, as unknown or for skew, the
     /// stub is reported with that purge instead: in its <see cref="BufferedUnknown"/> or
-    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub.
+    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. The alert names
+    /// the origin of the stub's change in <see cref="Alert.Origin"/>, one alert for each origin, as the
+    /// alert of lost history names the origin of the waiting change (decision 54, finding 122).
     /// </summary>
     StubWithoutPurge,
 
