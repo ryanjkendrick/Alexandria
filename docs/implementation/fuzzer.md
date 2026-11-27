@@ -391,6 +391,12 @@ it, A learning B's new incarnation), the product's settle runs none.
 | `WaitingForUnknownPurge` | yes | `RevisionWaitingOnAnUnknownPurge`: in a trial of 16 histories of the family, 11 raised it, in both implementations |
 | `LogicalCounterExhausted` | no | the counter of an HLC runs out only when more stamps than its range share one physical millisecond, or a received change carries the largest counter; the clock steps cannot hold time still for that many writes, and no forgery sets a change's HLC. A forgery that does (`Forgery.MaximalCounter`) is the smallest addition. |
 
+With the default weights and this round's generator (seeds 1 to 80, `Steps=40,ConvergeEvery=20`; these
+draws differ from round nine's): 39 of 80 clean; `Exchange NotRegistered` and `PeerNotRegistered` in 11
+histories, `WaitingForUnknownPurge` in 9, `LogicalCounterExhausted` in none; none of the three in a
+clean history (the unregistered ones meet 138 first in 5 of 11), so none can go into the fixed seeds
+until 138 and 141 are settled.
+
 The new field and shape meet three more differences:
 
 | No. | Shape | Product | Model |
