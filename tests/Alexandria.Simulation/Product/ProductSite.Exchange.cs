@@ -84,7 +84,7 @@ public sealed partial class ProductSiteHost
         ArgumentNullException.ThrowIfNull(original);
         ArgumentNullException.ThrowIfNull(forgery);
         var received = await _site.ReceiveOutOfStream(Forge(original, forgery));
-        return new BatchOutcome(ExchangeResult.Completed, Map(received.Received)) { FromBuffer = Map(received.FromBuffer) };
+        return new BatchOutcome(Map(received.Outcome), Map(received.Received)) { FromBuffer = Map(received.FromBuffer) };
     }
 
     /// <summary>
