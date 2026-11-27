@@ -586,29 +586,40 @@ public static class Oracle
                 }
             }
 
-            await Do(new Settle());
-            foreach (var name in new[] { "A", "B" })
+            // After every settle, not once (decision 57, finding 139): a site may meet pruned history only in a
+            // later settle, after a registration or a restore that completed since.
+            async Task<bool> SeedWherePruned()
             {
-                var newest = world.Site(name)!;
-                var other = world.Site(name == "A" ? "B" : "A")!;
-                if ((await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
-                    && await world.IsRunning(other))
+                var seededAny = false;
+                foreach (var name in new[] { "A", "B" })
                 {
-                    // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
-                    await Do(Pull.Everything(other, newest));
-                    var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
-                    await Do(new SeedSite(seed, newest));
-                    var seeded = world.Site(name)!;
-                    if ((await world.Observe.Replication(seeded)).Mode == SiteMode.Maintenance)
+                    var newest = world.Site(name)!;
+                    var other = world.Site(name == "A" ? "B" : "A")!;
+                    if ((await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
+                        && await world.IsRunning(other))
                     {
-                        await Do(Pull.Everything(seeded, other));
-                        await Do(new CompleteRestore(seeded));
-                    }
+                        // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
+                        await Do(Pull.Everything(other, newest));
+                        var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
+                        await Do(new SeedSite(seed, newest));
+                        var seeded = world.Site(name)!;
+                        if ((await world.Observe.Replication(seeded)).Mode == SiteMode.Maintenance)
+                        {
+                            await Do(Pull.Everything(seeded, other));
+                            await Do(new CompleteRestore(seeded));
+                        }
 
-                    await RegisterPeers(world, Do);
-                    await Do(new Settle());
+                        await RegisterPeers(world, Do);
+                        await Do(new Settle());
+                        seededAny = true;
+                    }
                 }
+
+                return seededAny;
             }
+
+            await Do(new Settle());
+            await SeedWherePruned();
 
             // Until nothing changes, at most three rounds: the skew deferred anywhere accepted (T-6, which may
             // run on an instance still replaying), then every restore or seed still in maintenance replayed and
@@ -645,6 +656,7 @@ public static class Oracle
                 }
 
                 await Do(new Settle());
+                acted |= await SeedWherePruned();
                 if (!acted)
                 {
                     break;
@@ -1346,7 +1358,11 @@ public static class Oracle
                 // A restore or seed opens, never left replaying, unless its incarnation is retired (it is fenced
                 // and can never open; the remedy is to restore again) or it stopped at pruned history (round ten,
                 // from the product's engineer: the mark stays pending while the peer is out of reach or refuses
-                // the site; the first completion the peer answers settles it; nothing else keeps it pending).
+                // the site; the first completion the peer answers settles it; nothing else keeps it pending),
+                // or its peer's current instance is itself replaying and not isolated: two rejoining restores
+                // at once wait on each other, since a restore completes on its peer's answer (I-6) and a
+                // replaying instance answers nobody (decision 57, finding 137: a known limit of both
+                // implementations, carried to the gate report with its remedy).
                 if (state.Mode == SiteMode.Maintenance && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
                     var stuck = state.RestoreStep;
@@ -1354,7 +1370,10 @@ public static class Oracle
                     var retired = state.Incarnations.Any(i => i.Incarnation == state.CurrentIncarnation && !i.IsCurrent)
                         || report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.SelfFenced);
                     var pruned = stuck == RestoreStep.PrunedHistory || report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory);
-                    if (!retired && !pruned && world.Site(site.Name) == site)
+                    var peer = world.Site(site.Name == "A" ? "B" : "A");
+                    var waitingOnEachOther = peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
+                        && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
+                    if (!retired && !pruned && !waitingOnEachOther && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));

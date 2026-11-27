@@ -180,6 +180,9 @@ public sealed class WorldRun : IAsyncDisposable
     /// <summary>Whether an instance has adopted an incarnation; one the world built has.</summary>
     public bool HasAdopted(SiteRef site) => _adopted.GetValueOrDefault(site, true);
 
+    /// <summary>Whether an instance was made by a restore or seed that was not rejoining (isolated).</summary>
+    public bool IsIsolatedRestore(SiteRef site) => _isolated.GetValueOrDefault(site);
+
     /// <summary>
     /// Exclusion F63 (decision 49): a restore that would leave two sites restored at once, one isolated and
     /// one rejoining, each waiting for the other (the backup document's known limit, for the restore tool of
@@ -475,6 +478,7 @@ public sealed class WorldRun : IAsyncDisposable
                     "Reused" => new Forgery.ReusedCoordinates(),
                     "Other" => new Forgery.OtherCoordinates(),
                     "Second" => new Forgery.SecondWrite(),
+                    "MaximalCounter" => new Forgery.MaximalCounter(),
                     _ => new Forgery.ExtraDependency(NeverArrives),
                 })
                 : null,

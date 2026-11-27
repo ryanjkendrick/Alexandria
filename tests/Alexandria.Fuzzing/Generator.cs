@@ -1251,8 +1251,11 @@ public sealed class Generator
             return null;
         }
 
-        switch (N(8))
+        switch (N(9))
         {
+            case 8:
+                CounterAtItsLargest();
+                break;
             case 7:
                 RevisionWaitingOnAnUnknownPurge();
                 break;
@@ -1304,6 +1307,24 @@ public sealed class Generator
         Add(expunge);
         Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(conversation), ChangeOf(message), ChangeOf(expunge)], 0, 0, null, false, null));
         Add(new SetBuildStep(_next, receiver, "Current"));
+        Settle();
+    }
+
+    /// <summary>
+    /// T-3, T-5 (the alert LogicalCounterExhausted, round eleven): a peer forges a copy of a page's creation
+    /// whose HLC carries the largest logical counter (the receiver holds the original: the fuzzer forges only
+    /// such changes); the receiver writes in the same millisecond, then once the millisecond has passed.
+    /// </summary>
+    private void CounterAtItsLargest()
+    {
+        var origin = Site();
+        var receiver = Other(origin);
+        var page = ShapePage(origin);
+        Add(new PullStep(_next, receiver, origin, "Through", [ChangeOf(page)], 0, 0, null, false, null));
+        Add(new ForgeStep(_next, receiver, ChangeOf(page), "MaximalCounter"));
+        ShapePage(receiver);
+        Add(new ClockChangeStep(_next, null, "Elapse", 1, false, 0));
+        ShapePage(receiver);
         Settle();
     }
 

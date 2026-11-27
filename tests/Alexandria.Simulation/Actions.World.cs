@@ -292,6 +292,13 @@ public abstract record Forgery
     /// the original's HLC, so the skew check judges it as it would the original.
     /// </summary>
     public sealed record ExtraDependency(EntityRef Dependency) : Forgery;
+
+    /// <summary>
+    /// The same change under a new identifier, at coordinates its origin will never reach, with the
+    /// original's HLC but its logical counter at the largest value it can hold: what a faulty or hostile
+    /// peer may send (T-3, T-5; ruling of P0-17, round ten).
+    /// </summary>
+    public sealed record MaximalCounter : Forgery;
 }
 
 // ---- Backup, restore, seed, instances --------------------------------------------------------

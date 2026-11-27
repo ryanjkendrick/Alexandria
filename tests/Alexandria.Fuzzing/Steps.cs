@@ -339,7 +339,7 @@ public sealed record SettleStep(int Id, int MaxRounds) : Step(Id)
     public override Family Family => Family.Exchange;
 }
 
-/// <summary>Forgery: Reused, Other, Second or Extra (with Dependency, an entity symbol that never arrives).</summary>
+/// <summary>Forgery: Reused, Other, Second, MaximalCounter or Extra (with Dependency, an entity symbol that never arrives).</summary>
 public sealed record ForgeStep(int Id, string Receiver, string Change, string Forgery) : Step(Id)
 {
     public override Family Family => Family.Exchange;

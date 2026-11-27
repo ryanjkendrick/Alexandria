@@ -77,10 +77,14 @@ internal sealed partial class SiteLogic
             ? ForgedBody(body)
             : original.Payload;
         var dependencies = forgery is Forgery.ExtraDependency extra && !original.IsStub ? original.Dependencies.Add(extra.Dependency) : original.Dependencies; // a stub carries no dependency.
+        // A forged counter at its largest value (ruling of P0-17, round ten): the HLC a faulty or hostile peer may send.
+        var hlc = forgery is Forgery.MaximalCounter
+            ? new Hlc(original.Hlc.PhysicalMilliseconds, uint.MaxValue, original.Hlc.Site, original.Hlc.Incarnation)
+            : original.Hlc;
         var envelope = new ChangeEnvelope(
             new ChangeId(Context.Sources.Identifiers.NewVersion7()),
             coordinates,
-            original.Hlc,
+            hlc,
             original.CreatedAt,
             original.EntityType,
             original.EntityId,
