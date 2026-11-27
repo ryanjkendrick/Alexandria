@@ -750,7 +750,7 @@ internal sealed partial class SiteLogic
             return true;
         }
 
-        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, row.Source, s.Space) == row.Generation))
+        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, projections, row.Source, s.Space) == row.Generation))
         {
             return true;
         }
@@ -761,9 +761,14 @@ internal sealed partial class SiteLogic
     /// <summary>G-6: a space is served here while it is active or warming; a retired one is not.</summary>
     private static bool Serves(SpaceAtSite space) => space.Role != EmbeddingSpaceRole.Retired;
 
-    /// <summary>P-8, G-6: the semantically active generation of a source in a space is the newest of its generations fully embedded here.</summary>
-    private EntityRef? SemanticallyActive(RegisterState rows, EntityRef source, EntityRef space) =>
-        RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation;
+    /// <summary>
+    /// P-8, G-6: the semantically active generation of a source in a space is the newest of its generations fully embedded here, in a space where the source is embeddable (G-5):
+    /// whether or not the reconciler has yet removed the vectors of a source that is not (decision 55, finding 129).
+    /// </summary>
+    private EntityRef? SemanticallyActive(RegisterState rows, ProjectionState projections, EntityRef source, EntityRef space) =>
+        projections.Sources.TryGetValue(source.Id, out var view) && view.EmbeddableIn.Contains(space)
+            ? RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation
+            : null;
 
     /// <summary>G-5, G-7: embeddable sources in spaces served here that lack vectors, whose chunks are held.</summary>
     private HashSet<SourceInSpace> LackingNow(RegisterState rows, ProjectionState projections)
@@ -945,7 +950,7 @@ internal sealed partial class SiteLogic
         {
             foreach (var source in rows.Generations.Values.Select(g => g.Source).Distinct())
             {
-                if (SemanticallyActive(rows, source, space.Space) is { } generation)
+                if (SemanticallyActive(rows, projections, source, space.Space) is { } generation)
                 {
                     active[new SourceInSpace(source, space.Space)] = generation;
                 }
@@ -967,16 +972,19 @@ internal sealed partial class SiteLogic
     {
         var counted = Counted();
         var sources = Projections.Of(rows).Sources;
-        foreach (var group in counted.Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
+        // Decision 55 (125): the alert is read from what the site holds, not from the log: a generation is contested once two publications of different text have been held, and pruning the
+        // change rows does not end it.
+        var contested = counted.Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId)
+            .Where(g => g.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1).Select(g => g.Key).Concat(Store.ContestedGenerations).Distinct().ToList();
+        foreach (var generation in contested)
         {
             // G-3: the alert stands while the contested generation is the lexically active one of its source; a newer generation ends it.
-            var source = Payload.Reference(group.First().Body, "Source");
-            if (sources.TryGetValue(source.Id, out var projection) && projection.LexicallyActiveGeneration is { } active && active.Id == group.Key
-                && group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
+            if (rows.Generations.TryGetValue(generation, out var row)
+                && sources.TryGetValue(row.Source.Id, out var projection) && projection.LexicallyActiveGeneration is { } active && active.Id == generation)
             {
                 yield return new Alert(AlertKind.GenerationOutputDiffers, true)
                 {
-                    Subjects = new ValueSet<EntityRef>([Payload.Reference(group.First().Body, "Source")]),
+                    Subjects = new ValueSet<EntityRef>([row.Source]),
                 };
             }
         }

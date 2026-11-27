@@ -329,6 +329,9 @@ internal sealed class ReferenceStore
     /// <summary>A restore refused by the pruned-history check before its adoption: no incarnation is adopted, and the instance takes part in no exchange.</summary>
     public bool NotAdopted { get; set; }
 
+    /// <summary>G-3: the generations of which two publications of different text were held; read from what the site holds, so that pruning the change rows does not end the alert.</summary>
+    public HashSet<EntityId> ContestedGenerations { get; private set; } = [];
+
     /// <summary>I-6: the operator gave the acknowledgement to open degraded when the restore started.</summary>
     public bool AcknowledgedDegraded { get; set; }
 
@@ -398,6 +401,7 @@ internal sealed class ReferenceStore
         EnableRefusedAsPruned = EnableRefusedAsPruned,
         PrunedFrom = PrunedFrom,
         NotAdopted = NotAdopted,
+        ContestedGenerations = new(ContestedGenerations),
         AcknowledgedDegraded = AcknowledgedDegraded,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
@@ -460,6 +464,7 @@ internal sealed class ReferenceStore
         EnableRefusedAsPruned = other.EnableRefusedAsPruned;
         PrunedFrom = other.PrunedFrom;
         NotAdopted = other.NotAdopted;
+        ContestedGenerations = other.ContestedGenerations;
         AcknowledgedDegraded = other.AcknowledgedDegraded;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;

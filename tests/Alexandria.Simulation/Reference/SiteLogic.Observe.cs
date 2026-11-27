@@ -70,8 +70,8 @@ internal sealed partial class SiteLogic
         var coordinates = forgery is Forgery.ReusedCoordinates
             ? original.Coordinates
             : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond + ++Store.Forgeries) };
-        // A second write is an update of a row that has one; a kind with no update stays what it was.
-        var operation = forgery is Forgery.SecondWrite && !original.IsStub && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
+        // A second write is an update of a row that has one, a stub included (decision 55, finding 127: it forges an operation that is not a creation); a kind with no update stays what it was.
+        var operation = forgery is Forgery.SecondWrite && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
         var sameOperation = operation == original.Operation;
         var payload = forgery is Forgery.SecondWrite && !original.IsStub && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
             ? ForgedBody(body)
@@ -139,12 +139,16 @@ internal sealed partial class SiteLogic
         var unaccounted = RedactedMessages()
             .Where(m => !m.Sources.Concat(m.Roots).Any(expunged.Contains) && !m.Sources.Concat(m.Roots).Any(waitingNames.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound)
             .ToList();
-        if (unaccounted.Count != 0)
+        // Decision 55 (135): the alert names the origin of the message's creation, one alert for each origin, as the alerts of lost history and of an unaccounted stub do; for a message
+        // that arrived in a seed the origin is the one its row records (N-3).
+        var messageRows = unaccounted.Count == 0 ? null : Rows().Messages;
+        foreach (var byOrigin in unaccounted.GroupBy(m => m.Creation?.Envelope.Coordinates.Origin ?? messageRows![m.Message].Origin.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
             yield return new Alert(AlertKind.RedactionWithoutExpunge, true)
             {
-                Subjects = new ValueSet<EntityRef>(unaccounted.SelectMany(m => m.Sources.Prepend(new EntityRef(EntityKind.Message, m.Message)))),
-                Changes = new ValueSet<ChangeRef>(unaccounted.Where(m => m.Creation is not null).Select(m => Ref(m.Creation!))),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(m => m.Sources.Prepend(new EntityRef(EntityKind.Message, m.Message)))),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Where(m => m.Creation is not null).Select(m => Ref(m.Creation!))),
             };
         }
 
@@ -225,7 +229,7 @@ internal sealed partial class SiteLogic
                 r.StoredAt,
                 r.StoredRunTime)
             {
-                MissingDependencies = r.Deferred ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
+                MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,

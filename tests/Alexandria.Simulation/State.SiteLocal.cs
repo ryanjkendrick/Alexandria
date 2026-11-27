@@ -46,7 +46,9 @@ public sealed record ReplicationState(
     /// <summary>
     /// The high-water mark a restore's replay drains to, captured when the replay began. While the mark
     /// is pending because the peer was out of reach (I-6) it shows nothing; it shows the mark once
-    /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66).
+    /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66). Once the peer
+    /// answers, the marks are what its answer said, whether or not the same answer retires the instance's
+    /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
     /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
@@ -110,6 +112,10 @@ public sealed record StreamCursor(Sequence Received, Sequence Applied);
 /// </summary>
 public sealed record BufferEntry(ChangeRef Change, ChangeType Type, BufferReason Reason, DateTimeOffset ReceivedAt, RunningTime ReceivedRunTime)
 {
+    /// <summary>
+    /// What the change waits for. A change buffered as unknown (D-9, step 3) or for skew (T-4, step 2) has not been judged for dependencies (step 4) and lists none: a build that cannot read an
+    /// operation cannot know what it depends on (decision 55, finding 126).
+    /// </summary>
     public ValueSet<EntityRef> MissingDependencies { get; init; } = ValueSet<EntityRef>.Empty;
 }
 
@@ -213,7 +219,8 @@ public readonly record struct ChunkInSpace(EntityId Chunk, EntityRef Space) : IC
 /// <summary>
 /// One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060). The reference of an <c>Embedding</c> row's removal is derived by each implementation
 /// from the chunk and the space, since an embedding has no identifier of its own (it is keyed by both): it is not compared across implementations, and a test compares the kind of
-/// the row, the cause and the number of removals (decision 53, finding 117).
+/// the row, the cause and the number of removals (decision 53, finding 117). A record of removals names rows the instance held: a stub row of a purged revision, removed by the purge of its page
+/// at the exporter before a seed was taken, never reaches the seeded site, which records no removal for it (decision 55, finding 124).
 /// The record names rows that leave a site: replaced is not removed (decision 54, finding 123). A derived row rewritten under its own identifier has not left: a chunk at an ordinal
 /// the winning text also has (a chunk's identifier is its generation and ordinal, G-1), or a vector for the same chunk and space (G-4). When a generation's text is replaced (G-3), by a
 /// publication received or by a local one, each chunk at an ordinal the winner lacks is removed and recorded, each chunk at an ordinal the winner has is rewritten and records nothing,

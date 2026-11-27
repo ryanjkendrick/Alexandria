@@ -40,6 +40,35 @@ internal sealed partial class SiteLogic
     /// X-7, D-10: a message held in the redacted form, with its prompt sources and the pages or documents they belong to,
     /// the change that created it where the log holds one, and when this site stored it, in running time (a seeded site: the import).
     /// </summary>
+    /// <summary>The stub rows of purged revisions this site holds now, with the entity each belongs to.</summary>
+    public Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> HeldStubRows() =>
+        Rows().Revisions.Where(e => e.Value.IsStub).ToDictionary(e => e.Key, e => (e.Value.Revision, e.Value.Owner));
+
+    /// <summary>
+    /// X-6, X-5, K-3 (decision 55, finding 124): a stub row held before a transaction and gone after it, because the purge of the entity it belongs to applied, is a removal recorded under that
+    /// purge. The record of removals names rows the instance held: a purge that removed the row at the exporter before a seed was taken never reaches the seeded site, which records none.
+    /// </summary>
+    public void RecordStubRowRemovals(Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> before)
+    {
+        if (before.Count == 0)
+        {
+            return;
+        }
+
+        var after = Rows();
+        foreach (var (id, held) in before.OrderBy(e => e.Key))
+        {
+            if (!after.Revisions.ContainsKey(id) && after.PurgeSet.ContainsKey(held.Owner.Id))
+            {
+                var removal = new RowRemoval("Revision", RemovalKind.Purge) { Row = held.Revision, PurgedEntity = held.Owner };
+                if (!Store.RemovalLog.Contains(removal))
+                {
+                    Store.RemovalLog.Add(removal);
+                }
+            }
+        }
+    }
+
     private sealed record RedactedMessage(EntityId Message, List<EntityRef> Sources, List<EntityRef> Roots, ChangeRecord? Creation, RunningTime Since);
 
     private List<RedactedMessage> RedactedMessages()

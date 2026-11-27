@@ -238,6 +238,15 @@ internal sealed partial class SiteLogic
 
         if (pruned.Count != 0)
         {
+            // G-3, decision 55 (125): what the alert of differing publications reads is kept before the rows it reads are folded away.
+            foreach (var group in Counted().Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
+            {
+                if (group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
+                {
+                    Store.ContestedGenerations.Add(group.Key);
+                }
+            }
+
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
