@@ -608,6 +608,18 @@ HLC the loaded rows hold only when that HLC is ahead of the wall clock at the lo
 otherwise (`SiteCounter.LoadedOrigin`), so a wall clock set back after a load that was not ahead names
 the site itself (T-8). Nothing the earlier instance remembered is carried over.
 
+**As built in P0-17 (the fuzzer's eighth round, decision 54).** A change delivered from no stream
+(`SiteService.ReceiveOutOfStream`, a forgery's way in) reaches only an instance that takes part in
+exchanges: one that has adopted no incarnation, or one opened isolated, is delivered nothing, and the
+delivery is reported unreachable, as a pull into it is (I-9; decision 52). The removals of derived
+rows are recorded with the cause of derived rows wherever the product removes one: chunk collection
+(chunks and their vectors), the reconciler (vectors of a source no longer embeddable, of a generation
+no longer kept, and in a space no longer served), and a winning publication over a generation held
+with another text, received or local (the chunks of ordinals the winner does not have, and the
+vectors of the losing text). A chunk of an ordinal the winner also has keeps its identifier (G-1) and
+is replaced in place, and so is a vector replaced under G-4, whose identifier is its chunk's and its
+space's: neither is a removal.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
