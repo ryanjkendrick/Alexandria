@@ -212,7 +212,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
                 {
                     // This transaction's own failure: it keeps nothing and the others of the batch keep
                     // everything. If the savepoint cannot be rolled back, the batch cannot go on.
-                    await Undo(database, context!, savepoint);
+                    await Undo(database, context!, savepoint, e);
                     request.Fail(e);
                 }
             }
@@ -261,7 +261,12 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         }
     }
 
-    private static async Task Undo(IDbContextTransaction database, SiteDbContext context, string savepoint)
+    /// <summary>
+    /// Rolls the batch back to a transaction's savepoint and forgets what it tracked. If that cannot be
+    /// done the connection is gone and the batch fails; its callers are told what went wrong first, the
+    /// error of the transaction that was running when the connection was lost if there was one.
+    /// </summary>
+    private static async Task Undo(IDbContextTransaction database, SiteDbContext context, string savepoint, Exception? cause = null)
     {
         try
         {
@@ -269,7 +274,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
         }
         catch (Exception e)
         {
-            throw new BatchFailure(e);
+            throw new BatchFailure(cause ?? e);
         }
 
         context.Forget();
