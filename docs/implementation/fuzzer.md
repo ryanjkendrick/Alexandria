@@ -211,7 +211,7 @@ after the build; each run stops at the first finding.
 | K2-pruning-without-acknowledgement | K-1 | product-model | 130 | 2 | 28 | product against model |
 | C1-incremental-tree-only-on-creation | comparison 1 | incremental only | 116 | 14 | 79 | incremental against recomputed alone |
 | C3-received-page-update-not-applied | comparison 3 | site-site only | 106 | 10 | 45 | **site against site alone** |
-| X2-quoted-text-kept-when-the-root-is-purged | X-5 | (not run) | | | | no history reaches the line it changes: a message arriving after its cited source's page was purged has that page in its purge scope and is stored as a stub, and a local write citing a purged page is refused as purged; X3 stands in for it |
+| X2-quoted-text-kept-when-the-root-is-purged | X-5 | withdrawn (decision 54) | | | | no history reaches the line it changed: a message arriving after its cited source's page was purged has that page in its purge scope and is stored as a stub, and a local write citing a purged page is refused as purged; X and X3 stand for the family |
 
 Sixteen are found by a comparison: fourteen by the product-against-model comparison alone, C1 by the
 incremental-against-recomputed comparison alone, C3 by the site-against-site comparison alone. **R and
@@ -319,6 +319,64 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round nine
+
+Decision 54: 121 the product's, 122 and 123 the model's; the original X2 withdrawn from the fault list
+(`faults.txt` says why, and its patch is removed), so nineteen faults stand, and all run. The fixed seeds were
+not chosen again: the core and extended sets are unchanged, and their histories with them.
+
+**124 to 133, reduced and traced** (reduced tests `q9<seed>\reduced-test.cs`, traces of both sides at
+every step `t9<seed>\trace-1.txt`). None collapses into another or into 122 or 123: each has its own
+reduced history, though 123 and 129 both concern chunk collection.
+
+| No. | Reduced history (seed) | Product | Model | Rule | Wrong |
+|-----|------------------------|---------|-------|------|-------|
+| 124 | a page whose second revision A expunges (its stub row stays); A restored after B pruned, so seeded again by the convergence point; B expunges the project (36) | the seeded A#3 records no removal of the stub row | records the stub row's removal under the page's purge | decision 51 (92): a stub row is a replicated row and its purge's removal is recorded; what a seed carries of stub rows decides it | to check (the seed) |
+| 125 | one generation published at both sites with differing text; 91 days; settle; A prunes (40) | `GenerationOutputDiffers` stands | the alert ends with the pruned change rows | decision 52 (64): the alert stands while the generation is lexically active; pruning changes nothing of that | model |
+| 126 | A on a build that cannot read revisions; a page and a revision at B; A pulls (16) | the buffered revision lists no missing dependency | lists its parent revision | the contract's `BufferEntry`: what an unknown change's missing dependencies are, when it is not judged | to rule |
+| 127 | a conversation expunged at A while B#2 pulls; a message at B; a forged `SecondWrite` of it (5) | the delivered stub's type `Message.Update` | `Message.Create` | the contract: `SecondWrite` writes "by an operation that is not a creation" | model |
+| 128 | B on a build that cannot read revisions; backup A; a page at A; A restored beside, completed; 91 days; settle; A prunes (44) | prunes rows 1 to 8 of A's retired stream | prunes none | K-1 (a retired stream's rows kept until the peer's cursor reaches the fence) | to check |
+| 129 | a generation and its set at A; settle; a newer revision at A; 91 days; chunk collection at A (46) | collects the generation | collects nothing | G-6: a generation that stopped being active is collected after the minimum age, from when it stopped | model, to check |
+| 130 | B three hours ahead; a page at A; settle; B deletes it; settle; 91 days; settle; retention at A (21) | issues no purge | purges the page | X-3, K-2: the age is measured from the latest of the delete's times, three hours ahead | to check |
+| 131 | backup A; restore it stopped and replay a page out of order; link B-A down; restore A again from the same backup; convergence (63) | A#3's high-water mark holds three streams | holds none | decision 50 (66): a pending mark shows nothing, a captured one shows the mark | to check (whether the convergence captured it) |
+| 132 | backups of B and A; A deregisters B; B restored beside, rejoining; A restored rejoining, stopped, degraded; convergence (4) | the convergence completes B#2 and exchanges with it | does not | K-4, I-6: a restore whose peer has deregistered it | to check |
+| 133 | a page in a project at A; link down; a generation and its set at A; B deletes the project; link up; settle; later B seeded (107) | B#3 holds the generation's chunks and the set's vectors | holds neither | decisions 52 (101) and 53 (114): an applied publication stores its chunks; a seed carries chunks and vectors of current sources only | to check |
+
+**Shapes added: the more-shapes family** (`Generator.DrawMoreShape`, weight 4, seven shapes with equal
+chance). The fixed seeds draw none (`FixedSeedRuns.Weights` sets `MoreShapes = 0`), so their histories
+stay as chosen; surveys and long runs draw them.
+
+| Shape | Built from | Reaches (in a trial of the family alone, 8 histories) |
+|-------|-----------|------------------------------------------------------|
+| `SetBeforeItsGenerationAtARestore` | C-035: a restored site replays its peer's set before its own generation | D-4 step 9, then 6 (`AwaitingGeneration` entered and left) |
+| `SetOfTheWinningTextAtARestore` | C-035: the generation at both sites with differing text; the origin, restored, meets the other's row first | D-4 step 9, then 6 |
+| `SetForChunksNoSiteCanSupply` | C-106: a set for a generation whose chunks no site can supply, then a newer generation | D-4 step 9; `NoChunksWithRecordedHash` |
+| the same, kept waiting | C-106, with the minimum age passed and both sites pruning while the set waits | `RowKeptForEmbeddingSet` |
+| `ChangeWaitingOnAnUnknownPurge` | a message drawing on a page, pulled before the page, its purge at a build that cannot read it | `BufferedUnknown`; not `WaitingForUnknownPurge` (below) |
+| `RedactionArrivingBeforeItsExpunge` | a message redacted by its page's expunge reaching the other site before the expunge, and the bound passing | `RedactionWithoutExpunge` |
+| `ExpungeStoppedByAFence` | the self-fencing race (SelfFencingTests): an expunge of a project at a stale instance raced against the exchange that fences it, then the expunge issued again | `X-7 expunge stopped part-way kept its purges` |
+
+**The alert of a change waiting on an unknown purge.** Round eight's shape sent the purge alone, with
+no change waiting on it, so neither side could raise it: the shape was wrong. The new shape has a
+message wait on the page its unknown purge names. Neither side raises `WaitingForUnknownPurge` then
+either; the model reports the waiting changes in the `Changes` of the purge's `BufferedUnknown` alert,
+the product reports the purge alone there (finding 136 below). Which alert the contract wants for
+this case is for the lead: the contract's text for `RedactionWithoutExpunge` sends such a message to
+the purge's `BufferedUnknown` alert, which is what the model does.
+
+**New differences the more-shapes family meets** (trial histories, weights `MoreShapes=100`, others 0):
+
+| No. | Shape | Product | Model |
+|-----|-------|---------|-------|
+| 134 | `NoChunksWithRecordedHash` after both sites derive another text (C-106) | no alert at the site that is not the origin | the alert |
+| 135 | `RedactionWithoutExpunge` | names the message's origin | names none (as 122) |
+| 136 | `BufferedUnknown` with changes waiting on the unknown purge | names the purge only | names the purge and the changes waiting on it |
+
+**Not reached this round:** `Exchange NotRegistered` and `PeerNotRegistered`: every history starts
+from a world whose sites register each other (`WorldSpec.TwoSites`); the frozen case C-008 builds it
+with `RegisterPeers = false`, which a history cannot ask for today. The smallest addition: a field of
+the history choosing that world, drawn now and then. `LogicalCounterExhausted`: no shape yet.
 
 ## Round eight
 
