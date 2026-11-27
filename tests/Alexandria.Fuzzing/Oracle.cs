@@ -1092,6 +1092,12 @@ public static class Oracle
                     return [.. converge.Actions.Select(a => "action " + Canon.Render(a, names)).Concat(converge.Outcomes.SelectMany(o => OutcomeLines(o, names)))];
                 case ValueList<DeliveryReport> reports:
                     return [.. reports.SelectMany(r => OutcomeLines(r, names))];
+                case RaceOutcome race:
+                    // Each run's two outcomes rendered as outcomes: a record's own text would read the value
+                    // of a refused write, which throws (the trace of round ten's seed 122).
+                    return [.. race.Runs.SelectMany(r => new[] { "run " + r.Schedule }
+                        .Concat(OutcomeLines(r.First, names).Select(l => "first " + l))
+                        .Concat(OutcomeLines(r.Second, names).Select(l => "second " + l)))];
                 case DeliveryReport report:
                     var streams = report.Delivered.Concat(report.FromBuffer).Select(d => d.Change.Coordinates.Stream).Distinct().Count();
                     var head = $"exchange {report.Puller}<-{report.Responder} {report.Result} fenced {report.ResponderFenced}/{report.PullerFenced} chunks {Canon.Render(report.ChunkSetsObtained, names)}";

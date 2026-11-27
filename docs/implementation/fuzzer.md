@@ -184,7 +184,8 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-Round eight's run (`pwsh tools/fuzz/run-seeded-faults.ps1`, on the merged code of
+Round ten's run found every fault by the same seed and comparison as round eight's, below (the
+baseline 23 histories in 336 s, the machine shared). Round eight's run (`pwsh tools/fuzz/run-seeded-faults.ps1`, on the merged code of
 `feature/p0-17-model-fixes-7`, over the 21 core and 2 extended seeds): the baseline found nothing (23
 histories, 281 s), and **every fault run was found; the script exits zero.** Nineteen of the twenty
 patches run; the restored original X2 is kept out with its reason (below). Seconds are the fuzzer's run,
@@ -319,6 +320,93 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round ten
+
+`feature/p0-17-model-fixes-9` merged (the ninth round's fixes on both sides; the model now throws rather
+than record a removal its own list does not declare). Changes to the instrument:
+
+- **The invariant on a restore left replaying** excuses an instance whose incarnation is retired (it
+  knows its own incarnation as not current, or holds `SelfFenced`) and one stopped at pruned history
+  (its restore step, or its alert `PrunedHistory`), and nothing else.
+- **A world whose sites are not registered with each other**: `History.Unregistered` builds the world
+  with `RegisterPeers = false` (as the frozen case C-008 does), so an exchange meets `NotRegistered` and
+  the alert `PeerNotRegistered`; drawn in a tenth of histories (`Weights.Unregistered`, 10 in 100), and
+  printed by the reducer. The fixed seeds draw none (`FixedSeedRuns.Weights` sets it to 0), so their
+  histories stay as chosen.
+- **`RevisionWaitingOnAnUnknownPurge`** joins the more-shapes family (eight shapes now, equal chance):
+  a revision of a page waits at the receiver for the page, and the page's purge arrives at a build that
+  cannot read it; the bound passes. Two things learned building it: a pull delivers a change with all of
+  its stream before it, so the waiting change must be in another stream than the page (the origin is
+  restored between the two, a new incarnation); and a message waits on nothing, since what it draws on or
+  cites is not among its dependencies (round nine's shape, and a first try this round that cited a
+  generation, both delivered the message with nothing missing).
+- **The trace** renders a race's two outcomes as outcomes; it threw on a refused write in a race.
+
+**Survey again.** No history made the model throw.
+
+| Histories | Clean (round nine) | Clean now |
+|-----------|-------------------:|----------:|
+| Round nine's 150 with every shape (seeds 1 to 150, `Steps=40,ConvergeEvery=20`, the generator before this round's changes, so the same draws) | 66 | **93** |
+| The 150 of the earlier rounds (the same, `Shapes=0,MoreShapes=0`) | | **148** (122 and 143 differ, both at `Removals`) |
+
+What differs in the 57, grouped by the first difference, with the reduced history and both sides' trace
+for each group reduced (`q10<seed>\reduced-test.cs`, `t10<seed>\trace-1.txt` in the run's scratch
+directory):
+
+| No. | Seeds | Reduced history (seed) | Product | Model |
+|-----|-------|------------------------|---------|-------|
+| 134 | 2, 18, 25, 38, 40, 52, 68, 83, 102, 110, 136 | a generation at A, its set at B; both sites add a revision; 91 days; chunk collection at both; A expunges its new revision (the old one is current again); A pulls the set alone (2) | buffers the set `AwaitingGeneration` at A; no alert | buffers it the same; raises `NoChunksWithRecordedHash` at A naming the revision, though A derived the generation with the recorded hash and has not asked B for the chunks |
+| 136 | 3, 17, 24, 47, 63, 66, 67, 69, 76, 79, 94, 118, 128, 146, 148 | a page at B; A on a build that cannot read `Page.Purge`; B expunges the page; settle (66) | stores the page and its revision as stubs, buffers the purge; `BufferedUnknown` names the purge only | the same; `BufferedUnknown` names the two stubs and the purge |
+| 137 | 29, 35, 42, 73, 87, 101, 127, 145; and 126 (below) | backup of A; A restored rejoining, stopped, replacing; backup of B; B restored the same; convergence (29) | A#2 and B#2 both in maintenance at `Replaying`; every pull between them unreachable | the same |
+| 140 | 126 (also 27, 33, 37 differ at `LastHlc` or `Changes`; not reduced) | a generation at A; B pulls; B publishes a set carrying the hash of another text (126) | refuses it `Invalid` | commits it and stores its vectors |
+| 143 | 4, 50, 81, 120, 124, 140, 147 | a generation published at A; the same generation published again at A with other text (4) | commits nothing, returns the hash of the text it was just given | commits nothing, returns the hash its row records |
+| 144 | 16 | B's clock 61 s ahead; a page, a conversation and a message drawing on the page at B; B expunges the page; A pulls through the message; 31 days; a write at A (16) | the message waits at A in the buffer for skew; no alert | the same; raises `RedactionWithoutExpunge` for it, origin B |
+| 145 | 61, 134 | B restored isolated, stopped, beside, degraded; settle; B#2 pulls; settle; A deregisters B; settle (61) | the old B, retired, refused as deregistered: `SelfFenced` only | `SelfFenced` and `DeregisteredByPeer` |
+| 146 | 122, 143 (earlier histories) | two restores of A, a stale write at B's old instance, expunges and retention (122, 31 steps) | at A#3 records the removal of the page's revision row under the page's purge | does not |
+
+Not reduced: `RunningTime` (70, 73, 145), `AuditEvents` (1, 31), a refusal in a replication step (119,
+129, 149), `Removals` (107, 121), `ReadOnly` (134), `DueForLocalEmbedding` (111).
+
+**The invariant.** Seed 63, the retired shape, is now excused in both implementations (its first
+difference is 136's). Seed 60 runs clean. Seed 126, the product alone left replaying, was reduced on the
+invariant alone: two restores at once, B degraded beside after a build that cannot read sets, then A
+rejoining beside from an older backup; both A#2 and B#2 are left at `Replaying` in **both**
+implementations, each unreachable to the other, which is 137's shape. It showed in the product alone
+because the comparison with the model stopped at the history's first difference (step 40, 140). So
+what the invariant still finds is one shape, both sides: **two rejoining restores at once wait on each
+other.** F63 skips such a restore only when one of the two is isolated; the backup document's known
+limit (completing a restore whose peer answers only later) covers this case too. Whether to widen F63,
+or to let an instance replaying answer its peer's replay, is for the lead.
+
+In the trace of 126's reduced history, a further difference (142, not yet reduced on its own): at the
+convergence the model's settle runs exchanges between the two old instances of A and B (B fenced in
+it, A learning B's new incarnation), the product's settle runs none.
+
+**Counters not reached before.**
+
+| Counter | Reached now | How |
+|---------|-------------|-----|
+| `Exchange NotRegistered`, `PeerNotRegistered` | yes | `History.Unregistered`: in a trial of 6 histories (`MoreShapes=100,Unregistered=100`) every history met both |
+| `WaitingForUnknownPurge` | yes | `RevisionWaitingOnAnUnknownPurge`: in a trial of 16 histories of the family, 11 raised it, in both implementations |
+| `LogicalCounterExhausted` | no | the counter of an HLC runs out only when more stamps than its range share one physical millisecond, or a received change carries the largest counter; the clock steps cannot hold time still for that many writes, and no forgery sets a change's HLC. A forgery that does (`Forgery.MaximalCounter`) is the smallest addition. |
+
+The new field and shape meet three more differences:
+
+| No. | Shape | Product | Model |
+|-----|-------|---------|-------|
+| 138 | unregistered world: a generation at A; A pulls from B, which completes (2) | A knows only its own incarnation | A also knows B's incarnation #3 |
+| 139 | unregistered world: A prunes (no registered peer holds it back); A restored; convergence (1) | B meets pruned history in the convergence's first settle and is seeded from A#2 | B meets it only in a later round, after the convergence's one look for pruned history, so it is left unseeded and the sites differ (comparison 3 of the model) |
+| 141 | `RevisionWaitingOnAnUnknownPurge` | `WaitingForUnknownPurge` with origin A, subjects the page and the revision the change misses | origin none, subject the page only (the entity the purge names) |
+
+139 is partly the oracle's: the convergence looks for a site stopped at pruned history once; looking
+again in its last rounds would seed the model's B too. Not changed, since the two sides also differ in
+when B meets it.
+
+**Seeded faults.** The nineteen run again (`pwsh tools/fuzz/run-seeded-faults.ps1`, on this round's
+merged code): the baseline found nothing (23 histories, 336 s, sharing the machine with the survey), and
+every fault was found, by the same seed and the same comparison as in round eight (table below). R and
+D2 are still found only by the product's own check.
 
 ## Round nine
 
@@ -832,7 +920,8 @@ holds that few others do:
   was refused whole in every history. `Exchange NotRegistered` and the alert `PeerNotRegistered`: no
   step makes a site unknown to its peer. The alerts `WaitingForUnknownPurge` (the shape built for it did
   not raise it in any history; why is not yet traced), `RedactionWithoutExpunge`, `RowKeptForEmbeddingSet`, `NoChunksWithRecordedHash`,
-  `LogicalCounterExhausted`. A shape of a few steps for each is the next step.
+  `LogicalCounterExhausted`. A shape of a few steps for each is the next step. (Round eight's list;
+  rounds nine and ten reached each of these but `LogicalCounterExhausted`: see "Round ten".)
 - Not observable through the contract (listed as gaps): which case of D-7 a `Replayed` is; a
   `Forbidden` refusal and `WaitingForBreakGlassPasswords` (phase 1A).
 
@@ -854,6 +943,7 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 | A chunk's generation and ordinal on `EmbeddingView` | a chunk's identifier is minted by each side and named by no change, so the two worlds' vectors pair only as `?` | the generation and ordinal beside `Chunk` |
 | What a stopped instance evaluates (X-3, `PeerView.IsCurrent`) | disagreement 9 | a sentence in Semantics.cs |
 | The subjects and origins of the alerts of T-6 and the rejections | disagreements 12 and 17 | a sentence per alert kind |
+| A received change at the largest logical counter (T-3, `LogicalCounterExhausted`) | the alert is never raised: the clock steps cannot hold one millisecond for the counter's whole range | `Forgery.MaximalCounter`: deliver a copy of a change whose HLC carries the largest counter |
 
 ## Not reached, and next
 

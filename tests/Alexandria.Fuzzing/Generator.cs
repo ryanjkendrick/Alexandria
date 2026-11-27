@@ -1254,7 +1254,7 @@ public sealed class Generator
         switch (N(8))
         {
             case 7:
-                CitationWaitingOnAnUnknownPurge();
+                RevisionWaitingOnAnUnknownPurge();
                 break;
             case 0:
                 SetBeforeItsGenerationAtARestore();
@@ -1308,28 +1308,31 @@ public sealed class Generator
     }
 
     /// <summary>
-    /// D-9, D-10 (the alert WaitingForUnknownPurge, round ten): a message that cites a generation of a page,
-    /// and so is neither stubbed nor held redacted when the page is purged, arrives before the page; the
-    /// page's purge arrives at a build that cannot read it. The message waits for an entity a purge buffered
-    /// as unknown names. (Round nine's shape had the message draw on the page, which holds it redacted: that
-    /// is reported in the purge's own alert, not in this one.)
+    /// D-9, D-10 (the alert WaitingForUnknownPurge, round ten): a revision of a page waits at the receiver for
+    /// the page, which the receiver does not hold, and the page's purge arrives at a build that cannot read it;
+    /// the bound passes. A pull delivers a change with all of its stream before it, so the revision is written
+    /// in another stream than the page: the origin is restored (a new incarnation) between the two. A message
+    /// will not do: what it draws on or cites is not among its dependencies, so it waits on nothing (round
+    /// nine's shape, and round ten's first, which cited a generation).
     /// </summary>
-    private void CitationWaitingOnAnUnknownPurge()
+    private void RevisionWaitingOnAnUnknownPurge()
     {
         var origin = Site();
         var receiver = Other(origin);
         Add(new SetBuildStep(_next, receiver, "Unknown:Page.Purge"));
         var page = ShapePage(origin);
-        var generation = ShapeGeneration(origin, page, 1, ActiveConfiguration(), ["chunk one", "chunk two"]);
-        var conversation = new CreateConversationStep(_next, origin, Sym("c"), ConversationKind.General, null);
-        Add(conversation);
-        _conversations.Add((conversation.Sym, null));
-        var citation = string.Create(CultureInfo.InvariantCulture, $"{page.RevisionSym}|{page.Sym}|{generation.Sym}|0");
-        var message = new AddMessageStep(_next, origin, Sym("x"), conversation.Sym, MessageRole.Assistant, "cites " + _next.ToString(CultureInfo.InvariantCulture), [], [citation], null, null);
-        Add(message);
+        var backup = Sym("b");
+        Add(new TakeBackupStep(_next, origin, backup));
+        _backups.Add(backup);
+        Add(new RestoreBackupStep(_next, backup, true, false, true, false, null));
+        var revision = new AddRevisionStep(_next, origin, Sym("r"), page.Sym, page.RevisionSym, [], true, "after the restore " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(revision);
+        _revisions[page.Sym].Add(revision.Sym);
+        Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(revision)], 0, 0, null, false, null));
         var expunge = new ExpungeStep(_next, origin, [page.Sym]);
         Add(expunge);
-        Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(conversation), ChangeOf(message), ChangeOf(expunge)], 0, 0, null, false, null));
+        Add(new PullStep(_next, receiver, origin, "InOrder", [ChangeOf(expunge)], 0, 0, null, false, null));
+        Add(new ClockChangeStep(_next, null, "Elapse", 31 * 86400, false, 0));
         Add(new SetBuildStep(_next, receiver, "Current"));
         Settle();
     }
