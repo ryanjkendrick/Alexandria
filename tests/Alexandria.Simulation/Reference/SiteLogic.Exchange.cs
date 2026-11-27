@@ -60,6 +60,12 @@ internal sealed record SeedPayload(
     IReadOnlyDictionary<EntityId, HeldChunks> Chunks,
     IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation)> Vectors)
 {
+    /// <summary>The newest HLC the exporter holds: some rows (a label, say) show none, and the seeded site's adoption is stamped above it (T-5, R-1).</summary>
+    public Hlc? Last { get; init; }
+
+    /// <summary>T-7: the creation time of the change at each cursor's watermark, which a seed's cursors carry.</summary>
+    public IReadOnlyDictionary<OriginStream, DateTimeOffset> CreatedAt { get; init; } = new Dictionary<OriginStream, DateTimeOffset>();
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -94,7 +100,7 @@ internal sealed partial class SiteLogic
         Store.CurrentIncarnations[Site] = (Store.Incarnation.Value, hlc);
         var administrator = new EntityRef(EntityKind.Principal, NewId());
         var jobs = new EntityRef(EntityKind.Principal, NewId());
-        var tx = new Transaction(this, hlc, administrator);
+        var tx = new Transaction(this, hlc, administrator) { NoActor = true }; // no principal exists before the changes of an initialisation.
         tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []), noActor: true); // R-7: a change to a site's own row carries no actor.
         tx.Add(EntityKind.Principal, administrator.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Administrator" });
         tx.Add(
@@ -141,7 +147,7 @@ internal sealed partial class SiteLogic
     public List<IncarnationEntry> Entries() =>
     [
         .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)) }),
-        .. Store.Retired.OrderBy(e => e.Value.Site).ThenBy(e => e.Key).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)) }),
+        .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)) }),
     ];
 
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
@@ -281,6 +287,12 @@ internal sealed partial class SiteLogic
         {
             var theirs = ReadRules(request["Rules"]!);
             peer.LastRules = theirs;
+            var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
+            if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
+            {
+                peer.ReportedRules = theirs; // X-3: the rule version a site holds for a peer is the peer's latest report, the one in its own pull request included.
+            }
+
             if (RulesRefused(theirs))
             {
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
@@ -405,7 +417,7 @@ internal sealed partial class SiteLogic
             record.JudgedUnder = Build;
         }
 
-        var released = ReleaseDeferred();
+        var released = ReleaseDeferred(fromBuffer);
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
@@ -448,6 +460,19 @@ internal sealed partial class SiteLogic
         var buffered = Buffered();
         var cursors = Streams().ToDictionary(s => s, s => Applied(s, buffered));
         cursors[CurrentStream] = new Sequence(Store.OwnSequence);
+        var created = new Dictionary<OriginStream, DateTimeOffset>();
+        foreach (var (stream, sequence) in cursors.Where(c => c.Value > Sequence.Zero))
+        {
+            if (Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == sequence)?.Envelope.CreatedAt is { } at)
+            {
+                created[stream] = at;
+            }
+            else if (Store.Cursors.TryGetValue(stream, out var kept) && kept.AppliedCreatedAt is { } keptAt)
+            {
+                created[stream] = keptAt;
+            }
+        }
+
         return new SeedPayload(
             Site,
             Rows(),
@@ -455,10 +480,17 @@ internal sealed partial class SiteLogic
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
             SeedChunks(),
-            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)));
+            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)))
+        {
+            Last = Store.LastHlc,
+            CreatedAt = created,
+        };
     }
 
-    /// <summary>A seed carries the chunks of the lexically active generation of each current source (G-6).</summary>
+    /// <summary>
+    /// G-6, the data model, decision 55 (133, corrected): a seed carries, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them;
+    /// it carries nothing of a superseded source.
+    /// </summary>
     private Dictionary<EntityId, HeldChunks> SeedChunks()
     {
         if (Store.Chunks.Count == 0)
@@ -469,7 +501,7 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         var sources = Projections.Of(rows).Sources;
         return Store.Chunks
-            .Where(c => rows.Generations.TryGetValue(c.Key, out var g) && sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent && s.IsLive)
+            .Where(c => rows.Generations.TryGetValue(c.Key, out var g) && sources.TryGetValue(g.Source.Id, out var s) && s.LexicallyActiveGeneration == g.Generation && s.IsCurrent)
             .ToDictionary(c => c.Key, c => c.Value);
     }
 }

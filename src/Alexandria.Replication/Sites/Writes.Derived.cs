@@ -332,8 +332,9 @@ public sealed class PublishGenerationWrite(
 /// (X-2); and as invalid when the site holds no row or no chunks of the generation, or the space is
 /// not active or warming here, or the project's policy does not allow the profile this site runs for
 /// it, to which alone the text may be sent (G-5). The set is judged as D-4 and G-4 would judge it at
-/// a receiver, here: one its own rule would discard, or whose every vector loses to one held,
-/// publishes nothing. Published, it takes its source off the queue for local embedding in the space.
+/// a receiver, here: one that would write no vector, because D-4 would discard it or every vector
+/// loses to one held of that generation in that space, is refused as invalid (decisions 51 and 52).
+/// Published, it takes its source off the queue for local embedding in the space.
 /// </summary>
 public sealed class PublishEmbeddingsWrite(
     SiteEnvironment environment,
@@ -386,9 +387,16 @@ public sealed class PublishEmbeddingsWrite(
             row.ConfigId,
             embeddedOutputHash ?? row.OutputHash,
             new ValueList<EmbeddedChunk>(_chunks.Select(c => new EmbeddedChunk(c.Ordinal, embed(c)))));
+        // A local publication that would write no vector is refused as invalid, whatever the reason
+        // (G-5, D-4, the contract; decisions 51 and 52, the fuzzer's 85 and 104): D-4's judgement
+        // would discard the set, as for a source that is not embeddable in the space (superseded,
+        // deleted, orphaned, or its project's policy forbidding the space), or the site holds that
+        // generation's vectors in that space already.
         var judged = await EmbeddingSets.Judge(writer.Context, set);
-        if (judged.Decision != SetDecision.Apply || !await EmbeddingSets.WouldWrite(writer.Context, set, judged, writer.Stamp.Next, writer.Hlc))
+        if (judged.Decision != SetDecision.Apply
+            || !await EmbeddingSets.WouldWrite(writer.Context, set, judged, writer.Stamp.Next, writer.Hlc))
         {
+            RefusedWhileWriting = WriteRefusal.Invalid;
             return false;
         }
 

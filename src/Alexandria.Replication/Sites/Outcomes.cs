@@ -75,6 +75,16 @@ public sealed record LocalWriteOutcome<T>(T? Result, WriteRefusal? Refusal, IRea
 public sealed record SiteBootstrapResult(EntityRef Administrator, EntityRef Jobs);
 
 /// <summary>
+/// A seed export, or its refusal: an instance that has adopted no incarnation, one loaded whose
+/// adoption was refused or one stopped by the pruned-history check, exports nothing and is refused as
+/// not adopted (I-9; decision 49, the fuzzer's 59).
+/// </summary>
+public sealed record SeedExport(byte[]? Seed, WriteRefusal? Refusal)
+{
+    public bool IsExported => Refusal is null;
+}
+
+/// <summary>
 /// Where a restore or seed stands after a step of it, with the mode it left the instance in: an
 /// ended restore is open, opened isolated or opened degraded. An adoption refused after a load
 /// stands at <see cref="RestorePhase.Loaded"/> with its refusal; a restore that learned during its

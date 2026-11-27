@@ -56,6 +56,9 @@ public sealed record PullResult(ExchangeOutcome Outcome, IReadOnlyList<ReceivedC
     public static PullResult Of(ExchangeOutcome outcome) => new(outcome, [], []);
 }
 
+/// <summary>What a change delivered from no stream did: whether the instance took part, the change as received, and the buffered changes that left the buffer.</summary>
+public sealed record OutOfStreamResult(ExchangeOutcome Outcome, IReadOnlyList<ReceivedChange> Received, IReadOnlyList<ReceivedChange> FromBuffer);
+
 // The exchange (replication document, "Peer protocol"): the puller's steps, its own loop built from
 // them, and the responder. Nothing holds a transaction while a message is in flight: each side
 // reads or writes in transactions of its own between the messages.
@@ -295,12 +298,27 @@ public sealed partial class SiteService
 
     /// <summary>
     /// A change that came from no stream, as a faulty or hostile peer would send one: admitted and
-    /// judged like any received change, in a transaction of its own, moving no cursor (D-7).
+    /// judged like any received change, in a transaction of its own, moving no cursor (D-7). An
+    /// instance that has adopted no incarnation takes part in no exchange (I-9; decision 52), and nor
+    /// does one opened isolated: nothing is delivered to it, and the delivery is unreachable, as a
+    /// pull into it is (<see cref="OpenPull"/>; the fuzzer's 121).
     /// </summary>
-    public Task<BatchResult> ReceiveOutOfStream(ChangeEnvelope change, CancellationToken cancellationToken = default) =>
-        _transactions.Run(
+    public async Task<OutOfStreamResult> ReceiveOutOfStream(ChangeEnvelope change, CancellationToken cancellationToken = default)
+    {
+        var takesPart = await _store.Read(
+            async reader => await reader.Counter(cancellationToken) is { Incarnation: not null }
+                && (await reader.State(cancellationToken))?.Mode != ServiceMode.OpenIsolated,
+            cancellationToken);
+        if (!takesPart)
+        {
+            return new OutOfStreamResult(ExchangeOutcome.Unreachable, [], []);
+        }
+
+        var batch = await _transactions.Run(
             new ReceiveTransaction([change], null, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, null),
             cancellationToken);
+        return new OutOfStreamResult(ExchangeOutcome.Completed, batch.Received, batch.FromBuffer);
+    }
 
     /// <summary>Sends a request; null when no answer came or the answer cannot be read, as a transport's failure.</summary>
     private static async Task<ReplicationMessage?> Ask(IPeerLink link, ReplicationMessage request, CancellationToken cancellationToken)
@@ -676,10 +694,15 @@ public sealed partial class SiteService
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller);
             if (rules.Refuses(request.Rules))
             {
-                // P-9's refusal merges nothing: the report is kept or not by what this site knows now.
+                // P-9's refusal merges nothing, and keeps of the refused request only the caller's
+                // rule versions, so that the alert can stand: not its acknowledgement, nor what it
+                // says of incarnations (decision 53, the fuzzer's 113). They are kept or not by what
+                // this site knows now, as any report of the peer.
                 if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
                 {
-                    await writer.Put(WithReport(row, request, counter?.Incarnation), cancellationToken);
+                    await writer.Put(
+                        row with { LastReportedRuleVersion = request.Rules.Current, LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible },
+                        cancellationToken);
                 }
 
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);

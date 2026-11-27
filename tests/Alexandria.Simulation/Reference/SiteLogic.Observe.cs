@@ -18,7 +18,7 @@ internal sealed partial class SiteLogic
         var fromBuffer = new List<DeliveredChange>();
         var applied = 0;
         stopped = false;
-        var released = ReleaseDeferred(fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
+        var released = ReleaseDeferred(fromBuffer, fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
         if (released.Count != 0)
         {
             Rejudge(null, fromBuffer, released);
@@ -57,17 +57,26 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>
+    private static readonly HashSet<string> s_hasUpdate =
+    [
+        "Project", "Page", "Document", "Principal", "LocalCredential", "ModelProfile", "PageRevision", "DocumentVersion", "Message", "AuditEvent",
+    ];
+
     public BatchOutcome ReceiveForged(ChangeEnvelope original, Forgery forgery)
     {
         const long Beyond = 1_000_000_000;
+
+        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose.
         var coordinates = forgery is Forgery.ReusedCoordinates
             ? original.Coordinates
-            : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond) };
-        var operation = forgery is Forgery.SecondWrite ? OperationKind.Update : original.Operation;
-        var payload = forgery is Forgery.SecondWrite && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
+            : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond + ++Store.Forgeries) };
+        // A second write is an update of a row that has one, a stub included (decision 55, finding 127: it forges an operation that is not a creation); a kind with no update stays what it was.
+        var operation = forgery is Forgery.SecondWrite && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
+        var sameOperation = operation == original.Operation;
+        var payload = forgery is Forgery.SecondWrite && !original.IsStub && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
             ? ForgedBody(body)
             : original.Payload;
-        var dependencies = forgery is Forgery.ExtraDependency extra ? original.Dependencies.Add(extra.Dependency) : original.Dependencies;
+        var dependencies = forgery is Forgery.ExtraDependency extra && !original.IsStub ? original.Dependencies.Add(extra.Dependency) : original.Dependencies; // a stub carries no dependency.
         var envelope = new ChangeEnvelope(
             new ChangeId(Context.Sources.Identifiers.NewVersion7()),
             coordinates,
@@ -82,7 +91,10 @@ internal sealed partial class SiteLogic
             original.ActorId,
             original.BlobHashes,
             original.IsStub,
-            original.RevisionGraph);
+            original.RevisionGraph,
+            sameOperation ? original.RemovalVersion : null,
+            sameOperation ? original.PurgeRoot : null,
+            sameOperation ? original.PurgedRevision : null);
         var fromBuffer = new List<DeliveredChange>();
         var delivered = Admit(envelope, false, fromBuffer);
         return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>([delivered])) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
@@ -104,6 +116,11 @@ internal sealed partial class SiteLogic
     {
         var removals = new List<RowRemoval>();
         Recomputation.Registers(Counted(), Store.BaseRows, removals);
+        foreach (var removal in removals)
+        {
+            ReferenceModel.AssertDeclared(removal); // K-3: what the rows still show is held to the list as the record is.
+        }
+
         return new ValueList<RowRemoval>(Store.RemovalLog.Concat(removals.Where(r => !Store.RemovalLog.Contains(r))));
     }
 
@@ -127,12 +144,16 @@ internal sealed partial class SiteLogic
         var unaccounted = RedactedMessages()
             .Where(m => !m.Sources.Concat(m.Roots).Any(expunged.Contains) && !m.Sources.Concat(m.Roots).Any(waitingNames.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound)
             .ToList();
-        if (unaccounted.Count != 0)
+        // Decision 55 (135): the alert names the origin of the message's creation, one alert for each origin, as the alerts of lost history and of an unaccounted stub do; for a message
+        // that arrived in a seed the origin is the one its row records (N-3).
+        var messageRows = unaccounted.Count == 0 ? null : Rows().Messages;
+        foreach (var byOrigin in unaccounted.GroupBy(m => m.Creation?.Envelope.Coordinates.Origin ?? messageRows![m.Message].Origin.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
             yield return new Alert(AlertKind.RedactionWithoutExpunge, true)
             {
-                Subjects = new ValueSet<EntityRef>(unaccounted.SelectMany(m => m.Sources.Prepend(new EntityRef(EntityKind.Message, m.Message)))),
-                Changes = new ValueSet<ChangeRef>(unaccounted.Where(m => m.Creation is not null).Select(m => Ref(m.Creation!))),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(m => m.Sources.Prepend(new EntityRef(EntityKind.Message, m.Message)))),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Where(m => m.Creation is not null).Select(m => Ref(m.Creation!))),
             };
         }
 
@@ -147,12 +168,14 @@ internal sealed partial class SiteLogic
         }
 
         var held = stubs.Where(s => !accounted.Contains(s) && !waiting.Any(w => Names(w, s)) && RunTime - s.StoredRunTime > Context.Settings.LostHistoryBound).ToList();
-        if (held.Count != 0)
+        // Decision 54 (122): the alert of a stub that no purge accounts for names the origin of the stub's change, as the alert of lost history names the origin of the waiting change.
+        foreach (var byOrigin in held.GroupBy(s => s.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
             yield return new Alert(AlertKind.StubWithoutPurge, true)
             {
-                Subjects = new ValueSet<EntityRef>(held.SelectMany(s => s.Envelope.PurgeScope.Entities)),
-                Changes = new ValueSet<ChangeRef>(held.Select(Ref)),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(s => s.Envelope.PurgeScope.Entities)),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref)),
             };
         }
 
@@ -211,11 +234,11 @@ internal sealed partial class SiteLogic
                 r.StoredAt,
                 r.StoredRunTime)
             {
-                MissingDependencies = Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))),
+                MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
-            HighWaterMark = new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
+            HighWaterMark = Store.HwmUnknown ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark), // I-6: while the mark is pending, nothing; the mark once captured.
         };
     }
 
@@ -247,7 +270,7 @@ internal sealed partial class SiteLogic
             && record.LastSuccessUnder == Store.Incarnation
             && Store.CurrentIncarnations.TryGetValue(peer, out var current) && current.Incarnation == record.LastSuccessBy
             && record.ReportedHeads.All(h => Applied(h.Key, buffered) >= h.Value)
-            && !buffered.Any(r => HoldsWatermark(r) && r.Envelope.Coordinates.Origin == peer),
+            && !buffered.Any(r => HoldsWatermark(r) && (RegisteredPeers().Count() == 1 || r.Envelope.Coordinates.Origin == peer)), // X-3: while a site has one peer everything in its buffer came through it.
     };
 
     public SiteReport Report()
@@ -277,11 +300,15 @@ internal sealed partial class SiteLogic
             .ToList();
         if (lost.Count != 0)
         {
-            alerts.Add(new Alert(AlertKind.LostHistory, true)
+            foreach (var byOrigin in lost.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
             {
-                Changes = new ValueSet<ChangeRef>(lost.Select(Ref)),
-                Subjects = new ValueSet<EntityRef>(lost.SelectMany(r => Recomputation.MissingDependencies(r.Envelope, existing))),
-            });
+                alerts.Add(new Alert(AlertKind.LostHistory, true)
+                {
+                    Origin = byOrigin.Key,
+                    Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref)),
+                    Subjects = new ValueSet<EntityRef>(byOrigin.SelectMany(r => Recomputation.MissingDependencies(r.Envelope, existing))),
+                });
+            }
         }
 
         alerts.AddRange(ClockAlerts(Rows()));
@@ -290,13 +317,13 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.SelfFenced, true));
         }
 
-        if (Store.DeregisteredByPeer)
+        if (Store.DeregisteredByPeer && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
         {
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));
         }
 
         // D-7, I-2: one alert for each rejected change, naming its origin and its entity.
-        foreach (var (rejection, entity) in Store.AdmissionRejections.Select(r => (r.Change, r.Entity))
+        foreach (var (rejection, entity) in Store.AdmissionRejections.Concat(Store.PrunedRejections).Select(r => (r.Change, r.Entity))
             .Concat(Store.Records.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }).Select(r => (Ref(r), r.Envelope.Entity))))
         {
             alerts.Add(new Alert(AlertKind.ChangeRejected, true)
@@ -307,17 +334,24 @@ internal sealed partial class SiteLogic
             });
         }
 
-        if (Store.RestoreStep == RestoreStep.PrunedHistory)
+        // I-7: a puller that needs what its peer pruned learns it from the pruned-history check, at every handshake and at a restore or an enable.
+        var prunedPeers = Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).ToList();
+        if (Store.RestoreStep == RestoreStep.PrunedHistory || Store.EnableRefusedAsPruned)
         {
-            alerts.Add(new Alert(AlertKind.PrunedHistory, true)); // Restore step 3: stands while the restore is stopped there.
+            prunedPeers.Add(Store.PrunedFrom);
         }
 
-        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.RefusedAsNotRegistered))
+        foreach (var origin in prunedPeers.Distinct())
+        {
+            alerts.Add(new Alert(AlertKind.PrunedHistory, true) { Origin = origin });
+        }
+
+        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.RefusedAsNotRegistered))
         {
             alerts.Add(new Alert(AlertKind.PeerNotRegistered, true) { Origin = peer });
         }
 
-        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.LastRules is { } last && last.Current < Build.Rules.MinimumCompatible))
+        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.ReportedRules is { } last && last.Current < Build.Rules.MinimumCompatible))
         {
             alerts.Add(new Alert(AlertKind.PeerBelowMinimumRuleVersion, true) { Origin = peer });
         }
@@ -328,12 +362,12 @@ internal sealed partial class SiteLogic
         foreach (var stream in Streams())
         {
             var applied = Applied(stream, buffered);
-            if (applied == Sequence.Zero)
+            if (applied == Sequence.Zero || (Store.Peers.TryGetValue(stream.Site, out var origin) && origin.Status == PeerStatus.Deregistered))
             {
-                continue;
+                continue; // T-7, K-4: nothing applied has no lag; a deregistered site is not a peer, and its last report is not read.
             }
 
-            var heads = Store.Peers.Values.Where(p => p.ReportedHeads.ContainsKey(stream)).Select(p => p.ReportedHeads[stream]).ToList();
+            var heads = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.ReportedHeads.ContainsKey(stream)).Select(p => p.ReportedHeads[stream]).ToList();
             if (heads.Count != 0 && applied >= heads.Max())
             {
                 lag[stream] = TimeSpan.Zero;
@@ -341,6 +375,10 @@ internal sealed partial class SiteLogic
             else if ((Store.Records.FirstOrDefault(r => r.Stream == stream && r.Envelope.Coordinates.Sequence == applied)?.Envelope.CreatedAt ?? Store.Cursors[stream].AppliedCreatedAt) is { } created)
             {
                 lag[stream] = TimeSpan.FromTicks(Math.Max(0, (Now - created).Ticks));
+            }
+            else
+            {
+                lag[stream] = TimeSpan.Zero; // T-7, decision 51 (89), decision 52 (107): something is applied, and no creation time is known (an exporter's own pruned stream): the lag is zero or the wall clock less it, whichever is greater.
             }
         }
 
@@ -354,7 +392,7 @@ internal sealed partial class SiteLogic
             ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(FlaggedNow()),
             Lag = new ValueMap<OriginStream, TimeSpan>(lag),
             HlcAheadOfWallClock = Store.LastHlc is { } last ? TimeSpan.FromMilliseconds(last.PhysicalMilliseconds - WallMilliseconds) : null,
-            ProjectionsMayDiffer = Store.Peers.Values.Any(p => p.ReportedRules is { } rules && rules.Current != Build.Rules.Current),
+            ProjectionsMayDiffer = Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered && p.ReportedRules is { } rules && rules.Current != Build.Rules.Current),
         };
     }
 }

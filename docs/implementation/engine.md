@@ -43,7 +43,7 @@ column stores it).
 | | the responder of the exchange: the handshake and batches, and the refusal while in maintenance or opened isolated; skew needed nothing of it (P0-10: the responder judges no buffer); the merge of the request's incarnations and fences and self-fencing before the answer P0-11; chunk sets P0-15; nothing served across a pruned gap P0-16 | P0-9 |
 | `ReceiveForged` | the host builds the forgery from the original; `SiteService.ReceiveOutOfStream` admits and judges it, moving no cursor; refused before an adoption P0-11 | P0-9 |
 | `LoadSeed` | first form: start, load rows and cursors, incarnation call, adopt, capture the mark; the restore state machine's load and adoption P0-11 | P0-8 |
-| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11 | P0-8 |
+| `CompleteRestore`, `ExportSeed` | first form: the open check against the mark; rows and starting cursors; the adoption attempted again, a pending mark, isolated, degraded and retired openings P0-11; an export refused as not adopted P0-17 | P0-8 |
 | `RestoreBackup`, `EnableReplication` | the load and adoption of a restore, its isolated and degraded openings; enabling after isolation, with a fresh adoption where the peer holds a higher incarnation | P0-11 |
 | `State` | registers P0-9 (purge set and revision stubs P0-13, a message's redaction P0-14, derived rows P0-15); projections P0-12 (orphaning P0-13, per source P0-15) | P0-9 |
 | `Removals` | the record of every removal of a replicated row, kept where rows are stored; the purge's removals, each naming its purge, P0-13 | P0-9 |
@@ -311,8 +311,9 @@ step 4, the reconciler, a local embedding and a cut-over agree. The semantically
 a source in a space is computed from the vectors held (`DerivedFacts`), and only in a space active or
 warming here: one this site no longer serves makes no generation semantically active (decision 44).
 A site that has never been given a role for any space, as a seeded site before its roles are set,
-has not yet been told what it serves: there every space counts, so its reconciler removes nothing
-on that ground and the vectors its seed carried wait for the role; step 3 still discards a received
+has not yet been told what it serves: it selects no generation as semantically active, but for
+keeping every space counts (`DerivedFacts.KeptEmbedded`, decision 53), so its reconciler removes
+nothing on that ground and the chunks and vectors its seed carried wait for the role; step 3 still discards a received
 set, nothing is queued and a local embedding is still refused. Told is holding any role row, a
 retired one included: a site that retires its only space loses that space's vectors at the
 reconciler's next run, and a restored site holds its backup's roles. A first role, and a
@@ -325,7 +326,8 @@ records of the noted sources' generations are brought up to date as the transact
 record first, then removes the chunks and vectors of every generation inactive past the minimum age
 on both clocks and cited by no message held. `RunJob(EmbeddingReconciler)`
 (`SiteService.ReconcileEmbeddings`) removes the vectors of generations not embeddable in their space
-or not semantically active there, among them every vector in a space not served here, and queues
+or not kept there (semantically active, at a site told what it serves), among them every vector in a
+space not served here, and queues
 each source whose lexically active generation is not fully embedded in a space served here that its
 project's policy lets this site's profile compute, unless the origin serves the space, was reached
 within the timeout and the grace period since the row was held has not passed, both measured on the
@@ -438,7 +440,14 @@ or restore's load, records it on its peer row, and that record is the fence: eve
 which the peer allows only once it has registered the site again. A seed or restore whose call met
 the refusal treats the peer as out of reach for the load and is fenced from the moment it opens.
 The deregistering site pulls nothing more from the peer it deregistered: its pull is a peer out of
-reach (`OpenPull`; P0-17, the fuzzer's 21).
+reach (`OpenPull`; P0-17, the fuzzer's 21). A load whose rows hold every peer deregistered asks that
+peer nothing and takes no mark from it (decision 48, the fuzzer's shared defect of round two): no
+incarnation call at the adoption, no pending mark, none at `replication enable`, and so no replay to
+pull; left with no peer, it adopts and opens as a site with no peer does (`LeftWithNoPeer` in
+`SiteService.Restore.cs`). Only a restore meets this: a seed loads no peer row of its own. A backup taken before the deregistration still holds
+the peer registered, so its restore rejoins as before; one whose call meets the deregistered refusal
+opens fenced, as above; one whose rows hold the peer deregistered while the peer holds it
+deregistered too asks nothing, so meets no refusal and opens unfenced.
 
 `Report` raises the alerts of D-10 (`LostHistory.Report`), each measured in running time against the
 bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
@@ -452,9 +461,11 @@ carried, from the import, naming the message and its prompt sources as the messa
 the page or document a source belongs to) and its change where the site holds one; while a purge
 that would account for it waits as unknown or for skew, that purge's alert takes the message's change
 instead, or the message itself where the site holds no change of it.
-`Report` also fills `OldestHeldBackByPeer`: per registered peer, the age of the oldest change row,
-by this site's storing, among every row of any stream that the peer has not acknowledged by K-1's
-rule, a row beyond a gap included, whatever else may also be keeping it (P0-17, the fuzzer's 32);
+`Report` also fills `OldestHeldBackByPeer`: per registered peer, the age of the oldest change row
+among every row of any stream that the peer has not acknowledged by K-1's rule, a row beyond a gap
+included, whatever else may also be keeping it (P0-17, the fuzzer's 32); the age is K-2's
+wall-clock age, the wall clock less the latest of the row's creation time, its HLC's physical time
+and this site's storing, never below zero (decision 48, the fuzzer's 38);
 and `Replication` each peer's `IsCurrent`. An expunge of a revision, version or attachment whose row
 went with its owner's purge and whose changes were pruned is built from the record of that row's
 removal, which now keeps the owner and, of a revision or version, its stub fields (`RowRemovalRow`).
@@ -466,6 +477,172 @@ policy, writes nothing and succeeds with no change: its handler logs nothing and
 only what it logged. The `SkewAccepted` alert, which names the origin whose deferred changes were
 accepted, is read from the override's audit event row, not from the log, and stands until the wall
 clock has passed that event's HLC, through its last millisecond.
+
+**As built in P0-17 (the fuzzer's second round, decision 48).** A local write that names an entity
+this site does not hold is refused as invalid; the writes that did not check are now checked: an
+embedding profile's space, a conversation's project scope, a message's model profile, and the active
+chunking configuration set as a global setting, and a message's prompt sources and citations with
+the page or document each belongs to. A replicated change naming them still applies (D-1), its
+reference ineffective until the entity arrives. An entity in the purge set is not one the site does
+not hold: a message may name a source, or the page or document of one, purged here (and a source
+whose page or document is purged went with it), and is then stored as X-5 and X-7 say (C-065,
+C-105); one never held and not purged is refused. A citation's generation is not checked. An audit
+event's target stays unchecked: it may name any entity (X-9). The restore rule and the held-back age
+are above.
+
+**As built in P0-17 (the fuzzer's third round, decision 49).** The heads a delete of a page or
+document records, and depends on, are its effective heads (P-4, P-5): `SiteSees.Heads` builds the
+graph as the projections do (`ProjectionInputs.Node`), a stub a purged node, so after the head r8 is
+expunged a delete observes r6, not the stub. No other reader of a page's or document's heads built
+its own graph: the projections of conflict, current revision and delete-conflict, the restore and
+the editor's save-and-restore (which read those projections), and a purge issued again (which reads
+the revision's own graph fields, not its owner's heads). `SiteService.ExportSeed` answers a
+`SeedExport`: an instance that has adopted no incarnation, loaded with its adoption refused or
+stopped by the pruned-history check, is refused as not adopted instead of throwing. The contract's
+`ExportSeed` answers a `SeedRef` and has no refusal to carry, so the product's adapter raises that
+refusal as an error naming it until the contract gives the export one. Every other action of the
+contract on such an instance gives an outcome or a refusal (`UnadoptedInstanceTests`): the writes
+are refused `NotAdopted`; the jobs run and do nothing; it takes part in no exchange, as puller or
+responder (`Unreachable`); `CompleteRestore` attempts the adoption again or reports
+`PrunedHistory`; `EnableReplication` is refused as invalid. `OldestHeldBackByPeer` was traced in
+the fuzzer's 50 and follows decisions 47 and 48 unchanged: after B#2 rejoins beside B#1 and A pulls
+B#1's last changes, A counts for B the rows of B's retired stream above B#2's acknowledgement, each
+aged from A's storing of it, which is the latest of its times.
+
+**As built in P0-17 (the fuzzer's fourth round, decision 50).** A change moves the receiver's clock
+once, when it is admitted (T-3): one judged again from the buffer reports no move unless it was
+deferred for skew, the one reason under which it did not move the clock on arrival
+(`Receiver.JudgeAgain`). A start judges the time it begins with at every instance with an
+incarnation (T-5): after the start's clock acceptance write, which an open instance makes, a
+site-local transaction (`SiteLocalClockAcceptance`) accepts a time within the bound or one the
+operating system reports as synchronised and keeps its readings, so an instance in maintenance for
+its replay, or fenced, is corroborated by a synchronised reboot as any other is; it writes nothing
+replicated, so a site with no peer still accepts its time only by a write's audit event. The
+running-time counter is stored by every transaction that commits and at every stop (K-2), and a
+restore starts from the counter the database holds: a backup taken after running time that no
+transaction stored holds the counter as last stored, and the restored instance starts from it, no
+reading it holds exceeding it. An expunge of a project already purged its pages, then its
+documents, each in ascending order of identifier (`GuidOrder`), then the project (X-4). The
+round's confirmations are in `FuzzerRound4Tests`.
+
+No lag is reported for a stream of a deregistered site, and its last report is not read for any
+lag (T-7, K-4, decision 50). Identifiers are ordered as RFC 9562 byte strings, the order of their
+canonical text, never by a platform's in-memory layout: every comparison of two identifiers in
+`src` goes through the identifier types' `CompareTo`, which is `GuidOrder`, and the database is asked
+to order only by sequences and removal numbers, never by an identifier column, so SQLite's and
+PostgreSQL's orders of a uuid never decide anything. At an instance that has adopted no incarnation
+the figures about peers are not defined by the contract (decision 50); the product computes them
+without throwing (`UnadoptedInstanceTests`).
+
+**As built in P0-17 (the fuzzer's fifth round, decision 51).** An adoption whose incarnation call
+reached the peer merges what the peer says of the incarnations of every other site whose row the
+loaded rows hold, as an exchange merges it (`IncarnationMerge`, I-3, I-5, I-9): an isolated restore,
+which replays nothing, learns them there; a site whose row it does not hold teaches it nothing. The
+report raises the clock guard's alert (T-5) at every instance with an incarnation, whatever refuses
+its writes first: a clock set a day ahead at an instance in maintenance for its replay raises the
+jump, its read-only reason staying maintenance. A local publication of embeddings that would write
+no vector, the site holding that generation's vectors in that space already, is refused as invalid
+(`LocalWrite.RefusedWhileWriting`); one D-4's own rule would discard still publishes nothing. Two
+findings were the product's by the rules and are pinned, not changed: a change deferred for skew is
+judged before its later purge of the same stream (T-1, T-4, T-6), so it is applied, received whole,
+and the purge then reduces its log row to a stub (X-5); and a page's purge records one removal for
+each row it removes, a revision's stub row included (K-3, X-5, X-6). A received creation that
+changes only a row's origin coordinates is applied (D-7); the adapter fills the contract's
+`ProjectModelPolicyView.Origin` from `ProjectModelPolicyRow.Origin`. The round's tests are in
+`FuzzerRound5Tests`.
+
+The pruned-history alert names the peer whose history was pruned on every path that raises it: a
+restore or an enable stopped at step 3 names the registered peer its check asked, as an open site's
+alert names the peer whose report shows the stream it cannot serve. A received update of a site's own
+row whose incarnation registers hold its HLC already, as when the handshake merged the restored
+site's adoption first, is recorded as replayed (D-7, R-1): every row's registers already counted a
+field holding a write's HLC as that write arriving again, and the site row's incarnation registers,
+merged by I-5 rather than as fields, were the exception. When a restored or seeded site opens, after
+its replay, degraded, or once enabled after opening isolated, it writes its own row again
+(`OwnRowAgain`), with a fresh HLC above everything it replayed, where the row does not say what the
+site now is: its name, and the spaces its site-local roles serve (R-7, I-9; decision 51). Nothing
+reads a stale fact of a site's own row between its adoption and that write: the spaces a row says
+its site serves are read only for another site, and its incarnation registers follow I-5.
+
+**As built in P0-17 (the fuzzer's sixth round, decision 52).** A local publication of embeddings that
+writes no vector is refused as invalid whatever the reason: D-4's judgement would discard the set
+(a source superseded, deleted or orphaned, its project's policy forbidding the space, a
+higher-ranked generation fully embedded) or the site holds that generation's vectors in that space
+already. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
+hold (a seed's clock, a backup's counter), until an event gives the site's HLC a later physical
+time: the load sets the counter's remembered origin to that HLC's site, and an adoption stamped
+above it by the logical counter alone leaves it, as any stamp that raises only the logical counter
+does (T-8). The embedding reconciler waits for an origin's vectors only while that origin's own row
+says it serves the space, it was reached within the timeout, and the grace period has not run since
+this site first held the source's lexically active generation; an origin that serves no space is
+not waited for (G-7, R-7).
+
+**As built in P0-17 (the fuzzer's seventh round, decision 53).** A request or an answer refused for
+the rule version records the peer's rule versions, so that the alert of a peer below the minimum can
+stand, and nothing else of what it reports: the responder that refuses a request keeps the caller's
+versions alone, not its acknowledgement, the incarnation it is credited to or the incarnations it
+reports, and the puller that refuses an answer keeps the answer's versions and its error alone, as
+it already did (P-9). Either keeps them only when the message is credited to the incarnation it
+knows as the peer's current one, and merges nothing. A refusal received records only its error.
+
+A generation has full-text entries at a site exactly when it is the lexically active generation (P-8)
+of a source that is current and live and the site holds its chunks (G-6's first sentence;
+`DerivedFacts.FullTextIndexed`). The site keeps more than that as rows: the chunks of a deleted page's
+current revision while it holds the page (chunk collection keeps the lexically active generation of
+every current source, live or not), and a seed carries the chunks and vectors of the lexically active
+generation of every current source (the data model). Phase 0 stores no full-text index and has no
+search, so the figure is the only reader of that predicate; `FindText` is every place a text is
+stored, and a deleted page's text is found until the page is purged.
+
+Selection and keeping are two things (G-6; decisions 44 and 53). `DerivedFacts.SemanticallyActive`
+is selection, over the spaces the site serves, active or warming, only: a site that has not yet been
+told what it serves, holding no role row, has no semantically active generation, and it is what the
+derived observation reports. `DerivedFacts.KeptEmbedded` is keeping: at a site told what it serves it
+is the same, and at a site not yet told every space counts, so the reconciler removes nothing on the
+ground of what the site serves and chunk collection keeps the generation whose vectors the seed
+carried, past the minimum age and after a newer generation has become lexically active, until the
+site is told. The reconciler and chunk collection's record of activity read keeping.
+
+After a load, of a backup or a seed, the alert of an HLC ahead names the site written in the highest
+HLC the loaded rows hold only when that HLC is ahead of the wall clock at the load, and no one
+otherwise (`SiteCounter.LoadedOrigin`), so a wall clock set back after a load that was not ahead names
+the site itself (T-8). Nothing the earlier instance remembered is carried over.
+
+**As built in P0-17 (the fuzzer's eighth round, decision 54).** A change delivered from no stream
+(`SiteService.ReceiveOutOfStream`, a forgery's way in) reaches only an instance that takes part in
+exchanges: one that has adopted no incarnation, or one opened isolated, is delivered nothing, and the
+delivery is reported unreachable, as a pull into it is (I-9; decision 52). The removals of derived
+rows are recorded with the cause of derived rows wherever the product removes one: chunk collection
+(chunks and their vectors), the reconciler (vectors of a source no longer embeddable, of a generation
+no longer kept, and in a space no longer served), and a winning publication over a generation held
+with another text, received or local (the chunks of ordinals the winner does not have, and the
+vectors of the losing text). A chunk of an ordinal the winner also has keeps its identifier (G-1) and
+is replaced in place, and so is a vector replaced under G-4, whose identifier is its chunk's and its
+space's: neither is a removal.
+
+**As built in P0-17 (the fuzzer's ninth round, decision 55).** The host keeps its link to the peer as
+a service keeps its configured peer, which reaches whichever instance of the peer site answers there
+now: the link a restore, a seed or `replication enable` was given, then the responder of each later
+exchange the instance reached (`ProductSiteHost.Reached`). Completing a restore whose mark is pending
+asks the peer over that link, so once a peer site restored since then answers an exchange, the next
+completion takes the mark from its answer and the load goes on as for any peer that was out of reach
+(K-4, I-6; the fuzzer's 132, where a link bound for good to the instance the restore met asked a
+replaced instance for ever). A restore is pending in four ways, each of which the first answer of its
+peer to the incarnation call of a completion settles: its peer out of reach, refused as not
+registered, or refused as deregistered (the mark pending; the answer captures it, finds pruned
+history, or adopts afresh where the peer holds a later incarnation of this site); and its
+incarnation retired by an answer (fenced; it replays for ever and only a new restore ends it, I-8).
+A captured mark is left by a pull that applies through it.
+
+The alert of a stub that no purge accounts for and the alert of a redaction that no expunge
+accounts for are each one alert for each origin, holding every stub, or every message with its
+prompt sources, of that origin, and the changes the log holds of them (D-10; decisions 54 and 55).
+A generation is semantically active in a space only while its source is embeddable there (G-5),
+whether or not the reconciler has yet removed its vectors: a superseded or deleted source, or one
+its project's policy keeps from the space, selects nothing (`DerivedFacts.SemanticallyActive`), and
+keeping reads the same term (`DerivedFacts.KeptEmbedded`), so chunk collection does not keep a
+generation of such a source as semantically active, and its age runs from when its source stopped
+being embeddable (decision 55).
 
 ## What must exist before a test can run
 

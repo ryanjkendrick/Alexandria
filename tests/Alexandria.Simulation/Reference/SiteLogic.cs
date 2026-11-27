@@ -39,9 +39,43 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     public RegisterState Rows()
     {
         var rows = Recomputation.Registers(Counted(), Store.BaseRows);
-        return Store.RemovedAudit.Count == 0
-            ? rows
-            : rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
+        if (Store.RemovedAudit.Count != 0)
+        {
+            rows = rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
+        }
+
+        return WithLearnedIncarnations(rows);
+    }
+
+    /// <summary>I-3: when a site learns that an incarnation of another site is retired, its copy of that site's row says so, whichever change taught it.</summary>
+    private RegisterState WithLearnedIncarnations(RegisterState rows)
+    {
+        if (Store.Retired.Count != 0 && rows.SiteRows.Count != 0)
+        {
+            rows = rows with
+            {
+                SiteRows = new ValueMap<SiteId, SiteRowView>(rows.SiteRows.Select(entry =>
+                {
+                    var row = entry.Value;
+                    var retired = new Dictionary<IncarnationId, Sequence>(row.RetiredIncarnations);
+                    foreach (var (incarnation, known) in Store.Retired.Where(r => r.Value.Site == entry.Key))
+                    {
+                        retired[incarnation] = retired.TryGetValue(incarnation, out var held) && held >= known.Fence ? held : known.Fence;
+                    }
+
+                    var current = row.CurrentIncarnation;
+                    var hlc = row.CurrentIncarnationHlc;
+                    if (retired.ContainsKey(current) && Store.CurrentIncarnations.TryGetValue(entry.Key, out var live) && !retired.ContainsKey(live.Incarnation))
+                    {
+                        (current, hlc) = live;
+                    }
+
+                    return KeyValuePair.Create(entry.Key, row with { RetiredIncarnations = new ValueMap<IncarnationId, Sequence>(retired), CurrentIncarnation = current, CurrentIncarnationHlc = hlc });
+                })),
+            };
+        }
+
+        return rows;
     }
 
     /// <summary>D-1: a change held and not counted is buffered.</summary>
@@ -260,6 +294,20 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
 
             record.Disposition = disposition;
+            if (!record.Excluded && !record.Own)
+            {
+                // K-2, decision 55 (130): a record that waited in the buffer is stored when it is applied: the age of what retention and the audit retention read starts then.
+                if (record.Envelope.Operation == OperationKind.Delete && !record.Envelope.IsStub)
+                {
+                    Store.Receipts[record.Envelope.Coordinates] = (Now, RunTime);
+                }
+
+                if (record.Envelope.EntityType == EntityKind.AuditEvent && record.Envelope.Operation == OperationKind.Create && !record.Envelope.IsStub)
+                {
+                    Store.AuditStored[record.Envelope.Coordinates] = (record.Envelope.CreatedAt, Now, RunTime);
+                }
+            }
+
             if (!record.Excluded)
             {
                 prefix.Add(record);
@@ -332,7 +380,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
         if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
-            var held = RowOrigin(before, change.Entity);
+            var held = RowOrigin(before, change.Entity)
+                ?? (kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId)
+                    ? prefix.FirstOrDefault(r => r.Envelope.EntityType == EntityKind.ModelProfile && r.Envelope.EntityId == change.EntityId && r.Envelope.Operation == OperationKind.Create)?.Envelope.Coordinates ?? change.Coordinates
+                    : null);
             var derived = IsDerived(change, record.Body);
             // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
             var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;
@@ -350,6 +401,19 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         var after = Recomputation.Registers([.. prefix, record], Store.BaseRows);
+
+        // D-7, R-1 (ruling of P0-17, finding 94): a site's row is judged as the receiver shows it, with what a handshake taught it of incarnations (I-3).
+        // An update that alters nothing of that is replayed where its HLC equals one the row holds, and is superseded otherwise.
+        if (kind == "Site" && !isCreation)
+        {
+            var shownBefore = WithLearnedIncarnations(before);
+            var shownAfter = WithLearnedIncarnations(after);
+            if (shownBefore.SiteRows.Equals(shownAfter.SiteRows))
+            {
+                return (HoldsHlc(shownAfter, change) ? ChangeDisposition.Replayed : ChangeDisposition.Superseded, after);
+            }
+        }
+
         if (!before.Equals(after))
         {
             return (ChangeDisposition.Applied, after);
@@ -424,6 +488,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                 && (d.ProjectId.Hlc == hlc || d.Title.Hlc == hlc || d.FolderPath.Hlc == hlc || d.RestoreHlc == hlc || d.Deletes.Any(x => x.DeletedHlc == hlc)),
             "Attachment" => rows.Attachments.TryGetValue(id, out var a) && (a.RestoreHlc == hlc || a.Deleted?.DeletedHlc == hlc),
             "Principal" => rows.Principals.TryGetValue(id, out var u) && (u.DisplayName.Hlc == hlc || u.IsDisabled.Hlc == hlc),
+            "Site" => rows.SiteRows.TryGetValue(new SiteId(id.Value), out var site) && (site.CurrentIncarnationHlc == hlc || site.ServedEmbeddingSpaces.Hlc == hlc),
+            "ModelProfile" => rows.ModelProfiles.TryGetValue(id, out var profile) && (profile.IsRetired.Hlc == hlc || profile.IdentityVerified.Hlc == hlc),
+            "ProjectModelPolicy" => rows.ProjectModelPolicies.TryGetValue(id, out var policy) && (policy.IsRestricted.Hlc == hlc || policy.DefaultProfile.Hlc == hlc),
+            "ModelProfileAccess" => rows.ModelProfileAccess.TryGetValue(id, out var access) && access.IsRestricted.Hlc == hlc,
             "LocalCredential" => rows.Credentials.TryGetValue(id, out var c)
                 && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc),
             "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>

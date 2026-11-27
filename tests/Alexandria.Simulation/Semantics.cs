@@ -238,6 +238,68 @@
 // - `CompleteRestore`: the open check, that the high-water mark is reached and nothing is buffered
 //   below it.
 // - `SetBuild`, `Observe.RecomputedProjections`: the full re-projection (P-1, P-9).
+// - Identifiers are ordered as RFC 9562 byte strings, which is the order of their canonical text
+//   form, and never by a platform's in-memory layout. That order breaks every tie the rules give to an
+//   identifier: two HLCs equal in time and counter (the site), the lowest site identifier of N-3, the
+//   ascending order of X-4 (finding 70).
+// - An instance refused by the pruned-history check, or loaded and not adopted, can only be seeded or
+//   restored again. Beyond its restore step, its alert, and that it refuses every write and takes part
+//   in no exchange, what it shows is not defined: the figures about peers (lag, the changes held back,
+//   whether a peer is current) among it, which finding 67 first named; tests and generators do not
+//   compare it (finding 86, which widens decision 50's sentence on peer figures).
+// - A view of a row that two sites can create (N-2) carries the coordinates the row records as its
+//   origin (N-3), as `ProjectModelPolicyView.Origin` does. A received creation that changes those
+//   coordinates and nothing else has altered the row, and is recorded as applied, not superseded
+//   (D-7; finding 70). The views of such rows that carry no origin field today are `CredentialView`,
+//   `SiteRowView`, `ModelProfileAccessView` and the settings map: for them the question is open.
+// - An instance restored from a backup and stopped before its replay, whose peer cannot be reached and
+//   whose operator acknowledged the degraded opening when the restore started, opens degraded when it
+//   is completed (I-6; finding 88). A seed's cursors carry the creation time of the change at each
+//   watermark, from which the lag of a freshly seeded site is measured (T-7; finding 89). After a
+//   refused `EnableReplication` the instance stays opened isolated and its alert stands (finding 96).
+//   The pruned-history check is made at every handshake that reports where a stream is served from,
+//   not at a restore only (I-7; finding 55).
+// - A publication of a generation that is applied stores the chunks it carries, whatever the generation's
+//   rank; only collection removes them, after the minimum age (G-6). So at step 6 of D-4 a site that has
+//   applied the publication holds its chunks and applies an embedding set for it, though a higher
+//   generation is the lexically active one (finding 81).
+// - When a restored or seeded site opens (after a replay, degraded, or isolated and then enabled), it
+//   writes its own row again, with a fresh HLC above everything it replayed, if and only if the row
+//   does not already say what the site now is (its name and the spaces it serves). The test is on the
+//   row's content, not on whether the replay brought more of an own retired stream: a site whose row
+//   is already right writes nothing, as at every world's build; a site whose row was made stale by
+//   any path writes. Where the site may not write at that moment (its clock is uncorroborated, it is
+//   fenced), it writes nothing then. The write carries no actor (R-7, I-9; finding 94).
+// - An instance that has adopted no incarnation (one refused by the pruned-history check, or loaded and
+//   not adopted) refuses every write as not adopted, and that refusal comes before any other
+//   (maintenance, read-only): the refusal an operator sees names the cause, which is that nothing has
+//   been adopted (I-9; finding 102).
+// - The origin the HLC-ahead alert names (T-8; findings 83 and 108, decision 52):
+//   - a received change counts only if its HLC was ahead of this site's wall clock when it was taken:
+//     then its origin is named, until a later event of this list;
+//   - a load counts likewise: if the highest HLC the loaded rows hold is ahead of the site's wall
+//     clock at the load, its origin is named (a site seeded from an exporter whose clock was ahead
+//     names the exporter). The name is the site written in that HLC, whatever raised it: a load does
+//     not ask whether the change that carries the highest HLC raised the physical time or only the
+//     counter when the earlier instance took it, and it does not carry over what the earlier
+//     instance remembered. One rule for a restore and for a seed (finding 115);
+//   - the site's own stamp that is ahead of its wall clock when made names the site;
+//   - where the site's HLC is ahead only because its wall clock was set back afterwards, and none of
+//     the above put it there, the site names itself;
+//   - an event that raises only the logical counter changes nothing in who is named.
+// - A request or an answer refused for the rule version records the peer's rule versions, so that the
+//   alert of P-9 can stand, and nothing else of what it reports: not its applied watermarks, heads or
+//   incarnations. Replication with that peer is refused as for a protocol mismatch, and what such a
+//   message says beyond its versions is not read (P-9; finding 113).
+// - A site waits for an origin's vectors only while the origin's own row says it serves the space
+//   (`Site.ServedEmbeddingSpaces`, which each site writes about itself, R-7), the origin has been
+//   reached within the timeout, and the grace period has not run; an origin that does not serve the
+//   space has no backlog to wait for, and the site embeds locally at once (G-7; finding 110).
+// - A site's initialisation, its first start, writes its changes with no actor: no principal exists
+//   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
+//   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and
+//   captures no high-water mark, and completing it leaves it opened isolated (findings 60, 62); a
+//   restore refused by the pruned-history check has adopted no incarnation and reports none (59).
 // - `RunJob`: the retention, pruning, collection and reconciler jobs.
 //   The retention job also removes activity audit events (K-3 b), after its purges: see "Where to
 //   assert a fact".
@@ -249,6 +311,12 @@
 // ## Restore and seed steps in phase 0
 //
 // 1. **Load.** The harness loads the backup's database (or the seed's rows) into a fresh database.
+//    A restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an
+//    isolated restore included (it captures no mark and replays nothing); what the answer says of a
+//    site whose row the loaded rows do not hold is learned when the row arrives (I-9; findings 65, 78).
+//    A restore or a seed load asks nothing of a peer that its loaded rows hold deregistered and
+//    takes no mark from it: for the load that site is not a peer, and a site so left with no peer
+//    restores as a site with no peer does (K-4, I-6; ruling of P0-17, round two).
 //    The site-local security reset of step 1 (tokens, hosts, sessions, the reset requirement on
 //    local accounts) is phase 1A.
 // 2. **Adopt.** The product's adoption procedure: with the peer reachable, the read-only

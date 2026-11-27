@@ -145,6 +145,40 @@ internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool S
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
 
+/// <summary>
+/// K-3: the record of removals at a site. It records only a removal whose cause and table the model's own list declares (<see cref="ReferenceModel.AssertDeclared"/>): any
+/// other is a fault of the model, and is thrown, so that the list stays true in every history run through the model.
+/// </summary>
+internal sealed class RemovalRecord : IEnumerable<RowRemoval>
+{
+    private readonly List<RowRemoval> _removals;
+
+    public RemovalRecord() => _removals = [];
+
+    private RemovalRecord(List<RowRemoval> removals) => _removals = removals;
+
+    public void Add(RowRemoval removal)
+    {
+        ReferenceModel.AssertDeclared(removal);
+        _removals.Add(removal);
+    }
+
+    /// <summary>Adds each in turn, so that a filter over this record sees the ones added before it.</summary>
+    public void AddRange(IEnumerable<RowRemoval> removals)
+    {
+        foreach (var removal in removals)
+        {
+            Add(removal);
+        }
+    }
+
+    public RemovalRecord Copy() => new([.. _removals]);
+
+    public IEnumerator<RowRemoval> GetEnumerator() => _removals.GetEnumerator();
+
+    System.Collections.IEnumerator System.Collections.IEnumerable.GetEnumerator() => GetEnumerator();
+}
+
 /// <summary>A registered peer (K-4): site-local.</summary>
 internal sealed class PeerRecord
 {
@@ -314,11 +348,32 @@ internal sealed class ReferenceStore
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
+    /// <summary>Decision 49: forgeries delivered here, so that each is given coordinates of its own.</summary>
+    public long Forgeries { get; set; }
+
+    /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
+    public bool IsolatedRestore { get; set; }
+
+    /// <summary>I-7: a refused `replication enable` left the instance opened isolated, and the alert says why.</summary>
+    public bool EnableRefusedAsPruned { get; set; }
+
+    /// <summary>I-7: the peer whose pruned history made the last restore or enable refuse.</summary>
+    public SiteId? PrunedFrom { get; set; }
+
+    /// <summary>A restore refused by the pruned-history check before its adoption: no incarnation is adopted, and the instance takes part in no exchange.</summary>
+    public bool NotAdopted { get; set; }
+
+    /// <summary>G-3: the generations of which two publications of different text were held; read from what the site holds, so that pruning the change rows does not end the alert.</summary>
+    public HashSet<EntityId> ContestedGenerations { get; private set; } = [];
+
+    /// <summary>I-6: the operator gave the acknowledgement to open degraded when the restore started.</summary>
+    public bool AcknowledgedDegraded { get; set; }
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
     /// <summary>K-3: the record, made at run time, of removals whose rows pruning has folded away: what was removed and by what cause.</summary>
-    public List<RowRemoval> RemovalLog { get; private set; } = [];
+    public RemovalRecord RemovalLog { get; private set; } = new();
 
     public TimeSpan? CorroboratedSinceBoot { get; set; }
 
@@ -338,6 +393,12 @@ internal sealed class ReferenceStore
 
     /// <summary>Changes turned away at admission: they leave no log row, and the report names them.</summary>
     public List<AdmissionRejection> AdmissionRejections { get; private set; } = [];
+
+    /// <summary>
+    /// D-7, decision 55: the changes judged rejected whose rows pruning has folded away: the alert of a rejected change is read from what the site recorded at the rejection, not from
+    /// the log. None is ever admitted later (only a change rejected above a fence is, and that one left no row), and a seed carries none.
+    /// </summary>
+    public List<AdmissionRejection> PrunedRejections { get; private set; } = [];
 
     public SiteBuild? Build { get; set; }
 
@@ -375,6 +436,13 @@ internal sealed class ReferenceStore
         Want = new(Want),
         Unsupplied = new(Unsupplied),
         Receipts = new(Receipts),
+        Forgeries = Forgeries,
+        IsolatedRestore = IsolatedRestore,
+        EnableRefusedAsPruned = EnableRefusedAsPruned,
+        PrunedFrom = PrunedFrom,
+        NotAdopted = NotAdopted,
+        ContestedGenerations = new(ContestedGenerations),
+        AcknowledgedDegraded = AcknowledgedDegraded,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditStored = new(AuditStored),
@@ -383,7 +451,7 @@ internal sealed class ReferenceStore
         PendingAdoption = PendingAdoption,
         SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
-        RemovalLog = [.. RemovalLog],
+        RemovalLog = RemovalLog.Copy(),
         RunTimeBase = RunTimeBase,
         AwakeAtStart = AwakeAtStart,
         Running = Running,
@@ -392,6 +460,7 @@ internal sealed class ReferenceStore
         RestoreStep = RestoreStep,
         HighWaterMark = new(HighWaterMark),
         AdmissionRejections = [.. AdmissionRejections],
+        PrunedRejections = [.. PrunedRejections],
         Build = Build,
     };
 
@@ -431,6 +500,13 @@ internal sealed class ReferenceStore
         Want = other.Want;
         Unsupplied = other.Unsupplied;
         Receipts = other.Receipts;
+        Forgeries = other.Forgeries;
+        IsolatedRestore = other.IsolatedRestore;
+        EnableRefusedAsPruned = other.EnableRefusedAsPruned;
+        PrunedFrom = other.PrunedFrom;
+        NotAdopted = other.NotAdopted;
+        ContestedGenerations = other.ContestedGenerations;
+        AcknowledgedDegraded = other.AcknowledgedDegraded;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditStored = other.AuditStored;
@@ -448,6 +524,7 @@ internal sealed class ReferenceStore
         RestoreStep = other.RestoreStep;
         HighWaterMark = other.HighWaterMark;
         AdmissionRejections = other.AdmissionRejections;
+        PrunedRejections = other.PrunedRejections;
         Build = other.Build;
     }
 }

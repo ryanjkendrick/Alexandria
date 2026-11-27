@@ -40,6 +40,35 @@ internal sealed partial class SiteLogic
     /// X-7, D-10: a message held in the redacted form, with its prompt sources and the pages or documents they belong to,
     /// the change that created it where the log holds one, and when this site stored it, in running time (a seeded site: the import).
     /// </summary>
+    /// <summary>The stub rows of purged revisions this site holds now, with the entity each belongs to.</summary>
+    public Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> HeldStubRows() =>
+        Rows().Revisions.Where(e => e.Value.IsStub).ToDictionary(e => e.Key, e => (e.Value.Revision, e.Value.Owner));
+
+    /// <summary>
+    /// X-6, X-5, K-3 (decision 55, finding 124): a stub row held before a transaction and gone after it, because the purge of the entity it belongs to applied, is a removal recorded under that
+    /// purge. The record of removals names rows the instance held: a purge that removed the row at the exporter before a seed was taken never reaches the seeded site, which records none.
+    /// </summary>
+    public void RecordStubRowRemovals(Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> before)
+    {
+        if (before.Count == 0)
+        {
+            return;
+        }
+
+        var after = Rows();
+        foreach (var (id, held) in before.OrderBy(e => e.Key))
+        {
+            if (!after.Revisions.ContainsKey(id) && after.PurgeSet.ContainsKey(held.Owner.Id))
+            {
+                var removal = new RowRemoval("Revision", RemovalKind.Purge) { Row = held.Revision, PurgedEntity = held.Owner };
+                if (!Store.RemovalLog.Contains(removal))
+                {
+                    Store.RemovalLog.Add(removal);
+                }
+            }
+        }
+    }
+
     private sealed record RedactedMessage(EntityId Message, List<EntityRef> Sources, List<EntityRef> Roots, ChangeRecord? Creation, RunningTime Since);
 
     private List<RedactedMessage> RedactedMessages()
@@ -239,6 +268,7 @@ internal sealed partial class SiteLogic
                 if (!record.Own && record.Disposition is null)
                 {
                     record.Disposition = ChangeDisposition.NoOpPurged;
+                    record.Deferred = false; // X-2, decision 51 (95), decision 52 (111): the purge check comes first, so a change it makes a no-op is no longer deferred for skew.
                     left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition });
                 }
 
@@ -289,7 +319,9 @@ internal sealed partial class SiteLogic
         if (Store.BaseRows is { } rows)
         {
             var gone = new List<RemovedRow>();
-            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set }, null, gone);
+            var removedNow = new List<RowRemoval>();
+            Store.BaseRows = Recomputation.RemovePurged(rows with { PurgeSet = set }, removedNow, gone);
+            Store.RemovalLog.AddRange(removedNow.Where(r => !Store.RemovalLog.Contains(r))); // K-3: a removal is recorded, whether the rows came from changes or from a seed.
             Remember(gone);
         }
 
@@ -429,10 +461,15 @@ internal sealed partial class SiteLogic
             }
             else if (write.Target is ExpungeTarget.ConversationsOf of)
             {
+                if (!rows.Principals.ContainsKey(of.Principal.Id) && !set.ContainsKey(of.Principal.Id))
+                {
+                    return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty); // D-1: it names an entity the site does not hold.
+                }
+
                 var times = ConversationTimes(Counted());
                 state.Targets = new Queue<EntityRef>(rows.Conversations.Values
                     .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
-                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id)
+                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
                     .Select(c => c.Conversation));
             }
 
@@ -454,8 +491,8 @@ internal sealed partial class SiteLogic
             EntityRef next = target;
             if (target.Kind == EntityKind.Project && write.Target is ExpungeTarget.Entities)
             {
-                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Origin).Select(p => p.Page)
-                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Origin).Select(d => d.Document))
+                var held = current.Pages.Values.Where(p => p.ProjectId.Value == target).OrderBy(p => p.Page.Id, IdentifierOrder.Entities).Select(p => p.Page)
+                    .Concat(current.Documents.Values.Where(d => d.ProjectId.Value == target).OrderBy(d => d.Document.Id, IdentifierOrder.Entities).Select(d => d.Document))
                     .ToList();
                 if (held.Count > 0)
                 {
@@ -511,13 +548,18 @@ internal sealed partial class SiteLogic
             else
             {
                 // X-7: the audit event targets the entity the administrator named and names the purges in its details.
-                var named = (write.Target as ExpungeTarget.Entities)?.Targets.Cast<EntityRef?>().FirstOrDefault() ?? state.Purged.Cast<EntityRef?>().FirstOrDefault();
+                var named = (write.Target as ExpungeTarget.Entities)?.Targets.ToList() ?? [];
                 AddAudit(
                     tx,
                     AuditClass.Administrative,
                     AuditActions.Expunge,
-                    named,
-                    new JsonObject { ["Text"] = write.Reason, ["Purges"] = new JsonArray([.. state.Purged.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]) });
+                    named.Count == 1 ? named[0] : null,
+                    new JsonObject
+                    {
+                        ["Text"] = write.Reason,
+                        ["Named"] = new JsonArray([.. named.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]),
+                        ["Purges"] = new JsonArray([.. state.Purged.Select(p => (JsonNode?)JsonValue.Create(Payload.Ref(p)))]),
+                    });
             }
 
             state.Changes.AddRange(tx.Changes);
