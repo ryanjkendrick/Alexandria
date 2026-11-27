@@ -996,8 +996,9 @@ register `GlobalSetting(ActiveChunkingConfigurationId)` (R-1).
 **G-3. One text per generation, chosen by origin.** If two sites publish the same generation with
 different output hashes, the publication from the origin site of the source wins (ties by lowest
 site id). The loser's chunks are replaced, embeddings derived from them are discarded, and an alert
-names the source. The alert stands while that generation is the lexically active one of its source;
-a newer generation, which is the remedy (G-8), ends it. A publication that is applied stores the
+names the source. The alert stands while that generation is the lexically active one of its source,
+and is read from what the site holds and not from the log, so pruning the changes does not end it; a
+newer generation, which is the remedy (G-8), ends it. A publication that is applied stores the
 chunks it carries, whatever the generation's rank and whatever the state of its source; only
 collection removes them (G-6), so a site that has applied a publication holds its chunks at step 6
 of D-4. With equal output hashes the same publication wins: the recorded publisher and coordinates
@@ -1013,15 +1014,16 @@ converges is which generation is selected (P-8), not the vector rows.
 **G-5. Embeddable is a predicate, never an event.** A source is *embeddable* in a space when it is
 current (P-4) and live (P-5, P-6, P-7), its lexically active generation (P-8) has at least one
 chunk, and its project's model policy allows an **eligible** profile whose embedding space it is:
-one that is not retired and, for a restricted project, has a verified identity. An attachment has
-no revision graph: it is its own current source while it is not deleted (P-7). A generation has at
-least one chunk exactly when its output hash is not the hash of the empty output, which is a
-constant; every site holds the generation row (G-6), so every site can decide it. Profiles are
-replicated rows, so the predicate is defined at every site whatever that site serves. It is applied
-in four places: when an embedding set is applied (D-4); at query time, where vector search returns
-only embeddable sources; periodically by the embedding reconciler, which embeds embeddable sources
-that lack vectors and removes the vectors of sources that are no longer embeddable; and at
-cut-over, which waits only for embeddable sources.
+one that is not retired and, for a restricted project, has a verified identity. An attachment has no
+revision graph: it is its own current source while it is not deleted, by its own registers or with
+its page (P-7); in a deleted project it stays current and is not live. A generation has at least one
+chunk exactly when its output hash is not the hash of the empty output, which is a constant; every
+site holds the generation row (G-6), so every site can decide it. Profiles are replicated rows, so
+the predicate is defined at every site whatever that site serves. It is applied in four places: when
+an embedding set is applied (D-4); at query time, where vector search returns only embeddable
+sources; periodically by the embedding reconciler, which embeds embeddable sources that lack vectors
+and removes the vectors of sources that are no longer embeddable; and at cut-over, which waits only
+for embeddable sources.
 
 The predicate says whether a site may **hold** vectors of a source in a space, whoever computed
 them. Whether a site may **compute** them is narrower and is decided where the text would be sent:
@@ -1046,15 +1048,22 @@ vectors of the **semantically** active generation, which during a tool-chain upg
 older generation of that source until the newer one is embedded there. The full-text entries of a
 generation go when it stops being lexically active, or when its source stops being current and live:
 the full-text index is what search reads, and a deleted page is not found by search, though its text
-stays stored until it is purged. Its vectors in a space go when it stops being semantically active
-there, or when its source stops being embeddable (G-5). The chunks of a generation that is neither
-are kept while a `Citation` held at this site references the generation, or until the minimum age
-(K-2) has passed since it last was either. The `DerivationGeneration` row itself (identity, output
-hash, publisher) is kept until its source is purged, so G-3 and D-4 never lose their inputs. The
-convergence claim is therefore over **selection**: for a source both sites hold as current, both
-select the same lexically active generation with the same output hash. It is not claimed that both
-sites retain the same chunks of superseded revisions. A source that becomes current again (X-6)
-without chunks gets them back by G-8.
+stays stored until it is purged. Lexical activity is over a current source, live or not: a delete
+ends the source's full-text entries and its vectors, not its chunks. Those the site keeps while it
+holds the source; they travel in a seed, and they are what a restore of the page indexes again. Its
+vectors in a space go when it stops being semantically active there, or when its source stops being
+embeddable (G-5). A generation is semantically active in a space only while its source is embeddable
+there, whether or not the reconciler has yet removed its vectors: selection is what a search reads,
+and it never finds a source that is superseded or deleted. The chunks of a generation that is
+neither are kept while a `Citation` held at this site references the generation, or until the
+minimum age (K-2) has passed since it last was either. Collection takes with a generation's chunks
+the vectors still on them, each recorded as the reconciler's removals are (K-3): a vector without
+its chunk selects nothing. The `DerivationGeneration` row itself (identity, output hash, publisher)
+is kept until its source is purged, so G-3 and D-4 never lose their inputs. The convergence claim is
+therefore over **selection**: for a source both sites hold as current, both select the same
+lexically active generation with the same output hash. It is not claimed that both sites retain the
+same chunks of superseded revisions. A source that becomes current again (X-6) without chunks gets
+them back by G-8.
 
 A space that is neither active nor warming at a site is not served there. The site keeps no vectors
 in it: the reconciler removes any it holds, recording each removal as it records those of a
@@ -1065,8 +1074,7 @@ it serves (R-7), removes nothing on this ground: the vectors its seed carried wa
 go from every other space once it is given one. Until then they are kept and not selected: no
 generation is semantically active at a site that serves no space, and a semantic search there finds
 nothing. A site that retires its only space has been told, and keeps no vectors. A site may keep
-more than this rule asks, as it keeps the chunks of a deleted page's current revision while it holds
-the page: what is kept beyond is never selected, and the claim is over selection.
+more than this rule asks: what is kept beyond is never selected, and the claim is over selection.
 
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
 written by each site about itself (R-7). Whether a site waits for vectors from an origin or embeds
@@ -1103,7 +1111,10 @@ then records.
 only when every peer has acknowledged it (its applied watermark, reported on every pull) and the
 minimum age has passed (default 90 days, by K-2). The same holds for a site's copies of its peer's
 changes; for a retired incarnation of the peer they are also kept until the peer's cursor for that
-stream has reached the fence, because the peer replays its own retired streams from them.
+stream has reached the fence, because the peer replays its own retired streams from them. That hold
+is for the peer's retired streams alone. A site's own retired stream is replayed by the site from
+its peer, not by the peer from the site: of it a site prunes what the peer's current incarnation
+reports applied, once aged.
 
 A site holds its own current stream and keeps no cursor for it to report: a change of the
 incarnation known as a peer's current one is acknowledged by that peer. Once that incarnation is
@@ -1172,10 +1183,14 @@ clock that counts it.
 
 A delete record carries its origin's `CreatedAt`. The stored time and the running-time reading of
 each delete record and each audit event are kept at the deciding site apart from the change row,
-because they are needed once that row is pruned (K-1). Where the record is a site-local event with
-no change behind it (a generation that stopped being active, G-6), both clocks start at the site's
-own record of the event. Rows that arrived in a seed count as stored at the import. This is the one
-use of the HLC in an age, and only as a bound (T-7).
+because they are needed once that row is pruned (K-1). A delete record and an audit event are stored
+when they are applied, not when their change is received: the minimum age is the time the site's
+users had to see a deletion and undo it, and they see it only once it is applied, so a delete that
+waited in the buffer ages from when it left it. A change row is stored when it is received and is
+aged from then for pruning; it is kept while it waits in the buffer, whatever its age (K-1). Where
+the record is a site-local event with no change behind it (a generation that stopped being active,
+G-6), both clocks start at the site's own record of the event. Rows that arrived in a seed count as
+stored at the import. This is the one use of the HLC in an age, and only as a bound (T-7).
 
 **K-3. The only removals of replicated rows.** A replicated row leaves a site in exactly these ways:
 (a) a purge (X); (b) retention of **activity** audit events, which are immutable, read by no
