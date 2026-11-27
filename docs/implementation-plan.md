@@ -201,6 +201,7 @@ gate's evidence is **CI run identifiers and raw logs**, never a summary of them.
 | PostgreSQL client tools | None on the path | The backup tests need `pg_dump` at the server's version; they use the tools inside the same container image, and CI installs the matching client |
 | Continuous integration | None yet | GitHub Actions on a Windows and a Linux runner; actions pinned by commit; lock files for every restore |
 | GPU | One 8 GB card, not the reference pair | Enough for functional tests of the assistant with a small model; performance figures are taken on the reference hardware by the owner |
+| Processor | Eight cores and sixteen threads with AVX2; the reference machine's i9-10850K has ten and twenty | Figures bound by the processor are indicative here and a little below the reference machine's. A figure bound by a drive's flush, such as the counter's wait (P0-18), says nothing about the reference machine's drive and is taken there by the owner |
 | Active Directory | None | See the matrix below |
 | Browsers | Chrome through the lead's browser tools | Automated tests in three browser engines (section 7, decision 3) |
 

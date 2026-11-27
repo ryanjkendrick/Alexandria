@@ -55,8 +55,8 @@ Linux is unchanged. The install scripts check the processor and say which case a
 
 ### All-in-one (reference target)
 
-One machine runs everything. This matches the reference hardware (i9, 64 GB RAM, two RTX 3080s),
-shown in the default Throughput layout:
+One machine runs everything. This matches the reference hardware (an Intel Core i9-10850K, 64 GB
+RAM, two RTX 3080s), shown in the default Throughput layout:
 
 ```mermaid
 flowchart TB
@@ -77,6 +77,31 @@ flowchart TB
         K -- "embedding batches" --> W
     end
 ```
+
+**What the reference processor settles.** The i9-10850K has ten cores and twenty threads, AVX2
+and no AVX-512, an integrated GPU, two channels of DDR4 memory and sixteen PCIe 3.0 lanes for
+graphics cards. For this layout:
+
+- **Instruction set.** It meets the x86-64-v3 level the precompiled code targets, so nothing is
+  compiled again at start-up. The engine's CPU backend loads its AVX2 variant, and every CPU
+  embedding figure for this machine is an AVX2 figure.
+- **Cores.** Ten cores serve the web process, the worker, PostgreSQL, the extraction sandbox and
+  the CPU embedding instance together, and each chat instance keeps about one busy while it
+  generates. If the application is given the four cores the capacity table suggests for up to 50
+  users, at most four are left for the embedding instance's thread cap in the Throughput layout.
+  The cap counts cores, not threads: the engine gains little from the second thread of a core.
+  Its default is set from measurement in phase 2.
+- **Integrated GPU.** This part has one (the F-suffix parts do not), so the opt-in embedding
+  device exists on the reference machine. It is a small one, and the conditions in the assistant
+  document still apply: a board may disable it when a discrete card is fitted, and it stays
+  opt-in after measurement.
+- **Graphics lanes.** The two cards share the processor's sixteen lanes, eight each, on a board
+  that splits them; on a board that does not, the second card is served by the chipset on four
+  lanes or fewer. The width of a card's link bounds how fast a model loads into it and the
+  traffic between the cards in the Size layout, so figures for that layout are recorded with the
+  link width of each card.
+- **Memory.** Two channels bound what the CPU can do with a large model, which is why chat stays
+  on the GPUs of this machine and only embedding models run on its CPU.
 
 ### Split: application server plus one or more GPU hosts
 
