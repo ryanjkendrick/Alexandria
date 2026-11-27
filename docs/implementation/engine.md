@@ -634,6 +634,16 @@ history, or adopts afresh where the peer holds a later incarnation of this site)
 incarnation retired by an answer (fenced; it replays for ever and only a new restore ends it, I-8).
 A captured mark is left by a pull that applies through it.
 
+The alert of a stub that no purge accounts for and the alert of a redaction that no expunge
+accounts for are each one alert for each origin, holding every stub, or every message with its
+prompt sources, of that origin, and the changes the log holds of them (D-10; decisions 54 and 55).
+A generation is semantically active in a space only while its source is embeddable there (G-5),
+whether or not the reconciler has yet removed its vectors: a superseded or deleted source, or one
+its project's policy keeps from the space, selects nothing (`DerivedFacts.SemanticallyActive`), and
+keeping reads the same term (`DerivedFacts.KeptEmbedded`), so chunk collection does not keep a
+generation of such a source as semantically active, and its age runs from when its source stopped
+being embeddable (decision 55).
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
