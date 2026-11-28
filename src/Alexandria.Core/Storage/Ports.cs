@@ -254,10 +254,10 @@ public interface ISiteWriter : ISiteReader
     /// <summary>Records a rejection, or replaces the record of the same change.</summary>
     Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken);
 
-    /// <summary>Keeps what an exchange said of a site's incarnations while its row is not held, replacing what was kept of that site.</summary>
+    /// <summary>Keeps one more report of what an exchange said of a site's incarnations while its row is not held.</summary>
     Task Put(PendingIncarnationsRow pending, CancellationToken cancellationToken);
 
-    /// <summary>Forgets what was kept of a site's incarnations, once merged into its row.</summary>
+    /// <summary>Forgets every report kept of a site's incarnations, once merged into its row.</summary>
     Task RemovePendingIncarnations(SiteId site, CancellationToken cancellationToken);
 
     /// <summary>

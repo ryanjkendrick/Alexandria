@@ -14,10 +14,10 @@ namespace Alexandria.Replication.Sites;
 /// received sequence for that incarnation; the retired keys leave the candidates; and the highest
 /// remaining candidate, the held current incarnation or the reported one, is current, every other
 /// retired at this site's received sequence for it. A site of which no row is held yet has nothing
-/// to merge into: its row arrives with its own stream (I-9). What the exchange said of it is kept
-/// meanwhile, the last report of each site replacing the one before, and merged in the transaction
-/// in which the row arrives, not at the next exchange, which may never come (I-5, K-1; decision 58,
-/// the fuzzer's 142).
+/// to merge into: its row arrives with its own stream (I-9). What each exchange said of it is kept
+/// meanwhile, report by report, and merged in the order the reports came, in the transaction in
+/// which the row arrives, not at the next exchange, which may never come (I-5, K-1; decision 58,
+/// the fuzzer's 142 and c8).
 /// <para>
 /// The merge runs under the exclusion that allocates sequences, in the transaction of the
 /// handshake. When it retires this instance's own current incarnation, the instance is fenced from
@@ -41,9 +41,7 @@ internal static class IncarnationMerge
         {
             if (await context.Find<SiteRow>(new EntityId(ofSite.Key.Value)) is not { } row)
             {
-                await context.Data.Put(
-                    new PendingIncarnationsRow { Site = ofSite.Key, Incarnations = new ValueList<PeerIncarnation>(ofSite.Select(i => i.ToKept())) },
-                    context.CancellationToken);
+                await Keep(context, ofSite.Key, new ValueList<PeerIncarnation>(ofSite.Select(i => i.ToKept())));
                 continue;
             }
 
@@ -75,27 +73,49 @@ internal static class IncarnationMerge
         }
 
         var wasFenced = await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
-        foreach (var kept in pending)
+        foreach (var ofSite in pending.GroupBy(p => p.Site))
         {
-            if (await context.Find<SiteRow>(new EntityId(kept.Site.Value)) is not { } row)
+            if (await context.Find<SiteRow>(new EntityId(ofSite.Key.Value)) is not { } held)
             {
                 continue;
             }
 
-            var reported = kept.Incarnations
-                .Select(i => new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest })
-                .ToList();
-            var merged = await Evaluate(context, row, reported);
-            if (!merged.Equals(row))
+            var row = held;
+            foreach (var kept in ofSite.OrderBy(p => p.Number))
             {
-                context.Replace(merged);
+                var reported = kept.Incarnations
+                    .Select(i => new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest })
+                    .ToList();
+                row = await Evaluate(context, row, reported);
             }
 
-            await context.Data.RemovePendingIncarnations(kept.Site, context.CancellationToken);
+            if (!row.Equals(held))
+            {
+                context.Replace(row);
+            }
+
+            await context.Data.RemovePendingIncarnations(ofSite.Key, context.CancellationToken);
         }
 
         await context.Data.Flush(context.CancellationToken);
         return !wasFenced && await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
+    }
+
+    /// <summary>
+    /// Keeps one more report of a site whose row is not held, after those kept of it; one equal to
+    /// the last kept adds nothing.
+    /// </summary>
+    private static async Task Keep(ApplyContext context, SiteId site, ValueList<PeerIncarnation> incarnations)
+    {
+        await context.Data.Flush(context.CancellationToken);
+        var kept = (await context.Data.PendingIncarnations(context.CancellationToken)).Where(p => p.Site == site).ToList();
+        if (kept.Count != 0 && kept[^1].Incarnations.Equals(incarnations))
+        {
+            return;
+        }
+
+        var number = kept.Count == 0 ? 1 : kept[^1].Number + 1;
+        await context.Data.Put(new PendingIncarnationsRow { Site = site, Number = number, Incarnations = incarnations }, context.CancellationToken);
     }
 
     /// <summary>

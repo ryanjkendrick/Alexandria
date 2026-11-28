@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
+using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -60,6 +61,38 @@ public sealed class FuzzerRound11Tests
         Assert.NotEqual(first.Change.Coordinates, second.Change.Coordinates);
         Assert.NotEqual(RejectionReason.CoordinatesReused, second.Disposition?.Rejection);
         Assert.Equal(first.Disposition, second.Disposition);
+    }
+
+    // c8 (I-5, K-1; decision 58), the fuzzer's history in a world whose sites did not register each
+    // other: B is restored, and A prunes past what the restored instance needs; A registers it, it
+    // pulls from A and stops at pruned history, and B is seeded from A. A holds no row of B's site
+    // until it pulls from the seeded instance, and meanwhile both later instances told it of their
+    // incarnations. Every such report is kept and merged in order when the row arrives, so A's row
+    // of B retires both earlier incarnations, as the exchanges would have had the row been held.
+    [Fact]
+    public async Task Finding_c8_every_report_kept_before_a_sites_row_arrived_is_merged_in_order()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        var first = (await w.CurrentStream(w.B)).Incarnation;
+        await w.ActAssertCommitted(new CreateEmbeddingSpace(w.A, w.Admin, SpaceSpec));
+        await w.Settle();
+        var b2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true })).Instance;
+        var second = (await w.Replication(b2)).CurrentIncarnation;
+        await w.Elapse(TimeSpan.FromDays(91));
+        await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, b2, PeerAction.Register));
+        await w.Pull(b2, w.A);
+        AssertSetup((await w.Act(new CompleteRestore(b2))).Step == RestoreStep.PrunedHistory, "the restored instance to stop at pruned history");
+        var b3 = (await w.SeedFrom(await w.ExportSeed(w.A), b2)).Instance;
+
+        await w.Settle();
+        await w.Settle();
+
+        var row = (await w.Registers(w.A)).SiteRows[siteB];
+        Assert.Equal((await w.Replication(b3)).CurrentIncarnation, row.CurrentIncarnation);
+        Assert.True(row.RetiredIncarnations.ContainsKey(first), "B's first incarnation is retired in A's row of B.");
+        Assert.True(row.RetiredIncarnations.ContainsKey(second), "B's restored incarnation is retired in A's row of B.");
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");

@@ -417,7 +417,7 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     public async Task<IReadOnlyList<PendingIncarnationsRow>> PendingIncarnations(CancellationToken cancellationToken)
     {
         var rows = await context.Set<PendingIncarnationsRow>().AsNoTracking().ToListAsync(cancellationToken);
-        return [.. rows.OrderBy(r => r.Site)];
+        return [.. rows.OrderBy(r => r.Site).ThenBy(r => r.Number)];
     }
 
     public Task<RejectedChangeRow?> Rejection(ChangeId change, CancellationToken cancellationToken) =>
@@ -545,7 +545,7 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         Upsert(rejection, r => r.ChangeId == rejection.ChangeId, cancellationToken);
 
     public Task Put(PendingIncarnationsRow pending, CancellationToken cancellationToken) =>
-        Upsert(pending, p => p.Site == pending.Site, cancellationToken);
+        Upsert(pending, p => p.Site == pending.Site && p.Number == pending.Number, cancellationToken);
 
     public async Task RemovePendingIncarnations(SiteId site, CancellationToken cancellationToken)
     {
