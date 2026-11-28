@@ -286,13 +286,19 @@ internal sealed class FakeSiteHost : ISiteHost
         return Task.FromResult(new JobReport(job));
     }
 
-    public Task SetBuild(SiteBuild build)
+    public async Task SetBuild(SiteBuild build)
     {
         Check(nameof(SetBuild));
         _build = build;
         Note($"{Me} build {build.Rules.Current}");
-        return Task.CompletedTask;
+        if (AfterSetBuild is { } after)
+        {
+            await after();
+        }
     }
+
+    /// <summary>Awaited once a <see cref="SetBuild"/> has set the build and before it returns, as a re-projection's transactions are.</summary>
+    public Func<Task>? AfterSetBuild { get; set; }
 
     public async Task<PullHandshake> OpenPull(IPeerChannel responder)
     {

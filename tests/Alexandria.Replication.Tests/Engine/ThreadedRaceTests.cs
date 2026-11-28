@@ -49,6 +49,42 @@ public class ThreadedRaceTests
         Assert.Contains(report.Runs, r => r.Schedule.StartsWith('S'));
     }
 
+    // Two builds set at one instance on two threads: each host sets its build and then waits for its turn
+    // before it returns, as a re-projection's transactions do. Kept apart by the instance's lifecycle, the
+    // build the engine records (which a restore replacing the instance takes) is the one the host runs;
+    // with nothing to keep them apart, the engine could record the first while the host runs the second.
+    [Fact]
+    public async Task On_threads_two_builds_set_at_one_instance_leave_the_engine_and_the_host_with_the_same_build()
+    {
+        var (world, site) = await Create(databases: new RaceTests.ConcurrentWriters());
+        await using var _ = world;
+        site[A].AfterSetBuild = () => site[A].Context.Interleaving.Yield().AsTask();
+        var one = SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Page, OperationKind.Update)]) };
+        var two = SiteBuild.Current with { UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(EntityKind.Project, OperationKind.Update)]) };
+        var race = new RaceSpec<Done, Done>(
+            "two builds at A",
+            (w, i) => Task.FromResult(new RacePair<Done, Done>(new SetBuild(A, one), new SetBuild(A, two))))
+        {
+            Repetitions = 12,
+            Verify = async (w, run) =>
+            {
+                var host = (await w.Observe.Replication(A)).Build;
+                var recorded = world.Trace.Last(t => t.StartsWith("recorded the build of A", StringComparison.Ordinal));
+                Assert.EndsWith($"unknown [{string.Join(", ", host.UnknownChangeTypes.Select(t => t.ToString()))}]", recorded, StringComparison.Ordinal);
+            },
+        };
+
+        var report = await world.Race(race);
+
+        // A restore that replaces the instance takes the build the engine recorded.
+        var host = (await world.Observe.Replication(A)).Build;
+        var backup = await world.Act(new TakeBackup(A));
+        var restored = await world.Act(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = true });
+        Assert.Equal(host, (await world.Observe.Replication(restored.Instance)).Build);
+        Assert.Contains(report.Runs, r => r.Schedule.StartsWith('F'));
+        Assert.Contains(report.Runs, r => r.Schedule.StartsWith('S'));
+    }
+
     // The watchdog of the threaded path: an action given its turn that never reaches its next stop (here
     // a write that waits for something nobody will give it) fails the race within the bound, with what
     // each action was doing; the race never hangs.

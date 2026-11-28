@@ -386,6 +386,8 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         {
             await instance.RequireHost.SetBuild(set.Build);
             instance.Build = set.Build;
+            var unknown = string.Join(", ", set.Build.UnknownChangeTypes.Select(t => t.ToString()));
+            Record($"recorded the build of {instance}: {Describe(set.Build.Rules)}, unknown [{unknown}]");
         }
 
         return default;
