@@ -39,7 +39,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Transactions: work on a copy of the store, commit it when the work succeeds ---------------------
 
-    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null)
+    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null)
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
@@ -49,6 +49,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var stubRows = logic.HeldStubRows();
         logic.Checkpoint();
         var result = work(logic);
+        if (rollsBackWhen?.Invoke(result) ?? false)
+        {
+            return result; // nothing of the transaction is committed.
+        }
+
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
         logic.RecordStubRowRemovals(stubRows);
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
@@ -203,15 +208,17 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
-        await context.Interleaving.Yield();
-        var copy = _store.Clone();
-        var outcome = new SiteLogic(context, copy).ApplyBatch(json, fetch, out var stopped);
-        if (!stopped)
-        {
-            _store.CopyFrom(copy); // a crash in the middle of a batch rolls the whole batch back.
-        }
-
-        return outcome;
+        // A batch is a transaction like any other (decision 56, finding 146): what follows each one, the stub rows it removed among them, follows a batch too. A crash in the
+        // middle of a batch rolls the whole batch back.
+        var stopped = false;
+        return await Transact(
+            l =>
+            {
+                var outcome = l.ApplyBatch(json, fetch, out var crashed);
+                stopped = crashed;
+                return outcome;
+            },
+            rollsBackWhen: _ => stopped);
     }
 
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)

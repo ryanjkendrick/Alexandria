@@ -315,12 +315,17 @@ internal sealed partial class SiteLogic
             {
                 Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
                 Store.Want.Remove(id);
+                Store.DerivedOtherHash.Remove(id);
                 RetryAwaiting();
-                return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, held.OutputHash, true), null, ValueList<ChangeRef>.Empty);
+                return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, true), null, ValueList<ChangeRef>.Empty);
             }
 
-            Store.Want.Add(id); // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set.
-            return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, held.OutputHash, false), null, ValueList<ChangeRef>.Empty);
+            // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set. Decision 56 (134): this derivation gave another hash, so the peer's
+            // answer to the request it makes now decides the alert; an earlier answer does not. Decision 56 (143): the outcome carries the hash of the text this call derived.
+            Store.Want.Add(id);
+            Store.DerivedOtherHash.Add(id);
+            Store.Unsupplied.Remove(id);
+            return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, false), null, ValueList<ChangeRef>.Empty);
         }
 
         var tx = Begin(write.Actor);
@@ -346,6 +351,7 @@ internal sealed partial class SiteLogic
 
         Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
         Store.Want.Remove(id);
+        Store.DerivedOtherHash.Remove(id);
         RetryAwaiting();
         return tx.Done(new GenerationPublished(generation, hash, true));
     }
@@ -383,8 +389,9 @@ internal sealed partial class SiteLogic
                 return Refused<Done>(RefusalKind.Invalid);
             }
 
-            // D-4 step 7, decision 53 (119): a set of another text than the row holds, which the origin's publication makes a losing text, would be discarded.
-            if (generationRow.OutputHash != hash && generationRow.PublishedBySiteId == OriginSiteOf(rows, write.Source))
+            // D-4 steps 6, 7 and 9, decision 53 (119), finding 140: a set of another text than the row holds writes no vector here, whoever published the row: step 6 applies only a
+            // set of the row's hash, and this site holds chunks only under that hash (G-8). Discarded at step 7 or buffered at step 9, it is refused as invalid.
+            if (generationRow.OutputHash != hash)
             {
                 return Refused<Done>(RefusalKind.Invalid);
             }
@@ -568,6 +575,7 @@ internal sealed partial class SiteLogic
         {
             var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
             Store.Chunks[id] = new HeldChunks(payloadHash, texts);
+            Store.DerivedOtherHash.Remove(id);
         }
     }
 
@@ -1000,7 +1008,9 @@ internal sealed partial class SiteLogic
             }
         }
 
-        var unsupplied = Store.Unsupplied.Where(rows.Generations.ContainsKey).Select(g => rows.Generations[g].Source).ToList();
+        // G-8, decision 56 (134): the alert is the end of the rule's sequence: this site's own derivation gave another hash than the row records, and its peer, asked, did not supply
+        // chunks with the recorded hash. That no site holds them is not enough.
+        var unsupplied = Store.Unsupplied.Where(g => rows.Generations.ContainsKey(g) && Store.DerivedOtherHash.Contains(g)).Select(g => rows.Generations[g].Source).ToList();
         if (unsupplied.Count != 0)
         {
             yield return new Alert(AlertKind.NoChunksWithRecordedHash, true) { Subjects = new ValueSet<EntityRef>(unsupplied) };
@@ -1040,6 +1050,7 @@ internal sealed partial class SiteLogic
                 Store.Chunks[id] = new HeldChunks(row.OutputHash, texts);
                 Store.Want.Remove(id);
                 Store.Unsupplied.Remove(id);
+                Store.DerivedOtherHash.Remove(id);
                 obtained.Add(row.Generation);
             }
         }
