@@ -136,7 +136,7 @@ public sealed class ProductSite : ISiteProduct
         var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
         {
             // A change a run makes from test code comes first, as a change to the product would.
-            Interceptors = checkWriterOrder && !Mutations.Active
+            Interceptors = checkWriterOrder && Mutations.ChecksWriterOrder
                 ? [.. Mutations.ForThisRun(), new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
                 : [.. Mutations.ForThisRun(), new StatementRecorder(database)],
         };
