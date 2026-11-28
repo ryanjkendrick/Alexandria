@@ -37,5 +37,30 @@ public sealed class FuzzerRound11Tests
         Assert.Equal(ReadOnlyReason.IncarnationRetired, (await w.Replication(w.B)).ReadOnly);
     }
 
+    // c62 (the contract's DeliverForged): every forgery has coordinates of its own. B is given a
+    // forged copy, at other coordinates, of the audit event of an expunge it holds, and stores it;
+    // B is backed up and restored, and the restored instance, which holds that forgery, is given
+    // another forged copy of the same change: it is judged as the first was, and is not turned away
+    // as reusing the coordinates of the forgery the instance already holds.
+    [Fact]
+    public async Task Finding_c62_a_restored_instance_is_given_forgeries_at_coordinates_of_their_own()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "purged"))).Value;
+        var expunge = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page.Revision), "reason"));
+        await w.Settle();
+        var original = expunge.Changes[1];
+        var first = Assert.Single((await w.DeliverForged(w.B, original, new Forgery.OtherCoordinates())).Delivered);
+        var restored = await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true });
+        AssertSetup(restored.Step == RestoreStep.Open, "B's restored instance to open");
+
+        var second = Assert.Single((await w.DeliverForged(restored.Instance, original, new Forgery.OtherCoordinates())).Delivered);
+
+        Assert.NotEqual(first.Change.Coordinates, second.Change.Coordinates);
+        Assert.NotEqual(RejectionReason.CoordinatesReused, second.Disposition?.Rejection);
+        Assert.Equal(first.Disposition, second.Disposition);
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 }

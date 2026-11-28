@@ -12,6 +12,15 @@ public sealed partial class ProductSiteHost
     /// <summary>The first sequence a forgery takes in its original's stream: one its origin will never reach.</summary>
     private const long ForgedSequences = 1L << 62;
 
+    /// <summary>
+    /// The sequences each instance of a site forges in: a span of its own, by its instance number, so
+    /// that every forgery has coordinates of its own, as the contract gives it. An instance restored
+    /// from a backup holds the forgeries of the instance it was taken from, and numbering from the
+    /// start of the same span would give a new forgery the coordinates of one it already holds (the
+    /// fuzzer's c62).
+    /// </summary>
+    private const long ForgeriesPerInstance = 1L << 40;
+
     private long _forgeries;
 
     public async Task<PullHandshake> OpenPull(IPeerChannel responder)
@@ -106,7 +115,7 @@ public sealed partial class ProductSiteHost
     private ChangeEnvelope Forge(ChangeEnvelope original, Forgery forgery)
     {
         var id = new ChangeId(Context.Sources.Identifiers.NewVersion7());
-        var beyond = original.Coordinates with { Sequence = new Sequence(ForgedSequences + ++_forgeries) };
+        var beyond = original.Coordinates with { Sequence = new Sequence(ForgedSequences + (Context.Instance.Instance * ForgeriesPerInstance) + ++_forgeries) };
         var (coordinates, operation, payload, dependencies) = forgery switch
         {
             Forgery.ReusedCoordinates => (original.Coordinates, original.Operation, original.Payload, original.Dependencies),
