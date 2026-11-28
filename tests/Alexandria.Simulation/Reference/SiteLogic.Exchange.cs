@@ -405,7 +405,6 @@ internal sealed partial class SiteLogic
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
         if (peer is not null)
         {
-            peer.RefusedAsNotRegistered = false;
             peer.BelowMinimum = false;
             Store.DeregisteredByPeer = false;
             peer.LastReachedRun = RunTime;
@@ -425,6 +424,10 @@ internal sealed partial class SiteLogic
                 peer.LastSuccessRun = RunTime;
                 peer.LastSuccessUnder = Store.Incarnation;
                 peer.LastSuccessBy = incarnation;
+
+                // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
+                // answer says nothing of whether the current one has registered this site.
+                peer.RefusedAsNotRegistered = false;
             }
 
             peer.LastRules = ReadRules(answer["Rules"]!);
@@ -441,7 +444,9 @@ internal sealed partial class SiteLogic
 
         var streams = new List<StreamExtent>();
         peer?.Pruned.Clear();
-        foreach (var entry in entries.OrderBy(e => e.Stream))
+        // Decision 58 (c60, n107): a pull of everything takes the streams the responder reports in ascending order of site identifier, then of incarnation identifier,
+        // compared as bytes, each to its extent, batch by batch; a restore's replay, which pulls the same way, takes them in the same order.
+        foreach (var entry in entries.OrderBy(e => e.Stream.Site, IdentifierOrder.Sites).ThenBy(e => e.Stream.Incarnation, IdentifierOrder.Incarnations))
         {
             if (entry.Stream == CurrentStream)
             {
@@ -460,6 +465,14 @@ internal sealed partial class SiteLogic
 
                 streams.Add(new StreamExtent(entry.Stream, after, through));
             }
+        }
+
+        // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
+        // when the handshake shows it, not when the restore is next completed.
+        if (peer is not null && peer.Pruned.Count != 0 && Store.Mode == SiteMode.Maintenance && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
+        {
+            Store.RestoreStep = RestoreStep.PrunedHistory;
+            Store.PrunedFrom ??= peerSite;
         }
 
         return new PullHandshake(ExchangeResult.Completed)

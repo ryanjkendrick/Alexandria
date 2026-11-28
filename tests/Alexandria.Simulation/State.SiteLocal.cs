@@ -74,7 +74,12 @@ public enum SiteMode
 /// The running-time counter is stored with every transaction the site commits and when its service
 /// stops, and a backup holds it as last stored: time a site ran without committing anything before a
 /// backup is not counted after a restore, which delays removals and loses nothing, and no reading the
-/// restored site holds exceeds its counter (K-2; ruling of P0-17, finding 72).
+/// restored site holds exceeds its counter (K-2; ruling of P0-17, finding 72). A job that runs to its end
+/// commits, whether it found anything to do or nothing, an exchange commits each of its steps that
+/// records anything (a refusal recorded included), and a local write that is not refused but keeps
+/// nothing commits too; each stores the counter. A write that is refused stores nothing, nor does an
+/// instance that has adopted no incarnation, a responder serving batches, chunk sets or the incarnation
+/// call, a restore's refusal steps, or a start's re-projection and its acceptance of a clock (decision 58).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,

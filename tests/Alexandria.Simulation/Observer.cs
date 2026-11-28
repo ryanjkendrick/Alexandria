@@ -207,7 +207,8 @@ public enum AlertKind
 
     /// <summary>
     /// T-5: after a reboot, a restore or a seed, nothing has corroborated the time yet; writes
-    /// refused.
+    /// refused. Not latched: it stands while a write now would be refused for it, judged at every
+    /// observation, so a wall clock put back within the bound ends it (decision 58, finding n87).
     /// </summary>
     ClockUncorroborated,
 
@@ -253,7 +254,9 @@ public enum AlertKind
     /// <summary>
     /// K-4: raised at a running site when its peer refuses a replication request of it as not
     /// registered (<see cref="ExchangeResult.NotRegistered"/>). It stands while the last exchange
-    /// with that peer was so refused, and clears when an exchange with it succeeds. The site does
+    /// with that peer was so refused, and clears when an exchange with it succeeds, answered by the
+    /// peer's current incarnation: an old instance's answer says nothing of whether the current one
+    /// has registered this site (K-1; decision 58, finding c42). The site does
     /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
     /// </summary>
     PeerNotRegistered,

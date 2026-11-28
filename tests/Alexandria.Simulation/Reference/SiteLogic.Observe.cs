@@ -32,7 +32,15 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
+            // X-4, decision 55, decision 58 (e143): each purge of a pulled batch is applied as a transaction of its own, so a stub row made by one purge and removed by the
+            // next in the same batch was held between them, and its removal is recorded.
+            var stubRows = change.Operation == OperationKind.Purge ? HeldStubRows() : null;
             var outcome = Admit(change, true, fromBuffer);
+            if (stubRows is not null)
+            {
+                RecordStubRowRemovals(stubRows);
+            }
+
             delivered.Add(outcome);
             applied++;
             if (outcome.Disposition is { Rejection: RejectionReason.AboveFence })

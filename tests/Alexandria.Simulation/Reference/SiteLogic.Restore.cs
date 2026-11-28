@@ -114,7 +114,7 @@ internal sealed partial class SiteLogic
         var withinBound = lastLoaded is not { } last || WallMilliseconds - last.PhysicalMilliseconds <= bound;
         var agrees = peer is not null && Math.Abs((peer.Wall - Now).TotalMilliseconds) <= bound;
         var accepted = withinBound || Context.Sources.Synchronisation.IsSynchronised || agrees;
-        var withoutPeer = !accepted && !seeded && !HasPeer();
+        var withoutPeer = !accepted && !seeded && LeftWithNoPeer();
         if (!accepted && !withoutPeer)
         {
             Store.AdoptionRefused = true;
@@ -222,7 +222,7 @@ internal sealed partial class SiteLogic
             }
         }
 
-        Store.HwmUnknown = peer is null && !seeded && HasPeer(); // K-4, I-6: a site left with no peer takes no mark and restores as a site with no peer does.
+        Store.HwmUnknown = peer is null && !seeded && !LeftWithNoPeer(); // K-4, I-6, decision 48: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
         return null;
@@ -347,7 +347,7 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, RestoreStep.OpenIsolated) { Incarnation = incarnation };
         }
 
-        if (peer is null && !HasPeer())
+        if (peer is null && LeftWithNoPeer())
         {
             WriteOwnRowIfStale();
             Store.Mode = SiteMode.Open;
@@ -461,6 +461,12 @@ internal sealed partial class SiteLogic
             CaptureHighWaterMark(answered.SelectMany(p => p.ReportedHeads));
             AddLoadedMarks();
             Store.HwmUnknown = false;
+        }
+
+        if (Store.RestoreStep == RestoreStep.PrunedHistory)
+        {
+            // I-7, decision 58 (n129): of the two ends, pruned history is shown as the step, since its remedy, a seed, also answers the other; a retirement shows as its own alert.
+            return Report(RestoreStep.PrunedHistory);
         }
 
         if (IsFenced)
