@@ -655,6 +655,15 @@ such purge (D-10). A site merges what an exchange says of incarnations only into
 holds, puller and responder alike (I-5, I-9, K-1); a responder learns pruned history from its
 puller's request, which carries where its sender serves each stream from, as an answer does.
 
+**As built in P0-17 (the fuzzer's eleventh round, decision 58).** What an exchange says of the
+incarnations of a site whose `Site` row is not held is kept, every report in the order it came (the
+site-local `PendingIncarnations`), and merged into the row in that order in the transaction in which
+the row arrives: at the end of every batch, and of a handshake that judged the buffer again. Before,
+it was dropped and learnt again only if another exchange came, which may never happen (I-5, K-1).
+The test host gives each instance's forgeries a sequence span of their own, by instance number, so
+that an instance restored from a backup holding a forgery is never given that forgery's coordinates
+again.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
