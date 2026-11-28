@@ -406,7 +406,9 @@ In this round's 150, in clean histories: `Exchange NotRegistered` and `PeerNotRe
 
 **Fixed seeds** chosen again (the table under "Coverage counters"): 21 core seeds with the default weights;
 the floors set again at two thirds of what they reach. The core ran clean in 328 s with the machine
-shared.
+shared. The extended set is now 3 (finds G3) and 93 (finds D2, by the product's own check), found by
+running each fault over the clean histories outside the core; 90 and 265 found them only under the old
+weights.
 
 ## Round eleven
 
