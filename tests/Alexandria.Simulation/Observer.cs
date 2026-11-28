@@ -253,13 +253,23 @@ public enum AlertKind
     /// </summary>
     PeerNotRegistered,
 
-    /// <summary>D-10: a change buffered for a missing dependency beyond the bound.</summary>
+    /// <summary>
+    /// D-10: a change buffered for a missing dependency beyond the bound. One alert for each origin of the waiting changes,
+    /// naming that origin in <see cref="Alert.Origin"/>; its <see cref="Alert.Subjects"/> are the missing identifiers those
+    /// changes wait for, all of them, and its <see cref="Alert.Changes"/> the waiting changes (decision 56, finding 141).
+    /// </summary>
     LostHistory,
 
     /// <summary>D-9: a change buffered as unknown, awaiting an upgrade.</summary>
     BufferedUnknown,
 
-    /// <summary>D-10: a change waiting for an entity named by a purge that is buffered as unknown, with that purge.</summary>
+    /// <summary>
+    /// D-10: a change waiting for an entity named by a purge that is buffered as unknown, with that purge, after the bound of
+    /// lost history. It has lost history's shape: one alert for each origin of the waiting changes, naming that origin in
+    /// <see cref="Alert.Origin"/>; its <see cref="Alert.Subjects"/> are the missing identifiers those changes wait for, all of
+    /// them (not only the entity the purge names); its <see cref="Alert.Changes"/> are the waiting changes and each buffered
+    /// purge that names one of those identifiers (decision 56, finding 141).
+    /// </summary>
     WaitingForUnknownPurge,
 
     /// <summary>
@@ -268,7 +278,9 @@ public enum AlertKind
     /// their purge scopes and <see cref="Alert.Changes"/> the stubs (ruling D1, C-116). While a
     /// purge naming an entity of a stub's scope waits in the buffer, as unknown or for skew, the
     /// stub is reported with that purge instead: in its <see cref="BufferedUnknown"/> or
-    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. The alert names
+    /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. A stub joins that
+    /// purge's alert only once the bound has passed, as it would start its own alert: until then
+    /// nothing is owed about it (decision 56, finding 136). The alert names
     /// the origin of the stub's change in <see cref="Alert.Origin"/>, one alert for each origin, as the
     /// alert of lost history names the origin of the waiting change (decision 54, finding 122).
     /// </summary>
@@ -276,7 +288,9 @@ public enum AlertKind
 
     /// <summary>
     /// D-10, X-7: messages held in the redacted form that no expunge accounts for. It starts when
-    /// the bound has passed in running time since the site stored the message's creation (at a
+    /// the bound has passed in running time since the site stored the message's creation, which for
+    /// a creation that waited in the buffer is when it was applied: a creation waiting in the buffer,
+    /// for skew or for anything else, is not held (decision 56, finding 144; at a
     /// seeded site, since the import, K-2) and none of the message's prompt sources, nor the page
     /// or document one belongs to, has a purge row with the expunged flag. <see cref="Alert.Subjects"/>
     /// holds each such message itself and its prompt sources, as the message names them and not the
@@ -287,7 +301,7 @@ public enum AlertKind
     /// for skew, the message is reported with that purge instead: its creation is in the
     /// <see cref="Alert.Changes"/> of the <see cref="BufferedUnknown"/> or <see cref="ClockSkewDeferred"/>
     /// alert of that purge, or, where the site holds none, the message is in its
-    /// <see cref="Alert.Subjects"/>. The
+    /// <see cref="Alert.Subjects"/>, once the bound has passed as for this alert (decision 56, finding 136). The
     /// redaction is never undone, so nothing else stops it. The alert names the origin of the message's
     /// creation in <see cref="Alert.Origin"/>, one alert for each origin, as the alerts of lost history and of
     /// an unaccounted stub do; for a message that arrived in a seed the origin is the one its row records
@@ -326,7 +340,11 @@ public enum AlertKind
     /// </summary>
     GenerationOutputDiffers,
 
-    /// <summary>G-8: no site can supply chunks with the recorded hash.</summary>
+    /// <summary>
+    /// G-8: no site can supply chunks with the recorded hash. It is raised at a site whose own derivation of the generation gave
+    /// another hash than the row records and whose peer, asked, did not supply chunks with the recorded hash; that no site holds
+    /// them is not enough (decision 56, finding 134).
+    /// </summary>
     NoChunksWithRecordedHash,
 
     /// <summary>
@@ -337,6 +355,10 @@ public enum AlertKind
     /// </summary>
     PeerBelowMinimumRuleVersion,
 
-    /// <summary>Restore step 3: the peer no longer holds history this site needs.</summary>
+    /// <summary>
+    /// Restore step 3: the peer no longer holds history this site needs. At an open site it reads the peer's last report, made in
+    /// its pull request or its answer (K-1): a responder learns it from its puller's request as a puller does from an answer
+    /// (decision 51, finding 96; decision 56, finding 139).
+    /// </summary>
     PrunedHistory,
 }

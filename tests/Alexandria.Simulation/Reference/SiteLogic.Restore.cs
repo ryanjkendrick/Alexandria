@@ -147,7 +147,7 @@ internal sealed partial class SiteLogic
 
         if (peer is not null)
         {
-            Learn(peer.Entries, responding: true); // I-9: nothing is learned of a site whose row the loaded rows do not hold, until the row arrives.
+            Learn(peer.Entries); // I-9: nothing is learned of a site whose row the loaded rows do not hold, until the row arrives.
         }
 
         var oldIncarnation = Store.Incarnation;
@@ -410,7 +410,7 @@ internal sealed partial class SiteLogic
         }
         else
         {
-            Learn(peer.Entries, responding: true);
+            Learn(peer.Entries);
             CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
             AddLoadedMarks();
             Store.RestoreStep = RestoreStep.Adopted;

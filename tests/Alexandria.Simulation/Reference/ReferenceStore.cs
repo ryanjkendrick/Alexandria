@@ -133,7 +133,19 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
     public RunningTime? WaitingSince { get; set; }
 
-    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime) { Disposition = Disposition, Form = Form, JudgedUnder = JudgedUnder, Deferred = Deferred, Awaiting = Awaiting, WaitingSince = WaitingSince };
+    /// <summary>K-2, D-10, decision 56 (144): when, in running time, a received change was applied: what a decision ages from its application ages from this.</summary>
+    public RunningTime? AppliedRunTime { get; set; }
+
+    public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime)
+    {
+        Disposition = Disposition,
+        Form = Form,
+        JudgedUnder = JudgedUnder,
+        Deferred = Deferred,
+        Awaiting = Awaiting,
+        WaitingSince = WaitingSince,
+        AppliedRunTime = AppliedRunTime,
+    };
 }
 
 /// <summary>X-6, K-3: what a site recorded when it removed a revision, version or attachment row with its page or document: the entity it belonged to and, for a revision or version, the stub fields.</summary>
@@ -325,6 +337,9 @@ internal sealed class ReferenceStore
 
     public HashSet<EntityId> Unsupplied { get; private set; } = [];
 
+    /// <summary>G-8, decision 56 (134): the generations this site derived again with another hash than the row records, until it holds chunks under the recorded hash.</summary>
+    public HashSet<EntityId> DerivedOtherHash { get; private set; } = [];
+
     /// <summary>Site-local (K-2, Receipt): when this site stored each delete record, on both clocks, kept apart from the change row.</summary>
     public Dictionary<Coordinates, (DateTimeOffset Stored, RunningTime Run)> Receipts { get; private set; } = [];
 
@@ -435,6 +450,7 @@ internal sealed class ReferenceStore
         Due = new(Due),
         Want = new(Want),
         Unsupplied = new(Unsupplied),
+        DerivedOtherHash = new(DerivedOtherHash),
         Receipts = new(Receipts),
         Forgeries = Forgeries,
         IsolatedRestore = IsolatedRestore,
@@ -499,6 +515,7 @@ internal sealed class ReferenceStore
         Due = other.Due;
         Want = other.Want;
         Unsupplied = other.Unsupplied;
+        DerivedOtherHash = other.DerivedOtherHash;
         Receipts = other.Receipts;
         Forgeries = other.Forgeries;
         IsolatedRestore = other.IsolatedRestore;
