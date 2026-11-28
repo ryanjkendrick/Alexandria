@@ -405,7 +405,8 @@ R and D2 still only by the product's own check.
 script's baseline). A random survey runs clean in 69 of 100 histories with this round's generator (104 of
 150), 76 with round nine's, 97 with the earlier one's. A long run of 1800 s draws about 100 histories, so
 it would meet a difference within minutes until the rows above are ruled and fixed; the largest groups
-are `NoChunksWithRecordedHash` (24 of the 46) and `RowKeptForEmbeddingSet` (8), one sentence each.
+are `NoChunksWithRecordedHash` (13 of this generator's 46) and `RowKeptForEmbeddingSet` (4), one
+sentence each.
 
 ## Round ten
 
