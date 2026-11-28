@@ -403,15 +403,45 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             entry.State = EntityState.Detached;
         }
 
-        await context.Set<ChangeRow>()
-            .Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation && c.Sequence <= through)
-            .ExecuteDeleteAsync(cancellationToken);
+        // A log that has gone unpruned for long holds millions of rows below the line, and one statement
+        // that deletes them all can run past the writer connections' statement timeout and be ended with
+        // the whole transaction. So the prefix is removed in statements of bounded size, each ending at
+        // the sequence of the PruneStatementRows-th row that is left; the result is the same rows gone.
+        // Each statement also starts after the sequence the one before ended at: on PostgreSQL the rows
+        // this transaction has deleted stay in the index until it ends, and a statement with no lower
+        // bound would read all of them again, so that the whole would cost the square of its size.
+        var below = context.Set<ChangeRow>()
+            .Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation && c.Sequence <= through);
+        var after = Sequence.Zero;
+        while (true)
+        {
+            var left = below.Where(c => c.Sequence > after);
+            var edge = await left.OrderBy(c => c.Sequence).Skip(PruneStatementRows - 1).Take(1).Select(c => c.Sequence).ToListAsync(cancellationToken);
+            if (edge.Count == 0)
+            {
+                await left.ExecuteDeleteAsync(cancellationToken);
+                return;
+            }
+
+            var upTo = edge[0];
+            await left.Where(c => c.Sequence <= upTo).ExecuteDeleteAsync(cancellationToken);
+            after = upTo;
+        }
     }
+
+    /// <summary>The most rows of the change log one statement of <see cref="PruneChanges"/> removes.</summary>
+    internal const int PruneStatementRows = 10_000;
 
     public async Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken)
     {
         var rows = await context.Set<RejectedChangeRow>().AsNoTracking().ToListAsync(cancellationToken);
         return [.. rows.OrderBy(r => r.Coordinates).ThenBy(r => r.ChangeId)];
+    }
+
+    public async Task<IReadOnlyList<PendingIncarnationsRow>> PendingIncarnations(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<PendingIncarnationsRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Site).ThenBy(r => r.Number)];
     }
 
     public Task<RejectedChangeRow?> Rejection(ChangeId change, CancellationToken cancellationToken) =>
@@ -537,6 +567,19 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
     public Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken) =>
         Upsert(rejection, r => r.ChangeId == rejection.ChangeId, cancellationToken);
+
+    public Task Put(PendingIncarnationsRow pending, CancellationToken cancellationToken) =>
+        Upsert(pending, p => p.Site == pending.Site && p.Number == pending.Number, cancellationToken);
+
+    public async Task RemovePendingIncarnations(SiteId site, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<PendingIncarnationsRow>().Where(e => e.Entity.Site == site).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<PendingIncarnationsRow>().Where(p => p.Site == site).ExecuteDeleteAsync(cancellationToken);
+    }
 
     public async Task RemoveRejection(ChangeId change, CancellationToken cancellationToken)
     {

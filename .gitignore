@@ -29,3 +29,5 @@ appsettings.*.local.json
 # OS
 .DS_Store
 Thumbs.db
+tools/counter-load/publish/
+counter-load-*.json

@@ -82,7 +82,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         await stamped.Settle(Build);
         if (!ShouldCommit(stamped))
         {
-            return TransactionEnd<LocalWriteOutcome<T>>.RolledBack(new LocalWriteOutcome<T>(result, null, [], null));
+            return TransactionEnd<LocalWriteOutcome<T>>.RolledBack(new LocalWriteOutcome<T>(result, null, [], null) { KeptNothing = true });
         }
 
         var outcome = new LocalWriteOutcome<T>(result, null, stamped.Logged, stamped.Logged.Count == 0 ? null : stamp.Hlc);

@@ -139,17 +139,21 @@ erDiagram
 |------------|------------|
 | Principal, LocalCredential, LocalGroupMembership, RoleAssignment, Project, ProjectMembership, Page, PageRevision, Attachment, Document, DocumentVersion, Label, LabelAssignment, ChunkingConfiguration, DerivationGeneration, Chunk, EmbeddingSpace, Embedding, Conversation, Message, Citation, ModelProfile, ProjectModelPolicy, ProjectModelPolicyEntry, ModelProfileAccess, ModelProfileAccessEntry, Site, AuditEvent, PurgedEntity, GlobalSetting | GroupMembership (directory cache), UserProfile, LocalLoginState, PersonalAccessToken, Blob, GenerationStore, RenderedArtifact, SiteEmbeddingSpaceState, IngestionState, IndexChange, full-text index, SiteCounter, SiteState, ReplicationPeer, ReplicationCursor, BufferedChange, Job, BlobPin, Receipt, RowRemoval, BackupRecord, InferenceHost, UsageRecord, SiteSetting |
 
-`Change` is in neither column: it is the log through which the replicated column travels, stored
-at every site and pruned by retention (K-1). A **seed export** contains only the replicated column
-of this table plus the cursors described in the replication document, read in one transaction;
-chunks and vectors travel in it for current sources only (G-6). A seeded site's site-local tables
-start empty but for one row of `ReplicationPeer`, the exporter, which its adoption registers
-(K-4). A **backup** contains both columns **and the `Change` table**:
-the fence rule (I-2) relies on a restored site still holding the changes it made after its peer's
-cursor, and they exist nowhere else. A backup omits `RenderedArtifact` and the rendered cache
-files, which are regenerated, and after a restore the `Blob` table is reconciled against the
-store. On restore the site-local security rows (tokens, host approvals, sessions, login state) are
-reset as described in the backup document.
+`Change` is in neither column: it is the log through which the replicated column travels, stored at
+every site and pruned by retention (K-1). A **seed export** contains only the replicated column of
+this table plus the cursors described in the replication document, read in one transaction; chunks
+and vectors travel in it for current sources only (G-6): for each current source the exporter holds,
+live or not, the chunks of its lexically active generation and the vectors on them, and nothing of a
+superseded source. A seed carries rows and nothing about rows. One that a purge removed at the
+exporter before the export never reaches the seeded site, which records no removal for it; and what
+a site reads from its own record, as the alert of a rejected change and the alert of two
+publications that differ, starts empty there. A seeded site's site-local tables start empty but for
+one row of `ReplicationPeer`, the exporter, which its adoption registers (K-4). A **backup**
+contains both columns **and the `Change` table**: the fence rule (I-2) relies on a restored site
+still holding the changes it made after its peer's cursor, and they exist nowhere else. A backup
+omits `RenderedArtifact` and the rendered cache files, which are regenerated, and after a restore
+the `Blob` table is reconciled against the store. On restore the site-local security rows (tokens,
+host approvals, sessions, login state) are reset as described in the backup document.
 
 Replicated rows leave a site only as K-3 lists: by purge, by retention of activity audit events,
 and, for derived rows, by the site-local predicates of G-5 and G-6.

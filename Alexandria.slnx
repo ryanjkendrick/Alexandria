@@ -11,6 +11,9 @@
     <Project Path="src/Alexandria.Replication/Alexandria.Replication.csproj" />
     <Project Path="src/Alexandria.Web/Alexandria.Web.csproj" />
   </Folder>
+  <Folder Name="/tools/">
+    <Project Path="tools/counter-load/Alexandria.CounterLoad/Alexandria.CounterLoad.csproj" />
+  </Folder>
   <Folder Name="/tests/">
     <Project Path="tests/Alexandria.Assistant.Tests/Alexandria.Assistant.Tests.csproj" />
     <Project Path="tests/Alexandria.Core.Tests/Alexandria.Core.Tests.csproj" />

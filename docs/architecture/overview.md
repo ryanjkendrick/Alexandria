@@ -50,7 +50,7 @@ This document is the entry point to the architecture. Deep-dive documents cover 
 | Air-gapped operation | No outbound calls, no CDN assets, no telemetry, no package downloads at runtime. Everything ships in an offline bundle. |
 | .NET wherever possible | Server, UI, background jobs, CLI, replication and inference supervision are all .NET 11. The only native component is the inference engine. |
 | Minimal third-party dependencies | Prefer the .NET base class library and ASP.NET Core. Every dependency must have a permissive licence without field-of-use restrictions (MIT, BSD, Apache 2.0, PostgreSQL, public domain). No copyleft runtime dependencies. Two documented exception classes: model weights, and hardware vendor runtimes such as the CUDA libraries, which are governed by their own terms. See [third-party-dependencies.md](third-party-dependencies.md). |
-| Varied hardware | From a CPU-only laptop to multi-GPU servers. Reference target: one machine with an i9 CPU, 64 GB RAM and two NVIDIA RTX 3080 GPUs (10 GB each). |
+| Varied hardware | From a CPU-only laptop to multi-GPU servers. Reference target: one machine with an Intel Core i9-10850K (ten cores, twenty threads), 64 GB RAM and one NVIDIA RTX 3080 GPU (10 GB), with no room for a second card. |
 | Open source, MIT | Design and code must be useful outside the original deployment. |
 
 ## 2. System context

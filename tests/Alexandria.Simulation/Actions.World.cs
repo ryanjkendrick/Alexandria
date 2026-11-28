@@ -196,7 +196,10 @@ public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selec
 /// <summary>
 /// What a pull takes. <see cref="Everything"/> is what the product's puller selects: every stream the
 /// responder holds, whoever its origin, each to its head, or to its fence for a retired incarnation
-/// (I-7, ruling Q2). The other selections narrow that and never widen it.
+/// (I-7, ruling Q2). It takes the streams the responder reports in ascending order of site identifier,
+/// then of incarnation identifier, compared as bytes, each to its extent, batch by batch; a restore's
+/// replay takes them in the same order, since what a change finds when it joins depends on it
+/// (decision 58, findings c60 and n107). The other selections narrow that and never widen it.
 /// </summary>
 public abstract record PullSelection
 {

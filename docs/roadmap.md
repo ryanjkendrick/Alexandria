@@ -99,10 +99,11 @@ documentation portal on one machine, no assistant yet.
 
 - `Alexandria.Inference`: model registry with metadata-derived VRAM budgets, `llama-server`
   supervision with per-instance device visibility and loopback-only `llama-server` processes,
-  hardware profiles (Throughput, Size and initial-ingestion layouts, with the layout-switch
-  check of affected allow-lists), per-instance scheduler with priority classes, OpenAI-compatible
-  facade, external endpoint support marked unverified, loading and restart status, certificate
-  registration and heartbeat.
+  hardware profiles (the single-card Standard, Long context and initial-ingestion layouts of the
+  reference machine, and the dual-card Throughput and Size layouts, which no available machine
+  can measure; with the layout-switch check of affected allow-lists), per-instance scheduler with
+  priority classes, OpenAI-compatible facade, external endpoint support marked unverified, loading
+  and restart status, certificate registration and heartbeat.
 - Inference pool in the web process: any number of approved hosts per site, each with any number
   of instances pinned to device lists (dynamic-backend `llama-server`), routing by profile across
   instances to the least-loaded instance, **one router-owned queue per profile and class** that
