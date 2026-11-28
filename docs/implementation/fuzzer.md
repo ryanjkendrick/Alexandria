@@ -321,6 +321,84 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
+## Round eleven
+
+`feature/p0-17-model-fixes-10` merged (decision 57: round ten's differences fixed on both sides; every
+report of D-10 is one alert for each origin; a site merges what an exchange says of incarnations only
+into a `Site` row it holds; the model now does after each pulled batch what it did at the next
+transaction). Changes to the instrument:
+
+- **The invariant on a restore left replaying** also excuses an instance whose peer's current instance is
+  itself in maintenance at `Replaying` and was not restored isolated: two rejoining restores at once wait
+  on each other (finding 137, a known limit of both implementations, carried to the gate report). With
+  the two excuses it had, nothing else.
+- **The convergence looks for pruned history after every settle**, not once (finding 139).
+- **`Forgery.MaximalCounter`** (contract, both adapters' forgers, the reference one in its forger only):
+  a copy of a change whose HLC carries the largest logical counter. `CounterAtItsLargest` joins the
+  more-shapes family (nine shapes): the receiver pulls a page's creation, receives the forged copy, writes
+  in the same millisecond (refused, read-only `LogicalCounterExhausted`), then a second later (committed).
+  Both implementations agree on that.
+
+**Surveys** (seeds 1 to 150, `Steps=40,ConvergeEvery=20`):
+
+| Histories | Clean before | Clean now |
+|-----------|-------------:|----------:|
+| Round nine's generator, every shape | 93 | **114** |
+| The earlier rounds' (`Shapes=0,MoreShapes=0`) | 148 | **146** (26, 68, 132, 143) |
+| This round's generator (every shape, `Unregistered` in 10 of 100) | | **104** |
+
+In this round's 150: `Exchange NotRegistered` and `PeerNotRegistered` in 21 histories (6 clean),
+`WaitingForUnknownPurge` in 14 (8 clean), `LogicalCounterExhausted` in 17 (11 clean). Every gate counter is
+now reached in a clean history.
+
+**What differs, reduced and traced** (`q11<set><seed>\reduced-test.cs`, `t11<set><seed>\trace-1.txt`;
+set `n` round nine's generator, `e` the earlier one, `c` this round's):
+
+| Seeds (first difference) | Reduced (seed) | Product | Model |
+|--------------------------|----------------|---------|-------|
+| n 2, 3, 18, 25, 40, 47, 66, 110, 124, 136, 147; c 18, 35, 36, 48, 66, 78, 102, 106, 107, 110, 116, 130, 136 | A publishes a generation; B a newer revision; 91 days; B collects the chunks; A publishes the same generation with other text (`ChunksStored` false); settle (n2) | no alert | `NoChunksWithRecordedHash` at A; no exchange obtained a chunk set, and A, which never ran collection, still holds the chunks it published |
+| n 38, 68, 83, 102; c 2, 25, 40, 68 | `RowKeptForEmbeddingSet` after both sites expunge their revision (n38) | origin A | origin none |
+| n 52, 81, 140; c 81, 140 | generations of one source under differing texts at both sites, a restore, settle (n52) | no chunk set obtained | both exchanges obtain the chunk set of the generation |
+| n 70, 73, 145; e 132; c 17, 43, 70, 93 | A's clock runs 30 s; chunk collection at A; backup; restore (n70) | A#2's running time 30 s | 0 |
+| n 33, 37; c 33, 37, 100, 128 | B publishes the set of a generation whose set A published and B already received (n33) | commits it | refuses it `Invalid` |
+| n 129, 149; c 80; n 119 | A restored twice (the second beside, degraded); 91 days; B prunes; convergence (n129); or a handshake from A#2 after B pruned (n119) | A#2 stops at `PrunedHistory` | A#2 completes (n129), or stays `Adopted` (n119) |
+| n 107, 61; e 143 | restores, publications, expunges (n107, n61, e143) | n107: no removal at A#2; n61, e143: records the removal of an attachment, or a revision, under its purge | n107: two removals of embeddings (`DerivedRows`); n61, e143: none |
+| n 1, 31; c 1, 19, 31 | a project and page deleted; 91 days; retention at B (n1) | both issue the same two purges in the same order; the two `RetentionPurge` audit events pair the other way round | — probably the oracle's pairing of one run's audit events |
+| n 101 | backup A; project at A; settle; page at B; A restored stopped; a pull crashing after one change; a seed of B exported by A#2; convergence (n101) | **both** leave A#2 at `Replaying`: its mark asks for B's old stream up to 5, and B, rebuilt from A#2's own seed, holds it up to 4 | the same |
+| n 111; c 111 | a generation at B; B expunges the project; the reconciler at A; convergence (n111) | nothing due | the purged revision still due for local embedding |
+| n 27; c 27 | A's clock a day ahead; B deletes a page; 91 days; retention at A (n27) | purges nothing | purges the page |
+| n 126; c 23, 105, 126 | sets of two generations of one source at B and A; the reconciler at B (n126) | removes the source's vectors in the space | removes none |
+| n 87 | two rejoining restores; the old B rebooted 90 s off; convergence (n87) | no alert | `ClockUncorroborated` at B |
+| n 134 | A on rules 2; A deregisters B; B pulls; A registers B again; settle (refused by rule version) (n134) | no alert | `DeregisteredByPeer` still |
+| e 26 | unregistered: both sites create and activate a chunking configuration; convergence (e26) | applies each site's `Setting` creation at the other | supersedes B's at A |
+| e 68 | unregistered: A restored again after B pruned (e68) | `PrunedHistory` with no origin | origin B |
+| c 8, 49, 101 | unregistered: B restored, A prunes, convergence (c8) | A's row of B retires nothing | retires B's two earlier incarnations |
+| c 42 | unregistered: A restored twice, the link down, settle (c42) | `PeerNotRegistered` at B | none |
+| c 146 | unregistered: link down; A restored stopped (c146) | A#2's mark pending (`{}`) | captured, A's own stream at 6 |
+| c 60 | a long history (c60) | B#3 logs its generation as superseded | applied |
+| c 62 | a `MaximalCounter` forgery at B#2 restored from a backup holding an earlier forgery (c62) | rejected `CoordinatesReused`, clock not moved | rejected `Fault`, clock moved |
+| 142 (the reduced history of round ten's 126) | B restored beside, degraded, A rejoining beside; convergence | the old A never learns B's new incarnation, so the old B is never fenced | the old A merges what B#2's request said once B's row arrives, and fences the old B |
+
+The c62 row is an adapter's: the product adapter numbers its forgeries per instance, so a restored
+instance that holds an earlier forgery gets the same coordinates again; the contract gives every forgery
+coordinates of its own.
+
+**The two points found by reading.**
+
+- *A puller with no peer row keeps the answer's report (model) or nothing (product).* Built twice
+  (`q11report`): A pulls from B with no row for B, under rules below its minimum, then registers B. No
+  difference shows: with no peer row there is no `PeerView` and no alert on either side, and after the
+  registration both show no reported heads or rules until the next exchange. Not observable through the
+  contract as it stands.
+- *The model merges what earlier exchanges said of a site's incarnations when the site's row arrives; the
+  product at the next exchange.* **Shows** (`q11incarnation`): B restored rejoining (B#2 tells A of its
+  incarnation before A holds B's row); A pulls through B's first change. The model's A then knows B#2's
+  incarnation and the old one's fence; the product's knows only B's first incarnation, until its next pull
+  from B#2. 142 is the same, and lasting: there the only instance that could tell the product's A again is
+  B#2, which stays replaying, so the old B is never fenced and keeps writing.
+
+**Seeded faults.** See the round's report: the nineteen run again.
+
 ## Round ten
 
 `feature/p0-17-model-fixes-9` merged (the ninth round's fixes on both sides; the model now throws rather
