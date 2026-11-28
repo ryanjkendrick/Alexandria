@@ -35,7 +35,7 @@ internal sealed class StoreDatabase : IAsyncDisposable
         if (TestDatabases.OnPostgreSql || !sqliteFile)
         {
             var database = await TestDatabases.Provider.Create();
-            return new StoreDatabase(ProductSite.SettingsOf(database), database, file: null);
+            return new StoreDatabase(ProductSite.SettingsOf(database, checkWriterOrder: false), database, file: null);
         }
 
         // SQLite hands its write lock to whoever polls first, with no queue, so on a busy machine a
@@ -50,7 +50,7 @@ internal sealed class StoreDatabase : IAsyncDisposable
     public static async Task<StoreDatabase> OpenPostgreSql()
     {
         var database = await TestDatabases.PostgreSql.Create();
-        return new StoreDatabase(ProductSite.SettingsOf(database), database, file: null);
+        return new StoreDatabase(ProductSite.SettingsOf(database, checkWriterOrder: false), database, file: null);
     }
 
     public async ValueTask DisposeAsync()

@@ -126,14 +126,18 @@ public sealed class ProductSite : ISiteProduct
     /// statement sent to the database (<see cref="SiteDatabase.Executed"/>), for the guard on ordering
     /// that a run on PostgreSQL checks at disposal, and check that every writer's transaction takes the
     /// counter before it sends anything else (<see cref="WriterOrderGuard"/>): a caller adds interceptors
-    /// of its own to them, never in place of them.
+    /// of its own to them, never in place of them. <paramref name="checkWriterOrder"/> is false only for the
+    /// allocator's own tests, whose transactions write before the counter on purpose to test
+    /// <c>ISiteTransaction.Prepare</c>, which no transaction of the product uses (decision 56).
     /// </summary>
-    public static SiteDatabaseSettings SettingsOf(SiteDatabase database)
+    public static SiteDatabaseSettings SettingsOf(SiteDatabase database, bool checkWriterOrder = true)
     {
         ArgumentNullException.ThrowIfNull(database);
         var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
         {
-            Interceptors = [new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors],
+            Interceptors = checkWriterOrder
+                ? [new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
+                : [new StatementRecorder(database)],
         };
         if (settings.Provider == SiteDatabaseProviders.PostgreSql)
         {
