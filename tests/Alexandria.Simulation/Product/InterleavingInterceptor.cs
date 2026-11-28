@@ -120,15 +120,15 @@ internal sealed class ExclusionInterceptor(IInterleaving interleaving, SiteRef s
 
     public override int NonQueryExecuted(DbCommand command, CommandExecutedEventData eventData, int result)
     {
-        Executed(command);
+        Executed(command).AsTask().GetAwaiter().GetResult();
         return result;
     }
 
-    public override ValueTask<int> NonQueryExecutedAsync(
+    public override async ValueTask<int> NonQueryExecutedAsync(
         DbCommand command, CommandExecutedEventData eventData, int result, CancellationToken cancellationToken = default)
     {
-        Executed(command);
-        return ValueTask.FromResult(result);
+        await Executed(command);
+        return result;
     }
 
     public override InterceptionResult<object> ScalarExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<object> result)
@@ -175,12 +175,11 @@ internal sealed class ExclusionInterceptor(IInterleaving interleaving, SiteRef s
         interleaving.Sending(site, command.CommandText, (command.Connection as NpgsqlConnection)?.ProcessID);
     }
 
-    private void Executed(DbCommand command)
+    private ValueTask Executed(DbCommand command)
     {
         interleaving.Sent(site);
-        if (command.Transaction is not null && CounterStatement.Takes(command.CommandText))
-        {
-            interleaving.Holds(site);
-        }
+        return command.Transaction is not null && CounterStatement.Takes(command.CommandText)
+            ? interleaving.Holds(site)
+            : ValueTask.CompletedTask;
     }
 }

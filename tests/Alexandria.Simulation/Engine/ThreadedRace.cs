@@ -80,35 +80,38 @@ internal sealed class ThreadedRace
                     break;
                 }
 
-                // Both start by waiting at their start; nothing is decided until both are there, and nothing
-                // while an action runs towards its next stop.
-                if (participants.All(p => p.Started) && !participants.Any(p => p.State == ParticipantState.Running))
+                // A holder of the exclusion waits, holding it, for the scheduler's decision, which is made at
+                // once. The next turn is drawn now, as it would be when the holder's transaction ends and it waits
+                // again. If it is the other's, and the other waits at a transaction's start, the coin decides
+                // whether it begins now, while the holder holds the counter (overlapped), or once the holder's
+                // transaction has ended (serial). In an overlapped turn the holder goes on only once the other has
+                // sent its first statement, asked for the counter or stopped, so that the two really meet.
+                foreach (var holder in participants.Where(p => p.State == ParticipantState.Holding).ToList())
                 {
-                    foreach (var holder in participants.Where(p => p.State == ParticipantState.Holding))
+                    var other = participants.Single(p => !ReferenceEquals(p, holder));
+                    if (pending is null && granted is null && other.State == ParticipantState.Parked && other.AtTransaction)
                     {
-                        var other = participants.Single(p => !ReferenceEquals(p, holder));
-
-                        // The next turn is drawn now, as it would be when the holder's transaction ends and it
-                        // waits again. If it is the other's, and the other waits at a transaction's start, the
-                        // coin decides whether it begins now, while the holder holds the counter (overlapped), or
-                        // once the holder's transaction has ended (serial).
-                        if (pending is null && other.State == ParticipantState.Parked && other.AtTransaction)
+                        var pick = participants[random.Next(2)];
+                        if (ReferenceEquals(pick, other) && coin.Next(2) == 0)
                         {
-                            var pick = participants[random.Next(2)];
-                            if (ReferenceEquals(pick, other) && coin.Next(2) == 0)
-                            {
-                                holder.State = ParticipantState.HoldingOverlapped;
-                                turns[holder.LastTurn] += "+";
-                                granted = other;
-                                continue;
-                            }
-
-                            pending = pick;
+                            holder.State = ParticipantState.HoldingOverlapped;
+                            holder.Overlap(other);
+                            turns[holder.LastTurn] += "+";
+                            granted = other;
+                            continue;
                         }
 
-                        holder.State = ParticipantState.Running;
+                        pending = pick;
                     }
 
+                    holder.State = ParticipantState.Running;
+                    holder.Serial();
+                }
+
+                // Both start by waiting at their start; nothing is decided until both are there, and nothing
+                // while an action runs towards its next stop.
+                if (granted is null && participants.All(p => p.Started) && !participants.Any(p => p.State == ParticipantState.Running))
+                {
                     var parked = participants.Where(p => p.State == ParticipantState.Parked).ToList();
                     var settling = participants.Any(p => p.State is ParticipantState.Running or ParticipantState.HoldingOverlapped);
                     if (granted is null && !settling && parked.Count > 0)
@@ -131,12 +134,13 @@ internal sealed class ThreadedRace
                         }
                     }
 
-                    if (granted is not null)
-                    {
-                        granted.State = ParticipantState.Running;
-                        granted.LastTurn = turns.Count;
-                        turns.Add(granted.Name);
-                    }
+                }
+
+                if (granted is not null)
+                {
+                    granted.State = ParticipantState.Running;
+                    granted.LastTurn = turns.Count;
+                    turns.Add(granted.Name);
                 }
             }
 
@@ -190,6 +194,8 @@ internal sealed class ThreadedRace
                 participant.Started = true;
             }
 
+            Progressed(participant);
+
             changed = _changed;
             _changed = NewSignal();
         }
@@ -197,24 +203,52 @@ internal sealed class ThreadedRace
         changed.TrySetResult();
     }
 
-    /// <summary>A holder of the exclusion reports it; the scheduler decides at its next look whether the turn overlaps.</summary>
-    internal void Holding(ThreadedParticipant participant, SiteRef site)
+    /// <summary>
+    /// A holder of the exclusion reports it and waits, holding it, for the scheduler's decision; in an
+    /// overlapped turn it then waits, for ten seconds at most, until the other action has made progress.
+    /// </summary>
+    internal async ValueTask Holding(ThreadedParticipant participant, SiteRef site)
     {
         Record(participant, site, "holds");
         TaskCompletionSource changed;
+        Task<bool> decision;
         lock (_gate)
         {
+            Progressed(participant);
             if (participant.State != ParticipantState.Running)
             {
                 return;
             }
 
             participant.State = ParticipantState.Holding;
+            decision = participant.AwaitDecision();
             changed = _changed;
             _changed = NewSignal();
         }
 
         changed.TrySetResult();
+        if (await decision)
+        {
+            await participant.OtherMoved();
+        }
+    }
+
+    /// <summary>An action made progress: the holder of an overlapped turn that waits for it goes on. Under the race's lock.</summary>
+    private void Progressed(ThreadedParticipant participant)
+    {
+        foreach (var p in _participants)
+        {
+            p.Moved(participant);
+        }
+    }
+
+    /// <summary>An action sent a statement: progress for an overlapped turn.</summary>
+    internal void Sent(ThreadedParticipant participant)
+    {
+        lock (_gate)
+        {
+            Progressed(participant);
+        }
     }
 
     /// <summary>A request for the counter at a site where the other action's transaction holds it is a real wait for its lock.</summary>
@@ -222,6 +256,10 @@ internal sealed class ThreadedRace
     {
         var contended = _participants.Any(p => !ReferenceEquals(p, participant) && p.HoldsAt == site);
         Record(participant, site, contended ? "waits" : "requests");
+        lock (_gate)
+        {
+            Progressed(participant);
+        }
     }
 
     internal void Record(ThreadedParticipant participant, SiteRef? site, string kind)
@@ -341,6 +379,9 @@ internal sealed class ThreadedParticipant(string name, ThreadedRace race)
     private volatile InFlightStatement? _inFlight;
     private volatile SiteRef? _holdsAt;
     private volatile bool _atTransaction;
+    private TaskCompletionSource<bool>? _decision;
+    private TaskCompletionSource? _otherMoved;
+    private ThreadedParticipant? _waitsFor;
 
     public static ThreadedParticipant? Current => s_current.Value;
 
@@ -398,8 +439,11 @@ internal sealed class ThreadedParticipant(string name, ThreadedRace race)
 
     public void Resume() => _resume.TrySetResult();
 
-    public void Sending(SiteRef site, string statement, int? session) =>
+    public void Sending(SiteRef site, string statement, int? session)
+    {
         _inFlight = new InFlightStatement(site, statement, session, DateTime.UtcNow);
+        _race.Sent(this);
+    }
 
     public void Sent() => _inFlight = null;
 
@@ -417,10 +461,47 @@ internal sealed class ThreadedParticipant(string name, ThreadedRace race)
         }
     }
 
-    public void Holds(SiteRef site)
+    public ValueTask Holds(SiteRef site)
     {
         _holdsAt = site;
-        _race.Holding(this, site);
+        return _race.Holding(this, site);
+    }
+
+    /// <summary>The scheduler's decision on the turn in which it holds the exclusion: true for overlapped. Under the race's lock.</summary>
+    public Task<bool> AwaitDecision()
+    {
+        _decision = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        return _decision.Task;
+    }
+
+    /// <summary>The turn is serial. Under the race's lock.</summary>
+    public void Serial() => _decision?.TrySetResult(false);
+
+    /// <summary>The turn overlaps the next transaction of <paramref name="other"/>. Under the race's lock.</summary>
+    public void Overlap(ThreadedParticipant other)
+    {
+        _waitsFor = other;
+        _otherMoved = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _decision?.TrySetResult(true);
+    }
+
+    /// <summary><paramref name="participant"/> made progress. Under the race's lock.</summary>
+    public void Moved(ThreadedParticipant participant)
+    {
+        if (ReferenceEquals(_waitsFor, participant))
+        {
+            _waitsFor = null;
+            _otherMoved?.TrySetResult();
+        }
+    }
+
+    /// <summary>Completes when the other action of the overlapped turn has made progress, or after ten seconds.</summary>
+    public async Task OtherMoved()
+    {
+        if (_otherMoved is { } moved)
+        {
+            await Task.WhenAny(moved.Task, Task.Delay(TimeSpan.FromSeconds(10)));
+        }
     }
 
     public void Snapshot(SiteRef site) => _race.Record(this, site, "snapshot");

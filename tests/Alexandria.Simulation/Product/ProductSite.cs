@@ -22,10 +22,10 @@ namespace Alexandria.Simulation.Product;
 public sealed class ProductSite : ISiteProduct
 {
     /// <summary>
-    /// Interceptors added, before the harness's own, to the store of every instance this product hosts:
-    /// for the proofs of P0-19 (a statement dropped or rewritten from test code, engine.md, "Proofs that
-    /// a race can fail") and the engine's own tests. A run of the suite adds none, and the product never
-    /// sees where they come from.
+    /// Interceptors added, before the harness's own, to the store of every instance this product hosts,
+    /// for the engine's own tests on PostgreSQL. The changes of the proofs of P0-19 are added to every store
+    /// by <see cref="SettingsOf"/> (<see cref="Mutations"/>). A run of the suite adds none, and the product
+    /// never sees where they come from.
     /// </summary>
     public Func<SiteHostContext, IReadOnlyList<IInterceptor>>? Mutation { get; init; }
 
@@ -135,9 +135,10 @@ public sealed class ProductSite : ISiteProduct
         ArgumentNullException.ThrowIfNull(database);
         var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
         {
+            // A change a run makes from test code comes first, as a change to the product would.
             Interceptors = checkWriterOrder && !Mutations.Active
-                ? [new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
-                : [new StatementRecorder(database)],
+                ? [.. Mutations.ForThisRun(), new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
+                : [.. Mutations.ForThisRun(), new StatementRecorder(database)],
         };
         if (settings.Provider == SiteDatabaseProviders.PostgreSql)
         {

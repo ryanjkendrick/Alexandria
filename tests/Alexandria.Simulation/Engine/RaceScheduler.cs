@@ -48,7 +48,7 @@ internal sealed class WorldInterleaving : IInterleaving
 
     public void Sent(SiteRef site) => ThreadedParticipant.Current?.Sent();
 
-    public void Holds(SiteRef site) => ThreadedParticipant.Current?.Holds(site);
+    public ValueTask Holds(SiteRef site) => ThreadedParticipant.Current?.Holds(site) ?? ValueTask.CompletedTask;
 
     public void Ended(SiteRef site) => ThreadedParticipant.Current?.Released(site);
 

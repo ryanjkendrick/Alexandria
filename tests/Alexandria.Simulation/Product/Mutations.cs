@@ -31,13 +31,22 @@ public static partial class Mutations
     public const string PurgeCheckDropped = "purge-check-dropped";
 
     /// <summary>
+    /// A consistent read is not one snapshot: a transaction the product begins at repeatable read is begun at
+    /// read committed instead, so each of its statements reads what is committed when it starts.
+    /// </summary>
+    public const string ConsistentReadAtReadCommitted = "consistent-read-at-read-committed";
+
+    /// <summary>
     /// The tree the run was built from was changed by a script over a scratch copy (engine.md, "Proofs that
     /// a race can fail"); no interceptor is added.
     /// </summary>
     public const string Script = "script";
 
     /// <summary>The names <see cref="Variable"/> may hold.</summary>
-    public static IReadOnlyList<string> Names { get; } = [CounterLocksNothing, PurgeCheckDropped, Script];
+    public static IReadOnlyList<string> Names { get; } = [CounterLocksNothing, PurgeCheckDropped, ConsistentReadAtReadCommitted, Script];
+
+    /// <summary>The interceptors of the change <see cref="Variable"/> names, for every store of the run; none when it names none.</summary>
+    public static IReadOnlyList<IInterceptor> ForThisRun() => Interceptors(Environment.GetEnvironmentVariable(Variable));
 
     /// <summary>
     /// Whether the run makes a change. The guard on a writer's order is not checked in such a run: it proves
@@ -45,17 +54,13 @@ public static partial class Mutations
     /// </summary>
     public static bool Active => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable));
 
-    /// <summary>The change named by <see cref="Variable"/>, or null when it names none.</summary>
-    public static Func<SiteHostContext, IReadOnlyList<IInterceptor>>? FromEnvironment() =>
-        Named(Environment.GetEnvironmentVariable(Variable));
-
-    /// <summary>The change named <paramref name="name"/>; null for none; an unknown name fails.</summary>
-    public static Func<SiteHostContext, IReadOnlyList<IInterceptor>>? Named(string? name) => name?.Trim() switch
+    /// <summary>The interceptors of the change named <paramref name="name"/>; none for none or a script; an unknown name fails.</summary>
+    public static IReadOnlyList<IInterceptor> Interceptors(string? name) => name?.Trim() switch
     {
-        null or "" => null,
-        CounterLocksNothing => _ => [new DropCounterStatement()],
-        PurgeCheckDropped => _ => [new DropPurgeCheck()],
-        Script => null,
+        null or "" or Script => [],
+        CounterLocksNothing => [new DropCounterStatement()],
+        PurgeCheckDropped => [new DropPurgeCheck()],
+        ConsistentReadAtReadCommitted => [new ReadCommittedForConsistentReads()],
         var other => throw new InvalidOperationException(
             $"{Variable} is '{other}'; it names one of: {string.Join(", ", Names)}, or is not set."),
     };
@@ -73,6 +78,15 @@ public static partial class Mutations
             ValueTask.FromResult(Takes(command) ? InterceptionResult<int>.SuppressWithResult(1) : result);
 
         private static bool Takes(DbCommand command) => command.Transaction is not null && CounterStatement.Takes(command.CommandText);
+    }
+
+    private sealed class ReadCommittedForConsistentReads : DbTransactionInterceptor
+    {
+        public override async ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection, TransactionStartingEventData eventData, InterceptionResult<DbTransaction> result, CancellationToken cancellationToken = default) =>
+            eventData.IsolationLevel == System.Data.IsolationLevel.RepeatableRead
+                ? InterceptionResult<DbTransaction>.SuppressWithResult(await connection.BeginTransactionAsync(System.Data.IsolationLevel.ReadCommitted, cancellationToken))
+                : result;
     }
 
     private sealed class DropPurgeCheck : DbCommandInterceptor

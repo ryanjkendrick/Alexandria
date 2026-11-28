@@ -29,7 +29,7 @@ public static class Simulations
     {
         null or "" or "sqlite" => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider()),
         "reference" => new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()),
-        "postgres" => new SimulationEngine(new ProductSite { Mutation = Mutations.FromEnvironment() }, PostgreSqlDatabaseProvider.From(postgres)),
+        "postgres" => new SimulationEngine(new ProductSite(), PostgreSqlDatabaseProvider.From(postgres)),
         _ => throw new InvalidOperationException(
             $"{ProviderVariable} is '{provider}'; it is 'sqlite' (the default), 'reference' (the model of P0-7) or 'postgres'."),
     };

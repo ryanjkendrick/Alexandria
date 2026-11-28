@@ -305,11 +305,10 @@ public interface IInterleaving
     /// <summary>
     /// The calling action's transaction at <paramref name="site"/> holds the exclusion (the statement
     /// that takes the counter has returned) until it ends. On two threads the race scheduler may then
-    /// let the other action begin a transaction while this one holds it.
+    /// let the other action begin a transaction while this one holds it, and the returned task then
+    /// completes once the other has met it; everywhere else it completes at once.
     /// </summary>
-    void Holds(SiteRef site)
-    {
-    }
+    ValueTask Holds(SiteRef site) => ValueTask.CompletedTask;
 
     /// <summary>The calling action's transaction at <paramref name="site"/> has ended: committed, rolled back or failed.</summary>
     void Ended(SiteRef site)
