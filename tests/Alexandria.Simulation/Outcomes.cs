@@ -228,7 +228,12 @@ public enum RestoreStep
     /// <summary>Adopted, stopped before the replay (<c>StopBeforeReplay</c>): the test drives the replay with pulls.</summary>
     Adopted,
 
-    /// <summary>Step 3 failed: the peer no longer holds history this site needs. Nothing was replayed.</summary>
+    /// <summary>
+    /// Step 3 failed: the peer no longer holds history this site needs (at the adoption, before anything was replayed). The check is made at
+    /// every handshake, and the step moves when a handshake shows it, not when the restore is next completed (I-7).
+    /// Where the same instance is also retired, pruned history is shown as the step, since its remedy, a seed, also
+    /// answers the other; the retirement still shows as its own alert (decision 58, findings n119 and n129).
+    /// </summary>
     PrunedHistory,
 
     /// <summary>
