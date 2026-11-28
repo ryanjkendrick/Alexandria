@@ -25,6 +25,13 @@ public interface ISiteDatabaseProvider
 
     /// <summary>A fresh database holding the snapshot's content.</summary>
     Task<SiteDatabase> Restore(DatabaseSnapshot snapshot);
+
+    /// <summary>
+    /// What the server says of its sessions <paramref name="sessions"/> now: for each, what it is doing and
+    /// what it waits for, and of every session that blocks one of them, what that one is doing. For the
+    /// report of a stalled race; null from a provider that has no sessions. It never waits long.
+    /// </summary>
+    Task<string?> DescribeSessions(IReadOnlyCollection<int> sessions) => Task.FromResult<string?>(null);
 }
 
 /// <summary>One database, alive until it is disposed.</summary>
@@ -59,6 +66,16 @@ public abstract class SiteDatabase : IAsyncDisposable
     /// the database is disposed (<see cref="SqlOrderingGuard"/>); the SQLite provider keeps nothing.
     /// </summary>
     public virtual void Executed(string statement)
+    {
+    }
+
+    /// <summary>
+    /// Records that a writer's transaction sent <paramref name="statement"/> before the statement that takes
+    /// the counter (P0-19, part 2, item 7). The PostgreSQL provider fails the database's disposal with every
+    /// such statement; the SQLite provider, whose writers queue at the start of their transactions, keeps
+    /// nothing.
+    /// </summary>
+    public virtual void WriterOrderBroken(string statement)
     {
     }
 

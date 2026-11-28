@@ -7,6 +7,7 @@ using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation.Hosting;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Simulation.Product;
 
@@ -20,10 +21,18 @@ namespace Alexandria.Simulation.Product;
 /// <summary>The product as the engine reaches it.</summary>
 public sealed class ProductSite : ISiteProduct
 {
+    /// <summary>
+    /// Interceptors added, after the harness's own, to the store of every instance this product hosts:
+    /// for the proofs of P0-19 (a statement dropped or rewritten from test code, engine.md, "Proofs that
+    /// a race can fail") and the engine's own tests. A run of the suite adds none, and the product never
+    /// sees where they come from.
+    /// </summary>
+    public Func<SiteHostContext, IReadOnlyList<IInterceptor>>? Mutation { get; init; }
+
     public ISiteHost CreateHost(SiteHostContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return new ProductSiteHost(context);
+        return new ProductSiteHost(context, Mutation?.Invoke(context) ?? []);
     }
 
     /// <summary>
@@ -115,15 +124,16 @@ public sealed class ProductSite : ISiteProduct
     /// PostgreSQL the timeouts and keepalives of P0-18). The product's own tests build their stores
     /// with it, so that they run on whichever database the run uses. Its interceptors record every
     /// statement sent to the database (<see cref="SiteDatabase.Executed"/>), for the guard on ordering
-    /// that a run on PostgreSQL checks at disposal: a caller adds interceptors of its own to them, never
-    /// in place of them.
+    /// that a run on PostgreSQL checks at disposal, and check that every writer's transaction takes the
+    /// counter before it sends anything else (<see cref="WriterOrderGuard"/>): a caller adds interceptors
+    /// of its own to them, never in place of them.
     /// </summary>
     public static SiteDatabaseSettings SettingsOf(SiteDatabase database)
     {
         ArgumentNullException.ThrowIfNull(database);
         var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
         {
-            Interceptors = [new StatementRecorder(database)],
+            Interceptors = [new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors],
         };
         if (settings.Provider == SiteDatabaseProviders.PostgreSql)
         {
@@ -163,13 +173,26 @@ public sealed partial class ProductSiteHost : ISiteHost
     private void Reached(IPeerChannel responder) => _peer = new ChannelLink(responder);
 
     public ProductSiteHost(SiteHostContext context)
+        : this(context, [])
+    {
+    }
+
+    /// <summary>A host whose store also carries <paramref name="mutation"/>, after the harness's own interceptors.</summary>
+    public ProductSiteHost(SiteHostContext context, IReadOnlyList<IInterceptor> mutation)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(mutation);
         Context = context;
         var settings = ProductSite.SettingsOf(context.Database);
         var database = settings with
         {
-            Interceptors = [.. settings.Interceptors, new InterleavingInterceptor(context.Interleaving)],
+            Interceptors =
+            [
+                .. settings.Interceptors,
+                new InterleavingInterceptor(context.Interleaving, context.Instance),
+                new ExclusionInterceptor(context.Interleaving, context.Instance),
+                .. mutation,
+            ],
         };
         var sources = context.Sources;
         var environment = new SiteEnvironment(

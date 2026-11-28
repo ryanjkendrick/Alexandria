@@ -126,15 +126,22 @@ public class RaceTests
         Assert.Contains("Seed = 1 and Repetitions = 1", error.Message, StringComparison.Ordinal);
     }
 
+    // On two threads too, no transaction begins without the scheduler's leave, and which action is let
+    // through first is drawn from the repetition's seed: each write's turns are its start and its one
+    // transaction, and the fake takes no counter, so no turn overlaps.
     [Fact]
-    public async Task On_a_provider_whose_writers_run_concurrently_the_two_actions_run_on_threads()
+    public async Task On_a_provider_whose_writers_run_concurrently_each_transaction_begins_when_the_seed_says()
     {
-        var (world, _) = await Create(configure: host => host.TransactionsPerWrite = 0, databases: new ConcurrentWriters());
+        var (world, _) = await Create(databases: new ConcurrentWriters());
         await using var _ = world;
 
-        var report = await world.Race(TwoWrites(3, 1));
+        var report = await world.Race(TwoWrites(8, 1));
 
-        Assert.All(report.Runs, r => Assert.Equal("concurrent", r.Schedule));
+        Assert.All(report.Runs, r => Assert.Equal(2, r.Schedule.Split(' ').Count(t => t == "F")));
+        Assert.All(report.Runs, r => Assert.Equal(2, r.Schedule.Split(' ').Count(t => t == "S")));
+        Assert.Contains(report.Runs, r => r.Schedule.StartsWith('F'));
+        Assert.Contains(report.Runs, r => r.Schedule.StartsWith('S'));
+        Assert.True(report.Runs.Select(r => r.Schedule).Distinct().Count() > 2, string.Join(", ", report.Runs.Select(r => r.Schedule)));
     }
 
     /// <summary>In-memory SQLite presented as a provider with concurrent writers, for the threaded strategy.</summary>

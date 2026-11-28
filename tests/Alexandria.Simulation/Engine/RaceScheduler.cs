@@ -3,24 +3,31 @@ using Alexandria.Simulation.Hosting;
 namespace Alexandria.Simulation.Engine;
 
 /// <summary>
-/// The interleaving point every host of a world is given. Inside a race on a provider with one
-/// writer, it parks the calling action until the scheduler lets it continue; everywhere else it
-/// returns at once. The action is found from the asynchronous flow it runs in, so two actions at
-/// one instance are told apart.
+/// The interleaving point every host of a world is given. Inside a race it parks the calling action
+/// until the scheduler lets it continue, under the cooperative scheduler (one writer) and under the
+/// scheduler of two threads alike; everywhere else it returns at once. The action is found from the
+/// asynchronous flow it runs in, so two actions at one instance are told apart. What a host reports of
+/// its statements and of the exclusion goes to the action of a race on two threads, and is dropped
+/// everywhere else.
 /// </summary>
 internal sealed class WorldInterleaving : IInterleaving
 {
-    private volatile bool _cooperativeRaceRunning;
+    private volatile bool _raceRunning;
 
-    /// <summary>Set while the cooperative scheduler runs a repetition of this world's race.</summary>
-    public bool CooperativeRaceRunning
+    /// <summary>Set while either scheduler runs a repetition of this world's race.</summary>
+    public bool RaceRunning
     {
-        get => _cooperativeRaceRunning;
-        set => _cooperativeRaceRunning = value;
+        get => _raceRunning;
+        set => _raceRunning = value;
     }
 
     public ValueTask Yield()
     {
+        if (ThreadedParticipant.Current is { } threaded)
+        {
+            return threaded.Yield();
+        }
+
         if (RaceParticipant.Current is { } participant)
         {
             return participant.Yield();
@@ -28,12 +35,24 @@ internal sealed class WorldInterleaving : IInterleaving
 
         // Work that lost the action's flow would run unparked, beside the other action, and make
         // the database work of the race concurrent: refuse it rather than interleave wrongly.
-        return CooperativeRaceRunning
+        return RaceRunning
             ? ValueTask.FromException(new InvalidOperationException(
                 "A yield came from work outside the race's two actions, so it cannot be scheduled: a host must not "
                 + "suppress the flow of the execution context inside a race action."))
             : ValueTask.CompletedTask;
     }
+
+    public void Sending(SiteRef site, string statement, int? session) => ThreadedParticipant.Current?.Sending(site, statement, session);
+
+    public void Requests(SiteRef site) => ThreadedParticipant.Current?.Requests(site);
+
+    public void Sent(SiteRef site) => ThreadedParticipant.Current?.Sent();
+
+    public void Holds(SiteRef site) => ThreadedParticipant.Current?.Holds(site);
+
+    public void Ended(SiteRef site) => ThreadedParticipant.Current?.Released(site);
+
+    public void Snapshot(SiteRef site) => ThreadedParticipant.Current?.Snapshot(site);
 }
 
 /// <summary>One of the two actions of a race under the cooperative scheduler.</summary>
@@ -142,22 +161,13 @@ internal static class RaceScheduler
 
         return (await firstTask, await secondTask, string.Join(' ', turns));
     }
-
-    /// <summary>
-    /// For a provider whose writers run concurrently: both actions on threads of their own, with the
-    /// interleaving points returning at once. The order is the database's, not the seed's.
-    /// </summary>
-    public static async Task<(T1 First, T2 Second, string Schedule)> Concurrent<T1, T2>(
-        Func<Task<T1>> first, Func<Task<T2>> second)
-    {
-        var firstTask = Task.Run(first);
-        var secondTask = Task.Run(second);
-        await Task.WhenAll(firstTask, secondTask);
-        return (await firstTask, await secondTask, "concurrent");
-    }
 }
 
-/// <summary>A race whose granted action neither parked nor ended within the watchdog's bound.</summary>
+/// <summary>
+/// A race that made no progress within the watchdog's bound: under the cooperative scheduler, a granted
+/// action that neither parked nor ended; on two threads, no action that reached its next stop. The message
+/// says what each action was doing.
+/// </summary>
 public sealed class RaceStalledException(string message) : Exception(message);
 
 /// <summary>

@@ -142,6 +142,12 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         return await copy.Copy.Server.CopyOf(copy.Copy.DatabaseName, Owner());
     }
 
+    public async Task<string?> DescribeSessions(IReadOnlyCollection<int> sessions)
+    {
+        ArgumentNullException.ThrowIfNull(sessions);
+        return sessions.Count == 0 ? null : await (await ServerOf(_connectionString)).DescribeSessions(sessions);
+    }
+
     /// <summary>
     /// Ends this process's run on the server before the process ends: its session of liveness is closed,
     /// so that its databases are a later run's to drop. For a test that makes a run of its own; the run of
@@ -370,7 +376,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         /// the next new database. A database that cannot be emptied is not used again; a later run drops it.
         /// What the check found is thrown after the database is freed.
         /// </summary>
-        public async Task Release(string name, object owner, IReadOnlyCollection<string> statements)
+        public async Task Release(string name, object owner, IReadOnlyCollection<string> statements, IReadOnlyCollection<string> beforeTheCounter)
         {
             _inUse.TryRemove(name, out _);
             try
@@ -412,12 +418,82 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                         + "model's on both databases (P0-19, part 1, item 5):" + Environment.NewLine
                         + string.Join(Environment.NewLine, offences.Distinct(StringComparer.Ordinal)));
                 }
+
+                if (beforeTheCounter.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        "A writer's transaction sent a statement before the one that takes the counter, so two writers could "
+                        + "hold locks in opposite orders (P0-19, part 2, item 7):" + Environment.NewLine
+                        + string.Join(Environment.NewLine, beforeTheCounter));
+                }
             }
             finally
             {
                 Leave(owner);
             }
         }
+
+        /// <summary>The server's view of some sessions and of the sessions that block them, as lines of text; five seconds at most.</summary>
+        public async Task<string> DescribeSessions(IReadOnlyCollection<int> sessions)
+        {
+            using var cancel = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+            try
+            {
+                var lines = new List<string>();
+                var blockers = new HashSet<int>();
+                await using (var command = _administration.CreateCommand(
+                    """
+                    SELECT pid, coalesce(state, ''), coalesce(wait_event_type, ''), coalesce(wait_event, ''), pg_blocking_pids(pid),
+                           coalesce(extract(epoch FROM now() - xact_start)::float8, -1), left(coalesce(query, ''), 300)
+                    FROM pg_stat_activity WHERE pid = ANY($1) ORDER BY pid
+                    """))
+                {
+                    command.Parameters.Add(new NpgsqlParameter { Value = sessions.ToArray() });
+                    await using var reader = await command.ExecuteReaderAsync(cancel.Token);
+                    while (await reader.ReadAsync(cancel.Token))
+                    {
+                        var blocking = (int[])reader.GetValue(4);
+                        blockers.UnionWith(blocking);
+                        lines.Add(string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"session {reader.GetInt32(0)}: {reader.GetString(1)}, waiting for {(reader.GetString(2).Length == 0 ? "nothing" : reader.GetString(2) + "/" + reader.GetString(3))}, in a transaction for {reader.GetDouble(5):0.###} s, blocked by [{string.Join(", ", blocking)}]; its statement: {OneLine(reader.GetString(6))}"));
+                    }
+                }
+
+                blockers.ExceptWith(sessions);
+                if (blockers.Count > 0)
+                {
+                    await using var command = _administration.CreateCommand(
+                        """
+                        SELECT pid, coalesce(application_name, ''), coalesce(datname, ''), coalesce(state, ''),
+                               coalesce(wait_event_type, ''), coalesce(wait_event, ''),
+                               coalesce(extract(epoch FROM now() - xact_start)::float8, -1), left(coalesce(query, ''), 300)
+                        FROM pg_stat_activity WHERE pid = ANY($1) ORDER BY pid
+                        """);
+                    command.Parameters.Add(new NpgsqlParameter { Value = blockers.ToArray() });
+                    await using var reader = await command.ExecuteReaderAsync(cancel.Token);
+                    while (await reader.ReadAsync(cancel.Token))
+                    {
+                        lines.Add(string.Create(
+                            CultureInfo.InvariantCulture,
+                            $"blocking session {reader.GetInt32(0)} (application '{reader.GetString(1)}', database {reader.GetString(2)}): {reader.GetString(3)}, waiting for {(reader.GetString(4).Length == 0 ? "nothing" : reader.GetString(4) + "/" + reader.GetString(5))}, in a transaction for {reader.GetDouble(6):0.###} s; its last statement: {OneLine(reader.GetString(7))}"));
+                    }
+                }
+
+                if (lines.Count == 0)
+                {
+                    lines.Add($"the server has no session {string.Join(", ", sessions)} now");
+                }
+
+                return string.Join(Environment.NewLine, lines);
+            }
+            catch (Exception e)
+            {
+                return $"the server could not be asked about sessions {string.Join(", ", sessions)}: {e.GetType().Name}: {e.Message}";
+            }
+        }
+
+        private static string OneLine(string text) => string.Join(' ', text.Split(['\r', '\n', '\t'], StringSplitOptions.RemoveEmptyEntries)).Trim();
 
         public async Task<(int Capacity, int Admitted)> Admission()
         {
@@ -666,6 +742,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     {
         private readonly ConcurrentDictionary<string, byte> _clients = new(StringComparer.Ordinal) { [connectionString] = 0 };
         private readonly ConcurrentDictionary<string, byte> _statements = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, byte> _beforeTheCounter = new(StringComparer.Ordinal);
         private int _disposed;
 
         public Server Server { get; } = server;
@@ -688,6 +765,12 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             _statements.TryAdd(statement, 0);
         }
 
+        public override void WriterOrderBroken(string statement)
+        {
+            ArgumentNullException.ThrowIfNull(statement);
+            _beforeTheCounter.TryAdd(statement, 0);
+        }
+
         /// <summary>Closes the idle connections of every pool a client named; one in use is closed when it is returned.</summary>
         public void CloseIdleConnections()
         {
@@ -703,7 +786,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
                 CloseIdleConnections();
-                await Server.Release(DatabaseName, owner, [.. _statements.Keys]);
+                await Server.Release(DatabaseName, owner, [.. _statements.Keys], [.. _beforeTheCounter.Keys]);
             }
         }
 

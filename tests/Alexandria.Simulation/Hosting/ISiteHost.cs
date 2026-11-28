@@ -261,8 +261,11 @@ public sealed class SiteDirectory
 }
 
 /// <summary>
-/// Where an action stops and lets the other action of a race run. Outside a race, and on a
-/// provider whose writers run concurrently, it returns at once.
+/// Where an action stops and lets the other action of a race run. Outside a race it returns at
+/// once. On a provider with one writer the race runs one action at a time, switching here; on a
+/// provider whose writers run concurrently the two actions run on threads of their own and each
+/// still waits here until the scheduler lets its transaction begin (engine.md, "Races on two
+/// threads"). The other members only report what the action does; none of them waits.
 /// </summary>
 public interface IInterleaving
 {
@@ -274,6 +277,49 @@ public interface IInterleaving
     /// the action's asynchronous flow (execution-context flow suppressed).
     /// </summary>
     ValueTask Yield();
+
+    /// <summary>
+    /// The calling action is about to send <paramref name="statement"/> to the database of
+    /// <paramref name="site"/>, on the server's session <paramref name="session"/> where the provider
+    /// has sessions. It decides nothing: a race on two threads that stalls reports what each action was
+    /// sending.
+    /// </summary>
+    void Sending(SiteRef site, string statement, int? session)
+    {
+    }
+
+    /// <summary>
+    /// The calling action's transaction at <paramref name="site"/> is about to send the statement that takes
+    /// the exclusion (the counter). Announced before <see cref="Sending"/>; the engine counts a request made
+    /// while the other action's transaction holds the counter at that site as a real wait for its lock.
+    /// </summary>
+    void Requests(SiteRef site)
+    {
+    }
+
+    /// <summary>The statement <see cref="Sending"/> announced has returned or failed.</summary>
+    void Sent(SiteRef site)
+    {
+    }
+
+    /// <summary>
+    /// The calling action's transaction at <paramref name="site"/> holds the exclusion (the statement
+    /// that takes the counter has returned) until it ends. On two threads the race scheduler may then
+    /// let the other action begin a transaction while this one holds it.
+    /// </summary>
+    void Holds(SiteRef site)
+    {
+    }
+
+    /// <summary>The calling action's transaction at <paramref name="site"/> has ended: committed, rolled back or failed.</summary>
+    void Ended(SiteRef site)
+    {
+    }
+
+    /// <summary>The calling action began, at <paramref name="site"/>, a transaction that reads one snapshot (a consistent read).</summary>
+    void Snapshot(SiteRef site)
+    {
+    }
 }
 
 /// <summary>A connection from one instance to another, through which bytes move.</summary>
