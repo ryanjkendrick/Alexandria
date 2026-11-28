@@ -825,12 +825,15 @@ many and since when; the databases of those tests are taken back (released as a 
 them: their sessions ended, so a test stuck in a statement fails, emptied and renamed), and each such
 test is told why when it disposes its database; and every later test of the run that is not yet
 admitted fails at once with the same reason. One stuck test, or a few, then cost the run five
-minutes, not half an hour for each test that comes after. And whatever a test was given and did not
-dispose, however it ended, is released after it by an attribute every test assembly that uses the
-server carries (`ReleaseDatabasesLeftByTestAttribute`), so that a test that failed before its
-`await using`, or left work running, gives back its connections and its admission. A test that never
-returns at all still holds its thread: the run then ends at CI's limit for the step (150 minutes),
-which fails the job with no results file, or at a hang timeout given to `dotnet test`.
+minutes, not half an hour for each test that comes after. Before that, while a test waits for room,
+the databases of a test that has sent nothing to any of them, and been given none, for two minutes
+are taken back in the same way (that release is progress, and the run goes on): a test that failed
+before its `await using`, or left work behind, or is stuck outside any statement, gives back its
+connections and its admission. (An attribute run after every test would have been the plain way to
+release what a test leaves; the rule on test sources forbids such attributes, since they can skip a
+test unseen.) A test that never returns at all still holds its thread: the run then ends at CI's
+limit for the step (150 minutes), which fails the job with no results file, or at a hang timeout
+given to `dotnet test`.
 
 The sweep of ended runs lists the harness's databases before it reads which runs are alive: a run
 opens its session of liveness before it makes any database, so a run that begins between the two
