@@ -251,6 +251,105 @@ public sealed class PostgreSqlProviderTests
         }
     }
 
+    // One failure must not become a run of hours. The run's own tests fill its share of the server and none
+    // of them is admitted or released for the bound (five seconds here) while another test waits: that wait
+    // fails then, naming them. Their databases are taken back: a statement still running on one fails, its
+    // connection string reaches nothing, and each test is told why when it disposes its database. Every later
+    // test of the run fails at once rather than waiting.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_run_whose_admitted_tests_make_no_progress_fails_every_wait_for_room_and_takes_their_databases_back()
+    {
+        // The run admits two tests at once, whatever the server's share would be with the other runs on it.
+        var test = new AsyncLocal<object?>();
+        var provider = new PostgreSqlDatabaseProvider(OwnConnection(), TimeSpan.FromSeconds(5), () => test.Value!, capacity: 2);
+        var held = new List<SiteDatabase>();
+        try
+        {
+            for (var i = 0; i < 2; i++)
+            {
+                test.Value = new object();
+                held.Add(await provider.Create());
+            }
+
+            test.Value = new object();
+            var waiting = provider.Create();
+            await Task.WhenAny(waiting, Task.Delay(TimeSpan.FromSeconds(2), Cancel));
+            Assert.False(waiting.IsCompleted, waiting.Exception?.GetBaseException().Message ?? "A third test was admitted where two fit.");
+
+            await using var stuck = new NpgsqlConnection(held[0].ConnectionString);
+            await stuck.OpenAsync(Cancel);
+            var sleeping = new NpgsqlCommand("SELECT pg_sleep(600)", stuck).ExecuteNonQueryAsync(Cancel);
+
+            var refused = await Assert.ThrowsAsync<InvalidOperationException>(() => waiting.WaitAsync(TimeSpan.FromSeconds(60), Cancel));
+
+            Assert.Contains("can no longer make progress", refused.Message, StringComparison.Ordinal);
+            Assert.Contains($"{held.Count} of its tests hold databases", refused.Message, StringComparison.Ordinal);
+            await Assert.ThrowsAnyAsync<NpgsqlException>(() => sleeping.WaitAsync(TimeSpan.FromSeconds(30), Cancel));
+            Assert.Empty(await provider.InUse());
+            Assert.Equal(0, (await provider.Admission()).Admitted);
+            Assert.Equal(refused.Message, await provider.Stalled());
+            foreach (var database in held)
+            {
+                await using var connection = new NpgsqlConnection(database.ConnectionString);
+                Assert.Equal(PostgresErrorCodes.InvalidCatalogName, (await Assert.ThrowsAsync<PostgresException>(() => connection.OpenAsync(Cancel))).SqlState);
+                var told = await Assert.ThrowsAsync<InvalidOperationException>(() => database.DisposeAsync().AsTask());
+                Assert.Contains("was taken back", told.Message, StringComparison.Ordinal);
+            }
+
+            held.Clear();
+            test.Value = new object();
+            var clock = System.Diagnostics.Stopwatch.StartNew();
+            var later = await Assert.ThrowsAsync<InvalidOperationException>(() => provider.Create());
+            Assert.Equal(refused.Message, later.Message);
+            Assert.True(clock.Elapsed < TimeSpan.FromSeconds(5), $"A test after the stall waited {clock.Elapsed} to be refused.");
+        }
+        finally
+        {
+            foreach (var database in held)
+            {
+                try
+                {
+                    await database.DisposeAsync();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Taken back already.
+                }
+            }
+
+            await provider.EndRun();
+        }
+    }
+
+    // What a test leaves undisposed is given back when it ends (ReleaseDatabasesLeftByTestAttribute, which every
+    // test assembly that uses the server carries): the database is released as its disposal would release it,
+    // and the test's admission with it.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_database_a_test_leaves_undisposed_is_given_back_when_the_test_ends()
+    {
+        var test = new object();
+        var provider = new PostgreSqlDatabaseProvider(OwnConnection(), RunAdmission.DefaultNoProgressBound, () => test);
+        try
+        {
+            var left = await provider.Create();
+            var name = new NpgsqlConnectionStringBuilder(left.ConnectionString).Database!;
+            Assert.Equal(1, (await provider.Admission()).Admitted);
+
+            var released = await PostgreSqlDatabaseProvider.ReleaseLeftBy(test);
+
+            Assert.Equal([name], released);
+            Assert.Empty(await provider.InUse());
+            Assert.Equal(0, (await provider.Admission()).Admitted);
+            Assert.Null(await provider.Tables(name));
+            Assert.Empty(await PostgreSqlDatabaseProvider.ReleaseLeftBy(test));
+            await left.DisposeAsync();
+        }
+        finally
+        {
+            await provider.EndRun();
+        }
+    }
+
     // A creates projects on three threads and exports seeds meanwhile. Each seed's starting cursor for
     // A's own stream names the last change the export saw, and the seed holds the project of every write
     // whose changes are all at or below it, and of no other.
