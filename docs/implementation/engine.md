@@ -787,6 +787,18 @@ database closes them, ends any session left on it, empties it (its schemas dropp
 again, its own settings reset) and renames it, so that a stale connection string reaches nothing;
 the next new database is that one. Copies are always new, so a whole run makes about a thousand.
 
+**The address it connects to.** The driver tries the addresses a host name resolves to in order,
+each until the operating system gives up on it. A server bound to 127.0.0.1 alone and named
+`localhost`, which resolves to ::1 first, does not answer on ::1 at all from a container on this
+development machine, and Windows gives up only after about twenty-one seconds: every new connection
+then waited that long, a test of many connections took minutes, and every bound of ten seconds or a
+minute in a test failed (a run stopped after five hours, once the fuzzer's eleventh round was
+merged, was this, and the commit before that round failed the same way). So a run's first contact tries each
+address of the host once, for three seconds at most, and when the first that answers is not the
+first address, every connection the run makes, the product's included, goes to that address
+(`ServerAddress`). A host that is an address, several hosts, or a socket directory is used as it
+is.
+
 **No work at exit; leftovers by liveness.** A `DROP DATABASE` waits for a checkpoint of the whole
 server, from one to eleven minutes under a run's load, and the test runner gives a process about
 ten seconds to end: drops there marked every run failed. So a run drops nothing of its own. At its
@@ -801,9 +813,24 @@ less its reserved connections and what other clients hold, shared among the harn
 less the run's own nine. With the image's default of 100 a run alone admits seven tests at once,
 whatever the machine. Twelve connections a test is an assumption, not a measurement: a test with
 more instances at once may hold more, and the failure's message says so. A test that holds a
-database never waits for room. One that finds no room waits, for thirty minutes at most, even when
-the server's share for its run is nothing because other runs share the server; it fails at once
-only where even a run alone on the server could not fit one test.
+database never waits for room. One that finds no room waits, even when the server's share for its
+run is nothing because other runs share the server; it fails at once only where even a run alone on
+the server could not fit one test.
+
+A wait for room is bounded by the run's progress (`RunAdmission`). An admission and a release are
+progress; a test waits while there is some, for thirty minutes at most. When nothing has been
+admitted or released for five minutes while a test waits, the run can no longer make progress on its
+own, and it is judged stalled, once: that wait fails, naming each test that holds databases, how
+many and since when; the databases of those tests are taken back (released as a disposal releases
+them: their sessions ended, so a test stuck in a statement fails, emptied and renamed), and each such
+test is told why when it disposes its database; and every later test of the run that is not yet
+admitted fails at once with the same reason. One stuck test, or a few, then cost the run five
+minutes, not half an hour for each test that comes after. And whatever a test was given and did not
+dispose, however it ended, is released after it by an attribute every test assembly that uses the
+server carries (`ReleaseDatabasesLeftByTestAttribute`), so that a test that failed before its
+`await using`, or left work running, gives back its connections and its admission. A test that never
+returns at all still holds its thread: the run then ends at CI's limit for the step (150 minutes),
+which fails the job with no results file, or at a hang timeout given to `dotnet test`.
 
 The sweep of ended runs lists the harness's databases before it reads which runs are alive: a run
 opens its session of liveness before it makes any database, so a run that begins between the two
