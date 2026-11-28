@@ -797,9 +797,15 @@ public static class Oracle
                 return;
             }
 
+            // An audit event is keyed by its target alone, the first entity its payload names after the site:
+            // the two implementations write different details beside it (round eleven, n1: one names the
+            // project a page was purged for, the other does not), so the whole payload pairs nothing.
             string KeyOf(ChangeEnvelope e, Names names) => e.Type + ":" + (e.Operation == OperationKind.Purge
                 ? names.Of(e.EntityId.Value)
-                : e.Payload is { } payload ? string.Join(",", Canon.GuidsIn(payload).Select(names.Of)) + (Canon.GuidsIn(payload).Any() ? string.Empty : "?") : "?");
+                : e.Payload is not { } payload ? "?"
+                : e.EntityType == EntityKind.AuditEvent
+                    ? Canon.GuidsIn(payload).Select(names.Of).FirstOrDefault(n => !n.StartsWith("site", StringComparison.Ordinal)) ?? "?"
+                    : string.Join(",", Canon.GuidsIn(payload).Select(names.Of)) + (Canon.GuidsIn(payload).Any() ? string.Empty : "?"));
 
             foreach (var pe in pBatch)
             {
@@ -1366,14 +1372,28 @@ public static class Oracle
                 if (state.Mode == SiteMode.Maintenance && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
                     var stuck = state.RestoreStep;
-                    var report = await world.Observe.Report(site);
+                    var siteReport = await world.Observe.Report(site);
                     var retired = state.Incarnations.Any(i => i.Incarnation == state.CurrentIncarnation && !i.IsCurrent)
-                        || report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.SelfFenced);
-                    var pruned = stuck == RestoreStep.PrunedHistory || report.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory);
+                        || siteReport.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.SelfFenced);
+                    var pruned = stuck == RestoreStep.PrunedHistory || siteReport.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory);
                     var peer = world.Site(site.Name == "A" ? "B" : "A");
                     var waitingOnEachOther = peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
                         && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
-                    if (!retired && !pruned && !waitingOnEachOther && world.Site(site.Name) == site)
+                    // Reported apart, not failed (round eleven, n101; not ruled yet): the mark asks for more of a
+                    // stream than the peer's current instance holds, and that instance was rebuilt from a seed this
+                    // site exported, so no exchange can ever bring the missing changes.
+                    var rebuiltFromOwnSeed = false;
+                    if (peer is not null && world.SeededFrom(peer) is { } exporter && exporter.Name == site.Name && await world.IsRunning(peer))
+                    {
+                        var held = (await world.Observe.Replication(peer)).Cursors;
+                        rebuiltFromOwnSeed = state.HighWaterMark.Any(m => !held.TryGetValue(m.Key, out var cursor) || cursor.Applied.Value < m.Value.Value);
+                    }
+
+                    if (!retired && !pruned && !waitingOnEachOther && rebuiltFromOwnSeed && world.Site(site.Name) == site)
+                    {
+                        (world == product ? report.Coverage : report.ModelCoverage).Count("Apart: a restore whose peer was rebuilt from its own seed");
+                    }
+                    else if (!retired && !pruned && !waitingOnEachOther && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));

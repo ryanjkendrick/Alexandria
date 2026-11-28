@@ -169,6 +169,10 @@ public sealed class WorldRun : IAsyncDisposable
             {
                 _isolated[report.Instance] = !restore.Rejoin;
             }
+            else if (action is SeedSite seed)
+            {
+                _seededFrom[report.Instance] = seed.Seed.Exporter;
+            }
         }
 
         return result;
@@ -176,6 +180,10 @@ public sealed class WorldRun : IAsyncDisposable
 
     private readonly Dictionary<SiteRef, bool> _adopted = [];
     private readonly Dictionary<SiteRef, bool> _isolated = [];
+    private readonly Dictionary<SiteRef, SiteRef> _seededFrom = [];
+
+    /// <summary>The instance whose seed rebuilt this one, if a seed did.</summary>
+    public SiteRef? SeededFrom(SiteRef site) => _seededFrom.TryGetValue(site, out var exporter) ? exporter : null;
 
     /// <summary>Whether an instance has adopted an incarnation; one the world built has.</summary>
     public bool HasAdopted(SiteRef site) => _adopted.GetValueOrDefault(site, true);
