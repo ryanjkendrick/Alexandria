@@ -21,6 +21,11 @@ namespace Alexandria.Simulation.Hosting;
 /// rather than waiting, so that one stuck test cannot keep the rest of the run waiting for half an hour
 /// each.
 /// </para>
+/// <para>
+/// <b>Idle holders.</b> Before that, while a test waits, the provider takes back the databases of a test
+/// that has sent nothing to any of them for <see cref="DefaultIdleBound"/> (a test that ended without
+/// disposing them, or is stuck outside any statement); that release is progress like any other.
+/// </para>
 /// </remarks>
 public sealed class RunAdmission
 {
@@ -29,6 +34,13 @@ public sealed class RunAdmission
 
     /// <summary>How long one test waits for room at most, even while the run makes progress.</summary>
     public static readonly TimeSpan DefaultLongestWait = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// How long a test may hold databases to which nothing has been sent while another test waits for room,
+    /// before they are taken back: a test that ended without disposing them, or is stuck outside any
+    /// statement.
+    /// </summary>
+    public static readonly TimeSpan DefaultIdleBound = TimeSpan.FromMinutes(2);
 
     private readonly Func<DateTime> _now;
     private readonly Lock _gate = new();
@@ -58,6 +70,15 @@ public sealed class RunAdmission
             {
                 return _admitted.Count;
             }
+        }
+    }
+
+    /// <summary>The tests that hold databases now.</summary>
+    public IReadOnlyList<object> Holders()
+    {
+        lock (_gate)
+        {
+            return [.. _admitted.Keys];
         }
     }
 

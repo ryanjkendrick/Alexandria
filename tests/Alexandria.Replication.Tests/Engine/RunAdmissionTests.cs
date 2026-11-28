@@ -18,6 +18,18 @@ public class RunAdmissionTests
     private RunAdmission NewAdmission() => new(Bound, Longest, () => _now);
 
     [Fact]
+    public void Holders_are_the_tests_that_hold_databases_now()
+    {
+        var admission = NewAdmission();
+        object first = new(), second = new();
+        admission.TryAdmit(first, 2, _now);
+        admission.TryAdmit(second, 2, _now);
+        admission.Leave(first);
+
+        Assert.Equal([second], admission.Holders());
+    }
+
+    [Fact]
     public void Tests_are_admitted_up_to_the_capacity_and_a_test_that_holds_a_database_is_always_admitted_again()
     {
         var admission = NewAdmission();
@@ -146,13 +158,6 @@ public class RunAdmissionTests
         Assert.Equal(AdmissionKind.Stalled, verdict.Kind);
         Assert.Empty(verdict.TakeBack);
         Assert.Contains("none of its tests holds a database", verdict.Reason, StringComparison.Ordinal);
-    }
-
-    // What a test leaves is given back after it, in every test of this assembly (DatabasesAfterEachTest.cs).
-    [Fact]
-    public void Every_test_of_this_assembly_gives_back_the_databases_it_leaves()
-    {
-        Assert.True(ReleaseDatabasesLeftByTestAttribute.Began(TestContext.Current.Test!), "the attribute that releases what a test leaves did not run before this test");
     }
 
     [Fact]

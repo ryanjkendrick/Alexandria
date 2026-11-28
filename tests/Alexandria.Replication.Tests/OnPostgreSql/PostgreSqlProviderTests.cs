@@ -259,9 +259,11 @@ public sealed class PostgreSqlProviderTests
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
     public async Task A_run_whose_admitted_tests_make_no_progress_fails_every_wait_for_room_and_takes_their_databases_back()
     {
-        // The run admits two tests at once, whatever the server's share would be with the other runs on it.
+        // The run admits two tests at once, whatever the server's share would be with the other runs on it; it
+        // takes nothing back for being idle within the test's time.
         var test = new AsyncLocal<object?>();
-        var provider = new PostgreSqlDatabaseProvider(OwnConnection(), TimeSpan.FromSeconds(5), () => test.Value!, capacity: 2);
+        var bounds = new PostgreSqlDatabaseProvider.RunBounds(NoProgress: TimeSpan.FromSeconds(5), Idle: TimeSpan.FromMinutes(10), Capacity: 2);
+        var provider = new PostgreSqlDatabaseProvider(OwnConnection(), bounds, () => test.Value!);
         var held = new List<SiteDatabase>();
         try
         {
@@ -321,31 +323,54 @@ public sealed class PostgreSqlProviderTests
         }
     }
 
-    // What a test leaves undisposed is given back when it ends (ReleaseDatabasesLeftByTestAttribute, which every
-    // test assembly that uses the server carries): the database is released as its disposal would release it,
-    // and the test's admission with it.
+    // A test that ended without disposing its database (or is stuck outside any statement) gives it back when
+    // another test needs the room: nothing sent to it for the idle bound (three seconds here) while a test
+    // waits, it is taken back, the waiting test is admitted, and the run is not judged stalled. A test that keeps
+    // sending statements keeps its database meanwhile.
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
-    public async Task A_database_a_test_leaves_undisposed_is_given_back_when_the_test_ends()
+    public async Task A_database_its_test_has_left_idle_is_taken_back_when_another_test_needs_the_room()
     {
-        var test = new object();
-        var provider = new PostgreSqlDatabaseProvider(OwnConnection(), RunAdmission.DefaultNoProgressBound, () => test);
+        var test = new AsyncLocal<object?>();
+        var bounds = new PostgreSqlDatabaseProvider.RunBounds(NoProgress: TimeSpan.FromMinutes(10), Idle: TimeSpan.FromSeconds(3), Capacity: 2);
+        var provider = new PostgreSqlDatabaseProvider(OwnConnection(), bounds, () => test.Value!);
+        SiteDatabase? admitted = null;
         try
         {
+            test.Value = new object();
             var left = await provider.Create();
             var name = new NpgsqlConnectionStringBuilder(left.ConnectionString).Database!;
-            Assert.Equal(1, (await provider.Admission()).Admitted);
+            test.Value = new object();
+            await using var busy = await provider.Create();
+            using var stop = new CancellationTokenSource();
+            var working = Task.Run(
+                async () =>
+                {
+                    while (!stop.IsCancellationRequested)
+                    {
+                        busy.Executed("SELECT 1");
+                        await Task.Delay(200, CancellationToken.None);
+                    }
+                },
+                Cancel);
 
-            var released = await PostgreSqlDatabaseProvider.ReleaseLeftBy(test);
+            test.Value = new object();
+            admitted = await provider.Create().WaitAsync(TimeSpan.FromSeconds(60), Cancel);
+            await stop.CancelAsync();
+            await working;
 
-            Assert.Equal([name], released);
-            Assert.Empty(await provider.InUse());
-            Assert.Equal(0, (await provider.Admission()).Admitted);
+            Assert.Null(await provider.Stalled());
             Assert.Null(await provider.Tables(name));
-            Assert.Empty(await PostgreSqlDatabaseProvider.ReleaseLeftBy(test));
-            await left.DisposeAsync();
+            Assert.Equal(2, (await provider.InUse()).Count);
+            var told = await Assert.ThrowsAsync<InvalidOperationException>(() => left.DisposeAsync().AsTask());
+            Assert.Contains("nothing was sent to any of the 1 database(s)", told.Message, StringComparison.Ordinal);
         }
         finally
         {
+            if (admitted is not null)
+            {
+                await admitted.DisposeAsync();
+            }
+
             await provider.EndRun();
         }
     }
