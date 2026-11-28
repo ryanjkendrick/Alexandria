@@ -372,6 +372,7 @@ internal sealed partial class SiteLogic
     {
         var result = (string)answer["Result"]!;
         Store.Peers.TryGetValue(peerSite, out var peer);
+        Store.LastAnswerDeregistered = result == "Deregistered"; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
         if (result == "NotRegistered")
         {
             if (peer is not null)

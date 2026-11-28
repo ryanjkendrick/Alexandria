@@ -743,6 +743,9 @@ internal sealed partial class SiteLogic
         {
             Store.Lacking.TryAdd(key, (Now, RunTime));
         }
+
+        // G-5, X-5 (finding n111): a purged source has no row and is not embeddable; nothing of it is due for local embedding, whenever the reconciler last ran.
+        Store.Due.RemoveWhere(k => !projections.Sources.ContainsKey(k.Source.Id));
     }
 
     /// <summary>
@@ -1009,8 +1012,11 @@ internal sealed partial class SiteLogic
         }
 
         // G-8, decision 56 (134): the alert is the end of the rule's sequence: this site's own derivation gave another hash than the row records, and its peer, asked, did not supply
-        // chunks with the recorded hash. That no site holds them is not enough.
-        var unsupplied = Store.Unsupplied.Where(g => rows.Generations.ContainsKey(g) && Store.DerivedOtherHash.Contains(g)).Select(g => rows.Generations[g].Source).ToList();
+        // chunks with the recorded hash. That no site holds them is not enough. Decision 58 (n2): and this site holds no chunks under the recorded hash, for a site that holds them
+        // has nothing to be supplied.
+        var unsupplied = Store.Unsupplied
+            .Where(g => rows.Generations.TryGetValue(g, out var row) && Store.DerivedOtherHash.Contains(g) && !(Store.Chunks.TryGetValue(g, out var held) && held.Hash == row.OutputHash))
+            .Select(g => rows.Generations[g].Source).ToList();
         if (unsupplied.Count != 0)
         {
             yield return new Alert(AlertKind.NoChunksWithRecordedHash, true) { Subjects = new ValueSet<EntityRef>(unsupplied) };

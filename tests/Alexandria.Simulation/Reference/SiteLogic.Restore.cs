@@ -289,6 +289,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
+        Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || (refused is null && refusedAsDeregistered);
         return refused ?? new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
     }
 
@@ -323,6 +324,7 @@ internal sealed partial class SiteLogic
         }
 
         Store.DeregisteredByPeer |= refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
+        Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || refusedAsDeregistered;
         var incarnation = Store.Incarnation;
 
         if (!restore.Rejoin)

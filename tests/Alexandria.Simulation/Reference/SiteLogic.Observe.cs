@@ -157,13 +157,15 @@ internal sealed partial class SiteLogic
             };
         }
 
-        var kept = HeldForEmbeddingSets();
-        if (kept.Count != 0)
+        // K-1, decision 58 (n38): the report of a row kept for an embedding set that waits names the origin of that set's change, one alert for each origin, as the reports of
+        // D-10 do (decisions 54, 55, 57).
+        foreach (var byOrigin in HeldForEmbeddingSets().GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
             yield return new Alert(AlertKind.RowKeptForEmbeddingSet, true)
             {
-                Subjects = new ValueSet<EntityRef>(kept.Select(r => Payload.Reference(r.Body, "Source"))),
-                Changes = new ValueSet<ChangeRef>(kept.Select(Ref)),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(byOrigin.Select(r => Payload.Reference(r.Body, "Source"))),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref)),
             };
         }
 
@@ -322,7 +324,7 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.SelfFenced, true));
         }
 
-        if (Store.DeregisteredByPeer && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
+        if (Store.LastAnswerDeregistered && Store.Incarnation is not null && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
         {
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));
         }
