@@ -237,6 +237,12 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
             e.HasKey(d => new { d.ChangeId, d.Dependency });
             e.HasIndex(d => d.Dependency);
         });
+        modelBuilder.Entity<PendingIncarnationsRow>(e =>
+        {
+            e.ToTable("PendingIncarnations");
+            e.HasKey(p => p.Site);
+            e.Property(p => p.Site).HasColumnName("SiteId");
+        });
         modelBuilder.Entity<RejectedChangeRow>(e =>
         {
             e.ToTable("RejectedChange");

@@ -414,6 +414,12 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Coordinates).ThenBy(r => r.ChangeId)];
     }
 
+    public async Task<IReadOnlyList<PendingIncarnationsRow>> PendingIncarnations(CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<PendingIncarnationsRow>().AsNoTracking().ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Site)];
+    }
+
     public Task<RejectedChangeRow?> Rejection(ChangeId change, CancellationToken cancellationToken) =>
         context.Set<RejectedChangeRow>().AsNoTracking().SingleOrDefaultAsync(r => r.ChangeId == change, cancellationToken);
 
@@ -537,6 +543,19 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
     public Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken) =>
         Upsert(rejection, r => r.ChangeId == rejection.ChangeId, cancellationToken);
+
+    public Task Put(PendingIncarnationsRow pending, CancellationToken cancellationToken) =>
+        Upsert(pending, p => p.Site == pending.Site, cancellationToken);
+
+    public async Task RemovePendingIncarnations(SiteId site, CancellationToken cancellationToken)
+    {
+        foreach (var entry in context.ChangeTracker.Entries<PendingIncarnationsRow>().Where(e => e.Entity.Site == site).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        await context.Set<PendingIncarnationsRow>().Where(p => p.Site == site).ExecuteDeleteAsync(cancellationToken);
+    }
 
     public async Task RemoveRejection(ChangeId change, CancellationToken cancellationToken)
     {

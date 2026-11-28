@@ -14,8 +14,10 @@ namespace Alexandria.Replication.Sites;
 /// received sequence for that incarnation; the retired keys leave the candidates; and the highest
 /// remaining candidate, the held current incarnation or the reported one, is current, every other
 /// retired at this site's received sequence for it. A site of which no row is held yet has nothing
-/// to merge into: its row arrives with its own stream, which carries its incarnations (I-9), and
-/// meanwhile nothing of it is above a fence this site could know.
+/// to merge into: its row arrives with its own stream (I-9). What the exchange said of it is kept
+/// meanwhile, the last report of each site replacing the one before, and merged in the transaction
+/// in which the row arrives, not at the next exchange, which may never come (I-5, K-1; decision 58,
+/// the fuzzer's 142).
 /// <para>
 /// The merge runs under the exclusion that allocates sequences, in the transaction of the
 /// handshake. When it retires this instance's own current incarnation, the instance is fenced from
@@ -39,6 +41,9 @@ internal static class IncarnationMerge
         {
             if (await context.Find<SiteRow>(new EntityId(ofSite.Key.Value)) is not { } row)
             {
+                await context.Data.Put(
+                    new PendingIncarnationsRow { Site = ofSite.Key, Incarnations = new ValueList<PeerIncarnation>(ofSite.Select(i => i.ToKept())) },
+                    context.CancellationToken);
                 continue;
             }
 
@@ -47,6 +52,46 @@ internal static class IncarnationMerge
             {
                 context.Replace(merged);
             }
+        }
+
+        await context.Data.Flush(context.CancellationToken);
+        return !wasFenced && await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
+    }
+
+    /// <summary>
+    /// Merges into each site row now held what an exchange said of that site's incarnations while
+    /// its row was not held, and forgets it (decision 58): called at the end of every transaction
+    /// that may apply a site's row, a batch and a handshake that judges the buffer again. Returns
+    /// whether this merge fenced this instance, which a report of another site cannot do.
+    /// </summary>
+    public static async Task<bool> MergePending(ApplyContext context, SiteId self)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        await context.Data.Flush(context.CancellationToken);
+        var pending = await context.Data.PendingIncarnations(context.CancellationToken);
+        if (pending.Count == 0)
+        {
+            return false;
+        }
+
+        var wasFenced = await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
+        foreach (var kept in pending)
+        {
+            if (await context.Find<SiteRow>(new EntityId(kept.Site.Value)) is not { } row)
+            {
+                continue;
+            }
+
+            var reported = kept.Incarnations
+                .Select(i => new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest })
+                .ToList();
+            var merged = await Evaluate(context, row, reported);
+            if (!merged.Equals(row))
+            {
+                context.Replace(merged);
+            }
+
+            await context.Data.RemovePendingIncarnations(kept.Site, context.CancellationToken);
         }
 
         await context.Data.Flush(context.CancellationToken);

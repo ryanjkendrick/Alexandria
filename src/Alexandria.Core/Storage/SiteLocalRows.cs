@@ -502,6 +502,19 @@ public sealed record BufferedDependencyRow
 }
 
 /// <summary>
+/// What an exchange last said of the incarnations of a site whose <c>Site</c> row this site did
+/// not hold then (I-5, K-1; decision 58, the fuzzer's 142): kept, one report per site, the last
+/// replacing the one before, and merged into the row in the transaction in which the row arrives,
+/// then forgotten. Nothing else reads it.
+/// </summary>
+public sealed record PendingIncarnationsRow
+{
+    public required SiteId Site { get; init; }
+
+    public required ValueList<PeerIncarnation> Incarnations { get; init; }
+}
+
+/// <summary>
 /// A change this site rejected, at admission or by its own rule, which the change-rejected alert
 /// reports (D-7): a rejection at admission leaves no log row of its own, so it is kept here.
 /// </summary>

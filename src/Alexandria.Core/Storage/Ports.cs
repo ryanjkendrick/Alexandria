@@ -63,6 +63,9 @@ public interface ISiteReader
     /// <summary>Every change this site rejected, in the order of their coordinates.</summary>
     Task<IReadOnlyList<RejectedChangeRow>> Rejections(CancellationToken cancellationToken);
 
+    /// <summary>What exchanges said of the incarnations of sites whose rows were not held then (I-5; decision 58).</summary>
+    Task<IReadOnlyList<PendingIncarnationsRow>> PendingIncarnations(CancellationToken cancellationToken);
+
     /// <summary>The record of the rejection of one change, if this site rejected it.</summary>
     Task<RejectedChangeRow?> Rejection(ChangeId change, CancellationToken cancellationToken);
 
@@ -250,6 +253,12 @@ public interface ISiteWriter : ISiteReader
 
     /// <summary>Records a rejection, or replaces the record of the same change.</summary>
     Task Put(RejectedChangeRow rejection, CancellationToken cancellationToken);
+
+    /// <summary>Keeps what an exchange said of a site's incarnations while its row is not held, replacing what was kept of that site.</summary>
+    Task Put(PendingIncarnationsRow pending, CancellationToken cancellationToken);
+
+    /// <summary>Forgets what was kept of a site's incarnations, once merged into its row.</summary>
+    Task RemovePendingIncarnations(SiteId site, CancellationToken cancellationToken);
 
     /// <summary>
     /// Stores the projected columns of a page the site holds, through the tracked row and nothing
