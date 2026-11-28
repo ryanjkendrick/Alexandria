@@ -9,8 +9,22 @@ namespace Alexandria.Replication.Sites;
 // phase 1A.
 public sealed partial class SiteService
 {
-    private Task<LocalWriteOutcome<T>> Run<T>(LocalWrite<T> write, CancellationToken cancellationToken) =>
-        _transactions.Run(write, cancellationToken);
+    /// <summary>
+    /// Runs a local write. K-2 (decision 58): only a write that is refused commits nothing and stores
+    /// nothing. One that found nothing to keep rolls its own transaction back, since what it did must
+    /// not persist (an idempotent creation of what is held, a derivation storing nothing, a check that
+    /// an expunge runs before its purges), and the counter is then stored in a transaction of its own.
+    /// </summary>
+    private async Task<LocalWriteOutcome<T>> Run<T>(LocalWrite<T> write, CancellationToken cancellationToken)
+    {
+        var outcome = await _transactions.Run(write, cancellationToken);
+        if (outcome.KeptNothing)
+        {
+            await _transactions.Run(new CounterUpdate(c => c?.Incarnation is null ? null : c), cancellationToken);
+        }
+
+        return outcome;
+    }
 
     public Task<LocalWriteOutcome<EntityRef>> UpdateProject(EntityRef actor, EntityId project, ProjectEdit edit, CancellationToken cancellationToken = default) =>
         Run(new UpdateProjectWrite(_environment, CurrentRunTime, actor.Id, project, edit), cancellationToken).Then(new EntityRef(EntityKind.Project, project));

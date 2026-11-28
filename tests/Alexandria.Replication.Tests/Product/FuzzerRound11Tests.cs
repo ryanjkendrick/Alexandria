@@ -117,5 +117,40 @@ public sealed class FuzzerRound11Tests
         Assert.Equal(siteB, Assert.Single((await w.Report(a3.Instance)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
     }
 
+    // Running time (K-2; decision 58, the fuzzer's n70 and e132): a job that runs to its end commits,
+    // whether it found anything to do or not, and stores the counter; only a write that is refused
+    // stores nothing. A's clock runs thirty seconds, then A runs a job that finds nothing to do, or
+    // makes a write that finds nothing to keep (a label it holds already), and is backed up: the
+    // instance restored from that backup resumes at the thirty seconds the counter stored.
+    [Theory]
+    [InlineData("pruning")]
+    [InlineData("retention")]
+    [InlineData("write")]
+    public async Task Ruling_a_job_or_write_that_finds_nothing_to_do_still_stores_the_running_time(string what)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "kept"));
+        await w.Settle();
+        await w.Clock(w.A, new ClockStep.Elapse(TimeSpan.FromSeconds(30)));
+        switch (what)
+        {
+            case "pruning":
+                AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Count == 0, "the pruning to find nothing to prune");
+                break;
+            case "retention":
+                AssertSetup((await w.RunJob(w.A, SiteJob.Retention)).PurgesIssued.Count == 0, "the retention to find nothing to do");
+                break;
+            default:
+                AssertSetup((await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "kept"))).Changes.Count == 0, "the label to be held already");
+                break;
+        }
+
+        var backup = await w.TakeBackup(w.A);
+
+        var restored = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+
+        Assert.Equal(TimeSpan.FromSeconds(30), (await w.Replication(restored)).Clocks.RunningTime.Elapsed);
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 }

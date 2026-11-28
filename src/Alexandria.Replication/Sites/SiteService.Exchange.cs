@@ -554,9 +554,11 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
+            // An exchange commits each of its steps and stores the counter (K-2; decision 58): with no
+            // peer row there is nothing to record, and the step still ends.
             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is not { } row)
             {
-                return TransactionEnd<bool>.RolledBack(false);
+                return TransactionEnd<bool>.Committed(false, null);
             }
 
             await writer.Put(update(row), cancellationToken);
@@ -689,9 +691,11 @@ public sealed partial class SiteService
         {
             var environment = site._environment;
             var now = environment.Now();
+            // A refusal records nothing of the caller; the step still ends and stores the counter (K-2;
+            // decision 58).
             if (await RefusalOf(writer, caller, cancellationToken) is { } refused)
             {
-                return TransactionEnd<ReplicationMessage>.RolledBack(new RefusedAnswer(now.WallClock, refused));
+                return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, refused), null);
             }
 
             var rules = RulesStated.Of(site._build.Rules);
