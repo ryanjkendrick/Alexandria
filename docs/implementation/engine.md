@@ -801,12 +801,16 @@ counter has returned (the host reports it, `IInterleaving.Holds`). When it holds
 the next turn drawn is the other action's, waiting at a transaction's start, a coin drawn from a
 stream of its own decides whether the turn is *serial* (the other begins once this transaction has
 ended) or *overlapped* (the other begins now, while this one holds the counter; the schedule marks
-the turn `+`). What is forced is which transaction begins when. What is left to the server is
-everything after: in an overlapped turn the second transaction's start, what it sends before the
-counter, its wait for the counter's row lock, which only the first's commit or rollback ends, and
-what it reads once it holds it (read committed: what the first committed); every statement outside
-a transaction, which never waits here; and all timing. A consistent read begun in an overlapped
-turn reads the state before the holder's commit, which only real concurrency can give.
+the turn `+`). In an overlapped turn the holder, which waits inside the statement's interceptor for
+the decision, goes on only once the other has sent its first statement, asked for the counter or
+stopped (ten seconds at most), so that the two transactions meet by construction and not by luck of
+timing. What is forced is which transaction begins when, and that an overlapped one has sent its
+first statement while the holder still holds the counter. What is left to the server is everything
+after: the second transaction's wait for the counter's row lock, which only the first's commit or
+rollback ends, and what it reads once it holds it (read committed: what the first committed); every
+statement outside a transaction, which never waits here; and all timing past those points. A
+consistent read begun in an overlapped turn reads the state before the holder's commit, which only
+real concurrency can give.
 
 Each repetition's order is read from what the actions did: which entered first (held the counter or
 began a consistent read) at the first site both entered, or, where they entered none in common,
@@ -855,9 +859,15 @@ instance's store (`ProductSite.Mutation`, `Product/Mutations.cs`), chosen for a 
   counter. No writer locks anything before its work; the first lock it takes is its store of the
   counter at its end, after every read and decision.
 - `purge-check-dropped`: a writer's read of the purge set is rewritten to find nothing.
+- `consistent-read-at-read-committed`: a transaction the product begins at repeatable read is begun
+  at read committed, so a consistent read is not one snapshot.
+- M2, a script over a scratch copy (`docs/implementation/evidence/P0-19-m2-read-before-exclusion.py`,
+  run with the variable set to `script`): a local write's purge check reads the purge set before the
+  transaction takes the counter, and decides under the exclusion on what it read then.
 
-The review record of P0-19 holds the table of which change fails which race test, and in how many
-repetitions.
+In a run with a change set the guard on a writer's order is not checked: the run proves the race
+tests, and a change may itself break that order. The table of which change fails which race test,
+and in how many repetitions, is `docs/implementation/evidence/P0-19-race-proofs-2026-11-28.log`.
 
 ## What a race cannot be on PostgreSQL
 
@@ -865,3 +875,18 @@ A template copy needs its source free of sessions, and fails after five seconds 
 message if a transaction is open on it: no race can have `TakeBackup` as an action there. The two
 threads of a race share their test's admission, and a site's pools hold two connections each: at
 most two writers of one site at once, which is what a race needs.
+
+## Deadlocks on PostgreSQL
+
+Every writer's first statement is the one that takes the counter (the guard above checks it on every
+statement of every store of a run), and every transaction is at one site, so no two writers hold
+locks in opposite orders. A reader takes no row lock: a consistent read and a plain read take only
+the table locks every statement takes, which conflict with nothing but a change of schema. What is
+left: the creation of the schema, which a site makes once, before its first write, and which two
+initialisations of one empty database at once would race (an operator's error; the product's
+transaction then meets a unique violation, not a deadlock); a test's own connection that holds
+locks in another order (shown by the test of the deadlock's error); and, in the harness, an action
+that waits for an instance's lifecycle while the other holds it, which the scheduler resolves.
+PostgreSQL's report of a deadlock or a failure to serialise on a writer's transaction reaches the
+caller as the retryable `CounterUnavailableException`, and nothing retries it (the change to the
+row lock's allocator that part 2 of P0-19 makes in a pull request of its own).
