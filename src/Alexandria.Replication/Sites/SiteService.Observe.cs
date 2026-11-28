@@ -81,9 +81,18 @@ public sealed partial class SiteService
                 var cursors = await reader.Cursors(cancellationToken);
                 var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
-                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced)) is { } readOnly)
+                var readOnly = SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced));
+                if (readOnly is { } refusing)
                 {
-                    alerts.Add(new SiteAlert(readOnly));
+                    alerts.Add(new SiteAlert(refusing));
+                }
+
+                // The guard's own alert stands at an instance whose writes are refused first for
+                // something else, in maintenance for its replay or fenced, as at any other (T-5;
+                // decision 51, the fuzzer's 97).
+                if (ClockAlert(counter, peers) is { } clock && clock != readOnly)
+                {
+                    alerts.Add(new SiteAlert(clock));
                 }
 
                 alerts.AddRange((await reader.Rejections(cancellationToken)).Select(r => new SiteAlert(SiteAlertKind.ChangeRejected)
@@ -269,22 +278,35 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>): one alert while a restore stands
-    /// stopped at the pruned-history check, and one for each peer whose last report shows a stream
-    /// it cannot serve from where this site holds it, naming the peer. Such a stream is never
-    /// selected from that peer, so it cannot advance from it; the rest of the exchange goes on.
+    /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>), naming the peer whose history was
+    /// pruned on every path that raises it (decision 51, the fuzzer's 96): while a restore or a
+    /// <c>replication enable</c> stands stopped at the pruned-history check, which asked the site's
+    /// peer, one alert for each registered peer (phase 0 has the one it asked); and one for each
+    /// peer whose last report shows a stream it cannot serve from where this site holds it. Such a
+    /// stream is never selected from that peer, so it cannot advance from it; the rest of the
+    /// exchange goes on.
     /// </summary>
     private static List<SiteAlert> PrunedHistoryAlerts(
         IReadOnlyList<ReplicationCursorRow> cursors, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
     {
         var alerts = new List<SiteAlert>();
+        var named = new HashSet<SiteId>();
         if (state?.PrunedHistory == true)
         {
-            alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
+            foreach (var peer in peers.Where(p => p.IsPeer))
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });
+                named.Add(peer.Site);
+            }
+
+            if (named.Count == 0)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
+            }
         }
 
         var held = cursors.ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-        foreach (var peer in peers.Where(p => p.IsPeer))
+        foreach (var peer in peers.Where(p => p.IsPeer && !named.Contains(p.Site)))
         {
             var unservable = peer.LastReportedIncarnations.Any(i =>
                 i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
@@ -401,6 +423,22 @@ public sealed partial class SiteService
         var decision = Stamp.Decide(
             counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
         return decision.Refusal is { } refusal ? SiteRules.RefusalOf(refusal).ReadOnly : null;
+    }
+
+    /// <summary>
+    /// The alert of the clock guard now (T-5), at any instance that has an incarnation, whatever else
+    /// refuses its writes: a jump, a time awaiting corroboration, or the logical counter exhausted.
+    /// </summary>
+    private SiteAlertKind? ClockAlert(SiteCounter? counter, IReadOnlyList<ReplicationPeerRow> peers)
+    {
+        if (counter?.Incarnation is null)
+        {
+            return null;
+        }
+
+        var decision = Stamp.Decide(
+            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
+        return decision.Refusal is { } refusal ? SiteRules.AlertOf(SiteRules.RefusalOf(refusal).ReadOnly) : null;
     }
 
     /// <summary>

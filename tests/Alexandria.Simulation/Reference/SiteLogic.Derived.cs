@@ -359,6 +359,11 @@ internal sealed partial class SiteLogic
         }
 
         var hash = write.EmbeddedOutputHash ?? chunks.Hash;
+        if (Store.Vectors.Any(v => v.Key.Space == write.Space && Store.VectorGeneration.TryGetValue(v.Key, out var held) && held == write.Generation.Id && v.Value.OutputHash == hash))
+        {
+            return Refused<Done>(RefusalKind.Invalid); // D-4: it would write no vector, the site holding the vectors of that generation in that space.
+        }
+
         var vectors = Enumerable.Range(0, chunks.Texts.Count)
             .Select(i => (Chunk: ChunkId(write.Generation.Id, i), Vector: HashOf("vector", write.VectorSeed.ToString(CultureInfo.InvariantCulture), Text(ChunkId(write.Generation.Id, i)), Text(write.Space.Id), Site.Value.ToString("D", CultureInfo.InvariantCulture))))
             .ToList();
@@ -484,8 +489,9 @@ internal sealed partial class SiteLogic
         }
 
         var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
+        // G-6, D-4 step 6 (ruling of P0-17, finding 81): an applied publication stores the chunks it carries whatever the generation's rank; only collection removes them, after the minimum age.
         if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash && Projections.Of(rows).Sources.TryGetValue(row.Source.Id, out var source)
-            && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent && source.IsLive)
+            && source.IsCurrent && source.IsLive)
         {
             var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
             Store.Chunks[id] = new HeldChunks(payloadHash, texts);

@@ -431,6 +431,11 @@ internal sealed partial class SiteLogic
             }
             else if (write.Target is ExpungeTarget.ConversationsOf of)
             {
+                if (!rows.Principals.ContainsKey(of.Principal.Id) && !set.ContainsKey(of.Principal.Id))
+                {
+                    return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty); // D-1: it names an entity the site does not hold.
+                }
+
                 var times = ConversationTimes(Counted());
                 state.Targets = new Queue<EntityRef>(rows.Conversations.Values
                     .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))

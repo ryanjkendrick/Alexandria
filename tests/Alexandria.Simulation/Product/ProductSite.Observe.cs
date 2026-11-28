@@ -285,7 +285,10 @@ public sealed partial class ProductSiteHost
             ProjectModelPolicies = Map(rows.OfType<ProjectModelPolicyRow>(), p => p.ProjectId, p => new ProjectModelPolicyView(
                 Ref(EntityKind.Project, p.ProjectId),
                 Reg(p.IsRestricted, p.FieldHlcs, nameof(ProjectModelPolicyRow.IsRestricted), p.UpdatedHlc),
-                Reg(p.DefaultProfileId is { } profile ? Ref(EntityKind.ModelProfile, profile) : (EntityRef?)null, p.FieldHlcs, nameof(ProjectModelPolicyRow.DefaultProfileId), p.UpdatedHlc))),
+                Reg(p.DefaultProfileId is { } profile ? Ref(EntityKind.ModelProfile, profile) : (EntityRef?)null, p.FieldHlcs, nameof(ProjectModelPolicyRow.DefaultProfileId), p.UpdatedHlc))
+            {
+                Origin = p.Origin,
+            }),
             ModelProfileAccess = Map(rows.OfType<ModelProfileAccessRow>(), a => a.ProfileId, a => new ModelProfileAccessView(
                 Ref(EntityKind.ModelProfile, a.ProfileId),
                 new Register<bool>(a.IsRestricted, a.UpdatedHlc))),
