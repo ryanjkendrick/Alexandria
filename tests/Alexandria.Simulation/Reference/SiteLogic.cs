@@ -436,8 +436,23 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
         }
 
+        // N-3, decision 58 (e26): a setting's row records as its origin the creation that comes first, the lowest site and then the lowest HLC. The settings map shows no
+        // origin, but a creation that moves the recorded origin has changed the row and is applied, though the value the higher HLC wrote stands.
+        if (change.EntityType == EntityKind.Setting && change.Operation == OperationKind.Create)
+        {
+            var creations = prefix.Where(r => r.Envelope.EntityType == EntityKind.Setting && r.Envelope.Operation == OperationKind.Create && r.Envelope.EntityId == change.EntityId).ToList();
+            if (creations.Count != 0 && creations.All(r => ComesFirst(change, r.Envelope)))
+            {
+                return (ChangeDisposition.Applied, after);
+            }
+        }
+
         return (HoldsHlc(after, change) ? ChangeDisposition.Replayed : ChangeDisposition.Superseded, after);
     }
+
+    /// <summary>N-3: of two creations of one row, the one that comes first: the lowest site, then the lowest HLC.</summary>
+    private static bool ComesFirst(ChangeEnvelope change, ChangeEnvelope other) =>
+        IdentifierOrder.Sites.Compare(change.Coordinates.Origin, other.Coordinates.Origin) is var bySite && (bySite != 0 ? bySite < 0 : change.Hlc < other.Hlc);
 
     /// <summary>N-2: whether the row of this change has a derived identifier.</summary>
     private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch

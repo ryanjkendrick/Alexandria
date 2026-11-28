@@ -109,7 +109,7 @@ public sealed partial class SiteService
     /// <summary>Creates a project (<c>Project.Create</c>).</summary>
     public Task<LocalWriteOutcome<EntityRef>> CreateProject(
         EntityRef actor, string requestedKey, string name, CancellationToken cancellationToken = default) =>
-        _transactions.Run(new CreateProjectWrite(_environment, CurrentRunTime, actor.Id, requestedKey, name), cancellationToken);
+        Run(new CreateProjectWrite(_environment, CurrentRunTime, actor.Id, requestedKey, name), cancellationToken);
 
     /// <summary>Registers a site as a peer, with its audit event (K-4).</summary>
     public Task<LocalWriteOutcome<long>> RegisterPeer(EntityRef actor, SiteId peer, CancellationToken cancellationToken = default) =>

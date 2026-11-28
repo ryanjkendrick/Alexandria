@@ -251,7 +251,10 @@
 //   origin (N-3), as `ProjectModelPolicyView.Origin` does. A received creation that changes those
 //   coordinates and nothing else has altered the row, and is recorded as applied, not superseded
 //   (D-7; finding 70). The views of such rows that carry no origin field today are `CredentialView`,
-//   `SiteRowView`, `ModelProfileAccessView` and the settings map: for them the question is open.
+//   `SiteRowView` and `ModelProfileAccessView`: for them the question is open. N-3 holds for a setting's
+//   row as for any row: its recorded origin is the creation that comes first (the lowest site, then the
+//   lowest HLC), and a creation that moves it has changed the row and is recorded as applied, though the
+//   value the higher HLC wrote stands; the settings map does not show that origin (decision 58, finding e26).
 // - An instance restored from a backup and stopped before its replay, whose peer cannot be reached and
 //   whose operator acknowledged the degraded opening when the restore started, opens degraded when it
 //   is completed (I-6; finding 88). A seed's cursors carry the creation time of the change at each

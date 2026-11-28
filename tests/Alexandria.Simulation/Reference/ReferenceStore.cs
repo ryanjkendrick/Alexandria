@@ -387,6 +387,12 @@ internal sealed class ReferenceStore
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
+    /// <summary>
+    /// K-4, decisions 57 and 58 (145, n134): the peer's last answer was the refusal as deregistered. The alert reads this, not the fence: a later answer of any other kind, a
+    /// refusal included, ends the alert, while the fence lifts only when an exchange with the peer completes.
+    /// </summary>
+    public bool LastAnswerDeregistered { get; set; }
+
     /// <summary>K-3: the record, made at run time, of removals whose rows pruning has folded away: what was removed and by what cause.</summary>
     public RemovalRecord RemovalLog { get; private set; } = new();
 
@@ -467,6 +473,7 @@ internal sealed class ReferenceStore
         PendingAdoption = PendingAdoption,
         SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
+        LastAnswerDeregistered = LastAnswerDeregistered,
         RemovalLog = RemovalLog.Copy(),
         RunTimeBase = RunTimeBase,
         AwakeAtStart = AwakeAtStart,
@@ -532,6 +539,7 @@ internal sealed class ReferenceStore
         PendingAdoption = other.PendingAdoption;
         SeededRedacted = other.SeededRedacted;
         DeregisteredByPeer = other.DeregisteredByPeer;
+        LastAnswerDeregistered = other.LastAnswerDeregistered;
         RemovalLog = other.RemovalLog;
         RunTimeBase = other.RunTimeBase;
         AwakeAtStart = other.AwakeAtStart;

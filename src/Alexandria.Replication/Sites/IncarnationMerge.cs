@@ -14,8 +14,11 @@ namespace Alexandria.Replication.Sites;
 /// received sequence for that incarnation; the retired keys leave the candidates; and the highest
 /// remaining candidate, the held current incarnation or the reported one, is current, every other
 /// retired at this site's received sequence for it. A site of which no row is held yet has nothing
-/// to merge into: its row arrives with its own stream, which carries its incarnations (I-9), and
-/// meanwhile nothing of it is above a fence this site could know.
+/// to merge into: its row arrives with its own stream (I-9). What each exchange said of it is kept
+/// meanwhile, report by report, and merged in the order the reports came by the rule that applies
+/// the row, in whichever transaction applies it (a batch, a handshake or a job judging the buffer
+/// again), not at the next exchange, which may never come (I-5, K-1; decision 58, the fuzzer's 142
+/// and c8).
 /// <para>
 /// The merge runs under the exclusion that allocates sequences, in the transaction of the
 /// handshake. When it retires this instance's own current incarnation, the instance is fenced from
@@ -39,6 +42,7 @@ internal static class IncarnationMerge
         {
             if (await context.Find<SiteRow>(new EntityId(ofSite.Key.Value)) is not { } row)
             {
+                await Keep(context, ofSite.Key, new ValueList<PeerIncarnation>(ofSite.Select(i => i.ToKept())));
                 continue;
             }
 
@@ -51,6 +55,23 @@ internal static class IncarnationMerge
 
         await context.Data.Flush(context.CancellationToken);
         return !wasFenced && await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
+    }
+
+    /// <summary>
+    /// Keeps one more report of a site whose row is not held, after those kept of it; one equal to
+    /// the last kept adds nothing.
+    /// </summary>
+    private static async Task Keep(ApplyContext context, SiteId site, ValueList<PeerIncarnation> incarnations)
+    {
+        await context.Data.Flush(context.CancellationToken);
+        var kept = (await context.Data.PendingIncarnations(context.CancellationToken)).Where(p => p.Site == site).ToList();
+        if (kept.Count != 0 && kept[^1].Incarnations.Equals(incarnations))
+        {
+            return;
+        }
+
+        var number = kept.Count == 0 ? 1 : kept[^1].Number + 1;
+        await context.Data.Put(new PendingIncarnationsRow { Site = site, Number = number, Incarnations = incarnations }, context.CancellationToken);
     }
 
     /// <summary>
@@ -69,8 +90,18 @@ internal static class IncarnationMerge
         return own is not null && own.RetiredIncarnations.ContainsKey(incarnation);
     }
 
-    private static async Task<SiteRow> Evaluate(ApplyContext context, SiteRow row, IReadOnlyList<ReportedIncarnation> reported)
+    /// <summary>A report as it was kept, as the exchange reported it.</summary>
+    public static IReadOnlyList<ReportedIncarnation> Reported(PendingIncarnationsRow kept)
     {
+        ArgumentNullException.ThrowIfNull(kept);
+        return [.. kept.Incarnations.Select(i => new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest })];
+    }
+
+    /// <summary>One report of a site's incarnations merged into its row, in the fixed order of I-5.</summary>
+    public static async Task<SiteRow> Evaluate(IRuleContext context, SiteRow row, IReadOnlyList<ReportedIncarnation> reported)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(row);
         var current = reported.FirstOrDefault(r => r.IsCurrent && r.AdoptionHlc is not null);
         IncarnationCandidate? incoming = current is null ? null : new IncarnationCandidate(current.Incarnation, current.AdoptionHlc!.Value);
         var incomingRetired = new Dictionary<IncarnationId, Sequence>();

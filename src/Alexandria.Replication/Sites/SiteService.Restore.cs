@@ -161,7 +161,7 @@ public sealed partial class SiteService
             var answer = await peer.Send(new IncarnationsRequest(_environment.WallClock.GetUtcNow()).ToBytes(), cancellationToken);
             return (answer is null ? null : ReplicationMessage.TryFromBytes(answer)) switch
             {
-                IncarnationsAnswer incarnations => (new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow()), false),
+                IncarnationsAnswer incarnations => (new IncarnationCall(incarnations.Incarnations, incarnations.WallClock, _environment.WallClock.GetUtcNow()) { Responder = incarnations.Responder }, false),
                 RefusedAnswer { Reason: RefusalReason.Deregistered } => (null, true),
                 _ => (null, false),
             };
@@ -200,7 +200,11 @@ public sealed partial class SiteService
     }
 
     /// <summary>What the incarnation call brought: the peer's incarnations, and its wall clock beside this site's when it arrived.</summary>
-    private sealed record IncarnationCall(IReadOnlyList<ReportedIncarnation> Incarnations, DateTimeOffset PeerWallClock, DateTimeOffset OwnWallClock);
+    private sealed record IncarnationCall(IReadOnlyList<ReportedIncarnation> Incarnations, DateTimeOffset PeerWallClock, DateTimeOffset OwnWallClock)
+    {
+        /// <summary>The site that answered the call, as its answer names it (decision 51).</summary>
+        public SiteId? Responder { get; init; }
+    }
 
     /// <summary>
     /// The adoption of a new incarnation (I-1, I-6, I-9), under the exclusion: after a load, or as
@@ -222,7 +226,7 @@ public sealed partial class SiteService
         {
             if (call is not null && (await Unservable(writer, reported, null, cancellationToken)).Count != 0)
             {
-                await writer.Put(state with { PrunedHistory = true, AdoptionRefusal = null }, cancellationToken);
+                await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder, AdoptionRefusal = null }, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { PrunedHistory = true }, null);
             }
 
@@ -589,7 +593,7 @@ public sealed partial class SiteService
             // rows hold its peer deregistered asked nothing and has nothing to replay (decision 48).
             if ((await Unservable(writer, reported, stream, cancellationToken)).Count != 0)
             {
-                var stopped = state with { PrunedHistory = true };
+                var stopped = state with { PrunedHistory = true, PrunedHistoryPeer = call?.Responder };
                 await writer.Put(stopped, cancellationToken);
                 return TransactionEnd<RestoreProgress>.Committed(Progress(stopped, counter) with { PrunedHistory = true }, null);
             }
@@ -640,7 +644,7 @@ public sealed partial class SiteService
 
             if ((await Unservable(writer, call.Incarnations, stream, cancellationToken)).Count != 0)
             {
-                await writer.Put(state with { PrunedHistory = true }, cancellationToken);
+                await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = call.Responder }, cancellationToken);
                 return TransactionEnd<bool>.Committed(false, null);
             }
 

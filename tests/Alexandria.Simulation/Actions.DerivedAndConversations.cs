@@ -76,7 +76,8 @@ public sealed record PublishGeneration(
 /// job would do, and the job embeds only in a space the site serves, active or warming (G-6): into
 /// any other space it is refused as invalid (ruling of P0-17, finding 68). It is refused as invalid too
 /// when it would write no vector, whatever the reason: the vectors are already held (the same generation,
-/// space and output hash), the source is not embeddable in the space (not current, not live, orphaned, its
+/// space and output hash, held vectors that this set would not replace under G-4: the origin's own set over
+/// a received one replaces it and is committed; decision 58, finding n33), the source is not embeddable in the space (not current, not live, orphaned, its
 /// project's policy forbids the space: G-5), or D-4's judgement would discard the set (D-4; findings 85
 /// and 104).
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.

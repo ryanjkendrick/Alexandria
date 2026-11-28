@@ -68,6 +68,9 @@ public sealed record LocalWriteOutcome<T>(T? Result, WriteRefusal? Refusal, IRea
 {
     public bool IsCommitted => Refusal is null;
 
+    /// <summary>The write was not refused and found nothing to keep, so its transaction kept nothing; the counter is stored apart (K-2; decision 58).</summary>
+    public bool KeptNothing { get; init; }
+
     public static LocalWriteOutcome<T> Refused(WriteRefusal refusal) => new(default, refusal, [], null);
 }
 

@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Changes;
+using Alexandria.Replication.Sites;
 using static Alexandria.Replication.Apply.Rule;
 
 namespace Alexandria.Replication.Apply;
@@ -93,7 +94,7 @@ internal static class IdentityRules
 
         if (existing is null)
         {
-            context.Add(new SiteRow
+            var row = new SiteRow
             {
                 Id = site,
                 Name = payload.Name,
@@ -108,7 +109,18 @@ internal static class IdentityRules
                 UpdatedHlc = change.Hlc,
                 OriginHlc = change.Hlc,
                 Origin = change.Coordinates,
-            });
+            };
+
+            // I-5 (decision 58): what exchanges said of the site's incarnations while its row was
+            // not held is merged in the transaction that applies the row, whichever that is, report
+            // by report in the order they came, and then forgotten.
+            foreach (var kept in await context.PendingIncarnationsOf(site))
+            {
+                row = await IncarnationMerge.Evaluate(context, row, IncarnationMerge.Reported(kept));
+            }
+
+            await context.ForgetPendingIncarnations(site);
+            context.Add(row);
             context.Arrived.Add(change.Entity);
             return ChangeDisposition.Applied;
         }
