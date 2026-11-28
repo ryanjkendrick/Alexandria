@@ -291,10 +291,13 @@ public sealed partial class SiteService
         var named = new HashSet<SiteId>();
         if (state?.PrunedHistory == true)
         {
-            foreach (var peer in peers.Where(p => p.IsPeer))
+            // The peer that answered, as the stop recorded it, a restore that holds no row of it
+            // included (the fuzzer's e68); a stop that recorded none names each registered peer.
+            var answered = state.PrunedHistoryPeer is { } peerThatAnswered ? [peerThatAnswered] : peers.Where(p => p.IsPeer).Select(p => p.Site).ToList();
+            foreach (var peer in answered)
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });
-                named.Add(peer.Site);
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer });
+                named.Add(peer);
             }
 
             if (named.Count == 0)
