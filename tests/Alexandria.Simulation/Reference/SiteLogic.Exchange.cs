@@ -60,6 +60,9 @@ internal sealed record SeedPayload(
     IReadOnlyDictionary<EntityId, HeldChunks> Chunks,
     IReadOnlyDictionary<ChunkInSpace, (EmbeddingView View, EntityId Generation)> Vectors)
 {
+    /// <summary>The newest HLC the exporter holds: some rows (a label, say) show none, and the seeded site's adoption is stamped above it (T-5, R-1).</summary>
+    public Hlc? Last { get; init; }
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -94,7 +97,7 @@ internal sealed partial class SiteLogic
         Store.CurrentIncarnations[Site] = (Store.Incarnation.Value, hlc);
         var administrator = new EntityRef(EntityKind.Principal, NewId());
         var jobs = new EntityRef(EntityKind.Principal, NewId());
-        var tx = new Transaction(this, hlc, administrator);
+        var tx = new Transaction(this, hlc, administrator) { NoActor = true }; // no principal exists before the changes of an initialisation.
         tx.Add(EntityKind.Site, new EntityId(Site.Value), OperationKind.Create, SiteBody(Store.Incarnation.Value, []), noActor: true); // R-7: a change to a site's own row carries no actor.
         tx.Add(EntityKind.Principal, administrator.Id, OperationKind.Create, new JsonObject { ["Kind"] = nameof(PrincipalKind.User), ["DisplayName"] = "Administrator" });
         tx.Add(
@@ -281,6 +284,12 @@ internal sealed partial class SiteLogic
         {
             var theirs = ReadRules(request["Rules"]!);
             peer.LastRules = theirs;
+            var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
+            if (requestedBy is { } who && (!Store.CurrentIncarnations.TryGetValue(caller, out var current0) || current0.Incarnation == who))
+            {
+                peer.ReportedRules = theirs; // X-3: the rule version a site holds for a peer is the peer's latest report, the one in its own pull request included.
+            }
+
             if (RulesRefused(theirs))
             {
                 peer.BelowMinimum = theirs.Current < Build.Rules.MinimumCompatible;
@@ -455,7 +464,10 @@ internal sealed partial class SiteLogic
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
             SeedChunks(),
-            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)));
+            Store.VectorGeneration.Where(e => SeedChunks().ContainsKey(e.Value)).ToDictionary(e => e.Key, e => (Store.Vectors[e.Key], e.Value)))
+        {
+            Last = Store.LastHlc,
+        };
     }
 
     /// <summary>A seed carries the chunks of the lexically active generation of each current source (G-6).</summary>

@@ -383,6 +383,27 @@ public sealed class ExpungeTests
         }
     }
 
+    // X-7 (decision 48, the fuzzer's 37): an expunge naming several entities, here a revision and its
+    // page, has no single target; its details list the entities named and the purges made.
+    [Fact]
+    public async Task The_audit_event_of_an_expunge_of_a_revision_and_its_page_has_no_target_and_lists_both()
+    {
+        await using var a = await DirectSite.Create();
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var project = (await a.Site.CreateProject(admin, "ops", "Ops", Cancel)).AssertCommitted();
+        var (page, revision) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+
+        var purged = (await a.Site.Expunge(admin, [revision, page], "removed", Cancel)).AssertCommitted();
+
+        var audit = Assert.Single(await ExpungeAudits(a));
+        Assert.Null(audit.TargetType);
+        Assert.Null(audit.TargetId);
+        var details = CoreJson.Deserialize<AuditedExpunge>(audit.Details);
+        Assert.Equal(new[] { revision, page }, details.Targets);
+        Assert.Equal(purged, details.Purged);
+        Assert.Contains(page, details.Purged);
+    }
+
     // Every row a purge removes is recorded with the purge as its cause, naming the purged entity
     // (K-3): a page's row, its revisions, its attachment and its label assignment name the page; a
     // project's row and its membership name the project, while the rows of a page purged with it

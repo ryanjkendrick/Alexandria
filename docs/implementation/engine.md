@@ -438,7 +438,14 @@ or restore's load, records it on its peer row, and that record is the fence: eve
 which the peer allows only once it has registered the site again. A seed or restore whose call met
 the refusal treats the peer as out of reach for the load and is fenced from the moment it opens.
 The deregistering site pulls nothing more from the peer it deregistered: its pull is a peer out of
-reach (`OpenPull`; P0-17, the fuzzer's 21).
+reach (`OpenPull`; P0-17, the fuzzer's 21). A load whose rows hold every peer deregistered asks that
+peer nothing and takes no mark from it (decision 48, the fuzzer's shared defect of round two): no
+incarnation call at the adoption, no pending mark, none at `replication enable`, and so no replay to
+pull; left with no peer, it adopts and opens as a site with no peer does (`LeftWithNoPeer` in
+`SiteService.Restore.cs`). Only a restore meets this: a seed loads no peer row of its own. A backup taken before the deregistration still holds
+the peer registered, so its restore rejoins as before; one whose call meets the deregistered refusal
+opens fenced, as above; one whose rows hold the peer deregistered while the peer holds it
+deregistered too asks nothing, so meets no refusal and opens unfenced.
 
 `Report` raises the alerts of D-10 (`LostHistory.Report`), each measured in running time against the
 bound: a change buffered for a missing dependency (a delete waiting for a head among them) past the
@@ -452,9 +459,11 @@ carried, from the import, naming the message and its prompt sources as the messa
 the page or document a source belongs to) and its change where the site holds one; while a purge
 that would account for it waits as unknown or for skew, that purge's alert takes the message's change
 instead, or the message itself where the site holds no change of it.
-`Report` also fills `OldestHeldBackByPeer`: per registered peer, the age of the oldest change row,
-by this site's storing, among every row of any stream that the peer has not acknowledged by K-1's
-rule, a row beyond a gap included, whatever else may also be keeping it (P0-17, the fuzzer's 32);
+`Report` also fills `OldestHeldBackByPeer`: per registered peer, the age of the oldest change row
+among every row of any stream that the peer has not acknowledged by K-1's rule, a row beyond a gap
+included, whatever else may also be keeping it (P0-17, the fuzzer's 32); the age is K-2's
+wall-clock age, the wall clock less the latest of the row's creation time, its HLC's physical time
+and this site's storing, never below zero (decision 48, the fuzzer's 38);
 and `Replication` each peer's `IsCurrent`. An expunge of a revision, version or attachment whose row
 went with its owner's purge and whose changes were pruned is built from the record of that row's
 removal, which now keeps the owner and, of a revision or version, its stub fields (`RowRemovalRow`).
@@ -466,6 +475,18 @@ policy, writes nothing and succeeds with no change: its handler logs nothing and
 only what it logged. The `SkewAccepted` alert, which names the origin whose deferred changes were
 accepted, is read from the override's audit event row, not from the log, and stands until the wall
 clock has passed that event's HLC, through its last millisecond.
+
+**As built in P0-17 (the fuzzer's second round, decision 48).** A local write that names an entity
+this site does not hold is refused as invalid; the writes that did not check are now checked: an
+embedding profile's space, a conversation's project scope, a message's model profile, and the active
+chunking configuration set as a global setting, and a message's prompt sources and citations with
+the page or document each belongs to. A replicated change naming them still applies (D-1), its
+reference ineffective until the entity arrives. An entity in the purge set is not one the site does
+not hold: a message may name a source, or the page or document of one, purged here (and a source
+whose page or document is purged went with it), and is then stored as X-5 and X-7 say (C-065,
+C-105); one never held and not purged is refused. A citation's generation is not checked. An audit
+event's target stays unchecked: it may name any entity (X-9). The restore rule and the held-back age
+are above.
 
 ## What must exist before a test can run
 

@@ -67,7 +67,7 @@ internal sealed partial class SiteLogic
         var payload = forgery is Forgery.SecondWrite && original.Payload is not null && JsonNode.Parse(original.Payload) is JsonObject body
             ? ForgedBody(body)
             : original.Payload;
-        var dependencies = forgery is Forgery.ExtraDependency extra ? original.Dependencies.Add(extra.Dependency) : original.Dependencies;
+        var dependencies = forgery is Forgery.ExtraDependency extra && !original.IsStub ? original.Dependencies.Add(extra.Dependency) : original.Dependencies; // a stub carries no dependency.
         var envelope = new ChangeEnvelope(
             new ChangeId(Context.Sources.Identifiers.NewVersion7()),
             coordinates,
@@ -211,7 +211,7 @@ internal sealed partial class SiteLogic
                 r.StoredAt,
                 r.StoredRunTime)
             {
-                MissingDependencies = Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))),
+                MissingDependencies = r.Deferred ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,

@@ -39,9 +39,38 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     public RegisterState Rows()
     {
         var rows = Recomputation.Registers(Counted(), Store.BaseRows);
-        return Store.RemovedAudit.Count == 0
-            ? rows
-            : rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
+        if (Store.RemovedAudit.Count != 0)
+        {
+            rows = rows with { AuditEvents = new ValueMap<EntityId, AuditEventView>(rows.AuditEvents.Where(e => !Store.RemovedAudit.Contains(e.Key))) }; // K-3 (b): removed here, on this site's own schedule.
+        }
+
+        // I-3: when a site learns that an incarnation of another site is retired, its copy of that site's row says so.
+        if (Store.Retired.Count != 0 && rows.SiteRows.Count != 0)
+        {
+            rows = rows with
+            {
+                SiteRows = new ValueMap<SiteId, SiteRowView>(rows.SiteRows.Select(entry =>
+                {
+                    var row = entry.Value;
+                    var retired = new Dictionary<IncarnationId, Sequence>(row.RetiredIncarnations);
+                    foreach (var (incarnation, known) in Store.Retired.Where(r => r.Value.Site == entry.Key))
+                    {
+                        retired[incarnation] = retired.TryGetValue(incarnation, out var held) && held >= known.Fence ? held : known.Fence;
+                    }
+
+                    var current = row.CurrentIncarnation;
+                    var hlc = row.CurrentIncarnationHlc;
+                    if (retired.ContainsKey(current) && Store.CurrentIncarnations.TryGetValue(entry.Key, out var live) && !retired.ContainsKey(live.Incarnation))
+                    {
+                        (current, hlc) = live;
+                    }
+
+                    return KeyValuePair.Create(entry.Key, row with { RetiredIncarnations = new ValueMap<IncarnationId, Sequence>(retired), CurrentIncarnation = current, CurrentIncarnationHlc = hlc });
+                })),
+            };
+        }
+
+        return rows;
     }
 
     /// <summary>D-1: a change held and not counted is buffered.</summary>
@@ -332,7 +361,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
         if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
-            var held = RowOrigin(before, change.Entity);
+            var held = RowOrigin(before, change.Entity)
+                ?? (kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId)
+                    ? prefix.FirstOrDefault(r => r.Envelope.EntityType == EntityKind.ModelProfile && r.Envelope.EntityId == change.EntityId && r.Envelope.Operation == OperationKind.Create)?.Envelope.Coordinates ?? change.Coordinates
+                    : null);
             var derived = IsDerived(change, record.Body);
             // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
             var redactsHeld = kind == "Message" && Payload.Has(record.Body, "Redacted") && before.Messages.TryGetValue(change.EntityId, out var heldMessage) && !heldMessage.IsRedacted;

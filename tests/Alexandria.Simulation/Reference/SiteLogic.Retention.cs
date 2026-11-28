@@ -257,10 +257,12 @@ internal sealed partial class SiteLogic
         var held = new Dictionary<SiteId, TimeSpan>();
         foreach (var peer in RegisteredPeers())
         {
-            var oldest = Store.Records.Where(r => !Acknowledged(peer, r.Stream, r.Envelope.Coordinates.Sequence)).Select(r => r.Envelope.CreatedAt).DefaultIfEmpty(DateTimeOffset.MaxValue).Min();
-            if (oldest != DateTimeOffset.MaxValue)
+            // K-2: the age of a row is the wall clock less the latest of its creation time, its HLC's physical time and this site's storing of it.
+            var ages = Store.Records.Where(r => !Acknowledged(peer, r.Stream, r.Envelope.Coordinates.Sequence))
+                .Select(r => Now - new[] { r.Envelope.CreatedAt, r.StoredAt, DateTimeOffset.FromUnixTimeMilliseconds(r.Envelope.Hlc.PhysicalMilliseconds) }.Max()).ToList();
+            if (ages.Count != 0)
             {
-                held[peer.Key] = Now > oldest ? Now - oldest : TimeSpan.Zero;
+                held[peer.Key] = ages.Max() > TimeSpan.Zero ? ages.Max() : TimeSpan.Zero;
             }
         }
 

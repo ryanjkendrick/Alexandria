@@ -238,6 +238,8 @@
 // - `CompleteRestore`: the open check, that the high-water mark is reached and nothing is buffered
 //   below it.
 // - `SetBuild`, `Observe.RecomputedProjections`: the full re-projection (P-1, P-9).
+// - A site's initialisation, its first start, writes its changes with no actor: no principal exists
+//   before them (ruling of P0-17, finding 33).
 // - `RunJob`: the retention, pruning, collection and reconciler jobs.
 //   The retention job also removes activity audit events (K-3 b), after its purges: see "Where to
 //   assert a fact".
@@ -249,6 +251,9 @@
 // ## Restore and seed steps in phase 0
 //
 // 1. **Load.** The harness loads the backup's database (or the seed's rows) into a fresh database.
+//    A restore or a seed load asks nothing of a peer that its loaded rows hold deregistered and
+//    takes no mark from it: for the load that site is not a peer, and a site so left with no peer
+//    restores as a site with no peer does (K-4, I-6; ruling of P0-17, round two).
 //    The site-local security reset of step 1 (tokens, hosts, sessions, the reset requirement on
 //    local accounts) is phase 1A.
 // 2. **Adopt.** The product's adoption procedure: with the peer reachable, the read-only
