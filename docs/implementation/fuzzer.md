@@ -410,6 +410,17 @@ shared. The extended set is now 3 (finds G3) and 93 (finds D2, by the product's 
 running each fault over the clean histories outside the core; 90 and 265 found them only under the old
 weights.
 
+**Seeded faults** with the new seeds: every one of the nineteen found (baseline 23 histories, 687 s on a
+machine shared with another suite). T, T2, I, I2, R, P, P2, G, K, X3 by core seed 143; D, R2 by 95; X, G2,
+K2 by 33; C1 by 63 (incremental alone); C3 by 31 (site against site alone); D2 by 93 and G3 by 3
+(extended). R and D2 still only by the product's own check.
+
+**Where the gate stands.** The 21 core and 2 extended seeds run clean, in the suite and as the faults
+script's baseline. Clean shares of the surveys: 89 % (round nine's generator), 98 % (the earlier), 85 %
+(this round's), with 3 % counted apart. A long run of 1800 s, about 100 histories of this generator,
+would still meet a difference: in 150 histories 15 meet `NoChunksWithRecordedHash` first and 8 something
+else, in eight shapes.
+
 ## Round eleven
 
 `feature/p0-17-model-fixes-10` merged (decision 57: round ten's differences fixed on both sides; every
