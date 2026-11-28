@@ -846,7 +846,9 @@ no transaction of the product uses (decision 56).
 the review's run, Docker Desktop). With the admission above a run uses at most seven threads'
 worth of tests on a server of 100 connections, and otherwise as many as the runner's cores: about
 32 minutes on a four-core runner, about 64 on a two-core one. CI's step allows 150 minutes, the
-single-thread time with room, until a measurement on the runner sets it.
+single-thread time with room, until a measurement on the runner sets it. With the races scheduled on
+two threads (part 2) the whole suite took 53 minutes on the development machine, seven tests at a
+time, against 43 before: the overlapped turns wait for each other, and nothing else grew.
 
 ## Proofs that a race can fail (P0-19, part 2)
 
