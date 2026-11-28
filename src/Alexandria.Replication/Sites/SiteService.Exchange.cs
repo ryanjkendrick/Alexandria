@@ -458,7 +458,7 @@ public sealed partial class SiteService
                     cancellationToken);
             }
             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
-            await StopReplayAtPrunedHistory(writer, counter, answer.Incarnations, cancellationToken);
+            await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
@@ -485,7 +485,7 @@ public sealed partial class SiteService
         /// adoption's read-only call, which records nothing, and that exchange is what this catches.
         /// </summary>
         private static async Task StopReplayAtPrunedHistory(
-            ISiteWriter writer, SiteCounter counter, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+            ISiteWriter writer, SiteCounter counter, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
         {
             if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
             {
@@ -497,7 +497,7 @@ public sealed partial class SiteService
                 .Where(s => state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
             if (needed.Any())
             {
-                await writer.Put(state with { PrunedHistory = true }, cancellationToken);
+                await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);
             }
         }
 
@@ -629,7 +629,10 @@ public sealed partial class SiteService
 
         return new IncarnationsAnswer(
             _environment.WallClock.GetUtcNow(),
-            [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)]);
+            [.. (await KnownIncarnations(reader, cancellationToken)).Select(Reported)])
+        {
+            Responder = _environment.Site,
+        };
     }
 
     /// <summary>

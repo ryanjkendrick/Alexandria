@@ -301,6 +301,13 @@ public sealed record SiteStateRow
     /// </summary>
     public bool PrunedHistory { get; init; }
 
+    /// <summary>
+    /// The peer whose answer stopped the restore at the pruned-history check, which its alert names
+    /// on every path, a restore that holds no row of that peer included (decision 51; the fuzzer's
+    /// e68); null where the answer did not say.
+    /// </summary>
+    public SiteId? PrunedHistoryPeer { get; init; }
+
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>

@@ -95,5 +95,27 @@ public sealed class FuzzerRound11Tests
         Assert.True(row.RetiredIncarnations.ContainsKey(second), "B's restored incarnation is retired in A's row of B.");
     }
 
+    // e68 (decision 51), the fuzzer's history in a world whose sites did not register each other: A is
+    // restored and pulls from B, B prunes past what A's backup needs, and A is restored from the same
+    // backup again. The new instance holds no peer row, asks B over the link its restore was given,
+    // and stops at the pruned-history check: the alert names B, the peer that answered.
+    [Fact]
+    public async Task Finding_e68_the_alert_of_pruned_history_names_the_peer_that_answered_though_no_peer_row_is_held()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var siteB = (await w.Replication(w.B)).Site;
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true })).Instance;
+        await w.Pull(a2, w.B);
+        await w.Elapse(TimeSpan.FromDays(91));
+        await w.RunJob(w.B, SiteJob.ChangeLogPruning);
+
+        var a3 = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true });
+
+        AssertSetup(a3.Step == RestoreStep.PrunedHistory, "the restore to stop at the pruned-history check");
+        AssertSetup((await w.Replication(a3.Instance)).Peers.Count == 0, "the restored instance to hold no peer row");
+        Assert.Equal(siteB, Assert.Single((await w.Report(a3.Instance)).AssertAlertActive(AlertKind.PrunedHistory)).Origin);
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 }
