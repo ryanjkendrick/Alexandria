@@ -90,6 +90,12 @@ public interface IRuleContext : IDerivedReads
     /// <summary>Forgets what this site held of a purged generation, and what it had queued for its source (X-5).</summary>
     Task Forget(EntityId generation, EntityRef source);
 
+    /// <summary>What exchanges said of a site's incarnations while its row was not held, in the order they came (I-5; decision 58).</summary>
+    Task<IReadOnlyList<PendingIncarnationsRow>> PendingIncarnationsOf(SiteId site);
+
+    /// <summary>Forgets what was kept of a site's incarnations, once merged into its row.</summary>
+    Task ForgetPendingIncarnations(SiteId site);
+
     /// <summary>The label assignments of a page or document, whatever their register holds.</summary>
     Task<IReadOnlyList<LabelAssignmentRow>> LabelAssignmentsOf(EntityRef target);
 
@@ -224,6 +230,14 @@ public sealed class ApplyContext : IRuleContext
     }
 
     public Task Hold(GenerationStoreRow store) => Data.Put(store, _cancellationToken);
+
+    public async Task<IReadOnlyList<PendingIncarnationsRow>> PendingIncarnationsOf(SiteId site)
+    {
+        await Data.Flush(_cancellationToken);
+        return [.. (await Data.PendingIncarnations(_cancellationToken)).Where(p => p.Site == site).OrderBy(p => p.Number)];
+    }
+
+    public Task ForgetPendingIncarnations(SiteId site) => Data.RemovePendingIncarnations(site, _cancellationToken);
 
     public async Task Forget(EntityId generation, EntityRef source)
     {

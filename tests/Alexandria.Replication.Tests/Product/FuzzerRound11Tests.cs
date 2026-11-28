@@ -152,5 +152,35 @@ public sealed class FuzzerRound11Tests
         Assert.Equal(TimeSpan.FromSeconds(30), (await w.Replication(restored)).Clocks.RunningTime.Elapsed);
     }
 
+    // 142, said exactly (I-5; decision 58): what was kept of a site's incarnations is merged in
+    // whichever transaction applies that site's row, not only at the end of a batch or a handshake.
+    // A holds no row of B's site, and keeps what B's first instance says of itself when it pulls
+    // from A. An hour later B is seeded again from A, whose seed holds no row of
+    // B, so the new instance's adoption creates B's row anew, at its own clock; A's wall clock is then
+    // set back an hour, and A pulls from the new instance: B's row waits at A for skew. A accepts B's
+    // skew, and the write that releases B's row merges what was kept into it: B's first incarnation is
+    // retired at A.
+    [Fact]
+    public async Task Ruling_what_was_kept_of_a_sites_incarnations_is_merged_by_whichever_transaction_applies_its_row()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var siteB = (await w.Replication(w.B)).Site;
+        var first = (await w.CurrentStream(w.B)).Incarnation;
+        await w.Pull(w.B, w.A);
+        await w.Elapse(TimeSpan.FromHours(1));
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        var second = (await w.Replication(b2)).CurrentIncarnation;
+        var wall = (await w.Replication(w.A)).Clocks.WallClock;
+        await w.Clock(w.A, new ClockStep.SetWallClock(wall - TimeSpan.FromHours(1)));
+        await w.Pull(w.A, b2);
+        AssertSetup(!(await w.Registers(w.A)).SiteRows.ContainsKey(siteB), "B's row to wait at A for skew");
+
+        await w.ActAssertCommitted(new AcceptSkew(w.A, w.Admin, w.B));
+
+        var incarnations = (await w.Replication(w.A)).Incarnations;
+        Assert.Contains(incarnations, i => i.Site == siteB && i.Incarnation == second && i.IsCurrent);
+        Assert.Contains(incarnations, i => i.Site == siteB && i.Incarnation == first && !i.IsCurrent);
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 }

@@ -462,7 +462,6 @@ public sealed partial class SiteService
 
             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
             var fromBuffer = await receiver.JudgeBufferAgain();
-            await IncarnationMerge.MergePending(context, environment.Site);
             await receiver.UpdateWatermarks();
             await receiver.RefreshActivity();
             return TransactionEnd<HandshakeResult>.Committed(

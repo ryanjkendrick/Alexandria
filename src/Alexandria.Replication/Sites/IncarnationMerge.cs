@@ -15,9 +15,10 @@ namespace Alexandria.Replication.Sites;
 /// remaining candidate, the held current incarnation or the reported one, is current, every other
 /// retired at this site's received sequence for it. A site of which no row is held yet has nothing
 /// to merge into: its row arrives with its own stream (I-9). What each exchange said of it is kept
-/// meanwhile, report by report, and merged in the order the reports came, in the transaction in
-/// which the row arrives, not at the next exchange, which may never come (I-5, K-1; decision 58,
-/// the fuzzer's 142 and c8).
+/// meanwhile, report by report, and merged in the order the reports came by the rule that applies
+/// the row, in whichever transaction applies it (a batch, a handshake or a job judging the buffer
+/// again), not at the next exchange, which may never come (I-5, K-1; decision 58, the fuzzer's 142
+/// and c8).
 /// <para>
 /// The merge runs under the exclusion that allocates sequences, in the transaction of the
 /// handshake. When it retires this instance's own current incarnation, the instance is fenced from
@@ -57,51 +58,6 @@ internal static class IncarnationMerge
     }
 
     /// <summary>
-    /// Merges into each site row now held what an exchange said of that site's incarnations while
-    /// its row was not held, and forgets it (decision 58): called at the end of every transaction
-    /// that may apply a site's row, a batch and a handshake that judges the buffer again. Returns
-    /// whether this merge fenced this instance, which a report of another site cannot do.
-    /// </summary>
-    public static async Task<bool> MergePending(ApplyContext context, SiteId self)
-    {
-        ArgumentNullException.ThrowIfNull(context);
-        await context.Data.Flush(context.CancellationToken);
-        var pending = await context.Data.PendingIncarnations(context.CancellationToken);
-        if (pending.Count == 0)
-        {
-            return false;
-        }
-
-        var wasFenced = await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
-        foreach (var ofSite in pending.GroupBy(p => p.Site))
-        {
-            if (await context.Find<SiteRow>(new EntityId(ofSite.Key.Value)) is not { } held)
-            {
-                continue;
-            }
-
-            var row = held;
-            foreach (var kept in ofSite.OrderBy(p => p.Number))
-            {
-                var reported = kept.Incarnations
-                    .Select(i => new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest })
-                    .ToList();
-                row = await Evaluate(context, row, reported);
-            }
-
-            if (!row.Equals(held))
-            {
-                context.Replace(row);
-            }
-
-            await context.Data.RemovePendingIncarnations(ofSite.Key, context.CancellationToken);
-        }
-
-        await context.Data.Flush(context.CancellationToken);
-        return !wasFenced && await IsFenced(context.Data, context.Counter, self, context.CancellationToken);
-    }
-
-    /// <summary>
     /// Keeps one more report of a site whose row is not held, after those kept of it; one equal to
     /// the last kept adds nothing.
     /// </summary>
@@ -134,8 +90,18 @@ internal static class IncarnationMerge
         return own is not null && own.RetiredIncarnations.ContainsKey(incarnation);
     }
 
-    private static async Task<SiteRow> Evaluate(ApplyContext context, SiteRow row, IReadOnlyList<ReportedIncarnation> reported)
+    /// <summary>A report as it was kept, as the exchange reported it.</summary>
+    public static IReadOnlyList<ReportedIncarnation> Reported(PendingIncarnationsRow kept)
     {
+        ArgumentNullException.ThrowIfNull(kept);
+        return [.. kept.Incarnations.Select(i => new ReportedIncarnation(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest })];
+    }
+
+    /// <summary>One report of a site's incarnations merged into its row, in the fixed order of I-5.</summary>
+    public static async Task<SiteRow> Evaluate(IRuleContext context, SiteRow row, IReadOnlyList<ReportedIncarnation> reported)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(row);
         var current = reported.FirstOrDefault(r => r.IsCurrent && r.AdoptionHlc is not null);
         IncarnationCandidate? incoming = current is null ? null : new IncarnationCandidate(current.Incarnation, current.AdoptionHlc!.Value);
         var incomingRetired = new Dictionary<IncarnationId, Sequence>();

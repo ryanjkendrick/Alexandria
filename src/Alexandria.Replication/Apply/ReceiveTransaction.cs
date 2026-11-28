@@ -1,6 +1,5 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
-using Alexandria.Replication.Sites;
 
 namespace Alexandria.Replication.Apply;
 
@@ -78,10 +77,6 @@ internal sealed class ReceiveTransaction(
         }
 
         var fromBuffer = await receiver.JudgeWaitingAgain();
-
-        // I-5 (decision 58): a site row that arrived in this batch takes what an exchange said of
-        // the site's incarnations while its row was not held.
-        await IncarnationMerge.MergePending(context, counter.Site);
         await receiver.UpdateWatermarks();
         await receiver.RefreshActivity();
         return TransactionEnd<BatchResult>.Committed(new BatchResult(received, [.. released, .. fromBuffer]), context.Counter);
