@@ -91,12 +91,30 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     private static readonly ConcurrentDictionary<string, Func<Task>> s_betweenSweepReads = new(StringComparer.Ordinal);
 
     private readonly string _connectionString;
+    private readonly TimeSpan _noProgressBound;
+    private readonly Func<object>? _owner;
+    private readonly int? _capacity;
 
     /// <summary>A provider on the server that <paramref name="connectionString"/> reaches.</summary>
     public PostgreSqlDatabaseProvider(string connectionString)
+        : this(connectionString, RunAdmission.DefaultNoProgressBound, owner: null, capacity: null)
+    {
+    }
+
+    /// <summary>
+    /// For the provider's own tests: a provider whose run, if this provider is the first to reach the server
+    /// <paramref name="connectionString"/> names, judges itself stalled after <paramref name="noProgressBound"/>
+    /// without progress (<see cref="RunAdmission"/>), and which takes the test a database is made for from
+    /// <paramref name="owner"/> rather than from the test that runs; given <paramref name="capacity"/>, that run admits that many
+    /// tests at once, whatever its share of the server.
+    /// </summary>
+    public PostgreSqlDatabaseProvider(string connectionString, TimeSpan noProgressBound, Func<object>? owner, int? capacity = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(connectionString);
         _connectionString = connectionString;
+        _noProgressBound = noProgressBound;
+        _owner = owner;
+        _capacity = capacity;
     }
 
     /// <summary>
@@ -222,11 +240,56 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
     [GeneratedRegex(@"^(?<run>alexandria_harness_\d{14}_[0-9a-f]{8})_\d+$", RegexOptions.CultureInvariant)]
     private static partial Regex NameRegex();
 
-    /// <summary>The test a database is made for: databases of one test share its admission.</summary>
-    private static object Owner() => TestContext.Current.Test ?? new object();
+    /// <summary>
+    /// Gives back what a test that has ended still holds: every database it was given and did not dispose
+    /// is disposed now, its sessions ended, so that its connections and its admission are the run's again
+    /// (engine.md, "Connections"). Each test assembly that uses the provider calls this after every test
+    /// (<see cref="ReleaseDatabasesLeftByTestAttribute"/>). It opens no server; what a disposal finds (a
+    /// guard's failure) is thrown, as the test's own disposal would have thrown it.
+    /// </summary>
+    /// <returns>The names of the databases it disposed.</returns>
+    public static async Task<IReadOnlyList<string>> ReleaseLeftBy(object test)
+    {
+        ArgumentNullException.ThrowIfNull(test);
+        var released = new List<string>();
+        var failures = new List<Exception>();
+        foreach (var server in s_servers.Values)
+        {
+            if (!server.IsValueCreated || !server.Value.IsCompletedSuccessfully)
+            {
+                continue;
+            }
 
-    private static Task<Server> ServerOf(string connectionString) =>
-        s_servers.GetOrAdd(connectionString, c => new Lazy<Task<Server>>(() => Server.Open(c))).Value;
+            foreach (var database in server.Value.Result.HeldBy(test))
+            {
+                released.Add(database.DatabaseName);
+                try
+                {
+                    await database.DisposeAsync();
+                }
+                catch (Exception e)
+                {
+                    failures.Add(e);
+                }
+            }
+        }
+
+        return failures.Count switch
+        {
+            0 => released,
+            1 => throw failures[0],
+            _ => throw new AggregateException(failures),
+        };
+    }
+
+    /// <summary>Why the run on the server was judged stalled, once it has been (<see cref="RunAdmission"/>); null before.</summary>
+    public async Task<string?> Stalled() => (await ServerOf(_connectionString)).Stalled;
+
+    /// <summary>The test a database is made for: databases of one test share its admission.</summary>
+    private object Owner() => _owner?.Invoke() ?? TestContext.Current.Test ?? new object();
+
+    private Task<Server> ServerOf(string connectionString) =>
+        s_servers.GetOrAdd(connectionString, c => new Lazy<Task<Server>>(() => Server.Open(c, _noProgressBound, _capacity))).Value;
 
     private static PostgreSqlDatabase Require(SiteDatabase database)
     {
@@ -250,32 +313,47 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         private readonly NpgsqlConnectionStringBuilder _siteConnection;
         private readonly ConcurrentDictionary<string, byte> _inUse = new(StringComparer.Ordinal);
         private readonly ConcurrentQueue<string> _free = new();
-        private readonly Lock _gate = new();
-        private readonly Dictionary<object, int> _admitted = new(ReferenceEqualityComparer.Instance);
+        private readonly ConcurrentDictionary<string, PostgreSqlDatabase> _databases = new(StringComparer.Ordinal);
+        private readonly RunAdmission _admission;
+        private readonly int? _fixedCapacity;
         private long _lastNumber;
         private (DateTime At, int Capacity, int Alone) _capacity;
 
         private readonly string _connectionString;
 
-        private Server(NpgsqlDataSource administration, NpgsqlConnection liveness, NpgsqlConnectionStringBuilder siteConnection, string run, string connectionString)
+        private Server(
+            NpgsqlDataSource administration, NpgsqlConnection liveness, NpgsqlConnectionStringBuilder siteConnection, string run, string connectionString, TimeSpan noProgressBound, int? capacity)
         {
             _connectionString = connectionString;
             _administration = administration;
             _liveness = liveness;
             _siteConnection = siteConnection;
+            _admission = new RunAdmission(noProgressBound, RunAdmission.DefaultLongestWait);
+            _fixedCapacity = capacity;
             RunName = run;
             Sweep = Task.Run(SweepEndedRuns);
         }
 
         public string RunName { get; }
 
+        /// <summary>Why the run was judged stalled, once it has been; null before.</summary>
+        public string? Stalled => _admission.Stalled;
+
+        /// <summary>The databases in use that were made for <paramref name="owner"/>.</summary>
+        public IReadOnlyList<PostgreSqlDatabase> HeldBy(object owner) =>
+            [.. _databases.Values.Where(d => ReferenceEquals(d.Owner, owner)).OrderBy(d => d.DatabaseName, StringComparer.Ordinal)];
+
         /// <summary>The run's session of liveness, held open for the life of the process.</summary>
         public NpgsqlConnection Liveness => _liveness;
 
         public Task<SweepResult> Sweep { get; }
 
-        public static async Task<Server> Open(string connectionString)
+        public static async Task<Server> Open(string given, TimeSpan noProgressBound, int? capacity)
         {
+            // Every connection of the run goes to the address of the host that answers (ServerAddress): a name
+            // whose first address never answers would make each new connection wait for the operating system to
+            // give up on it, about twenty-one seconds on Windows.
+            var connectionString = await ServerAddress.Answering(given);
             var administration = new NpgsqlConnectionStringBuilder(connectionString)
             {
                 // To make, copy, empty, rename and drop databases and to ask about them. Under a run's load a
@@ -318,7 +396,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                 ConnectionIdleLifetime = IdleLifetimeSeconds,
                 ConnectionPruningInterval = 1,
             };
-            return new Server(NpgsqlDataSource.Create(administration.ConnectionString), liveness, site, run, connectionString);
+            return new Server(NpgsqlDataSource.Create(administration.ConnectionString), liveness, site, run, given, noProgressBound, capacity);
         }
 
         public IReadOnlyList<string> InUse() => [.. _inUse.Keys.Order(StringComparer.Ordinal)];
@@ -379,6 +457,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         public async Task Release(string name, object owner, IReadOnlyCollection<string> statements, IReadOnlyCollection<string> beforeTheCounter)
         {
             _inUse.TryRemove(name, out _);
+            _databases.TryRemove(name, out _);
             try
             {
                 await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
@@ -498,10 +577,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         public async Task<(int Capacity, int Admitted)> Admission()
         {
             var (capacity, _) = await CurrentCapacity(force: true);
-            lock (_gate)
-            {
-                return (capacity, _admitted.Count);
-            }
+            return (capacity, _admission.Admitted);
         }
 
         public async Task<long?> Tables(string name)
@@ -528,8 +604,10 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         /// Admits a test at its first database: it waits while the run's admitted tests fill its share of the
         /// server's connections, and while that share has no room at all because other runs share the server
         /// (the second review's 21). A test that already holds a database never waits, so no test waits on another
-        /// that waits on it. It fails at once only where even a run alone on the server could not fit one test,
-        /// and after thirty minutes of waiting otherwise.
+        /// that waits on it. It fails at once where even a run alone on the server could not fit one test; when
+        /// the run has been judged stalled (nothing admitted or released for the bound of <see cref="RunAdmission"/>
+        /// while a test waited), in which case the databases of the tests that held them then are taken back; and
+        /// after thirty minutes of waiting otherwise.
         /// </summary>
         private async Task Admit(object owner)
         {
@@ -552,50 +630,38 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                     }
                 }
 
-                lock (_gate)
+                var verdict = _admission.TryAdmit(owner, capacity, waitedSince);
+                switch (verdict.Kind)
                 {
-                    if (_admitted.TryGetValue(owner, out var held))
-                    {
-                        _admitted[owner] = held + 1;
+                    case AdmissionKind.Admitted:
                         return;
-                    }
-
-                    if (_admitted.Count < capacity)
-                    {
-                        _admitted[owner] = 1;
-                        return;
-                    }
+                    case AdmissionKind.Stalled:
+                        await TakeBack(verdict.TakeBack, verdict.Reason!);
+                        throw new InvalidOperationException(verdict.Reason);
+                    case AdmissionKind.WaitedTooLong:
+                        throw new InvalidOperationException(
+                            verdict.Reason + $" Each test is assumed to hold at most {ConnectionsPerTest} connections, which is not measured.");
+                    default:
+                        await Task.Delay(100);
+                        break;
                 }
-
-                if (DateTime.UtcNow - waitedSince > TimeSpan.FromMinutes(30))
-                {
-                    throw new InvalidOperationException(
-                        $"A test waited thirty minutes for room on the PostgreSQL server: the run admits {capacity} tests at once "
-                        + $"from its share of the server's connection limit (each assumed to hold at most {ConnectionsPerTest}, which is "
-                        + "not measured), and neither its own tests nor the other runs on the server released enough of them.");
-                }
-
-                await Task.Delay(100);
             }
         }
 
-        private void Leave(object owner)
+        /// <summary>
+        /// Takes back the databases of tests the run was judged stalled with: each is released as its disposal
+        /// would release it (its sessions ended, emptied, renamed, freed), and the test is told why when it
+        /// next disposes it.
+        /// </summary>
+        private async Task TakeBack(IReadOnlyList<object> owners, string reason)
         {
-            lock (_gate)
+            foreach (var database in owners.SelectMany(HeldBy))
             {
-                if (_admitted.TryGetValue(owner, out var held))
-                {
-                    if (held <= 1)
-                    {
-                        _admitted.Remove(owner);
-                    }
-                    else
-                    {
-                        _admitted[owner] = held - 1;
-                    }
-                }
+                await database.TakeBack(reason);
             }
         }
+
+        private void Leave(object owner) => _admission.Leave(owner);
 
         /// <summary>
         /// The run's capacity in tests, shared with the harness's other live runs, and what it would be with the
@@ -603,6 +669,11 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         /// </summary>
         private async Task<(int Shared, int Alone)> CurrentCapacity(bool force)
         {
+            if (_fixedCapacity is { } fixedCapacity)
+            {
+                return (fixedCapacity, fixedCapacity);
+            }
+
             var (at, cached, cachedAlone) = _capacity;
             if (!force && DateTime.UtcNow - at < TimeSpan.FromSeconds(2))
             {
@@ -644,7 +715,9 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         {
             _inUse[name] = 0;
             var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name };
-            return new PostgreSqlDatabase(this, name, connection.ConnectionString, owner);
+            var database = new PostgreSqlDatabase(this, name, connection.ConnectionString, owner);
+            _databases[name] = database;
+            return database;
         }
 
         private static async Task<IReadOnlyDictionary<string, IReadOnlySet<string>>> ColumnTypes(NpgsqlConnection session)
@@ -744,10 +817,15 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         private readonly ConcurrentDictionary<string, byte> _statements = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, byte> _beforeTheCounter = new(StringComparer.Ordinal);
         private int _disposed;
+        private string? _takenBack;
+        private Exception? _takenBackFound;
 
         public Server Server { get; } = server;
 
         public string DatabaseName { get; } = name;
+
+        /// <summary>The test it was made for.</summary>
+        public object Owner { get; } = owner;
 
         public override string Provider => PostgreSql;
 
@@ -781,13 +859,50 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             }
         }
 
+        /// <summary>
+        /// Disposes it. One taken back from a stalled run was released then: disposing it throws why, with
+        /// anything its release found, once.
+        /// </summary>
         public override async ValueTask DisposeAsync()
         {
             if (Interlocked.Exchange(ref _disposed, 1) == 0)
             {
-                CloseIdleConnections();
-                await Server.Release(DatabaseName, owner, [.. _statements.Keys], [.. _beforeTheCounter.Keys]);
+                await ReleaseNow();
             }
+            else if (Interlocked.Exchange(ref _takenBack, null) is { } reason)
+            {
+                throw new InvalidOperationException(
+                    $"The database {DatabaseName} of this test was taken back before the test disposed it, and its sessions ended: {reason}",
+                    _takenBackFound);
+            }
+        }
+
+        /// <summary>Releases it now, while its test may still hold it, because the run was judged stalled.</summary>
+        public async Task TakeBack(string reason)
+        {
+            Volatile.Write(ref _takenBack, reason);
+            if (Interlocked.Exchange(ref _disposed, 1) != 0)
+            {
+                // Its test disposed it first.
+                Volatile.Write(ref _takenBack, null);
+            }
+            else
+            {
+                try
+                {
+                    await ReleaseNow();
+                }
+                catch (Exception e)
+                {
+                    _takenBackFound = e;
+                }
+            }
+        }
+
+        private async Task ReleaseNow()
+        {
+            CloseIdleConnections();
+            await Server.Release(DatabaseName, Owner, [.. _statements.Keys], [.. _beforeTheCounter.Keys]);
         }
 
         public override string ToString() => $"{Provider} {DatabaseName}";
