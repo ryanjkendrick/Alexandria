@@ -3,11 +3,13 @@ using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Protocol;
+using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Product;
 using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Product;
 using Microsoft.EntityFrameworkCore.Diagnostics;
+using Npgsql;
 
 namespace Alexandria.Replication.Tests.OnPostgreSql;
 
@@ -24,8 +26,9 @@ public sealed class StartRaceTests
     // The review of P0-11: adoption raced against a start. A restore interrupted between its load and its
     // adoption leaves the site loaded and not adopted, and both starting the service and completing the
     // restore attempt the adoption again. Both read that the site is loaded and ask the peer before either
-    // adopts (the link holds the first request until the second has come); the adoption happens once, and
-    // neither caller fails.
+    // adopts (the link holds the first request until the second has come); the adoption happens once (one
+    // audit event of an adoption, where a second caller adopting again would write a second), and neither
+    // caller fails.
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
     public async Task An_adoption_raced_against_a_start_adopts_once_and_fails_neither_caller()
     {
@@ -40,6 +43,7 @@ public sealed class StartRaceTests
                 new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: false, StopBeforeReplay: true), new Interrupting(interruption), interruption.Token));
             Assert.Equal(RestorePhase.Loaded, (await restored.Read(r => r.State(default)))!.RestorePhase);
             await restored.Site.Stop(Cancel);
+            var adoptionsBefore = (await restored.Read(r => r.AuditEvents(AuditActions.IncarnationAdopted, default))).Count;
 
             var link = new Meeting(new DirectLink(b.Site, DirectSite.SiteA), parties: 2);
             var start = Task.Run(() => restored.Site.Start(link, Cancel), Cancel);
@@ -50,13 +54,15 @@ public sealed class StartRaceTests
             Assert.All(failures, f => Assert.Null(f));
             var counter = (await restored.Read(r => r.Counter(default)))!;
             Assert.NotNull(counter.Incarnation);
+            Assert.Equal(adoptionsBefore + 1, (await restored.Read(r => r.AuditEvents(AuditActions.IncarnationAdopted, default))).Count);
             Assert.NotEqual(RestorePhase.Loaded, (await restored.Read(r => r.State(default)))!.RestorePhase);
         }
     }
 
     // The review of P0-19, part 1, note 14: two initialisations of one database whose schema exists and
     // holds no counter, both at their transaction's start before either begins. One initialises the site;
-    // the other is told so, on either database, as the product's own error and not the provider's.
+    // the other is told the site is initialised, on either database, as the product's own error and not the
+    // provider's, and is told the same when it tries again.
     [Theory(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
     [InlineData("sqlite")]
     [InlineData("postgres")]
@@ -86,8 +92,50 @@ public sealed class StartRaceTests
         Assert.Single(outcomes, o => o is null);
         var loser = Assert.Single(outcomes, o => o is not null)!;
         Assert.True(
-            loser is CounterUnavailableException || (loser is InvalidOperationException && loser.Message.Contains("already initialised", StringComparison.Ordinal)),
+            loser is InvalidOperationException && loser.Message.Contains("already initialised", StringComparison.Ordinal),
             $"The second initialisation met {loser.GetType().FullName}: {loser.Message} (inner: {loser.GetBaseException().GetType().FullName}: {loser.GetBaseException().Message})");
+        var second = services[outcomes.IndexOf(loser)];
+        var again = await Assert.ThrowsAsync<InvalidOperationException>(() => second.Initialise(Cancel));
+        Assert.Contains("already initialised", again.Message, StringComparison.Ordinal);
+    }
+
+    // The second review's 17: a seed loaded into a database that holds rows of the seed and no counter meets a
+    // unique violation that no other writer caused. The caller gets the provider's error, each time it tries,
+    // and is never told to try again.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_seed_loaded_into_a_database_that_holds_rows_and_no_counter_gets_the_providers_error_and_is_not_told_to_retry()
+    {
+        var (a, b, _) = await DirectSite.CreatePair(databases: TestDatabases.PostgreSql);
+        await using (a)
+        await using (b)
+        {
+            var seed = (await a.Site.ExportSeed(Cancel)).Seed!;
+            var row = SeedDocument.FromBytes(seed).Rows.All().First();
+            await using var fresh = await b.NewInstance();
+            await fresh.Store.CreateSchema(Cancel);
+            await fresh.Store.Transactions.Run(new AddWithoutCounter(row), Cancel);
+
+            for (var attempt = 1; attempt <= 2; attempt++)
+            {
+                var error = await Record.ExceptionAsync(() => fresh.Site.LoadSeed(seed, new DirectLink(a.Site, DirectSite.SiteB), Cancel));
+                Assert.NotNull(error);
+                Assert.IsNotType<CounterUnavailableException>(error);
+                Assert.DoesNotContain("already initialised", error.Message, StringComparison.Ordinal);
+                Assert.Equal(PostgresErrorCodes.UniqueViolation, Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
+            }
+        }
+    }
+
+    /// <summary>Writes one row of a seed and no counter, as an operator's mistake or a partial restore would leave it.</summary>
+    private sealed class AddWithoutCounter(ReplicatedRow row) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            writer.Add(row);
+            return Task.FromResult(TransactionEnd<bool>.Committed(true, null));
+        }
     }
 
     /// <summary>A link whose first request is interrupted, as a crash in the middle of a procedure would interrupt it.</summary>
