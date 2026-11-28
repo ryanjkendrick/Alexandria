@@ -55,8 +55,9 @@ Linux is unchanged. The install scripts check the processor and say which case a
 
 ### All-in-one (reference target)
 
-One machine runs everything. This matches the reference hardware (i9, 64 GB RAM, two RTX 3080s),
-shown in the default Throughput layout:
+One machine runs everything. This matches the reference hardware (an Intel Core i9-10850K, 64 GB
+RAM and one RTX 3080 with 10 GB, in a case with no room for a second card), shown in its default
+layout:
 
 ```mermaid
 flowchart TB
@@ -66,8 +67,7 @@ flowchart TB
         I[alexandria-inference service]
         P[(PostgreSQL)]
         S[(Blob store on local disk)]
-        G0[GPU 0: chat-12b instance] --- I
-        G1[GPU 1: chat-12b instance] --- I
+        G0[GPU: chat-12b instance, two slots] --- I
         C[CPU: embed-base instance] --- I
         W --> P
         K --> P
@@ -77,6 +77,32 @@ flowchart TB
         K -- "embedding batches" --> W
     end
 ```
+
+**What the reference machine settles.** The i9-10850K has ten cores and twenty threads, AVX2 and
+no AVX-512, an integrated GPU and two channels of DDR4 memory, and the machine holds one graphics
+card and cannot take another. For this layout:
+
+- **One card.** Everything that needs a discrete GPU shares 10 GiB. By the arithmetic below that
+  is one instance of the standard chat profile with two slots, and nothing beside it: no second
+  instance, no larger model, and no card to lend to embeddings while chat runs. More chat
+  capacity for a site with this machine comes from another inference host (the split topology
+  below), not from another card.
+- **Instruction set.** The processor meets the x86-64-v3 level the precompiled code targets, so
+  nothing is compiled again at start-up. The engine's CPU backend loads its AVX2 variant, and
+  every CPU embedding figure for this machine is an AVX2 figure.
+- **Cores.** Ten cores serve the web process, the worker, PostgreSQL, the extraction sandbox and
+  the CPU embedding instance together, and the chat instance keeps about one busy while it
+  generates. If the application is given the four cores the capacity table suggests for up to 50
+  users, at most five are left for the embedding instance's thread cap. The cap counts cores,
+  not threads: the engine gains little from the second thread of a core. Its default is set from
+  measurement in phase 2.
+- **Integrated GPU.** This part has one (the F-suffix parts do not). A display, if one is
+  attached, is driven from it, so that the card's memory is all the model's. It is also the
+  opt-in embedding device of the assistant document, where the conditions still apply: a board
+  may disable it when a discrete card is fitted, it is a small one, and it stays opt-in after
+  measurement.
+- **Memory.** Two channels bound what the CPU can do with a large model, which is why chat stays
+  on the GPU of this machine and only embedding models run on its CPU.
 
 ### Split: application server plus one or more GPU hosts
 
@@ -146,8 +172,9 @@ profile**; the operator can adjust them and save named layouts.
 |---------|------------------|--------------|----------------|-------|
 | `cpu-small` | 4 cores, 16 GB | CPU | Chat 1B to 4B at Q4; embeddings 100M to 300M | Portal fully usable; assistant slow but functional; corpora above about 50,000 chunks will take days to embed |
 | `cpu-large` | 16+ cores, 64 GB | CPU | Chat 7B to 12B at Q4; embeddings 300M | Acceptable for a few users |
-| `gpu-single-8` | One 8 to 12 GB GPU | CUDA or Vulkan | Chat 4B to 9B at Q4 with 8K context, 2 parallel slots; embeddings 300M on the same GPU | Most common small-team setup |
-| `gpu-dual-10` | **Two RTX 3080 (10 GB each)**, i9 CPU; the CPU's integrated GPU if present and enabled | CUDA for the discrete GPUs, CPU backend for embeddings, Vulkan for the integrated GPU if opted in | **Throughput (default):** two instances of the **"Standard 12B"** profile at Q4_K_M, one per discrete GPU, each with **2 slots of up to 8K context and a q8_0 KV cache** (flash attention on), the exact per-slot context computed by the selector from the real file at install time (see the arithmetic below; 2 x 8K is expected to fit narrowly, 2 x 6K otherwise); embeddings 300M to 600M on the CPU, thread-capped. **Size (opt-in):** one instance of either a **"Large 27B"** profile at Q3 or IQ3 with 8K per slot, or a separate **"Standard 12B long-context"** profile with 4 slots of 16K, split across both discrete GPUs with q8_0 KV; embeddings on the CPU. **Initial ingestion (temporary):** one Standard 12B instance on GPU 0, embeddings on GPU 1, until a large backlog is cleared | Reference target. Throughput gives twice the slots for the standard profile; Size gives a larger model or more context from a single instance at some cost in PCIe traffic. Because per-slot context is part of the profile identity, the long-context variant is a **different profile**: switching to Size without keeping a Standard 12B instance removes the profile that project allow-lists and conversation defaults may name, and the layout-switch screen lists those and offers to add the new profile or keep one instance of the old. The integrated GPU is an opt-in embedding device after measurement (see the assistant document for why it may be absent or hidden). The arithmetic below shows why the KV cache must be quantised on 10 GB cards |
+| `gpu-single-8` | One 8 GB GPU | CUDA or Vulkan | Chat 4B to 9B at Q4 with 8K context, 2 parallel slots; embeddings 300M on the same GPU | Most common small-team setup |
+| `gpu-single-10` | **One RTX 3080 (10 GB)**, i9-10850K; the CPU's integrated GPU if enabled. Any single card of 10 to 12 GB | CUDA for the discrete GPU, CPU backend for embeddings, Vulkan for the integrated GPU if opted in | **Standard (default):** one instance of the **"Standard 12B"** profile at Q4_K_M with **2 slots of up to 8K context and a q8_0 KV cache** (flash attention on), the exact per-slot context computed by the selector from the real file at install time (see the arithmetic below; 2 x 8K is expected to fit narrowly, 2 x 6K otherwise); embeddings 300M to 600M on the CPU, thread-capped. **Long context (opt-in):** the separate **"Standard 12B long-context"** profile with 1 slot of 16K and a q8_0 KV cache; embeddings on the CPU. **Initial ingestion (temporary):** the embedding model on the GPU and no chat instance, until a large backlog is cleared | **Reference target.** The card holds one chat instance and nothing beside it. The long-context variant is a **different profile**, as in the row below, so the layout-switch screen lists the project allow-lists and conversation defaults that name the standard profile and offers to add the new one; it cannot keep an instance of the old, because there is no second card. It has one slot, so the one-slot rule for general chat applies to it. During initial ingestion the assistant is out of service at that site, and pages, uploads and full-text search work as usual; the alternative is to embed on the CPU and wait. The integrated GPU is an opt-in embedding device after measurement. The arithmetic below shows why the KV cache must be quantised on a 10 GB card and why the embedding model does not share it with chat |
+| `gpu-dual-10` | **Two RTX 3080 (10 GB each)**, i9 CPU; the CPU's integrated GPU if present and enabled | CUDA for the discrete GPUs, CPU backend for embeddings, Vulkan for the integrated GPU if opted in | **Throughput (default):** two instances of the **"Standard 12B"** profile at Q4_K_M, one per discrete GPU, each with **2 slots of up to 8K context and a q8_0 KV cache** (flash attention on), the exact per-slot context computed by the selector from the real file at install time (see the arithmetic below; 2 x 8K is expected to fit narrowly, 2 x 6K otherwise); embeddings 300M to 600M on the CPU, thread-capped. **Size (opt-in):** one instance of either a **"Large 27B"** profile at Q3 or IQ3 with 8K per slot, or a separate **"Standard 12B long-context"** profile with 4 slots of 16K, split across both discrete GPUs with q8_0 KV; embeddings on the CPU. **Initial ingestion (temporary):** one Standard 12B instance on GPU 0, embeddings on GPU 1, until a large backlog is cleared | Not measured: the reference machine was first described with two cards and holds one, and no machine with two has been available, so every figure in this row is arithmetic until someone measures it. Throughput gives twice the slots for the standard profile; Size gives a larger model or more context from a single instance at some cost in PCIe traffic. Because per-slot context is part of the profile identity, the long-context variant is a **different profile**: switching to Size without keeping a Standard 12B instance removes the profile that project allow-lists and conversation defaults may name, and the layout-switch screen lists those and offers to add the new profile or keep one instance of the old. The integrated GPU is an opt-in embedding device after measurement (see the assistant document for why it may be absent or hidden). The arithmetic below shows why the KV cache must be quantised on 10 GB cards |
 | `gpu-single-24` | One 24 GB GPU | CUDA or Vulkan | Chat 27B to 32B at Q4, 16K context, 4 slots; embeddings on the same GPU | Workstation |
 | `gpu-multi-pro` | 2 x 48 GB or more | CUDA | Chat 70B at Q4 or larger | Large deployments |
 | `apple-silicon` | M-series, 32 GB+ unified | Metal | Chat 12B to 27B at Q4; embeddings 300M | Development and small installs |
@@ -171,7 +198,8 @@ figures below are in **GiB** (a "10 GB" card has 10 GiB of memory):
   the model has one and it is loaded, adds roughly another 0.8 GiB and is **not** loaded by the
   chat profiles.
 
-Worked example for one 10 GiB card in the Throughput layout, at the pessimistic end of each range:
+Worked example for one 10 GiB card, which is the reference machine's Standard layout and each
+card of the dual Throughput layout, at the pessimistic end of each range:
 10.0 minus 0.8 (driver headroom) minus 1.2 (compute and context) minus 7.0 (weights) leaves
 **1.0 GiB** for the KV cache. Two 8K slots in q8_0 (0.87 GiB) fit, with about 0.13 GiB to spare;
 at the optimistic end (6.8 GiB weights, 0.9 GiB compute) the margin is about 0.4 GiB. An f16 cache
@@ -180,6 +208,15 @@ margin is narrow enough that the selector, working from the real file and a meas
 buffer at install time, may define the Standard 12B profile at 2 x 6K instead; the profile created
 at install is named by its computed context and the figure here is the expectation, not a
 guarantee.
+
+On the same card, by the same formula, one 16K slot is about 0.70 GiB in q8_0, so the
+long-context profile with one slot fits with about 0.3 GiB to spare at the pessimistic end. One
+8K slot is about 0.44 GiB, which leaves about 0.56 GiB; an embedding instance is a second engine
+process with its own CUDA context of about 0.3 GiB, and a 300M embedding model is about 0.3 GiB
+of weights at 8 bits before its buffers. The two do not fit together at the pessimistic end,
+which is why the initial-ingestion layout of a single card stops the chat instance and does not
+shrink it. The selector works from the real files: where it computes that one slot and the
+embedding model both fit, it offers that as a variant of the layout.
 
 The Size layout's long-context profile at 4 slots of 16K needs about 3.5 GiB of q8_0 KV across the
 two cards, or about 6.6 GiB in f16; with about 7.0 GiB of weights and two sets of compute buffers

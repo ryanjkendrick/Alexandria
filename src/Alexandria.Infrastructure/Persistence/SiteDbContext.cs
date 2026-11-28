@@ -37,6 +37,17 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
     /// <summary>Declares the cause of a removal of a replicated row, which the save records.</summary>
     internal void DeclareRemoval(ReplicatedRow row, RemovalCause cause, EntityRef? purged) => _declaredRemovals[row] = (cause, purged);
 
+    /// <summary>
+    /// Forgets everything this context holds of a transaction that is undone while the context goes
+    /// on: the tracked entities, and the causes declared for removals that will never be saved. The
+    /// single committer does this between the transactions of a batch.
+    /// </summary>
+    internal void Forget()
+    {
+        ChangeTracker.Clear();
+        _declaredRemovals.Clear();
+    }
+
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
         RecordRemovals(Set<RowRemovalRow>().Max(r => (long?)r.Number));
