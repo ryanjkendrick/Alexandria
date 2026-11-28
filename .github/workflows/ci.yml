@@ -138,9 +138,22 @@ jobs:
           ALEXANDRIA_TEST_PROVIDER: reference
           ALEXANDRIA_IGNORE_PENDING: "1"
         run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec."
-      # The specification suite's run on PostgreSQL (P0-19) joins this job with the races on two
-      # threads: until they can pass there, the step would fail on every race that asserts both
-      # orders, so it is not run on the harness alone.
+      # Gate 0 asks that every case passes on PostgreSQL too (decision 7). The specification suite runs
+      # again with the provider postgres against the service above: each site of each world on a database
+      # of its own, made and dropped by the harness, and a race on two threads (P0-19). No results file is
+      # written, so the checks of skipped tests above read only the run on SQLite; a pending case is
+      # skipped here as it is there. The step has a limit of its own, so that a hang in it cannot take the
+      # rest of the job's time: the tests take about 127 minutes on one thread on PostgreSQL (measured on
+      # Docker Desktop), about 32 on four cores and 64 on two (docs/implementation/engine.md, "PostgreSQL
+      # (P0-19)"), and the limit is the single-thread time with room until the runner is measured.
+      # The server is named by its address and not as localhost: a name that resolves to ::1 first
+      # costs a long wait for every connection where only 127.0.0.1 answers. A test that never returns
+      # is ended by the hang timeout, long before the step's limit.
+      - name: Specification tests against PostgreSQL
+        timeout-minutes: 150
+        env:
+          ALEXANDRIA_TEST_PROVIDER: postgres
+        run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec." --blame-hang-timeout 20m
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
