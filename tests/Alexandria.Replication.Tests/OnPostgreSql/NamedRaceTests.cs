@@ -76,6 +76,131 @@ public sealed class NamedRaceTests
         await w.AssertRegistersEqual(w.A, w.B);
     }
 
+    // The companion of D-5 (the second review): a pull never leaves B's received cursor at or above a change of
+    // A that B does not hold, when two writers at A meet. Each round holds a first writer at A after it has taken
+    // the counter (at its first store of a change), starts a second writer at A and then B's pull from A, and
+    // only then lets the first go; a change B has not taken yet comes first, so that the pull asks from below the
+    // held writer's sequence. The counter keeps the second waiting, so A's sequences commit in their order and the
+    // pull never sees a later one before an earlier one. Were the sequence taken outside the exclusion, as a
+    // database sequence would take it, the second would commit first, and the
+    // pull would hand B a change above the first writer's: B would hold it without its predecessor (T-1). B's
+    // received cursor itself would still not pass the missing change, since the puller moves it only over a
+    // run with no gap (docs/implementation/evidence/P0-19-m7-sequence-outside-the-exclusion.py).
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task D5_a_pull_meeting_two_writers_never_leaves_the_received_cursor_past_a_change_not_stored()
+    {
+        var gate = new HoldFirstChangeStore();
+        var (a, b, administrator) = await DirectSite.CreatePair(databases: TestDatabases.PostgreSql, observer: gate);
+        await using (a)
+        await using (b)
+        {
+            var atA = new Npgsql.NpgsqlConnectionStringBuilder(a.ConnectionString).Database!;
+
+            // B was seeded from A: what A wrote before the seed is held at B as rows, not as changes.
+            Assert.Equal(ExchangeOutcome.Completed, (await b.PullFrom(a)).Outcome);
+            var before = (await a.Read(r => r.Counter(default)))!.NextSequence.Value;
+            for (var round = 0; round < 10; round++)
+            {
+                var key = round;
+
+                // A change B has not taken yet, so that the pull asks from below the held writer's sequence: the
+                // responder serves nothing whose first change is not the next one asked for, but it does not look
+                // for a gap above that first one.
+                (await a.Site.CreateProject(administrator, $"z{key}", $"Before {key}", Cancel)).AssertCommitted();
+                var held = gate.Arm(atA);
+                var first = Task.Run(async () => (await a.Site.CreateProject(administrator, $"f{key}", $"First {key}", Cancel)).AssertCommitted(), Cancel);
+                await held.WaitAsync(TimeSpan.FromSeconds(30), Cancel);
+                var second = Task.Run(async () => (await a.Site.CreateProject(administrator, $"s{key}", $"Second {key}", Cancel)).AssertCommitted(), Cancel);
+                await Task.WhenAny(second, Task.Delay(TimeSpan.FromMilliseconds(500), Cancel));
+                var pull = Task.Run(() => b.PullFrom(a), Cancel);
+                await Task.WhenAny(pull, Task.Delay(TimeSpan.FromMilliseconds(500), Cancel));
+                gate.Release();
+                await Task.WhenAll(first, second, pull).WaitAsync(TimeSpan.FromSeconds(60), Cancel);
+
+                Assert.Equal(ExchangeOutcome.Completed, (await pull).Outcome);
+                await AssertReceivedCursorHolds(a, b, before, round);
+            }
+
+            Assert.Equal(ExchangeOutcome.Completed, (await b.PullFrom(a)).Outcome);
+            await AssertReceivedCursorHolds(a, b, before, 10);
+        }
+    }
+
+    private static async Task AssertReceivedCursorHolds(DirectSite a, DirectSite b, long from, int round)
+    {
+        var counter = (await a.Read(r => r.Counter(default)))!;
+        var stream = counter.Stream!.Value;
+        var cursor = (await b.Read(r => r.Cursors(default))).Single(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation);
+        var written = (await a.Read(r => r.Changes(default))).Where(c => c.OriginSite == stream.Site && c.OriginIncarnation == stream.Incarnation).ToList();
+        var held = (await b.Read(r => r.Changes(default))).Select(c => c.Id).ToHashSet();
+        foreach (var change in written.Where(c => c.Sequence.Value >= from && c.Sequence.Value <= cursor.ReceivedSequence.Value))
+        {
+            Assert.True(held.Contains(change.Id), $"D-5: B's received cursor of A's stream is {cursor.ReceivedSequence.Value} after round {round}, but B does not hold A's change {change.Sequence.Value}.");
+        }
+
+        // T-1: a reader never sees a sequence before every lower one is visible, so no pull hands B a change of
+        // A's stream above one it has not handed it.
+        var heldOfA = written.Where(c => c.Sequence.Value >= from && held.Contains(c.Id)).Select(c => c.Sequence.Value).ToHashSet();
+        foreach (var sequence in heldOfA)
+        {
+            for (var lower = from; lower < sequence; lower++)
+            {
+                Assert.True(heldOfA.Contains(lower), $"T-1: after round {round} B holds A's change {sequence} but not {lower}.");
+            }
+        }
+    }
+
+    /// <summary>Holds, once armed, the first store of a change at the database named until released.</summary>
+    private sealed class HoldFirstChangeStore : Microsoft.EntityFrameworkCore.Diagnostics.DbCommandInterceptor
+    {
+        private string? _database;
+        private TaskCompletionSource _held = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        private TaskCompletionSource _release = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public Task Arm(string database)
+        {
+            _held = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            _release = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Volatile.Write(ref _database, database);
+            return _held.Task;
+        }
+
+        public void Release() => _release.TrySetResult();
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader>> ReaderExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<System.Data.Common.DbDataReader> result,
+            CancellationToken cancellationToken = default)
+        {
+            await Hold(command);
+            return result;
+        }
+
+        public override async ValueTask<Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int>> NonQueryExecutingAsync(
+            System.Data.Common.DbCommand command,
+            Microsoft.EntityFrameworkCore.Diagnostics.CommandEventData eventData,
+            Microsoft.EntityFrameworkCore.Diagnostics.InterceptionResult<int> result,
+            CancellationToken cancellationToken = default)
+        {
+            await Hold(command);
+            return result;
+        }
+
+        private async Task Hold(System.Data.Common.DbCommand command)
+        {
+            if (command.Transaction is not null
+                && command.CommandText.Contains("INSERT INTO \"Change\"", StringComparison.Ordinal)
+                && Volatile.Read(ref _database) is { } database
+                && string.Equals(command.Connection?.Database, database, StringComparison.Ordinal)
+                && Interlocked.CompareExchange(ref _database, null, database) == database)
+            {
+                _held.TrySetResult();
+                await _release.Task.WaitAsync(TimeSpan.FromSeconds(60));
+            }
+        }
+    }
+
     // The review of P0-9: two applies and a local write cannot deadlock. At B, two pulls from A and a local
     // write run at once, round after round, while A keeps writing. Every writer takes the counter first and
     // nothing before it (the guard on the order of a writer's locks checks that on every statement), so no

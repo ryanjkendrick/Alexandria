@@ -167,7 +167,7 @@ internal sealed class ExclusionInterceptor(IInterleaving interleaving, SiteRef s
 
     private void Sending(DbCommand command)
     {
-        if (command.Transaction is not null && CounterStatement.Takes(command.CommandText))
+        if (command.Transaction is not null && CounterStatement.EndsWithIt(command.CommandText))
         {
             interleaving.Requests(site);
         }
@@ -178,7 +178,7 @@ internal sealed class ExclusionInterceptor(IInterleaving interleaving, SiteRef s
     private ValueTask Executed(DbCommand command)
     {
         interleaving.Sent(site);
-        return command.Transaction is not null && CounterStatement.Takes(command.CommandText)
+        return command.Transaction is not null && CounterStatement.EndsWithIt(command.CommandText)
             ? interleaving.Holds(site)
             : ValueTask.CompletedTask;
     }

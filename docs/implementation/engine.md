@@ -835,12 +835,27 @@ scheduler it waits (`ThreadedParticipant.Blocking`), and the scheduler gives the
 The cooperative scheduler takes no such lock. Disposing a world disposes every host and database
 even when one fails, and rethrows after.
 
-**The guard on a writer's order.** Every store of the simulation and of the product's own tests
-also checks that the first statement each writer's transaction (one that asks for read committed)
-sends is the one that takes the counter (`WriterOrderGuard`); the PostgreSQL provider fails a
-database's disposal with every statement that broke it. The allocator's own tests are left out:
-their transactions write before the counter on purpose, to test `ISiteTransaction.Prepare`, which
-no transaction of the product uses (decision 56).
+**The guard on a writer's order.** A store made by `ProductSite.SettingsOf` checks that the first
+statement each writer's transaction sends is the one that takes the counter (`WriterOrderGuard`), and
+the PostgreSQL provider fails a database's disposal with every statement that broke it. Exactly what
+it covers:
+
+- Every store of the simulation's instances, and every store of the product's own tests in
+  `Alexandria.Replication.Tests` (`DirectSite`, the exchange tests' instances, the site service's
+  tests), which run the product's own transactions.
+- Not the store tests of `Alexandria.Infrastructure.Tests`: `StoreDatabase` opens all of them
+  unchecked, because their transactions are the test kit's, some of which write before the counter
+  on purpose, to test `ISiteTransaction.Prepare`, which no transaction of the product uses (decision
+  56). The product's transactions are not run there.
+- Only the row lock: product sites use it, and no test runs the single committer's order through the
+  guard.
+- Only a transaction that asks for read committed, which is how the allocator begins every writer's
+  transaction. A write in EF's own implicit transaction (a `SaveChanges` outside the allocator, at an
+  unspecified level) would not be checked; no path of the product writes outside the allocator today.
+- Only on PostgreSQL: the SQLite provider keeps nothing.
+- Not in a run with a change of the proofs that itself sends a statement before the counter's
+  (`reads-before-the-exclusion` and `script`); every test of a run with any change set carries a
+  warning that names it and says whether the guard is on.
 
 **Time.** The specification tests take about 127 minutes on one thread on PostgreSQL (measured on
 the review's run, Docker Desktop). With the admission above a run uses at most seven threads'
@@ -863,12 +878,21 @@ instance's store (`ProductSite.Mutation`, `Product/Mutations.cs`), chosen for a 
 - `purge-check-dropped`: a writer's read of the purge set is rewritten to find nothing.
 - `consistent-read-at-read-committed`: a transaction the product begins at repeatable read is begun
   at read committed, so a consistent read is not one snapshot.
+- `reads-before-the-exclusion`: a writer's first statement copies the purge set and the
+  conversations, as committed then, into tables of its transaction before it takes the counter, and
+  every later read of either reads the copy. The counter still locks, so sequences do not collide;
+  only what a decision reads is moved before the exclusion.
+- M7, a script over a scratch copy (`docs/implementation/evidence/P0-19-m7-sequence-outside-the-exclusion.py`):
+  a project's creation takes its sequence in a short transaction of its own and then holds no lock,
+  as a database sequence would.
 - M2, a script over a scratch copy (`docs/implementation/evidence/P0-19-m2-read-before-exclusion.py`,
   run with the variable set to `script`): a local write's purge check reads the purge set before the
   transaction takes the counter, and decides under the exclusion on what it read then.
 
-In a run with a change set the guard on a writer's order is not checked: the run proves the race
-tests, and a change may itself break that order. The table of which change fails which race test,
+A value of the variable that names no change fails every store. Under a change that itself sends
+a statement before the counter's (`reads-before-the-exclusion`, `script`) the guard on a writer's
+order is off; under the others it stays on, and every test of a run with a change set carries a
+warning that names the change and says whether the guard is on. The table of which change fails which race test,
 and in how many repetitions, is `docs/implementation/evidence/P0-19-race-proofs-2026-11-28.log`.
 
 ## What a race cannot be on PostgreSQL

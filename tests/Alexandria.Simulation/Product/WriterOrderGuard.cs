@@ -13,10 +13,21 @@ internal static partial class CounterStatement
     /// <summary>Whether <paramref name="sql"/> is the statement that takes the counter, as either provider sends it.</summary>
     public static bool Takes(string sql) => !string.IsNullOrEmpty(sql) && Pattern().IsMatch(sql);
 
+    /// <summary>
+    /// Whether <paramref name="sql"/> ends with the statement that takes the counter, alone or after others in
+    /// one command (as a change from test code may send it): what the race scheduler watches for.
+    /// </summary>
+    public static bool EndsWithIt(string sql) => !string.IsNullOrEmpty(sql) && Ending().IsMatch(sql);
+
     [GeneratedRegex(
         """^\s*UPDATE\s+"SiteCounter"\s+AS\s+"?(?<alias>\w+)"?\s+SET\s+"NextSequence"\s*=\s*"?\k<alias>"?\."NextSequence"\s*;?\s*$""",
         RegexOptions.CultureInvariant | RegexOptions.Singleline)]
     private static partial Regex Pattern();
+
+    [GeneratedRegex(
+        """(?:^|;)\s*UPDATE\s+"SiteCounter"\s+AS\s+"?(?<alias>\w+)"?\s+SET\s+"NextSequence"\s*=\s*"?\k<alias>"?\."NextSequence"\s*;?\s*$""",
+        RegexOptions.CultureInvariant | RegexOptions.Singleline)]
+    private static partial Regex Ending();
 }
 
 /// <summary>
