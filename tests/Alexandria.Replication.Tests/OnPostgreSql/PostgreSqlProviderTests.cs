@@ -26,10 +26,12 @@ public sealed class PostgreSqlProviderTests
     /// string is another server to the provider, and so a run of its own, whose databases are this test's
     /// alone. The test ends the run when it is done (<see cref="PostgreSqlDatabaseProvider.EndRun"/>).
     /// </summary>
-    private static PostgreSqlDatabaseProvider OwnProvider() => new(new NpgsqlConnectionStringBuilder(Connection)
+    private static PostgreSqlDatabaseProvider OwnProvider() => new(OwnConnection());
+
+    private static string OwnConnection() => new NpgsqlConnectionStringBuilder(Connection)
     {
         ApplicationName = "provider-test-" + Guid.NewGuid().ToString("N"),
-    }.ConnectionString);
+    }.ConnectionString;
 
     // A world's databases are in use while it lives; disposed, each is emptied (no table left), renamed and
     // free for the next world, which gets one of them rather than a new one.
@@ -162,6 +164,90 @@ public sealed class PostgreSqlProviderTests
         finally
         {
             await fresh.EndRun();
+        }
+    }
+
+    // The second review's 20: a run that begins while another run's sweep is between its two reads keeps its
+    // databases. The sweep is held between them while a second run opens its session and makes a database; read
+    // in the other order (the live runs first), that database would be listed with its run unseen, and dropped.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_run_that_begins_during_another_runs_sweep_keeps_its_databases()
+    {
+        var connection = OwnConnection();
+        var sweeping = new PostgreSqlDatabaseProvider(connection);
+        var beginning = OwnProvider();
+        string? made = null;
+        SiteDatabase? database = null;
+        PostgreSqlDatabaseProvider.PauseSweepBetweenItsReads(connection, async () =>
+        {
+            database = await beginning.Create();
+            made = new NpgsqlConnectionStringBuilder(database.ConnectionString).Database;
+        });
+        try
+        {
+            var swept = await sweeping.Swept();
+
+            Assert.Null(swept.Failure);
+            Assert.NotNull(made);
+            Assert.DoesNotContain(made, swept.Dropped);
+            Assert.NotNull(await beginning.Tables(made));
+        }
+        finally
+        {
+            if (database is not null)
+            {
+                await database.DisposeAsync();
+            }
+
+            await beginning.EndRun();
+            await sweeping.EndRun();
+        }
+    }
+
+    // The second review's 21: with so many runs on the server that a run's share holds no test, a new test waits
+    // for room rather than failing, and is admitted once the other runs end. Five runs are begun beside this
+    // process's own, which leaves each a share of no test on a server of 100 connections.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_test_waits_for_room_while_other_runs_fill_the_server_and_is_admitted_when_they_end()
+    {
+        var others = Enumerable.Range(0, 5).Select(_ => OwnProvider()).ToList();
+        var waiting = OwnProvider();
+        SiteDatabase? database = null;
+        try
+        {
+            foreach (var other in others)
+            {
+                await other.Run();
+            }
+
+            await waiting.Run();
+            var (capacity, _) = await waiting.Admission();
+            Assert.Equal(0, capacity);
+            var create = waiting.Create();
+            await Task.WhenAny(create, Task.Delay(TimeSpan.FromSeconds(3), Cancel));
+            Assert.False(create.IsCompleted, create.Exception?.GetBaseException().Message ?? "The test was admitted with no room.");
+
+            foreach (var other in others)
+            {
+                await other.EndRun();
+            }
+
+            database = await create.WaitAsync(TimeSpan.FromSeconds(120), Cancel);
+            Assert.NotNull(await waiting.Tables(new NpgsqlConnectionStringBuilder(database.ConnectionString).Database!));
+        }
+        finally
+        {
+            foreach (var other in others)
+            {
+                await other.EndRun();
+            }
+
+            if (database is not null)
+            {
+                await database.DisposeAsync();
+            }
+
+            await waiting.EndRun();
         }
     }
 

@@ -773,8 +773,15 @@ at its first database only while the run's admitted tests, at twelve connections
 sites' databases, two pools of two), fit in the run's share of the server's `max_connections`:
 less its reserved connections and what other clients hold, shared among the harness's live runs,
 less the run's own nine. With the image's default of 100 a run alone admits seven tests at once,
-whatever the machine. A test that holds a database never waits for room; where not even one test
-fits, its first database fails at once and says why.
+whatever the machine. Twelve connections a test is an assumption, not a measurement: a test with
+more instances at once may hold more, and the failure's message says so. A test that holds a
+database never waits for room. One that finds no room waits, for thirty minutes at most, even when
+the server's share for its run is nothing because other runs share the server; it fails at once
+only where even a run alone on the server could not fit one test.
+
+The sweep of ended runs lists the harness's databases before it reads which runs are alive: a run
+opens its session of liveness before it makes any database, so a run that begins between the two
+reads is seen alive and its databases are kept.
 
 **The guard on ordering.** `ProductSite.SettingsOf` gives every store a recorder of the statements
 it sends (`SiteDatabase.Executed`). As each PostgreSQL database is released, the statements sent to
