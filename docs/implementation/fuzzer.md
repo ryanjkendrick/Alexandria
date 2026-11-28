@@ -321,6 +321,93 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
+## Round twelve
+
+`origin/develop` merged (the rules through decision 58, every fix round through the eleventh, P0-18).
+Changes to the instrument:
+
+- **Audit events of one batch pair by their target alone** (n1): one implementation's retention audit
+  event names the project a page was purged for besides the page, the other's does not, so pairing on
+  every identifier in the payload paired nothing.
+- **A restore whose peer was rebuilt from a seed it exported itself** (n101) is counted apart
+  (`Apart: a restore whose peer was rebuilt from its own seed`) and does not fail the invariant, until it
+  is ruled: its mark asks for more of a stream than the peer's current instance holds, and that instance
+  was seeded from this site.
+- **The trace** shows every delivered change with its disposition in the order of application, for
+  every exchange, and each instance's log extent and record of removals.
+- **The fixed seeds are chosen again** (below), now with every family drawn.
+
+**Surveys** (seeds 1 to 150, `Steps=40,ConvergeEvery=20`):
+
+| Histories | Round eleven | Now | Counted apart |
+|-----------|-------------:|----:|--------------:|
+| Round nine's generator | 114 | **134** | 2 (101, 150) |
+| The earlier generator | 146 | **147** | 0 |
+| This round's generator | 104 | **127** | 4 (49, 50, 101, 150) |
+
+In this round's 150, in clean histories: `Exchange NotRegistered` and `PeerNotRegistered` 11,
+`WaitingForUnknownPurge` 11, `LogicalCounterExhausted` 13.
+
+**What differs** (`q12<set><seed>`, `t12<set><seed>`; sets as in round eleven):
+
+| Seeds | Reduced (seed) | Product | Model |
+|-------|----------------|---------|-------|
+| n 2, 18, 25, 40, 47, 66, 102, 110, 124, 126, 136, 147; c 2, 18, 25, 35, 36, 40, 66, 78, 102, 106, 107, 110, 116, 130, 136 | A's generation; revisions at both; 91 days; both collect; A republishes with other text; settle; A publishes a newer generation (extractor 2) (n2) | no alert | `NoChunksWithRecordedHash` at A, raised at the step the generation stops being its source's lexically active one |
+| n 61, 107 | (traced below) | | |
+| n 150; c 43 | the counter at a refused exchange: n150 B deregisters A, 23 days, settle, backup, restore; c43 unregistered, 31 days, settle, backup, restore | the restored instance's running time 0 | 23 days; 31 days. The rule's list stores the counter at a responder's refusal and at a refusal recorded where no peer row is held |
+| n 134; c 134 | A on rules 2 deregisters B; B refused; A registers B; settle refused by rule version (n134) | B no longer read-only | B still read-only `DeregisteredByPeer` (the fence lifts only when an exchange completes) |
+| e 77, 85 | A restored twice (the first stopped and retired); B prunes; convergence (e77) | the retired A#2's step stays `Replaying` through four completions | `PrunedHistory` at the first pull's handshake |
+| e 10 | B restored beside, degraded; 91 days; A prunes; convergence (e10) | B#2 completes and opens | B#2 stops at `PrunedHistory` at the convergence's first pull |
+| c 60, 100 | (c60 traced below) | | |
+| c 19, 49 | unregistered: A reboots with its clock 90 s off (c19) | the `ClockAcceptedWithoutPeer` audit event has no target | its target is A's site |
+| c 146 | unregistered: link down; A restored stopped; convergence (c146) | A#2 takes its mark from B's later answer and opens | A#2 never takes its mark (the shape of step 4's third history) |
+| c 23 | generations at both; collection at A after 91 days; a forged copy of A's generation; 91 days; collection again (c23) | collects nothing | collects the generation again |
+
+**Traced with the order of application.**
+
+- *n107* (`q12n107`, `t12n107`). At A#2, in the settle of step 90, both sides take the streams in the
+  same order: A's old stream 21 to 23 (its generation and set wait for a missing dependency), then B's 4 to
+  10 and B#2's 1 and 2, then the two waiting changes released. Just before the release both hold B's
+  generation (applied) and B's set (two vectors). The two creations of the generation row carry HLCs equal
+  but for the site, A's site lower. The product records A's generation `Superseded` and discards its set
+  at D-4 step 7; the model applies both, replacing B's two vectors, which are the two removals it
+  records. The order agrees; the judgement of the released creation differs.
+- *c60* (`q12c60`, `t12c60`, and `trace-generation-rows.txt` there with the generation rows in each
+  log's order). The two creations (A's and B's) of one generation row carry HLCs equal but for the site,
+  B's site lower. At A and at B#4 both sides record the same. B#3, opened isolated, is enabled at the
+  convergence and replays from A, which serves both streams; that replay's deliveries are not in any
+  outcome the contract gives, but the dispositions stored show the order: the product stores B's creation
+  `Superseded` and A's `Applied`, so it applied A's stream first; the model stores both `Applied`, so it
+  applied B's (the lower site) first, as decision 58 orders.
+- *n61* (`q12n61`, `t12n61`). The pruning at step 106 is B#2's (its log drops B's old stream and the first
+  two of its own) and changes neither record; removals are compared only at a convergence and at a
+  history's last step, so the difference shows there. It was made at step 103: the old B, retired, held
+  changes of both streams in its buffer for skew, and the 91 days released them in different orders. The
+  product released B's stream first (the attachment's creation applied), then A's (its purge applied: the
+  removal recorded). The model released A's first (the purge applied, nothing held), then the attachment's
+  creation (`NoOpPurged`): no removal.
+
+**Shapes built** (`q12shape-<name>`, `t12shape-<name>`):
+
+- *A crash inside a pulled batch holding a purge* (`crash1` to `crash6`: B pulls A's revision, its purge,
+  the purge's audit event and a page, crashing after k). k = 1: the same. k = 2: the product keeps the
+  revision's change (cursor 19), the model nothing (18). k ≥ 3: the product keeps the revision and its
+  purge (purge set, cursor 20), the model nothing. The product commits each purge as a transaction of its
+  own (X-4); the model rolls the whole batch back, as the contract's sentence on `StopAfterApplying` says.
+- *An old instance's answer and the fence* (`fence`): B refused as deregistered, A registers it again, A
+  restored beside; B pulls from the old A#1, which completes. The product's B stays read-only
+  (`DeregisteredByPeer`) until an exchange with A#2; the model's fence lifts at A#1's answer and B writes.
+- *A restoring site with no peer row* (`nopeer`, unregistered): A restored while the link is down, then
+  the link up. The product takes its mark at the next completion and opens at the one after; the model
+  never takes its mark and stays replaying.
+- *The running-time counter* (`rt-*`: 30 s at A, then a derivation of the same text, of another text that
+  stores nothing, an idempotent creation, an expunge, or nothing, then a backup and a restore). Both agree
+  in every case: 31 s after any of the writes, 1 s with none.
+
+**Fixed seeds** chosen again (the table under "Coverage counters"): 21 core seeds with the default weights;
+the floors set again at two thirds of what they reach. The core ran clean in 328 s with the machine
+shared.
+
 ## Round eleven
 
 `feature/p0-17-model-fixes-10` merged (decision 57: round ten's differences fixed on both sides; every
@@ -968,7 +1055,42 @@ Over the 21 core seeds of round eight, the gate's list and the alerts (value and
 | X-2 stub received | 17 | 11 |
 | X-2 whole change with a purged scope | 1 | 1 |
 
-Which fixed seed holds what (round eight; the core set of the suite, chosen from the 108 histories of
+Which fixed seed holds what (round twelve; the core set of the suite, chosen from the 124 histories of
+seeds 1 to 150 that run clean with every family drawn, both families of macros and the unregistered world
+included (`FixedSeedRuns.Weights` is now the default weights), nothing excused and none counted apart: the
+fewest, cheapest per new counter first, that reach every counter a clean history reaches). What only
+that seed holds among the 21; 143 and 91 hold nothing alone and were chosen first for their breadth:
+
+| Seed | Holds |
+|------|-------|
+| 143 | breadth: chosen first, for the most counters per second |
+| 77 | `RowKeptForEmbeddingSet`; a set waiting for its generation (step 9) and released; a chunk set obtained (G-8) |
+| 148 | an isolated restore through, replacing |
+| 91 | breadth (also `LogicalCounterExhausted` and `StubWithoutPurge`) |
+| 95 | `D-7 Replayed`; a restore opened degraded; an isolated restore stopped, replacing |
+| 89 | `D-7 Discarded(step 3)`; also `Exchange NotRegistered` and `PeerNotRegistered` |
+| 31 | D-4 step 4 (also from the buffer); a set deferred as unknown before judgement; a write refused as deregistered |
+| 135 | `WaitingForUnknownPurge`; a change above the fence; a no-op for a purged scope from the buffer; a buffered change made a stub |
+| 33 | D-4 step 8 |
+| 108 | `PrunedHistory` (alert and restore step); a write refused as not adopted; a backup over 90 days old |
+| 75 | D-4 step 7; a stub embedding set |
+| 13 | the clock jumped (alert and refusal) |
+| 72 | a stopped puller |
+| 63 | a superseded write released from the buffer |
+| 12 | `PeerBelowMinimumRuleVersion`; D-4 step 2 |
+| 73 | `D-7 NoOpPurged`; a whole change with a purged scope |
+| 30 | a second write rejected |
+| 37 | D-4 superseded |
+| 47 | a merge released from the buffer |
+| 32 | an isolated restore stopped, beside; also the unregistered world |
+| 56 | `D-7 Discarded(step 3)` released from the buffer |
+
+Not held by the core (round twelve): `NoChunksWithRecordedHash` (every history that raises it meets a
+difference first, the largest group of the round); `Restore Adopted refused Invalid`, which round eight's
+core held and no clean history of this round's generator reaches; the restore counted apart (n101's
+shape).
+
+Which fixed seed held what in round eight (the core set of the suite then, chosen from the 108 histories of
 seeds 1 to 150 that run clean with the shapes in and nothing excused: the fewest, cheapest per new
 counter first, that reach every counter of the gate's list a clean history reaches, every restore
 mode, a seed, backups of every age and the jobs after them; the extended set, run by the faults
