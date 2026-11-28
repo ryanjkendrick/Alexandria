@@ -178,6 +178,12 @@ internal sealed partial class SiteLogic
             return new JobReport(SiteJob.Retention) { PurgesIssued = new ValueList<EntityRef>(state.Issued) };
         }
 
+        if (ReadOnlyRefusal() is not null)
+        {
+            // T-5, K-4 (finding n27): a purge is a write, and retention makes none while the site's writes are refused (a clock that jumped, the peer's refusal as deregistered).
+            return new JobReport(SiteJob.Retention) { PurgesIssued = new ValueList<EntityRef>(state.Issued) };
+        }
+
         var tx = new Transaction(this, Stamp(), JobsActor(rows));
         PurgeEntity(tx, rows, set, entity, PurgeReason.Retention, null);
         AddAudit(tx, AuditClass.Administrative, AuditActions.RetentionPurge, entity);

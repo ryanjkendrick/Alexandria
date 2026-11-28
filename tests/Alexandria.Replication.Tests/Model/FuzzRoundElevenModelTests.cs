@@ -119,6 +119,58 @@ public sealed class FuzzRoundElevenModelTests
         Assert.Contains(alert.Changes, c => c.Id == set.Id);
     }
 
+    // ---- n27: T-5, X-3 ------------------------------------------------------------------------------
+
+    // Seed n27: A's wall clock jumps a day ahead while it runs, so its writes are refused (T-5); B creates a page and deletes it; 91 days pass and the sites settle. A purge is a
+    // write: A's retention issues none while its clock guard refuses its writes.
+    [RuleFact("T-5", "X-3")]
+    public async Task Fn27_retention_issues_no_purge_while_the_clock_guard_refuses_writes()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.Settle();
+        await w.Clock(w.A, new ClockStep.JumpWallClock(TimeSpan.FromDays(1)));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g16", "shape 16"))).Value;
+        await w.ActAssertCommitted(new Delete(w.B, w.Admin, page.Page));
+        await w.Settle();
+        await w.Elapse(NinetyOneDays);
+        await w.Settle();
+        AssertSetup((await w.Report(w.A)).Alerts.Any(a => a.Kind == AlertKind.ClockJumped && a.IsActive), "A's clock guard to refuse its writes");
+
+        var retention = await w.RunJob(w.A, SiteJob.Retention);
+
+        Assert.Empty(retention.PurgesIssued);
+    }
+
+    // ---- n126: G-6, the contract --------------------------------------------------------------------
+
+    // Seed n126: B publishes and embeds a generation of its page; A publishes and embeds a higher one of the same revision; the sites settle; B's reconciler runs. The older
+    // generation is no longer semantically active in the space, and the job removes its vectors (G-6, decision 53); its report names the vectors it removed, by source and space.
+    [RuleFact("G-6")]
+    public async Task Fn126_the_reconcilers_report_names_the_vectors_of_a_generation_no_longer_semantically_active()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings))).Value;
+        var (space, profile) = await CreateSpaceAssertCommitted(w, w.A, SpaceSpec, "embedder");
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        await w.Settle();
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.B, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g28", "shape 28"))).Value;
+        await w.Settle();
+        var older = (await PublishAssertCommitted(w, w.B, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"))).Value;
+        await EmbedAssertCommitted(w, w.B, page.Revision, page.Page, older.Generation, space);
+        var newer = (await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk three"), 2, 1)).Value;
+        await EmbedAssertCommitted(w, w.A, page.Revision, page.Page, newer.Generation, space, 1);
+        await w.Settle();
+        AssertSetup((await VectorsOf(w, w.B, space, older.OutputHash)).Count == 2, "B to hold the older generation's vectors");
+
+        var reconciled = await w.RunJob(w.B, SiteJob.EmbeddingReconciler);
+
+        Assert.Contains(new SourceInSpace(page.Revision, space), reconciled.VectorsRemoved);
+        Assert.Empty(await VectorsOf(w, w.B, space, older.OutputHash));
+    }
+
     // ---- I-5: what an exchange said before the site's row arrived (142) ------------------------------------
 
     // The fuzzer's history q11incarnation, made by reading: B writes a project, is backed up and restored beside, rejoining and open; A, which holds no row of B's site, pulls from B's

@@ -899,9 +899,16 @@ internal sealed partial class SiteLogic
             var ranked = RankedGenerations(rows, group.Key.Source).Reverse().ToList();
             if (ranked.FirstOrDefault(g => FullyEmbedded(g.Generation.Id, group.Key.Space)) is { } newest)
             {
-                foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList())
+                var superseded = group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList();
+                foreach (var key in superseded)
                 {
                     RemoveVector(key); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
+                }
+
+                // The job's report names the vectors it removed, by source and space (finding n126): these as much as the others.
+                if (superseded.Count != 0 && new SourceInSpace(group.Key.Source, group.Key.Space) is var removedHere && !removed.Contains(removedHere))
+                {
+                    removed.Add(removedHere);
                 }
             }
         }
