@@ -562,6 +562,19 @@ site now is: its name, and the spaces its site-local roles serve (R-7, I-9; deci
 reads a stale fact of a site's own row between its adoption and that write: the spaces a row says
 its site serves are read only for another site, and its incarnation registers follow I-5.
 
+**As built in P0-17 (the fuzzer's sixth round, decision 52).** A local publication of embeddings that
+writes no vector is refused as invalid whatever the reason: D-4's judgement would discard the set
+(a source superseded, deleted or orphaned, its project's policy forbidding the space, a
+higher-ranked generation fully embedded) or the site holds that generation's vectors in that space
+already. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
+hold (a seed's clock, a backup's counter), until an event gives the site's HLC a later physical
+time: the load sets the counter's remembered origin to that HLC's site, and an adoption stamped
+above it by the logical counter alone leaves it, as any stamp that raises only the logical counter
+does (T-8). The embedding reconciler waits for an origin's vectors only while that origin's own row
+says it serves the space, it was reached within the timeout, and the grace period has not run since
+this site first held the source's lexically active generation; an origin that serves no space is
+not waited for (G-7, R-7).
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
