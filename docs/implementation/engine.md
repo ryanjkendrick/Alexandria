@@ -848,7 +848,7 @@ worth of tests on a server of 100 connections, and otherwise as many as the runn
 32 minutes on a four-core runner, about 64 on a two-core one. CI's step allows 150 minutes, the
 single-thread time with room, until a measurement on the runner sets it. With the races scheduled on
 two threads (part 2) the whole suite took 53 minutes on the development machine, seven tests at a
-time, against 43 before: the overlapped turns wait for each other, and nothing else grew.
+time, against 43 for part 1's run; timings on that machine are noisy, since other test jobs ran on it.
 
 ## Proofs that a race can fail (P0-19, part 2)
 
