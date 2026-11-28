@@ -320,8 +320,8 @@ public static class Oracle
         private async Task TraceStep(Step step, object? productOutcome, object? modelOutcome)
         {
             report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: {Reducer.Literal(step)}");
-            report.Trace.AppendLine("  product outcome: " + string.Join(" | ", OutcomeLines(productOutcome, _pairing.Product)));
-            report.Trace.AppendLine("  model outcome: " + string.Join(" | ", OutcomeLines(modelOutcome, _pairing.Model)));
+            report.Trace.AppendLine("  product outcome: " + string.Join(" | ", OutcomeLines(productOutcome, _pairing.Product, full: true)));
+            report.Trace.AppendLine("  model outcome: " + string.Join(" | ", OutcomeLines(modelOutcome, _pairing.Model, full: true)));
             foreach (var (world, names) in new[] { (product, _pairing.Product), (model, _pairing.Model) })
             {
                 if (world is null)
@@ -339,6 +339,15 @@ public static class Oracle
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    peers {Canon.Render(r.Peers, names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    alerts {Canon.Render(alerts.ToList(), names)}");
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    clocks {r.Clocks}");
+                    if (r.Mode != SiteMode.Stopped)
+                    {
+                        // What the change log holds of each stream, and the record of removals (round twelve: n61).
+                        var held = (await world.Observe.Log(site)).Changes.GroupBy(c => c.Envelope.Coordinates.Stream)
+                            .Select(g => $"{Canon.Render(g.Key, names)} {g.Min(c => c.Envelope.Coordinates.Sequence.Value)}..{g.Max(c => c.Envelope.Coordinates.Sequence.Value)} ({g.Count()})");
+                        report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    log {string.Join(", ", held)}");
+                        report.Trace.AppendLine(CultureInfo.InvariantCulture, $"    removals {Canon.Render(await world.Observe.Removals(site), names)}");
+                    }
+
                     if (Environment.GetEnvironmentVariable("ALEXANDRIA_FUZZ_TRACE_TYPE") is { Length: > 0 } type)
                     {
                         // Raw identifiers: the order of two site ids decides a tie of two HLCs (T-3, N-2).
@@ -1100,26 +1109,27 @@ public static class Oracle
         /// An outcome as compared. An exchange that delivered more than one stream is compared on its
         /// result, its fences, the chunk sets and which changes it brought, not on what became of each:
         /// the puller chooses the order across streams (Semantics.cs), and with it whether a register's
-        /// writes arrive as applied or superseded, or a change waits in the buffer for a moment.
+        /// writes arrive as applied or superseded, or a change waits in the buffer for a moment. The trace
+        /// (<paramref name="full"/>) shows every change with what became of it, in the order of application.
         /// </summary>
-        private List<string> OutcomeLines(object? outcome, Names names)
+        private List<string> OutcomeLines(object? outcome, Names names, bool full = false)
         {
             switch (outcome)
             {
                 case ConvergeOutcome converge:
-                    return [.. converge.Actions.Select(a => "action " + Canon.Render(a, names)).Concat(converge.Outcomes.SelectMany(o => OutcomeLines(o, names)))];
+                    return [.. converge.Actions.Select(a => "action " + Canon.Render(a, names)).Concat(converge.Outcomes.SelectMany(o => OutcomeLines(o, names, full)))];
                 case ValueList<DeliveryReport> reports:
-                    return [.. reports.SelectMany(r => OutcomeLines(r, names))];
+                    return [.. reports.SelectMany(r => OutcomeLines(r, names, full))];
                 case RaceOutcome race:
                     // Each run's two outcomes rendered as outcomes: a record's own text would read the value
                     // of a refused write, which throws (the trace of round ten's seed 122).
                     return [.. race.Runs.SelectMany(r => new[] { "run " + r.Schedule }
-                        .Concat(OutcomeLines(r.First, names).Select(l => "first " + l))
-                        .Concat(OutcomeLines(r.Second, names).Select(l => "second " + l)))];
+                        .Concat(OutcomeLines(r.First, names, full).Select(l => "first " + l))
+                        .Concat(OutcomeLines(r.Second, names, full).Select(l => "second " + l)))];
                 case DeliveryReport report:
                     var streams = report.Delivered.Concat(report.FromBuffer).Select(d => d.Change.Coordinates.Stream).Distinct().Count();
                     var head = $"exchange {report.Puller}<-{report.Responder} {report.Result} fenced {report.ResponderFenced}/{report.PullerFenced} chunks {Canon.Render(report.ChunkSetsObtained, names)}";
-                    if (streams <= 1)
+                    if (streams <= 1 || full)
                     {
                         return [head, .. report.Delivered.Select(d => "delivered " + Canon.Render(d, names)), .. report.FromBuffer.Select(d => "released " + Canon.Render(d, names))];
                     }
