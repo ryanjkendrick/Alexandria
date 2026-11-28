@@ -57,7 +57,10 @@ internal sealed partial class SiteLogic
         var acknowledged = AcknowledgementCounts(peer.Key, peer.Value) && peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
         if (Store.Retired.TryGetValue(stream.Incarnation, out var retired))
         {
-            return acknowledged >= retired.Fence && acknowledged >= sequence; // a row beyond what the peer holds is not acknowledged, a forged one included.
+            // K-1, decision 55 (128): the hold until the peer's cursor has reached the fence is for a retired incarnation of the peer, which the peer replays from these rows. A site's own retired
+            // stream is replayed by the site from its peer: of it a site prunes what the peer's current incarnation reports applied, once aged.
+            var fenceHeld = retired.Site == peer.Key;
+            return acknowledged >= sequence && (!fenceHeld || acknowledged >= retired.Fence); // a row beyond what the peer holds is not acknowledged, a forged one included.
         }
 
         return (stream.Site == peer.Key && Store.CurrentIncarnations.TryGetValue(peer.Key, out var current) && current.Incarnation == stream.Incarnation)
@@ -238,6 +241,21 @@ internal sealed partial class SiteLogic
 
         if (pruned.Count != 0)
         {
+            // D-7, decision 55: one alert stands for each rejected change, read from what the site recorded at the rejection: pruning the row does not end it.
+            foreach (var record in pruned.Where(r => r.Disposition is { Kind: DispositionKind.Rejected }))
+            {
+                Store.PrunedRejections.Add(new AdmissionRejection(new ChangeRef(record.Envelope.Id, record.Envelope.Coordinates, record.Envelope.Hlc), record.Envelope.Entity));
+            }
+
+            // G-3, decision 55 (125): what the alert of differing publications reads is kept before the rows it reads are folded away.
+            foreach (var group in Counted().Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
+            {
+                if (group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
+                {
+                    Store.ContestedGenerations.Add(group.Key);
+                }
+            }
+
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();

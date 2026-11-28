@@ -608,6 +608,53 @@ HLC the loaded rows hold only when that HLC is ahead of the wall clock at the lo
 otherwise (`SiteCounter.LoadedOrigin`), so a wall clock set back after a load that was not ahead names
 the site itself (T-8). Nothing the earlier instance remembered is carried over.
 
+**As built in P0-17 (the fuzzer's eighth round, decision 54).** A change delivered from no stream
+(`SiteService.ReceiveOutOfStream`, a forgery's way in) reaches only an instance that takes part in
+exchanges: one that has adopted no incarnation, or one opened isolated, is delivered nothing, and the
+delivery is reported unreachable, as a pull into it is (I-9; decision 52). The removals of derived
+rows are recorded with the cause of derived rows wherever the product removes one: chunk collection
+(chunks and their vectors), the reconciler (vectors of a source no longer embeddable, of a generation
+no longer kept, and in a space no longer served), and a winning publication over a generation held
+with another text, received or local (the chunks of ordinals the winner does not have, and the
+vectors of the losing text). A chunk of an ordinal the winner also has keeps its identifier (G-1) and
+is replaced in place, and so is a vector replaced under G-4, whose identifier is its chunk's and its
+space's: neither is a removal.
+
+**As built in P0-17 (the fuzzer's ninth round, decision 55).** The host keeps its link to the peer as
+a service keeps its configured peer, which reaches whichever instance of the peer site answers there
+now: the link a restore, a seed or `replication enable` was given, then the responder of each later
+exchange the instance reached (`ProductSiteHost.Reached`). Completing a restore whose mark is pending
+asks the peer over that link, so once a peer site restored since then answers an exchange, the next
+completion takes the mark from its answer and the load goes on as for any peer that was out of reach
+(K-4, I-6; the fuzzer's 132, where a link bound for good to the instance the restore met asked a
+replaced instance for ever). A restore is pending in four ways, each of which the first answer of its
+peer to the incarnation call of a completion settles: its peer out of reach, refused as not
+registered, or refused as deregistered (the mark pending; the answer captures it, finds pruned
+history, or adopts afresh where the peer holds a later incarnation of this site); and its
+incarnation retired by an answer (fenced; it replays for ever and only a new restore ends it, I-8).
+A captured mark is left by a pull that applies through it.
+
+The alert of a stub that no purge accounts for and the alert of a redaction that no expunge
+accounts for are each one alert for each origin, holding every stub, or every message with its
+prompt sources, of that origin, and the changes the log holds of them (D-10; decisions 54 and 55).
+A generation is semantically active in a space only while its source is embeddable there (G-5),
+whether or not the reconciler has yet removed its vectors: a superseded or deleted source, or one
+its project's policy keeps from the space, selects nothing (`DerivedFacts.SemanticallyActive`), and
+keeping reads the same term (`DerivedFacts.KeptEmbedded`), so chunk collection does not keep a
+generation of such a source as semantically active, and its age runs from when its source stopped
+being embeddable (decision 55).
+
+**As built in P0-17 (the fuzzer's tenth round, decision 57).** An alert states a condition, not the
+reason a write is refused: beside the alert of the one reason a write now would be refused, the
+alert of a refusal as deregistered stands at an instance that has an incarnation and is not in
+maintenance for as long as its peer's last answer was that refusal, so an instance already retired
+shows both (K-4). The reports of lost history and of a wait on a purge buffered as unknown are, as
+those of stubs and redactions, one alert for each origin of the waiting changes, naming that origin,
+with every missing identifier those changes wait for, the waiting changes, and for the second each
+such purge (D-10). A site merges what an exchange says of incarnations only into a `Site` row it
+holds, puller and responder alike (I-5, I-9, K-1); a responder learns pruned history from its
+puller's request, which carries where its sender serves each stream from, as an answer does.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with

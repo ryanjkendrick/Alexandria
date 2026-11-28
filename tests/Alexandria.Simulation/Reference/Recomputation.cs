@@ -768,15 +768,7 @@ internal static class Recomputation
             {
                 revisionList[record.Entity.Id] = new RevisionView(record.Entity, stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom, stub.Hlc, stub.Origin, true);
             }
-            else if (removals is not null)
-            {
-                // X-6, X-5, K-3 (ruling of P0-17, finding 92): a stub row is a row, the purge of its page removes it, and the removal is recorded.
-                var removal = new RowRemoval("Revision", RemovalKind.Purge) { Row = record.Entity, PurgedEntity = stub.Graph.Owner };
-                if (!removals.Contains(removal))
-                {
-                    removals.Add(removal);
-                }
-            }
+
         }
 
         var messages = Filter(rows.Messages, "Message", m => m.Message, m => If(Gone(m.Conversation), m.Conversation))

@@ -127,27 +127,45 @@ internal static class ReferenceModel
         return new ValueList<ChangeTypeDescription>(types);
     }
 
-    /// <summary>K-3: the ways this model removes a replicated row: a purge, and derived rows (G-3, G-5, G-6, D-4). No handler deletes a replicated row otherwise.</summary>
+    /// <summary>
+    /// K-3: the ways this model removes a replicated row: a purge, the activity audit retention, and derived rows (G-3, G-5, G-6, D-4). No handler deletes a replicated row otherwise.
+    /// The tables are named as the record of removals names them, which is what is observed: "Revision" for a page's revision and a document's version alike, "Relation" for a
+    /// project membership, a policy entry and a label assignment. The model refuses to record a removal whose cause and table this list does not declare (<see cref="AssertDeclared"/>).
+    /// </summary>
     private static ValueList<RowRemovalDescription> Removals() => new(
     [
         new("Purge", "Project", RemovalKind.Purge),
         new("Purge", "Page", RemovalKind.Purge),
         new("Purge", "Document", RemovalKind.Purge),
-        new("Purge", "PageRevision", RemovalKind.Purge),
-        new("Purge", "DocumentVersion", RemovalKind.Purge),
+        new("Purge", "Revision", RemovalKind.Purge),
         new("Purge", "Attachment", RemovalKind.Purge),
-        new("Purge", "ProjectMembership", RemovalKind.Purge),
+        new("Purge", "Relation", RemovalKind.Purge),
         new("Purge", "ProjectModelPolicy", RemovalKind.Purge),
-        new("Purge", "ProjectModelPolicyEntry", RemovalKind.Purge),
-        new("Purge", "LabelAssignment", RemovalKind.Purge),
         new("Purge", "Conversation", RemovalKind.Purge),
         new("Purge", "Message", RemovalKind.Purge),
         new("Purge", "DerivationGeneration", RemovalKind.Purge),
         new("Purge", "Chunk", RemovalKind.Purge),
         new("Purge", "Embedding", RemovalKind.Purge),
+        new("Retention", "AuditEvent", RemovalKind.ActivityAuditRetention),
         new("Reconciler", "Embedding", RemovalKind.DerivedRows),
         new("ChunkCollection", "Chunk", RemovalKind.DerivedRows),
+        new("ChunkCollection", "Embedding", RemovalKind.DerivedRows),
         new("EmbeddingSetApplication", "Embedding", RemovalKind.DerivedRows),
         new("GenerationPublication", "Chunk", RemovalKind.DerivedRows),
+        new("GenerationPublication", "Embedding", RemovalKind.DerivedRows), // decision 54: each vector of the losing text is discarded and recorded.
     ]);
+
+    private static readonly HashSet<(string Table, RemovalKind Kind)> s_declared = [.. Removals().Select(r => (r.Table, r.Kind))];
+
+    /// <summary>
+    /// K-3: a removal is recorded only if its cause and table are declared in <see cref="Removals"/>, so that the list stays a true statement of what the model records in every
+    /// history run through it. Any other is a fault of the model, and is thrown.
+    /// </summary>
+    internal static void AssertDeclared(RowRemoval removal)
+    {
+        if (!s_declared.Contains((removal.Table, removal.Cause)))
+        {
+            throw new InvalidOperationException($"K-3: the model recorded a removal of {removal.Table} as {removal.Cause}, which its list of removals does not declare.");
+        }
+    }
 }

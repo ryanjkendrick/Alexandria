@@ -294,6 +294,21 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
 
             record.Disposition = disposition;
+            record.AppliedRunTime = RunTime;
+            if (!record.Excluded && !record.Own)
+            {
+                // K-2, decision 55 (130): a record that waited in the buffer is stored when it is applied: the age of what retention and the audit retention read starts then.
+                if (record.Envelope.Operation == OperationKind.Delete && !record.Envelope.IsStub)
+                {
+                    Store.Receipts[record.Envelope.Coordinates] = (Now, RunTime);
+                }
+
+                if (record.Envelope.EntityType == EntityKind.AuditEvent && record.Envelope.Operation == OperationKind.Create && !record.Envelope.IsStub)
+                {
+                    Store.AuditStored[record.Envelope.Coordinates] = (record.Envelope.CreatedAt, Now, RunTime);
+                }
+            }
+
             if (!record.Excluded)
             {
                 prefix.Add(record);

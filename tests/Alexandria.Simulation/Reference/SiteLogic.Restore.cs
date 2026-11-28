@@ -147,7 +147,7 @@ internal sealed partial class SiteLogic
 
         if (peer is not null)
         {
-            Learn(peer.Entries, responding: true); // I-9: nothing is learned of a site whose row the loaded rows do not hold, until the row arrives.
+            Learn(peer.Entries); // I-9: nothing is learned of a site whose row the loaded rows do not hold, until the row arrives.
         }
 
         var oldIncarnation = Store.Incarnation;
@@ -410,7 +410,7 @@ internal sealed partial class SiteLogic
         }
         else
         {
-            Learn(peer.Entries, responding: true);
+            Learn(peer.Entries);
             CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
             AddLoadedMarks();
             Store.RestoreStep = RestoreStep.Adopted;
@@ -450,6 +450,15 @@ internal sealed partial class SiteLogic
                 Store.RestoreStep = RestoreStep.OpenIsolated;
                 return Report(RestoreStep.OpenIsolated);
             }
+        }
+
+        if (Store.HwmUnknown && Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList() is { Count: > 0 } answered)
+        {
+            // I-6, I-7, decision 55 (131): a mark pending because the peer was out of reach is what the peer's answer said once it answers, whether or not that answer retires this
+            // instance's incarnation: the marks are shown, though the instance stays fenced and replaying.
+            CaptureHighWaterMark(answered.SelectMany(p => p.ReportedHeads));
+            AddLoadedMarks();
+            Store.HwmUnknown = false;
         }
 
         if (IsFenced)

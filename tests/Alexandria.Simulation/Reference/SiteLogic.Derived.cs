@@ -315,12 +315,17 @@ internal sealed partial class SiteLogic
             {
                 Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
                 Store.Want.Remove(id);
+                Store.DerivedOtherHash.Remove(id);
                 RetryAwaiting();
-                return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, held.OutputHash, true), null, ValueList<ChangeRef>.Empty);
+                return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, true), null, ValueList<ChangeRef>.Empty);
             }
 
-            Store.Want.Add(id); // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set.
-            return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, held.OutputHash, false), null, ValueList<ChangeRef>.Empty);
+            // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set. Decision 56 (134): this derivation gave another hash, so the peer's
+            // answer to the request it makes now decides the alert; an earlier answer does not. Decision 56 (143): the outcome carries the hash of the text this call derived.
+            Store.Want.Add(id);
+            Store.DerivedOtherHash.Add(id);
+            Store.Unsupplied.Remove(id);
+            return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, false), null, ValueList<ChangeRef>.Empty);
         }
 
         var tx = Begin(write.Actor);
@@ -341,11 +346,12 @@ internal sealed partial class SiteLogic
             [write.Source, write.Root]);
         if (Store.Chunks.TryGetValue(id, out var old) && old.Hash != hash)
         {
-            DropGeneration(id);
+            DropGeneration(id, rewrittenOrdinals: write.Chunks.Count);
         }
 
         Store.Chunks[id] = new HeldChunks(hash, write.Chunks);
         Store.Want.Remove(id);
+        Store.DerivedOtherHash.Remove(id);
         RetryAwaiting();
         return tx.Done(new GenerationPublished(generation, hash, true));
     }
@@ -383,8 +389,9 @@ internal sealed partial class SiteLogic
                 return Refused<Done>(RefusalKind.Invalid);
             }
 
-            // D-4 step 7, decision 53 (119): a set of another text than the row holds, which the origin's publication makes a losing text, would be discarded.
-            if (generationRow.OutputHash != hash && generationRow.PublishedBySiteId == OriginSiteOf(rows, write.Source))
+            // D-4 steps 6, 7 and 9, decision 53 (119), finding 140: a set of another text than the row holds writes no vector here, whoever published the row: step 6 applies only a
+            // set of the row's hash, and this site holds chunks only under that hash (G-8). Discarded at step 7 or buffered at step 9, it is refused as invalid.
+            if (generationRow.OutputHash != hash)
             {
                 return Refused<Done>(RefusalKind.Invalid);
             }
@@ -417,13 +424,60 @@ internal sealed partial class SiteLogic
 
     // ---- What a site holds (G-4, G-6, G-8) --------------------------------------------------------------------------
 
-    private void DropGeneration(EntityId generation)
+    /// <summary>
+    /// K-3, decision 54 (123): a derived row that leaves the site is recorded with the removal that took it, as a removal of derived rows. Each removal is recorded as it happens: a row
+    /// of the same identifier may be written again and leave again, and the record then holds two.
+    /// </summary>
+    private void RecordDerivedRemoval(string table, EntityRef row) =>
+        Store.RemovalLog.Add(new RowRemoval(table, RemovalKind.DerivedRows) { Row = row });
+
+    /// <summary>
+    /// Removes a generation's chunks. Replaced is not removed (decision 54): where a winning text replaces them, a chunk at an ordinal the winner also has is rewritten under its own
+    /// identifier and records nothing, so only ordinals from <paramref name="rewrittenOrdinals"/> are recorded.
+    /// </summary>
+    private void RemoveChunks(EntityId generation, int rewrittenOrdinals = 0)
     {
-        Store.Chunks.Remove(generation);
-        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).ToList())
+        if (Store.Chunks.Remove(generation, out var held))
         {
-            Store.Vectors.Remove(key);
-            Store.VectorGeneration.Remove(key);
+            for (var ordinal = rewrittenOrdinals; ordinal < held.Texts.Count; ordinal++)
+            {
+                RecordDerivedRemoval("Chunk", new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)));
+            }
+        }
+    }
+
+    private void RemoveVector(ChunkInSpace key)
+    {
+        if (Store.Vectors.Remove(key))
+        {
+            RecordDerivedRemoval("Embedding", new EntityRef(EntityKind.Embedding, EmbeddingRowId(key.Chunk, key.Space)));
+        }
+
+        Store.VectorGeneration.Remove(key);
+    }
+
+    private void DropGeneration(EntityId generation, bool record = true, int rewrittenOrdinals = 0)
+    {
+        if (record)
+        {
+            RemoveChunks(generation, rewrittenOrdinals);
+        }
+        else
+        {
+            Store.Chunks.Remove(generation);
+        }
+
+        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).OrderBy(k => k).ToList())
+        {
+            if (record)
+            {
+                RemoveVector(key);
+            }
+            else
+            {
+                Store.Vectors.Remove(key);
+                Store.VectorGeneration.Remove(key);
+            }
         }
     }
 
@@ -461,15 +515,25 @@ internal sealed partial class SiteLogic
     {
         var changed = false;
         var replayed = true;
-        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation && e.Key.Space == space && Store.Vectors[e.Key].OutputHash != hash).Select(e => e.Key).ToList())
+        var incoming = vectors.ToList();
+        foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation && e.Key.Space == space && Store.Vectors[e.Key].OutputHash != hash).Select(e => e.Key).OrderBy(k => k).ToList())
         {
-            Store.Vectors.Remove(key);
-            Store.VectorGeneration.Remove(key);
+            if (incoming.Any(v => v.Chunk == key.Chunk))
+            {
+                // G-4, decision 54: a stored vector replaced by another for the same chunk and space has not left: nothing is recorded.
+                Store.Vectors.Remove(key);
+                Store.VectorGeneration.Remove(key);
+            }
+            else
+            {
+                RemoveVector(key);
+            }
+
             changed = true;
         }
 
         var originSite = OriginSiteOf(rows, source);
-        foreach (var (chunk, vector) in vectors)
+        foreach (var (chunk, vector) in incoming)
         {
             var key = new ChunkInSpace(chunk, space);
             if (Store.Vectors.TryGetValue(key, out var held) && held.OutputHash == hash
@@ -498,18 +562,20 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
         if (Store.Chunks.TryGetValue(id, out var held) && held.Hash != row.OutputHash)
         {
-            DropGeneration(id);
+            // G-3, decision 54: the winner's chunks, where this publication is the winner, rewrite those at their ordinals; the rest of the loser's are removed.
+            DropGeneration(id, rewrittenOrdinals: payloadHash == row.OutputHash ? (record.Body["Chunks"] as JsonArray)?.Count ?? 0 : 0);
         }
 
-        var payloadHash = ContentHash.Parse(Payload.Str(record.Body, "OutputHash"));
         // G-6, D-4 step 6 (ruling of P0-17, finding 81): an applied publication stores the chunks it carries whatever the generation's rank; only collection removes them, after the minimum age.
         // Decision 51 (81), decision 52 (101): and whatever the state of its source (deleted, not current).
         if (!Store.Chunks.ContainsKey(id) && payloadHash == row.OutputHash)
         {
             var texts = (record.Body["Chunks"] as JsonArray)?.Select(n => (string)n!).ToList() ?? [];
             Store.Chunks[id] = new HeldChunks(payloadHash, texts);
+            Store.DerivedOtherHash.Remove(id);
         }
     }
 
@@ -645,7 +711,7 @@ internal sealed partial class SiteLogic
                 }
             }
 
-            DropGeneration(gone);
+            DropGeneration(gone, record: false); // recorded above, under the purge.
             Store.Inactive.Remove(gone);
         }
 
@@ -679,7 +745,12 @@ internal sealed partial class SiteLogic
         }
     }
 
-    /// <summary>G-6: a held generation is kept while it is the lexically active generation of a current and live source, the semantically active one in a space, or cited by a message held here.</summary>
+    /// <summary>
+    /// G-6: a held generation is kept while it is the lexically active generation of a current source, live or not, the semantically active one in a space, or cited by a message held here.
+    /// Lexical activity is a projection of the source (P-8), and the delete of a page, a document or a project does not change it: it ends a current source's full-text entries and its
+    /// vectors (G-5), not its chunks, which are kept while the site holds the source (G-6's last paragraph, decision 55). An attachment deleted by its own registers or with its page is
+    /// not current (P-7, the contract's attachment liveness), so its chunks go once aged.
+    /// </summary>
     private bool IsActive(RegisterState rows, ProjectionState projections, EntityId generation)
     {
         if (!rows.Generations.TryGetValue(generation, out var row))
@@ -687,12 +758,12 @@ internal sealed partial class SiteLogic
             return false;
         }
 
-        if (projections.Sources.TryGetValue(row.Source.Id, out var source) && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent && source.IsLive)
+        if (projections.Sources.TryGetValue(row.Source.Id, out var source) && source.LexicallyActiveGeneration == row.Generation && source.IsCurrent)
         {
             return true;
         }
 
-        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, row.Source, s.Space) == row.Generation))
+        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, projections, row.Source, s.Space) == row.Generation))
         {
             return true;
         }
@@ -703,9 +774,14 @@ internal sealed partial class SiteLogic
     /// <summary>G-6: a space is served here while it is active or warming; a retired one is not.</summary>
     private static bool Serves(SpaceAtSite space) => space.Role != EmbeddingSpaceRole.Retired;
 
-    /// <summary>P-8, G-6: the semantically active generation of a source in a space is the newest of its generations fully embedded here.</summary>
-    private EntityRef? SemanticallyActive(RegisterState rows, EntityRef source, EntityRef space) =>
-        RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation;
+    /// <summary>
+    /// P-8, G-6: the semantically active generation of a source in a space is the newest of its generations fully embedded here, in a space where the source is embeddable (G-5):
+    /// whether or not the reconciler has yet removed the vectors of a source that is not (decision 55, finding 129).
+    /// </summary>
+    private EntityRef? SemanticallyActive(RegisterState rows, ProjectionState projections, EntityRef source, EntityRef space) =>
+        projections.Sources.TryGetValue(source.Id, out var view) && view.EmbeddableIn.Contains(space)
+            ? RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation
+            : null;
 
     /// <summary>G-5, G-7: embeddable sources in spaces served here that lack vectors, whose chunks are held.</summary>
     private HashSet<SourceInSpace> LackingNow(RegisterState rows, ProjectionState projections)
@@ -750,7 +826,13 @@ internal sealed partial class SiteLogic
 
             if (Now - since.Wall >= age && RunTime - since.Run >= age)
             {
-                Store.Chunks.Remove(generation);
+                RemoveChunks(generation);
+                // G-6, decision 55: the vectors on the chunks go with them, each recorded as a removal of derived rows: a vector without its chunk can select nothing.
+                foreach (var key in Store.VectorGeneration.Where(e => e.Value == generation).Select(e => e.Key).OrderBy(k => k).ToList())
+                {
+                    RemoveVector(key);
+                }
+
                 Store.Inactive.Remove(generation);
                 collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation));
             }
@@ -780,10 +862,9 @@ internal sealed partial class SiteLogic
         {
             if (!projections.Sources.TryGetValue(key.Source.Id, out var source) || !source.EmbeddableIn.Contains(key.Space))
             {
-                foreach (var vector in Store.VectorGeneration.Where(e => e.Key.Space == key.Space && rows.Generations.TryGetValue(e.Value, out var g) && g.Source == key.Source).Select(e => e.Key).ToList())
+                foreach (var vector in Store.VectorGeneration.Where(e => e.Key.Space == key.Space && rows.Generations.TryGetValue(e.Value, out var g) && g.Source == key.Source).Select(e => e.Key).OrderBy(k => k).ToList())
                 {
-                    Store.Vectors.Remove(vector);
-                    Store.VectorGeneration.Remove(vector);
+                    RemoveVector(vector);
                 }
 
                 removed.Add(key);
@@ -796,10 +877,9 @@ internal sealed partial class SiteLogic
             foreach (var group in Store.VectorGeneration.Where(e => !(Store.Spaces.TryGetValue(e.Key.Space.Id, out var at) && Serves(at)) && rows.Generations.ContainsKey(e.Value))
                 .GroupBy(e => new SourceInSpace(rows.Generations[e.Value].Source, e.Key.Space)).OrderBy(g => g.Key).ToList())
             {
-                foreach (var vector in group.Select(e => e.Key).ToList())
+                foreach (var vector in group.Select(e => e.Key).OrderBy(k => k).ToList())
                 {
-                    Store.Vectors.Remove(vector);
-                    Store.VectorGeneration.Remove(vector);
+                    RemoveVector(vector);
                 }
 
                 if (!removed.Contains(group.Key))
@@ -818,9 +898,7 @@ internal sealed partial class SiteLogic
             {
                 foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList())
                 {
-                    Store.Vectors.Remove(key);
-                    Store.VectorGeneration.Remove(key);
-                    Store.RemovalLog.Add(new RowRemoval("Embedding", RemovalKind.DerivedRows) { Row = new EntityRef(EntityKind.Embedding, EmbeddingRowId(key.Chunk, key.Space)) }); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
+                    RemoveVector(key); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
                 }
             }
         }
@@ -891,7 +969,7 @@ internal sealed partial class SiteLogic
         {
             foreach (var source in rows.Generations.Values.Select(g => g.Source).Distinct())
             {
-                if (SemanticallyActive(rows, source, space.Space) is { } generation)
+                if (SemanticallyActive(rows, projections, source, space.Space) is { } generation)
                 {
                     active[new SourceInSpace(source, space.Space)] = generation;
                 }
@@ -913,21 +991,26 @@ internal sealed partial class SiteLogic
     {
         var counted = Counted();
         var sources = Projections.Of(rows).Sources;
-        foreach (var group in counted.Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId))
+        // Decision 55 (125): the alert is read from what the site holds, not from the log: a generation is contested once two publications of different text have been held, and pruning the
+        // change rows does not end it.
+        var contested = counted.Where(r => r.Envelope.Operation == OperationKind.PublishGeneration).GroupBy(r => r.Envelope.EntityId)
+            .Where(g => g.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1).Select(g => g.Key).Concat(Store.ContestedGenerations).Distinct().ToList();
+        foreach (var generation in contested)
         {
             // G-3: the alert stands while the contested generation is the lexically active one of its source; a newer generation ends it.
-            var source = Payload.Reference(group.First().Body, "Source");
-            if (sources.TryGetValue(source.Id, out var projection) && projection.LexicallyActiveGeneration is { } active && active.Id == group.Key
-                && group.Select(r => Payload.Str(r.Body, "OutputHash")).Distinct().Count() > 1)
+            if (rows.Generations.TryGetValue(generation, out var row)
+                && sources.TryGetValue(row.Source.Id, out var projection) && projection.LexicallyActiveGeneration is { } active && active.Id == generation)
             {
                 yield return new Alert(AlertKind.GenerationOutputDiffers, true)
                 {
-                    Subjects = new ValueSet<EntityRef>([Payload.Reference(group.First().Body, "Source")]),
+                    Subjects = new ValueSet<EntityRef>([row.Source]),
                 };
             }
         }
 
-        var unsupplied = Store.Unsupplied.Where(rows.Generations.ContainsKey).Select(g => rows.Generations[g].Source).ToList();
+        // G-8, decision 56 (134): the alert is the end of the rule's sequence: this site's own derivation gave another hash than the row records, and its peer, asked, did not supply
+        // chunks with the recorded hash. That no site holds them is not enough.
+        var unsupplied = Store.Unsupplied.Where(g => rows.Generations.ContainsKey(g) && Store.DerivedOtherHash.Contains(g)).Select(g => rows.Generations[g].Source).ToList();
         if (unsupplied.Count != 0)
         {
             yield return new Alert(AlertKind.NoChunksWithRecordedHash, true) { Subjects = new ValueSet<EntityRef>(unsupplied) };
@@ -967,6 +1050,7 @@ internal sealed partial class SiteLogic
                 Store.Chunks[id] = new HeldChunks(row.OutputHash, texts);
                 Store.Want.Remove(id);
                 Store.Unsupplied.Remove(id);
+                Store.DerivedOtherHash.Remove(id);
                 obtained.Add(row.Generation);
             }
         }

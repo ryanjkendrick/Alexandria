@@ -120,11 +120,18 @@ public sealed partial class ProductSiteHost : ISiteHost
     private SiteBuild _build;
 
     /// <summary>
-    /// The link to the peer a restore, a seed or <c>replication enable</c> was given, as a service
-    /// keeps its configured peer: completing the restore and starting the service use it to attempt
-    /// a refused or interrupted adoption again.
+    /// The link to the peer, as a service keeps its configured peer, which reaches whichever instance
+    /// of the peer site answers there now: the one a restore, a seed or <c>replication enable</c> was
+    /// given, then the one of each later exchange that reached its responder. Completing the restore
+    /// and starting the service use it to attempt a refused or interrupted adoption again, and to ask
+    /// for a mark left pending while the peer was out of reach. A link bound for good to the instance
+    /// a restore met would ask an instance its peer site has since replaced, and the pending mark
+    /// would never be captured although the peer answers every exchange (the fuzzer's 132).
     /// </summary>
     private IPeerLink? _peer;
+
+    /// <summary>The peer's instance answered an exchange over this channel: it is where the peer site answers now.</summary>
+    private void Reached(IPeerChannel responder) => _peer = new ChannelLink(responder);
 
     public ProductSiteHost(SiteHostContext context)
     {
