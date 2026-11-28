@@ -239,7 +239,10 @@
 //   below it.
 // - `SetBuild`, `Observe.RecomputedProjections`: the full re-projection (P-1, P-9).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
-//   before them (ruling of P0-17, finding 33).
+//   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
+//   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and
+//   captures no high-water mark, and completing it leaves it opened isolated (findings 60, 62); a
+//   restore refused by the pruned-history check has adopted no incarnation and reports none (59).
 // - `RunJob`: the retention, pruning, collection and reconciler jobs.
 //   The retention job also removes activity audit events (K-3 b), after its purges: see "Where to
 //   assert a fact".
