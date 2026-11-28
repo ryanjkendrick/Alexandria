@@ -135,7 +135,7 @@ public sealed class ProductSite : ISiteProduct
         ArgumentNullException.ThrowIfNull(database);
         var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
         {
-            Interceptors = checkWriterOrder
+            Interceptors = checkWriterOrder && !Mutations.Active
                 ? [new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
                 : [new StatementRecorder(database)],
         };

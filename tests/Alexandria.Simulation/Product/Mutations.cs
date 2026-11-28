@@ -30,8 +30,20 @@ public static partial class Mutations
     /// </summary>
     public const string PurgeCheckDropped = "purge-check-dropped";
 
+    /// <summary>
+    /// The tree the run was built from was changed by a script over a scratch copy (engine.md, "Proofs that
+    /// a race can fail"); no interceptor is added.
+    /// </summary>
+    public const string Script = "script";
+
     /// <summary>The names <see cref="Variable"/> may hold.</summary>
-    public static IReadOnlyList<string> Names { get; } = [CounterLocksNothing, PurgeCheckDropped];
+    public static IReadOnlyList<string> Names { get; } = [CounterLocksNothing, PurgeCheckDropped, Script];
+
+    /// <summary>
+    /// Whether the run makes a change. The guard on a writer's order is not checked in such a run: it proves
+    /// the race tests, and a change may itself break the order the guard checks.
+    /// </summary>
+    public static bool Active => !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable(Variable));
 
     /// <summary>The change named by <see cref="Variable"/>, or null when it names none.</summary>
     public static Func<SiteHostContext, IReadOnlyList<IInterceptor>>? FromEnvironment() =>
@@ -43,6 +55,7 @@ public static partial class Mutations
         null or "" => null,
         CounterLocksNothing => _ => [new DropCounterStatement()],
         PurgeCheckDropped => _ => [new DropPurgeCheck()],
+        Script => null,
         var other => throw new InvalidOperationException(
             $"{Variable} is '{other}'; it names one of: {string.Join(", ", Names)}, or is not set."),
     };
