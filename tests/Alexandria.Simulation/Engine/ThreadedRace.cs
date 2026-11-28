@@ -52,7 +52,12 @@ internal sealed class ThreadedRace
         Func<IReadOnlyCollection<int>, Task<string?>> describeSessions)
     {
         var race = new ThreadedRace();
+
+        // The turns are drawn as the cooperative scheduler draws them, from the same seed and at the same
+        // moments, so that a serial repetition runs the schedule SQLite runs for that seed; whether a turn
+        // overlaps is drawn from a stream of its own, so that it moves none of those draws.
         var random = new SeededRandom(seed);
+        var coin = new SeededRandom(SeededRandom.Derive(seed, "overlap"));
         var f = new ThreadedParticipant("F", race);
         var s = new ThreadedParticipant("S", race);
         var participants = new[] { f, s };
@@ -62,6 +67,7 @@ internal sealed class ThreadedRace
 
         var turns = new List<string>();
         var since = DateTime.UtcNow;
+        ThreadedParticipant? pending = null;
         while (true)
         {
             Task changed;
@@ -74,30 +80,59 @@ internal sealed class ThreadedRace
                     break;
                 }
 
-                // Both start by waiting at their start; nothing is decided until both are there.
-                var started = participants.All(p => p.Started);
-                var running = participants.Any(p => p.State == ParticipantState.Running);
-                if (started && !running)
+                // Both start by waiting at their start; nothing is decided until both are there, and nothing
+                // while an action runs towards its next stop.
+                if (participants.All(p => p.Started) && !participants.Any(p => p.State == ParticipantState.Running))
                 {
-                    var parked = participants.Where(p => p.State == ParticipantState.Parked).ToList();
                     foreach (var holder in participants.Where(p => p.State == ParticipantState.Holding))
                     {
-                        // The seed decides whether the other may begin while this one holds the counter.
-                        if (parked.Count > 0 && random.Next(2) == 0)
+                        var other = participants.Single(p => !ReferenceEquals(p, holder));
+
+                        // The next turn is drawn now, as it would be when the holder's transaction ends and it
+                        // waits again. If it is the other's, and the other waits at a transaction's start, the
+                        // coin decides whether it begins now, while the holder holds the counter (overlapped), or
+                        // once the holder's transaction has ended (serial).
+                        if (pending is null && other.State == ParticipantState.Parked && other.AtTransaction)
                         {
-                            holder.State = ParticipantState.HoldingOverlapped;
-                            turns[holder.LastTurn] += "+";
+                            var pick = participants[random.Next(2)];
+                            if (ReferenceEquals(pick, other) && coin.Next(2) == 0)
+                            {
+                                holder.State = ParticipantState.HoldingOverlapped;
+                                turns[holder.LastTurn] += "+";
+                                granted = other;
+                                continue;
+                            }
+
+                            pending = pick;
+                        }
+
+                        holder.State = ParticipantState.Running;
+                    }
+
+                    var parked = participants.Where(p => p.State == ParticipantState.Parked).ToList();
+                    var settling = participants.Any(p => p.State is ParticipantState.Running or ParticipantState.HoldingOverlapped);
+                    if (granted is null && !settling && parked.Count > 0)
+                    {
+                        var waiting = participants.Where(p => p.State != ParticipantState.Ended).ToList();
+                        if (pending is not null)
+                        {
+                            granted = pending.State == ParticipantState.Parked ? pending : parked[0];
+                            pending = null;
+                        }
+                        else if (waiting.Count == 2 && parked.Count == 2)
+                        {
+                            granted = waiting[random.Next(2)];
                         }
                         else
                         {
-                            holder.State = ParticipantState.Running;
-                            running = true;
+                            // One waits; the other has ended, or waits for a lock of the engine's own that the
+                            // waiting one holds.
+                            granted = parked[0];
                         }
                     }
 
-                    if (!running && parked.Count > 0)
+                    if (granted is not null)
                     {
-                        granted = parked.Count == 1 ? parked[0] : parked[random.Next(parked.Count)];
                         granted.State = ParticipantState.Running;
                         granted.LastTurn = turns.Count;
                         turns.Add(granted.Name);
@@ -305,6 +340,7 @@ internal sealed class ThreadedParticipant(string name, ThreadedRace race)
     private volatile string? _blockedOn;
     private volatile InFlightStatement? _inFlight;
     private volatile SiteRef? _holdsAt;
+    private volatile bool _atTransaction;
 
     public static ThreadedParticipant? Current => s_current.Value;
 
@@ -318,6 +354,9 @@ internal sealed class ThreadedParticipant(string name, ThreadedRace race)
 
     /// <summary>The index of its latest turn in the schedule, under the race's lock.</summary>
     public int LastTurn { get; set; }
+
+    /// <summary>Whether it waits at a transaction's start, rather than at its own start.</summary>
+    public bool AtTransaction => _atTransaction;
 
     public InFlightStatement? InFlight => _inFlight;
 
@@ -348,6 +387,7 @@ internal sealed class ThreadedParticipant(string name, ThreadedRace race)
         try
         {
             _holdsAt = null;
+            _atTransaction = true;
             await Park();
         }
         finally

@@ -22,7 +22,7 @@ namespace Alexandria.Simulation.Product;
 public sealed class ProductSite : ISiteProduct
 {
     /// <summary>
-    /// Interceptors added, after the harness's own, to the store of every instance this product hosts:
+    /// Interceptors added, before the harness's own, to the store of every instance this product hosts:
     /// for the proofs of P0-19 (a statement dropped or rewritten from test code, engine.md, "Proofs that
     /// a race can fail") and the engine's own tests. A run of the suite adds none, and the product never
     /// sees where they come from.
@@ -177,7 +177,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     {
     }
 
-    /// <summary>A host whose store also carries <paramref name="mutation"/>, after the harness's own interceptors.</summary>
+    /// <summary>A host whose store also carries <paramref name="mutation"/>, before the harness's own interceptors.</summary>
     public ProductSiteHost(SiteHostContext context, IReadOnlyList<IInterceptor> mutation)
     {
         ArgumentNullException.ThrowIfNull(context);
@@ -186,12 +186,14 @@ public sealed partial class ProductSiteHost : ISiteHost
         var settings = ProductSite.SettingsOf(context.Database);
         var database = settings with
         {
+            // A change from test code comes first, as a change to the product would: the harness's own
+            // interceptors see the statements it sends, not the ones the product made.
             Interceptors =
             [
+                .. mutation,
                 .. settings.Interceptors,
                 new InterleavingInterceptor(context.Interleaving, context.Instance),
                 new ExclusionInterceptor(context.Interleaving, context.Instance),
-                .. mutation,
             ],
         };
         var sources = context.Sources;

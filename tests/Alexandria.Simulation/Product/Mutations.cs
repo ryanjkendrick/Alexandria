@@ -1,0 +1,88 @@
+using System.Data.Common;
+using System.Text.RegularExpressions;
+using Alexandria.Simulation.Hosting;
+using Microsoft.EntityFrameworkCore.Diagnostics;
+
+namespace Alexandria.Simulation.Product;
+
+/// <summary>
+/// Changes that take a race's mechanism away, made from test code and never in the product (P0-19, part 2,
+/// item 6; engine.md, "Proofs that a race can fail"). Each is an interceptor added to every instance's store
+/// before the harness's own (<see cref="ProductSite.Mutation"/>), and is chosen for a whole run by
+/// <see cref="Variable"/>: a run of the suite with one set must fail the races whose mechanism it takes away.
+/// None is ever set in a run that is meant to pass.
+/// </summary>
+public static partial class Mutations
+{
+    /// <summary>The environment variable that names the change a run makes; absent or empty, none.</summary>
+    public const string Variable = "ALEXANDRIA_TEST_MUTATION";
+
+    /// <summary>
+    /// The counter's statement is not sent, and is reported as having found the counter: no writer locks
+    /// anything before its work, so its reads and decisions run beside another writer's, and the first lock it
+    /// takes is its store of the counter at its end.
+    /// </summary>
+    public const string CounterLocksNothing = "counter-locks-nothing";
+
+    /// <summary>
+    /// A writer's purge check finds nothing: the read of the purge set by a writer's transaction is rewritten to
+    /// match no row, so a write or an application of a purged entity's change is not refused or made a no-op.
+    /// </summary>
+    public const string PurgeCheckDropped = "purge-check-dropped";
+
+    /// <summary>The names <see cref="Variable"/> may hold.</summary>
+    public static IReadOnlyList<string> Names { get; } = [CounterLocksNothing, PurgeCheckDropped];
+
+    /// <summary>The change named by <see cref="Variable"/>, or null when it names none.</summary>
+    public static Func<SiteHostContext, IReadOnlyList<IInterceptor>>? FromEnvironment() =>
+        Named(Environment.GetEnvironmentVariable(Variable));
+
+    /// <summary>The change named <paramref name="name"/>; null for none; an unknown name fails.</summary>
+    public static Func<SiteHostContext, IReadOnlyList<IInterceptor>>? Named(string? name) => name?.Trim() switch
+    {
+        null or "" => null,
+        CounterLocksNothing => _ => [new DropCounterStatement()],
+        PurgeCheckDropped => _ => [new DropPurgeCheck()],
+        var other => throw new InvalidOperationException(
+            $"{Variable} is '{other}'; it names one of: {string.Join(", ", Names)}, or is not set."),
+    };
+
+    [GeneratedRegex("""FROM\s+"PurgedEntity"\s+AS\s+(?<alias>"?\w+"?)\s+WHERE\s""", RegexOptions.CultureInvariant)]
+    private static partial Regex PurgeCheck();
+
+    private sealed class DropCounterStatement : DbCommandInterceptor
+    {
+        public override InterceptionResult<int> NonQueryExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<int> result) =>
+            Takes(command) ? InterceptionResult<int>.SuppressWithResult(1) : result;
+
+        public override ValueTask<InterceptionResult<int>> NonQueryExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<int> result, CancellationToken cancellationToken = default) =>
+            ValueTask.FromResult(Takes(command) ? InterceptionResult<int>.SuppressWithResult(1) : result);
+
+        private static bool Takes(DbCommand command) => command.Transaction is not null && CounterStatement.Takes(command.CommandText);
+    }
+
+    private sealed class DropPurgeCheck : DbCommandInterceptor
+    {
+        public override InterceptionResult<DbDataReader> ReaderExecuting(DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result)
+        {
+            Rewrite(command);
+            return result;
+        }
+
+        public override ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
+            DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
+        {
+            Rewrite(command);
+            return ValueTask.FromResult(result);
+        }
+
+        private static void Rewrite(DbCommand command)
+        {
+            if (command.Transaction is not null && PurgeCheck().IsMatch(command.CommandText))
+            {
+                command.CommandText = PurgeCheck().Replace(command.CommandText, m => m.Value + "FALSE AND ", 1);
+            }
+        }
+    }
+}

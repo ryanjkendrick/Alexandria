@@ -92,7 +92,8 @@ public sealed partial class SimulatedWorld
         var line = string.Create(
             CultureInfo.InvariantCulture,
             $"{_databases.Name}\t{name}\t{test}\t{schedules.Count}\t{orders.Count(o => o.FirstIn == "F")}\t{orders.Count(o => o.FirstIn == "S")}\t"
-            + $"{orders.Count(o => o.Site is not null)}\t{orders.Count(o => o.Overlapped)}\t{orders.Count(o => o.Contended)}\t{schedules.Distinct(StringComparer.Ordinal).Count()}");
+            + $"{orders.Count(o => o.Site is not null)}\t{orders.Count(o => o.Overlapped)}\t{orders.Count(o => o.Contended)}\t{schedules.Distinct(StringComparer.Ordinal).Count()}\t"
+            + $"{string.Join(" | ", schedules.Distinct(StringComparer.Ordinal).Take(6))}");
         lock (s_raceLog)
         {
             File.AppendAllLines(path, [line]);
@@ -109,7 +110,10 @@ public sealed partial class SimulatedWorld
         Record($"race {spec.Name} repetition {repetition} schedule {schedule}");
         if (order is not null)
         {
-            Record($"race {spec.Name} repetition {repetition} order {order.FirstIn} first{(order.Site is { } site ? " at " + site : " by the first turn")}");
+            var where = order.Site is { } site ? " at " + site : " by the first turn";
+            var overlapped = order.Overlapped ? ", overlapped" : string.Empty;
+            var contended = order.Contended ? ", one waited for the counter the other held" : string.Empty;
+            Record($"race {spec.Name} repetition {repetition} order {order.FirstIn} first{where}{overlapped}{contended}");
         }
 
         var run = new RaceRun<TFirst, TSecond>(repetition, seed, schedule, first, second);
