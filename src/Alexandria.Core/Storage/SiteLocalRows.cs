@@ -301,6 +301,13 @@ public sealed record SiteStateRow
     /// </summary>
     public bool PrunedHistory { get; init; }
 
+    /// <summary>
+    /// The peer whose answer stopped the restore at the pruned-history check, which its alert names
+    /// on every path, a restore that holds no row of that peer included (decision 51; the fuzzer's
+    /// e68); null where the answer did not say.
+    /// </summary>
+    public SiteId? PrunedHistoryPeer { get; init; }
+
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
     /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>
@@ -499,6 +506,23 @@ public sealed record BufferedDependencyRow
     public required ChangeId ChangeId { get; init; }
 
     public required EntityRef Dependency { get; init; }
+}
+
+/// <summary>
+/// What one exchange said of the incarnations of a site whose <c>Site</c> row this site did not
+/// hold then (I-5, K-1; decision 58, the fuzzer's 142): every such report is kept, numbered in the
+/// order it came for its site, and merged into the row in that order, as each exchange would have
+/// merged it had the row been held, in the transaction in which the row arrives; then forgotten.
+/// Nothing else reads it.
+/// </summary>
+public sealed record PendingIncarnationsRow
+{
+    public required SiteId Site { get; init; }
+
+    /// <summary>The report's place among those kept for its site, from 1.</summary>
+    public required long Number { get; init; }
+
+    public required ValueList<PeerIncarnation> Incarnations { get; init; }
 }
 
 /// <summary>

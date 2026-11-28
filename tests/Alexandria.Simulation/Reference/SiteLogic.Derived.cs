@@ -322,9 +322,13 @@ internal sealed partial class SiteLogic
 
             // G-8: stores nothing under a row that records another hash and asks its peer for the chunk set. Decision 56 (134): this derivation gave another hash, so the peer's
             // answer to the request it makes now decides the alert; an earlier answer does not. Decision 56 (143): the outcome carries the hash of the text this call derived.
-            Store.Want.Add(id);
-            Store.DerivedOtherHash.Add(id);
-            Store.Unsupplied.Remove(id);
+            // Decision 58 (n52): it asks for what it lacks; a site that still holds the chunks under the recorded hash has nothing to be supplied, and asks nobody.
+            if (!(Store.Chunks.TryGetValue(id, out var have) && have.Hash == held.OutputHash))
+            {
+                Store.Want.Add(id);
+                Store.DerivedOtherHash.Add(id);
+                Store.Unsupplied.Remove(id);
+            }
             return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, false), null, ValueList<ChangeRef>.Empty);
         }
 
@@ -368,9 +372,15 @@ internal sealed partial class SiteLogic
         }
 
         var hash = write.EmbeddedOutputHash ?? chunks.Hash;
-        if (Store.Vectors.Any(v => v.Key.Space == write.Space && Store.VectorGeneration.TryGetValue(v.Key, out var held) && held == write.Generation.Id && v.Value.OutputHash == hash))
+        // D-4, decision 58 (n33): it would write no vector where the vectors are already held, that is held vectors of that generation, space and output hash that this set
+        // would not replace under G-4: the vectors of the source's origin win, ties by the lowest site. The origin's own set over a received one replaces them, and is committed.
+        var originSite = OriginSiteOf(rows, write.Source);
+        bool Keeps(EmbeddingView held) =>
+            (held.OriginSiteId == originSite ? 0 : 1).CompareTo(Site == originSite ? 0 : 1) is var byOrigin && (byOrigin != 0 ? byOrigin : IdentifierOrder.Sites.Compare(held.OriginSiteId, Site)) <= 0;
+        if (chunks.Texts.Count != 0 && Enumerable.Range(0, chunks.Texts.Count).All(i =>
+            Store.Vectors.TryGetValue(new ChunkInSpace(ChunkId(write.Generation.Id, i), write.Space), out var held) && held.OutputHash == hash && Keeps(held)))
         {
-            return Refused<Done>(RefusalKind.Invalid); // D-4: it would write no vector, the site holding the vectors of that generation in that space.
+            return Refused<Done>(RefusalKind.Invalid);
         }
 
         // G-5, D-4 steps 4 and 5, decision 52 (104): a publication that writes no vector is refused as invalid, whatever the reason: the source is not embeddable
@@ -743,6 +753,9 @@ internal sealed partial class SiteLogic
         {
             Store.Lacking.TryAdd(key, (Now, RunTime));
         }
+
+        // G-5, X-5 (finding n111): a purged source has no row and is not embeddable; nothing of it is due for local embedding, whenever the reconciler last ran.
+        Store.Due.RemoveWhere(k => !projections.Sources.ContainsKey(k.Source.Id));
     }
 
     /// <summary>
@@ -896,9 +909,16 @@ internal sealed partial class SiteLogic
             var ranked = RankedGenerations(rows, group.Key.Source).Reverse().ToList();
             if (ranked.FirstOrDefault(g => FullyEmbedded(g.Generation.Id, group.Key.Space)) is { } newest)
             {
-                foreach (var key in group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList())
+                var superseded = group.Where(e => e.Value != newest.Generation.Id && ranked.FindIndex(g => g.Generation.Id == e.Value) > ranked.IndexOf(newest)).Select(e => e.Key).OrderBy(k => k).ToList();
+                foreach (var key in superseded)
                 {
                     RemoveVector(key); // K-3, decision 53 (117): a removal of derived rows, recorded with its cause.
+                }
+
+                // The job's report names the vectors it removed, by source and space (finding n126): these as much as the others.
+                if (superseded.Count != 0 && new SourceInSpace(group.Key.Source, group.Key.Space) is var removedHere && !removed.Contains(removedHere))
+                {
+                    removed.Add(removedHere);
                 }
             }
         }
@@ -1009,8 +1029,11 @@ internal sealed partial class SiteLogic
         }
 
         // G-8, decision 56 (134): the alert is the end of the rule's sequence: this site's own derivation gave another hash than the row records, and its peer, asked, did not supply
-        // chunks with the recorded hash. That no site holds them is not enough.
-        var unsupplied = Store.Unsupplied.Where(g => rows.Generations.ContainsKey(g) && Store.DerivedOtherHash.Contains(g)).Select(g => rows.Generations[g].Source).ToList();
+        // chunks with the recorded hash. That no site holds them is not enough. Decision 58 (n2): and this site holds no chunks under the recorded hash, for a site that holds them
+        // has nothing to be supplied.
+        var unsupplied = Store.Unsupplied
+            .Where(g => rows.Generations.TryGetValue(g, out var row) && Store.DerivedOtherHash.Contains(g) && !(Store.Chunks.TryGetValue(g, out var held) && held.Hash == row.OutputHash))
+            .Select(g => rows.Generations[g].Source).ToList();
         if (unsupplied.Count != 0)
         {
             yield return new Alert(AlertKind.NoChunksWithRecordedHash, true) { Subjects = new ValueSet<EntityRef>(unsupplied) };

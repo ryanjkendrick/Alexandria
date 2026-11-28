@@ -207,7 +207,8 @@ public enum AlertKind
 
     /// <summary>
     /// T-5: after a reboot, a restore or a seed, nothing has corroborated the time yet; writes
-    /// refused.
+    /// refused. Not latched: it stands while a write now would be refused for it, judged at every
+    /// observation, so a wall clock put back within the bound ends it (decision 58, finding n87).
     /// </summary>
     ClockUncorroborated,
 
@@ -242,13 +243,20 @@ public enum AlertKind
     /// <summary>I-8: this instance's incarnation is retired; it raised its fence to what it wrote and is read-only.</summary>
     SelfFenced,
 
-    /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
+    /// <summary>
+    /// K-4: the peer refused this site as deregistered; it is read-only. The alert stands at an instance that has an incarnation and
+    /// is not in maintenance for as long as its peer's last answer was that refusal, whatever else refuses its writes; a later answer
+    /// of any other kind, a refusal included, ends it (decisions 57 and 58, findings 145 and n134). The fence itself lifts only when the
+    /// peer has registered the site again and an exchange with it completes (K-4).
+    /// </summary>
     DeregisteredByPeer,
 
     /// <summary>
     /// K-4: raised at a running site when its peer refuses a replication request of it as not
     /// registered (<see cref="ExchangeResult.NotRegistered"/>). It stands while the last exchange
-    /// with that peer was so refused, and clears when an exchange with it succeeds. The site does
+    /// with that peer was so refused, and clears when an exchange with it succeeds, answered by the
+    /// peer's current incarnation: an old instance's answer says nothing of whether the current one
+    /// has registered this site (K-1; decision 58, finding c42). The site does
     /// not fence itself: the peer has not registered it yet, which is configuration, not a fault.
     /// </summary>
     PeerNotRegistered,
@@ -317,7 +325,9 @@ public enum AlertKind
     /// <see cref="Alert.Subjects"/> their sources. It stands while the set is in the buffer and the
     /// row is acknowledged and aged, and stops when the set leaves the buffer (it is judged again
     /// and ends at another step, or the site is upgraded and it is read as unknown, D-9), or when
-    /// an acknowledgement falls so that a peer no longer has acknowledged the row.
+    /// an acknowledgement falls so that a peer no longer has acknowledged the row. It names the origin of
+    /// the waiting set's change in <see cref="Alert.Origin"/>, one alert for each origin, as the reports of
+    /// D-10 do (decision 58, finding n38).
     /// </summary>
     RowKeptForEmbeddingSet,
 
@@ -341,9 +351,10 @@ public enum AlertKind
     GenerationOutputDiffers,
 
     /// <summary>
-    /// G-8: no site can supply chunks with the recorded hash. It is raised at a site whose own derivation of the generation gave
-    /// another hash than the row records and whose peer, asked, did not supply chunks with the recorded hash; that no site holds
-    /// them is not enough (decision 56, finding 134).
+    /// G-8: no site can supply chunks with the recorded hash. It is raised at a site that holds no chunks under the recorded hash,
+    /// whose own derivation of the generation gave another hash than the row records, and whose peer, asked, did not supply chunks
+    /// with the recorded hash; that no site holds them is not enough (decision 56, finding 134), and a site that holds the recorded
+    /// chunks has nothing to be supplied (decision 58, finding n2).
     /// </summary>
     NoChunksWithRecordedHash,
 
