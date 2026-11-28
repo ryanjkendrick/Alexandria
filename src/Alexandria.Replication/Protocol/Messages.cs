@@ -64,7 +64,14 @@ public sealed record IncarnationsRequest(DateTimeOffset WallClock) : Replication
 
 /// <summary>Every incarnation the responder knows, of every site, with heads, adoption HLCs and fences.</summary>
 public sealed record IncarnationsAnswer(DateTimeOffset WallClock, IReadOnlyList<ReportedIncarnation> Incarnations)
-    : ReplicationMessage(WallClock);
+    : ReplicationMessage(WallClock)
+{
+    /// <summary>
+    /// The site that answers, so that a restore that holds no row of it knows which peer it asked
+    /// (decision 51, the fuzzer's e68); absent from an answer of a build that does not say it.
+    /// </summary>
+    public SiteId? Responder { get; init; }
+}
 
 /// <summary>
 /// One incarnation as a side of an exchange reports it: current with its adoption HLC, or retired

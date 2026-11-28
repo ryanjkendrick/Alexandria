@@ -39,13 +39,17 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Transactions: work on a copy of the store, commit it when the work succeeds ---------------------
 
+    /// <summary>
+    /// Runs one transaction on a copy of the store and commits it. K-2, decision 58: every transaction a site runs to its end stores the running-time counter, whether
+    /// or not it changed anything (a job that found nothing to do, a refusal recorded site-locally), unless <paramref name="storesWhen"/> says it is one that stores
+    /// nothing: a refused write, a restore's refusal step, a start's re-projection and clock acceptance. An instance that has adopted no incarnation stores nothing.
+    /// </summary>
     private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null)
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
         var logic = new SiteLogic(context, copy);
         var counterBefore = (copy.RunTimeBase, copy.AwakeAtStart);
-        var committedBefore = Fingerprint(copy);
         var stubRows = logic.HeldStubRows();
         logic.Checkpoint();
         var result = work(logic);
@@ -60,19 +64,15 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.NoteWaiting();
         logic.LearnPending();
         logic.SyncCursorTimes();
-        if (Fingerprint(copy) == committedBefore && !(storesWhen?.Invoke(result) ?? false))
+        if (!(storesWhen?.Invoke(result) ?? true) || copy.Incarnation is null || copy.NotAdopted)
         {
-            // K-2: the counter is stored with every transaction the site commits and when its service stops; a transaction that
-            // committed nothing (a refused write, an observation) stores nothing, and the counter stays as last stored.
+            // K-2: a transaction that stores nothing leaves the counter as last stored.
             (copy.RunTimeBase, copy.AwakeAtStart) = counterBefore;
         }
 
         _store.CopyFrom(copy);
         return result;
     }
-
-    private static (int Records, long OwnSequence, long Received, long Seen, int Peers, int Receipts, SiteMode Mode, RestoreStep? Step) Fingerprint(ReferenceStore store) =>
-        (store.Records.Count, store.OwnSequence, store.Cursors.Values.Sum(c => c.Received.Value), store.Peers.Values.Sum(p => p.LastSuccessAt?.UtcTicks ?? 0), store.Peers.Count, store.Receipts.Count, store.Mode, store.RestoreStep);
 
     private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
 
@@ -91,11 +91,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public Task Start()
     {
         StartService();
-        return Transact(l =>
-        {
-            l.OnStart();
-            return 0;
-        });
+        return Transact(
+            l =>
+            {
+                l.OnStart();
+                return 0;
+            },
+            storesWhen: _ => false); // K-2, decision 58: a start's re-projection and its acceptance of a clock are not jobs, and store nothing.
     }
 
     public Task Stop()
@@ -126,13 +128,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             WriteOutcome<ExpungeResult>? outcome;
             do
             {
-                outcome = await Transact(l => l.ExpungeStep(expunge, state));
+                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null); // a step that is refused stores nothing.
             }
             while (outcome is null);
             return (WriteOutcome<T>)(object)outcome;
         }
 
-        return await Transact(l => l.Write(write));
+        return await Transact(l => l.Write(write), storesWhen: o => o.Refusal is null); // K-2: a write that is refused commits nothing and stores nothing.
     }
 
     public async Task<JobReport> RunJob(SiteJob job)
@@ -161,11 +163,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
     }
 
-    public Task SetBuild(SiteBuild build) => Transact(l =>
-    {
-        l.Store.Build = build;
-        return 0;
-    });
+    public Task SetBuild(SiteBuild build) => Transact(
+        l =>
+        {
+            l.Store.Build = build;
+            return 0;
+        },
+        storesWhen: _ => false); // a build replaced, as at a start: its re-projection is not a job.
 
     // ---- One pull exchange, puller side ---------------------------------------------------------------------------
 
@@ -297,7 +301,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var json = Wire.Read(request);
         var kind = (string)json["Kind"]!;
         var answer = kind == "Pull"
-            ? await Transact(l => l.Respond(caller, json), a => (string)a["Result"]! is not ("NotRegistered" or "Deregistered")) // K-2, decision 52 (106): serving a pull records the puller's report, a site-local transaction that stores the counter.
+            ? await Transact(l => l.Respond(caller, json)) // K-2, decisions 52 (106) and 58: answering a pull records something, a refusal included, and stores the counter; serving batches and chunk sets are reads.
             : Observe(l => l.Respond(caller, json));
         return Wire.Message(answer);
     }
@@ -335,16 +339,19 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         StartService();
         _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
         var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
-        return await Transact(l => l.Restore(restore, answer, deregistered));
+        return await Transact(l => l.Restore(restore, answer, deregistered), storesWhen: StoresStep);
     }
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
         var (answer, _) = await CallIncarnations(peer);
-        return await Transact(l => l.EnableReplication(answer));
+        return await Transact(l => l.EnableReplication(answer), storesWhen: StoresStep);
     }
 
-    public Task<RestoreReport> CompleteRestore() => Transact(l => l.CompleteRestore());
+    public Task<RestoreReport> CompleteRestore() => Transact(l => l.CompleteRestore(), storesWhen: StoresStep);
+
+    /// <summary>K-2, decision 58: a restore's refusal steps store nothing.</summary>
+    private static bool StoresStep(RestoreReport report) => report.Refusal is null && report.Step != RestoreStep.PrunedHistory;
 
     public Task<SeedFile> ExportSeed() => Task.FromResult(Observe(l => l.ExportSeed().ToFile()));
 
@@ -353,7 +360,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         StartService();
         var payload = SeedPayload.FromFile(seed);
         var (answer, deregistered) = await CallIncarnations(peer);
-        return await Transact(l => l.LoadSeed(payload, answer, deregistered));
+        return await Transact(l => l.LoadSeed(payload, answer, deregistered), storesWhen: StoresStep);
     }
 
     // ---- Observations ----------------------------------------------------------------------------------------------

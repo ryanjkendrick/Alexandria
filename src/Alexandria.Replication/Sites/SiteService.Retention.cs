@@ -42,6 +42,13 @@ public sealed partial class SiteService
             pruned.AddRange(await _transactions.Run(new PruneStream(this, stream), cancellationToken));
         }
 
+        // K-2 (decision 58): a job that runs to its end commits and stores the counter, a pass with
+        // no stream to look at included.
+        if (streams.Count == 0)
+        {
+            await _transactions.Run(new CounterUpdate(c => c?.Incarnation is null ? null : c), cancellationToken);
+        }
+
         return new PruningResult(pruned);
     }
 
@@ -101,9 +108,17 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<IReadOnlyList<ChangeKey>>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (counter?.Incarnation is null || (await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+            // An instance that has adopted no incarnation runs no job (I-9). One in maintenance prunes
+            // nothing, and its pass runs to its end and commits, storing the counter (K-2; decision
+            // 58), as every pass that finds nothing to prune does.
+            if (counter?.Incarnation is null)
             {
                 return TransactionEnd<IReadOnlyList<ChangeKey>>.RolledBack([]);
+            }
+
+            if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+            {
+                return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed([], null);
             }
 
             var environment = site._environment;
@@ -115,7 +130,7 @@ public sealed partial class SiteService
             if (facts.RetiredStreamOfPeer(stream) is { } retired
                 && !(facts.ReportedApplied(retired.Peer, stream) is { } cursor && cursor >= retired.Fence))
             {
-                return TransactionEnd<IReadOnlyList<ChangeKey>>.RolledBack([]);
+                return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed([], null);
             }
 
             var buffered = (await writer.Buffer(cancellationToken)).Select(b => b.ChangeId).ToHashSet();
@@ -152,7 +167,7 @@ public sealed partial class SiteService
 
             if (pruned.Count == 0)
             {
-                return TransactionEnd<IReadOnlyList<ChangeKey>>.RolledBack([]);
+                return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed([], null);
             }
 
             await writer.PruneChanges(stream, last, cancellationToken);
@@ -173,9 +188,14 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<int>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (counter?.Incarnation is null || (await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+            if (counter?.Incarnation is null)
             {
                 return TransactionEnd<int>.RolledBack(0);
+            }
+
+            if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+            {
+                return TransactionEnd<int>.Committed(0, null);
             }
 
             var environment = site._environment;
@@ -200,7 +220,9 @@ public sealed partial class SiteService
                 removed++;
             }
 
-            return removed == 0 ? TransactionEnd<int>.RolledBack(0) : TransactionEnd<int>.Committed(removed, null);
+            // K-2 (decision 58): the pass runs to its end and commits, storing the counter, whether
+            // it removed anything or not.
+            return TransactionEnd<int>.Committed(removed, null);
         }
     }
 }
