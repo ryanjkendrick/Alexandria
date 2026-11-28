@@ -657,12 +657,17 @@ puller's request, which carries where its sender serves each stream from, as an 
 
 **As built in P0-17 (the fuzzer's eleventh round, decision 58).** What an exchange says of the
 incarnations of a site whose `Site` row is not held is kept, every report in the order it came (the
-site-local `PendingIncarnations`), and merged into the row in that order in the transaction in which
-the row arrives: at the end of every batch, and of a handshake that judged the buffer again. Before,
-it was dropped and learnt again only if another exchange came, which may never happen (I-5, K-1).
-The test host gives each instance's forgeries a sequence span of their own, by instance number, so
-that an instance restored from a backup holding a forgery is never given that forgery's coordinates
-again.
+site-local `PendingIncarnations`), and merged into the row in that order by the rule that creates
+the row, in whichever transaction applies it (a batch, a handshake, or a write that releases the row
+from the buffer). Before, it was dropped and learnt again only if another exchange came, which may
+never happen (I-5, K-1). The answer to the incarnation call names the site that answers, and every
+stop at the pruned-history check records the peer that answered, which its alert names, a restore
+that holds no peer row included (decision 51). A job that runs to its end commits and stores the
+counter whether it found anything or not, as does each step of an exchange, and a write that is not
+refused but keeps nothing stores the counter in a transaction of its own (K-2); an instance that has
+adopted no incarnation runs no job, and a responder's reads store nothing. The test host gives each
+instance's forgeries a sequence span of their own, by instance number, so that an instance restored
+from a backup holding a forgery is never given that forgery's coordinates again.
 
 ## What must exist before a test can run
 
