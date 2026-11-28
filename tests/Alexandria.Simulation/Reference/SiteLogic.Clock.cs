@@ -31,7 +31,9 @@ internal sealed partial class SiteLogic
     /// </summary>
     public GuardState Guard()
     {
-        if (Store.Awaiting)
+        // T-5, decision 58 (n87): not latched. A time that awaits corroboration refuses a write only while a write now would not accept it (a wall clock back within
+        // the bound of the last stamped HLC, or the operating system's flag); judged at every observation, not only at the next write or exchange.
+        if (Store.Awaiting && !WouldAcceptTheTimeNow())
         {
             return GuardState.Uncorroborated;
         }
@@ -98,6 +100,12 @@ internal sealed partial class SiteLogic
     private bool HasPeer() => Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered);
 
     /// <summary>
+    /// K-4, decision 48, decision 58 (c146): a restore is left with no peer only when the site holds peer rows and all are deregistered. A site that holds no peer
+    /// row asks the link its restore was given, and with the link down that is a peer out of reach (I-6).
+    /// </summary>
+    private bool LeftWithNoPeer() => Store.Peers.Count != 0 && Store.Peers.Values.All(p => p.Status == PeerStatus.Deregistered);
+
+    /// <summary>
     /// T-5: after a reboot the elapsed-time evidence is gone. A wall clock no further ahead of the last HLC
     /// than the bound is accepted; so is one further ahead when the operating system reports its clock
     /// synchronised; a site with no peer accepts it with an audit event; otherwise the time awaits
@@ -136,13 +144,15 @@ internal sealed partial class SiteLogic
     /// <summary>T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag.</summary>
     private void LookAgainAtTheTime()
     {
-        if (Store.Awaiting
-            && ((Store.LastStamped is { } last && WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds)
-                || Context.Sources.Synchronisation.IsSynchronised))
+        if (Store.Awaiting && WouldAcceptTheTimeNow())
         {
             Accept();
         }
     }
+
+    /// <summary>T-5: a wall clock back within the bound of the last stamped HLC, or the operating system's flag, accepts an awaiting time.</summary>
+    private bool WouldAcceptTheTimeNow() =>
+        (Store.LastStamped is { } last && WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds) || Context.Sources.Synchronisation.IsSynchronised;
 
     /// <summary>The refusal of a write that the clock, a fence or an unfinished restore forbids, or null.</summary>
     public Refusal? ReadOnlyRefusal(bool lookAgain = true, bool replayingMayWrite = false)
