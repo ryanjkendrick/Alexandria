@@ -14,14 +14,15 @@ namespace Alexandria.Fuzzing;
 public sealed class FixedSeedRuns : IAsyncLifetime
 {
     /// <summary>
-    /// The core seeds of the suite, with the weights below (the shapes family of macros included), chosen
-    /// again in round eight from the histories of 1 to 150 that run clean against both implementations
-    /// with nothing excused: the fewest, cheapest first, that reach between them every counter of the
-    /// gate's list a clean history reaches (every step of D-4, every case of D-7, every reason for
-    /// buffering, every branch of X-2), every mode of restore, seeds, backups of every age and the jobs
-    /// after them. docs/implementation/fuzzer.md says which holds what.
+    /// The core seeds of the suite, with the weights below (every family, both families of macros and the
+    /// world whose sites are not registered included), chosen again in round twelve from the histories of 1
+    /// to 150 that run clean against both implementations with nothing excused: the fewest, cheapest first,
+    /// that reach between them every counter a clean history reaches (every step of D-4, every case of D-7,
+    /// every reason for buffering, every branch of X-2, every alert of the gate but one), every mode of
+    /// restore, seeds, backups of every age and the jobs after them. docs/implementation/fuzzer.md says
+    /// which holds what.
     /// </summary>
-    public static readonly ulong[] Seeds = [108, 130, 139, 115, 37, 41, 13, 110, 87, 106, 96, 35, 10, 116, 94, 25, 134, 86, 45, 85, 15];
+    public static readonly ulong[] Seeds = [143, 77, 148, 91, 95, 89, 31, 135, 33, 108, 75, 13, 72, 63, 12, 73, 30, 37, 47, 32, 56];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
@@ -29,7 +30,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// </summary>
     public static readonly ulong[] ExtendedSeeds = [90, 265];
 
-    public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20, MoreShapes = 0, Unregistered = 0 };
+    public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
     public Dictionary<ulong, RunReport> Reports { get; } = [];
 
