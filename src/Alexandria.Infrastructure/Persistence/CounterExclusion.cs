@@ -31,4 +31,12 @@ internal static class CounterExclusion
     /// <summary>The retryable error for a provider's lock timeout.</summary>
     public static CounterUnavailableException Unavailable(Exception timeout) =>
         new("The counter could not be taken within the lock timeout; the write kept nothing and took no sequence, and may be tried again.", timeout);
+
+    /// <summary>The retryable error for a transaction the server rolled back to break a deadlock or because it could not serialise it.</summary>
+    public static CounterUnavailableException RolledBack(Exception rollback) =>
+        new("The database rolled the write's transaction back, to break a deadlock or because it could not serialise it; the write kept nothing and took no sequence, and may be tried again.", rollback);
+
+    /// <summary>The retryable error for a site's first write that met another writer's at the same moment.</summary>
+    public static CounterUnavailableException MadeMeanwhile(Exception conflict) =>
+        new("The write found no counter, and another writer made the site's first rows at the same moment; the write kept nothing and took no sequence, and tried again finds the counter.", conflict);
 }
