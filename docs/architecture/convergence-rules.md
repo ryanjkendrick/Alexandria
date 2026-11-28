@@ -70,15 +70,17 @@ which each creator computes independently, are such a field. One site can also c
 under two of its incarnations, as when a restored site creates again what its earlier incarnation
 created after the backup: between two creations from one site, the one with the lowest HLC wins.
 
-**N-3. Rows record origin coordinates.** Every replicated row created by a change of its own
-records the coordinates of that change. Rows published as a set, the chunks of a generation and the
-vectors of an embedding set, share the coordinates recorded for the set. The `ProjectId` register
-of a page or document also records the coordinates of the write it holds (`ProjectIdOrigin`), not
-of the write last applied, because only that converges. A row with a derived identifier that two
-sites, or two incarnations of one site, created records the coordinates of the creation that wins
-under its rule: the origin site of the source for a generation or a vector (G-3, G-4), otherwise
-the lowest site id and then the lowest HLC (N-2). Both sites therefore record the same
-coordinates, whichever creation each saw first.
+**N-3. Rows record origin coordinates.** Every replicated row created by a change of its own records
+the coordinates of that change. Rows published as a set, the chunks of a generation and the vectors
+of an embedding set, share the coordinates recorded for the set. The `ProjectId` register of a page
+or document also records the coordinates of the write it holds (`ProjectIdOrigin`), not of the write
+last applied, because only that converges. A row with a derived identifier that two sites, or two
+incarnations of one site, created records the coordinates of the creation that wins under its rule:
+the origin site of the source for a generation or a vector (G-3, G-4), otherwise the lowest site id
+and then the lowest HLC (N-2). Both sites therefore record the same coordinates, whichever creation
+each saw first. A setting's row is such a row: a creation that comes before every creation of it
+already held moves the recorded coordinates, and so has changed the row, though the value written
+under the higher HLC stands.
 
 **N-4. Nothing refers to a change identifier.** No dependency, projection or rule names a change
 or needs the change log to be evaluated. Seeds carry no log and the log is pruned, so a rule over
@@ -262,10 +264,12 @@ incoming one comes from an exchange: each side of an exchange tells the other it
 incarnation with its adoption HLC, and its retired map with the fences. A site merges what an
 exchange says of a site's incarnations only into a `Site` row it holds, whichever side of the
 exchange it is on: until that row arrives, as its site's own first change (I-9), it knows no
-incarnation of that site (K-1). Afterwards at most one candidate remains, and every other is in the
-retired map. When none remains, as when a request retires a site's incarnation before the site's new
-one is known, no incarnation of that site is current until an update brings one; the `Site` row goes
-on showing the incarnation it showed last, which the retired map holds.
+incarnation of that site (K-1). What exchanges say of that site meanwhile is kept, every report in
+the order it came, and merged in that order by whichever transaction applies the row; it does not
+wait for another exchange, which may never come. Afterwards at most one candidate remains, and every
+other is in the retired map. When none remains, as when a request retires a site's incarnation
+before the site's new one is known, no incarnation of that site is current until an update brings
+one; the `Site` row goes on showing the incarnation it showed last, which the retired map holds.
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
@@ -294,15 +298,20 @@ mark: what lies between the peer's head and a fence was never reported before it
 (I-8), and a mark set there could never be reached. Fence and mark are kept apart from the cursor,
 so that a stream the peer holds further than the loaded rows is pulled from the cursor before the
 site opens. A responder serves every stream it holds, whoever its origin: that is what makes a
-site's own retired streams reachable. It serves a stream only from where it holds it without a gap
-(K-1): a request from below its lowest row is answered with nothing, and the handshake reports where
-each stream is served from, so that a puller which needs what was pruned learns it from the
-pruned-history check and is never sent changes across a gap. A request says the same of its sender,
-and the report counts wherever it arrived (K-1): a responder that needs what its puller has pruned
-learns it from the puller's request, and need not wait until a pull of its own is answered. A
-restore whose peer has pruned, since the check at its adoption, what its replay still needs stops at
-that check and is seeded; it does not replay for good. It is not forwarding between three live
-sites, which is out of scope.
+site's own retired streams reachable. A puller takes the streams a responder reports in ascending
+order of site identifier, then of incarnation identifier, each to its extent, and a restore's replay
+takes them in the same order: what a change finds when it joins depends on the order, so the order
+is fixed. It serves a stream only from where it holds it without a gap (K-1): a request from below
+its lowest row is answered with nothing, and the handshake reports where each stream is served from,
+so that a puller which needs what was pruned learns it from the pruned-history check and is never
+sent changes across a gap. A request says the same of its sender, and the report counts wherever it
+arrived (K-1): a responder that needs what its puller has pruned learns it from the puller's
+request, and need not wait until a pull of its own is answered. A restore whose peer has pruned,
+since the check at its adoption, what its replay still needs stops at that check and is seeded; it
+does not replay for good. The check is made at every handshake and the restore stops at the
+handshake that shows it, not when it is next completed. Where the same handshake shows the instance
+retired, pruned history is the end that is shown, since a seed answers both; the retirement is
+reported beside it. It is not forwarding between three live sites, which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -1104,18 +1113,18 @@ after a stop a site waits up to one more such time before it treats its origin a
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
 revision current again) compares its output hash with the row's. If they are equal it stores the
-chunks. If they differ it stores nothing under that generation and asks its peer for the
-generation's chunk set, which the peer serves only if what it holds matches the row's hash. If no
-site can supply chunks with the recorded hash, which a site knows only once its own derivation has
-given another hash and its peer, asked, has not supplied them, the source has no active generation
-of that identity, an alert names it, and the remedy is the one G-3 already calls for: the extraction
-difference is fixed and the tool-chain version raised, which gives a new generation identifier that
-every site derives afresh. Until then a cut-over waits for the source as for any embeddable one
-(G-5), and the alert is what tells an administrator why. A site never holds chunks of one text under
-a row that records another, and never applies vectors to chunks it does not hold (D-4). None of this
-overrides G-3: the origin site of a source publishes its own derivation even when a row from another
-site is already there, its publication replaces that one, and it stores its chunks under the hash
-the row then records.
+chunks. If they differ it stores nothing under that generation and, unless it still holds chunks
+under the recorded hash, asks its peer for the generation's chunk set, which the peer serves only if
+what it holds matches the row's hash. If no site can supply chunks with the recorded hash, which a
+site knows only once it holds none itself, its own derivation has given another hash and its peer,
+asked, has not supplied them, the source has no active generation of that identity, an alert names
+it, and the remedy is the one G-3 already calls for: the extraction difference is fixed and the
+tool-chain version raised, which gives a new generation identifier that every site derives afresh.
+Until then a cut-over waits for the source as for any embeddable one (G-5), and the alert is what
+tells an administrator why. A site never holds chunks of one text under a row that records another,
+and never applies vectors to chunks it does not hold (D-4). None of this overrides G-3: the origin
+site of a source publishes its own derivation even when a row from another site is already there,
+its publication replaces that one, and it stores its chunks under the hash the row then records.
 
 ## Retention and removal
 
@@ -1182,7 +1191,11 @@ K-3, G-6), the minimum age must have passed on both of these:
   yet to reach. The counter is stored with every transaction the site commits, the site-local ones
   included (recording a peer's report when a pull is served is one), and when its service stops, and
   a backup holds it as last stored: time a site ran without committing anything before a backup is
-  not counted after a restore, which delays removals and hastens none.
+  not counted after a restore, which delays removals and hastens none. A job that runs to its end
+  commits, whether it found anything to do or nothing, and so does each step of an exchange that
+  records anything, a refusal included; a write that is not refused but keeps nothing stores the
+  counter in a transaction of its own. A refused write stores nothing, nor does a read served to a
+  peer, nor an instance that has adopted no incarnation.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -1237,8 +1250,10 @@ completes. The other way round, a restore or a seed load asks nothing of a peer 
 rows hold deregistered, and takes no mark from its answer: what the loaded rows themselves hold of a
 stream is its mark still (I-7), and is reached at once. For the load that site is not a peer, since
 the loaded site will pull nothing from it and a mark taken from its answer could never be reached. A
-site so left with no peer restores as a site with no peer does. Registering a peer makes it enabled.
-A site with no peer has no acknowledgement to wait for, and only the age conditions apply.
+site so left with no peer restores as a site with no peer does. A site that holds no peer row at all
+is not so left: it asks the peer its restore was pointed at, and while that peer is out of reach its
+mark is pending (I-6). Registering a peer makes it enabled. A site with no peer has no
+acknowledgement to wait for, and only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
@@ -1246,12 +1261,14 @@ is filled. The seeded site's retention therefore waits for its exporter from the
 site is not a site with no peer, as it would otherwise be until an operator registered one. A
 request to register a peer that is registered already is refused as invalid.
 
-Every replication request from a site that was never registered is refused as not registered,
-the read-only incarnation call included; a deregistered site gets the refusal above, which is
-distinct. A site that is loading a seed or restoring treats "not registered" as a peer it cannot
-reach (I-6). A running site that receives it does the same for that exchange and raises an
-alert, and does not fence itself: the other site has not registered it yet, which is a state of
-configuration and not a fault.
+Every replication request from a site that was never registered is refused as not registered, the
+read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
+A site that is loading a seed or restoring treats "not registered" as a peer it cannot reach (I-6).
+A running site that receives it does the same for that exchange and raises an alert, and does not
+fence itself: the other site has not registered it yet, which is a state of configuration and not a
+fault. The alert ends only at an answer credited to the peer's current incarnation (K-1): an
+exchange answered by an old instance of the peer says nothing of whether the current one has
+registered this site.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
