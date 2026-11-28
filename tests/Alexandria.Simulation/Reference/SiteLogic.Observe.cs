@@ -184,13 +184,17 @@ internal sealed partial class SiteLogic
         var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
             && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
             && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
-        if (waiters.Count != 0)
+        // D-10, decision 56 (141): every report of D-10 has one shape. One alert for each origin of the waiting changes, naming that origin; its subjects are the missing
+        // identifiers those changes wait for, all of them; its changes are the waiting changes and each buffered purge that names one of those identifiers.
+        foreach (var byOrigin in waiters.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
         {
-            var named = unknownPurges.Where(p => waiters.Any(w => Recomputation.MissingDependencies(w.Envelope, existing).Contains(p.Envelope.Entity))).ToList();
+            var missing = byOrigin.SelectMany(w => Recomputation.MissingDependencies(w.Envelope, existing)).ToHashSet();
+            var named = unknownPurges.Where(p => missing.Contains(p.Envelope.Entity)).ToList();
             yield return new Alert(AlertKind.WaitingForUnknownPurge, true)
             {
-                Subjects = new ValueSet<EntityRef>(named.Select(p => p.Envelope.Entity)),
-                Changes = new ValueSet<ChangeRef>(waiters.Select(Ref).Concat(named.Select(Ref))),
+                Origin = byOrigin.Key,
+                Subjects = new ValueSet<EntityRef>(missing),
+                Changes = new ValueSet<ChangeRef>(byOrigin.Select(Ref).Concat(named.Select(Ref))),
             };
         }
     }
@@ -282,10 +286,11 @@ internal sealed partial class SiteLogic
         var unknown = buffered.Where(r => !r.Deferred && Recomputation.IsUnknown(r, Build)).ToList();
         if (unknown.Count != 0)
         {
-            // X-2, D-10: a stub whose scope a purge buffered as unknown names is reported with that purge.
-            var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).Select(r => r.Envelope.Entity).ToHashSet();
-            var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(purgesWaiting.Contains));
-            var redacted = RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(purgesWaiting.Contains)).ToList(); // D-10: a redaction no expunge yet accounts for is reported with the purge that waits.
+            // X-2, D-10, decision 56 (136): a stub whose scope a purge buffered as unknown names, and a message held redacted that drew on an entity it names, join that purge's
+            // alert only once the bound has passed, as they would start their own alert; until then nothing is owed about them.
+            var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+            var stubs = StubsNaming(purgesWaiting);
+            var redacted = RedactedNaming(purgesWaiting).ToList();
             alerts.Add(new Alert(AlertKind.BufferedUnknown, true)
             {
                 Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!)).Select(Ref)),

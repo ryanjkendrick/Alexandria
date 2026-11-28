@@ -50,7 +50,7 @@ public sealed partial class SiteService
                     RestorePhase = state?.RestorePhase,
                     PrunedHistory = state?.PrunedHistory ?? false,
                     HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
-                    Alerts = SiteRules.AlertOf(readOnly) is { } alert ? [alert] : [],
+                    Alerts = [.. RefusalAlerts(counter, state, peers, readOnly)],
                 };
             },
             cancellationToken);
@@ -81,11 +81,9 @@ public sealed partial class SiteService
                 var cursors = await reader.Cursors(cancellationToken);
                 var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
-                var readOnly = SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced));
-                if (readOnly is { } refusing)
-                {
-                    alerts.Add(new SiteAlert(refusing));
-                }
+                var readOnlyCause = ReadOnlyNow(counter, state, peers, fenced);
+                var readOnly = SiteRules.AlertOf(readOnlyCause);
+                alerts.AddRange(RefusalAlerts(counter, state, peers, readOnlyCause).Select(kind => new SiteAlert(kind)));
 
                 // The guard's own alert stands at an instance whose writes are refused first for
                 // something else, in maintenance for its replay or fenced, as at any other (T-5;
@@ -391,6 +389,28 @@ public sealed partial class SiteService
         }
 
         return buffered;
+    }
+
+    /// <summary>
+    /// The alerts of the reason a write now would be refused, and beside it the alert of a refusal
+    /// as deregistered (K-4): an alert states a condition, not the reason a write is refused, so that
+    /// one stands at an instance that has an incarnation and is not in maintenance for as long as its
+    /// peer's last answer was that refusal, whatever else refuses its writes; an instance already
+    /// retired shows it beside its own (decision 57, the fuzzer's 145). An instance in maintenance
+    /// shows none until it opens, as K-4 has it.
+    /// </summary>
+    private static IEnumerable<SiteAlertKind> RefusalAlerts(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, ReadOnlyCause? readOnly)
+    {
+        if (SiteRules.AlertOf(readOnly) is { } refusing)
+        {
+            yield return refusing;
+        }
+
+        if (readOnly != ReadOnlyCause.DeregisteredByPeer && counter?.Incarnation is not null
+            && state?.Mode != ServiceMode.Maintenance && SiteRules.IsDeregistered(peers))
+        {
+            yield return SiteAlertKind.DeregisteredByPeer;
+        }
     }
 
     /// <summary>

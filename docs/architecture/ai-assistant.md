@@ -197,15 +197,18 @@ spaces"); that check, not the device type, decides whether the vectors are compa
 
 | Device | Throughput (300M to 600M model, 500-token chunks, order of magnitude) | When to use |
 |--------|------------------------------------------------------------------------|-------------|
-| Discrete GPU | Roughly 50 to 250 chunks per second on one RTX 3080 depending on model size | Initial ingestion of a large corpus, embedding-space migration. The **initial-ingestion layout** borrows one discrete GPU for embeddings until the backlog is cleared |
+| Discrete GPU | Roughly 50 to 250 chunks per second on one RTX 3080 depending on model size | Initial ingestion of a large corpus, embedding-space migration. The **initial-ingestion layout** borrows one discrete GPU for embeddings until the backlog is cleared. On a host with one card, the reference machine included, that is the only card, and the chat instance is stopped for as long |
 | CPU (**default**) | One to a few chunks per second, thread-capped (an unverified estimate; an i9 with AVX2 and a 100M to 300M model may do considerably better, and the figure is measured in phase 2) | Steady-state ingestion of edits and uploads on any machine; the default because it needs no driver, is always present, and keeps every GPU free for chat. Also the natural home for the small instance that keeps the **active** space answering queries during a migration |
-| Integrated GPU (Vulkan) | Likely one to five chunks per second, in the CPU's range; shares system memory | Opt-in after measurement. Not all parts have one (F-suffix i9 parts do not), boards often disable it when a discrete card is fitted, server operating systems may lack a driver, and the Vulkan backend hides integrated GPUs by default when a discrete GPU exists. Its benefit is isolation from the web process's CPU time, not speed |
+| Integrated GPU (Vulkan) | Likely one to five chunks per second, in the CPU's range; shares system memory | Opt-in after measurement. Not all parts have one (F-suffix i9 parts do not; the reference machine's i9-10850K does), boards often disable it when a discrete card is fitted, server operating systems may lack a driver, and the Vulkan backend hides integrated GPUs by default when a discrete GPU exists. Its benefit is isolation from the web process's CPU time, not speed |
 | NPU | Expected between CPU and discrete GPU at low power | **Planned, not in version 1.** A second instance kind running an ONNX export of the embedding model through ONNX Runtime (MIT) with the vendor's execution provider. It serves a space only if it passes the same probe-vector check, which is the general equivalence mechanism. Vendor execution provider libraries carry their own licences and drivers and are checked against the dependency policy before any is bundled. The reference hardware has no NPU. |
 
 At the design point of one million chunks, CPU embedding takes days to weeks, so a deployment with
 a large existing corpus uses the initial-ingestion layout (a discrete GPU for embeddings) until
 the backlog clears, then returns to the steady-state layout; the dashboard shows the estimated
-completion time and recommends the switch.
+completion time and recommends the switch. On a host with a single card the switch takes the
+assistant out of service at that site until it is switched back, and the screen says so before
+the operator confirms. Pages, uploads and full-text search are unaffected, and the alternative
+is to stay on the CPU and wait. An embedding-space migration is the same choice.
 
 ### Model registry and "bring your own model"
 
@@ -594,8 +597,9 @@ rewording a paragraph or drafting a script. See
   and times out like any other request. A stream that has started is not interrupted, so a
   document question can wait behind general answers for as long as one answer of the maximum
   length takes to generate; the per-principal caps do not shorten that, since several users can
-  hold every slot between them. Where a profile has **one slot** at a site, as the large profile
-  of the Size layout does, a single general answer holds back every document question for that
+  hold every slot between them. Where a profile has **one slot** at a site, as the long-context
+  profile of the reference machine and the large profile of the dual-card Size layout do, a
+  single general answer holds back every document question for that
   profile, and the admin screen warns when such a profile is listed. Phase 2 measures the wait.
   If it matters, the remedy is per instance, as admission is: an instance with two or more slots
   keeps one that general chat may not take, and an instance with one slot does not serve general
@@ -652,17 +656,19 @@ rewording a paragraph or drafting a script. See
 
 The single source of truth for profiles, model size classes and VRAM arithmetic is
 [deployment-and-hardware.md](deployment-and-hardware.md#hardware-profiles). In summary, the
-reference target (two 10 GB GPUs) ships with three named layouts, switchable from the admin UI
-without redeploying: **Throughput** (default), two instances of the standard 12B-class chat
-profile, one per discrete GPU, with a quantised KV cache, and embeddings on the CPU; **Size**, one
-instance of a larger profile, or of a **separate long-context profile** of the standard model,
-split across both discrete GPUs, embeddings on the CPU; and **Initial ingestion**, one chat
-instance on one GPU and embeddings on the other until a large backlog is cleared. A layout that
+reference target (one 10 GB GPU) ships with three named layouts, switchable from the admin UI
+without redeploying: **Standard** (default), one instance of the standard 12B-class chat
+profile with two slots and a quantised KV cache, and embeddings on the CPU; **Long context**,
+one instance of a **separate long-context profile** of the standard model with a single slot,
+embeddings on the CPU; and **Initial ingestion**, the embedding model on the GPU and no chat
+instance until a large backlog is cleared. A host with two such cards has the Throughput and
+Size layouts of the same table, which no available machine has measured. A layout that
 serves a different profile from the one it replaces changes what projects and conversations can
 use: the layout-switch screen lists the project allow-lists and conversation defaults that name a
-profile the new layout no longer serves and offers to add the new profile to them, or to keep one
-instance of the old profile. The integrated GPU is an opt-in embedding device after measurement.
-Figures for Gemma 4 specifically are unverified until measured on the target hardware.
+profile the new layout no longer serves and offers to add the new profile to them, or, where the
+host has a card to spare, to keep one instance of the old profile. The integrated GPU is an
+opt-in embedding device after measurement. Figures for Gemma 4 specifically are unverified until
+measured on the target hardware.
 
 Suggested models and their licences are listed in
 [third-party-dependencies.md](third-party-dependencies.md#model-licences). The registry does not
