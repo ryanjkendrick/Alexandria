@@ -333,8 +333,20 @@ has caught up on B's stream. Rules D-1 to D-10 in
   one such transaction. A transaction that loses a deadlock is retried, and the key is the
   two-integer form with a namespace of its own, apart from the start-up lock of ADR-0001, so that
   a collision of hashed keys costs a wait and nothing else. SQLite has one writer and needs none
-  of this. The cost of the locks, and that deadlock detection covers them, are measured in
-  phase 0.
+  of this.
+
+  **As built in phase 0, the counter is the purge lock, on both databases.** The engine of
+  phase 0 writes every domain row of a write under the counter: no write does anything before
+  it takes it. A purge and every other write therefore exclude one another through the one
+  lock, a writer reads the purge set in a statement issued after the lock is granted, at read
+  committed, and no advisory lock is taken. The counter is the first lock every writer takes,
+  so writers cannot deadlock with one another. That is correct, and it is what phase 0 proves
+  on PostgreSQL. It is not the shape described above and under "Sequence and HLC allocation":
+  the counter is held across a write's domain rows, a publication's chunks included, and not
+  as briefly as possible, and the load figures of phase 0 are figures of that. Moving a
+  write's bulk rows before the counter is what needs the advisory locks, their order and the
+  retry of a transaction that loses a deadlock; it is decided after phase 0, on the figures
+  from the intended database host.
 - **What a writer does when the check fails.** A replicated change is the no-op of X-2. A local
   write is refused and its transaction rolled back, so no domain row it wrote is kept; a job
   records its outcome in a transaction of its own. An editor is told the page was permanently

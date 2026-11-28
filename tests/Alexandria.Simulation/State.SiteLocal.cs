@@ -43,7 +43,13 @@ public sealed record ReplicationState(
     /// <summary>Where a restore or seed state machine stands, while one is in progress or after it ended.</summary>
     public RestoreStep? RestoreStep { get; init; }
 
-    /// <summary>The high-water mark a restore's replay drains to, captured when the replay began.</summary>
+    /// <summary>
+    /// The high-water mark a restore's replay drains to, captured when the replay began. While the mark
+    /// is pending because the peer was out of reach (I-6) it shows nothing; it shows the mark once
+    /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66). Once the peer
+    /// answers, the marks are what its answer said, whether or not the same answer retires the instance's
+    /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
+    /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }
 
@@ -65,6 +71,10 @@ public enum SiteMode
 /// reports it, which the site reads only while a time awaits corroboration (T-5), and the
 /// wall-clock and suspend-counting readings taken at the last corroboration: a first start, a time
 /// accepted after a reboot, or an exchange whose peer's clock agreed (T-5, T-8; rulings Q5, M4).
+/// The running-time counter is stored with every transaction the site commits and when its service
+/// stops, and a backup holds it as last stored: time a site ran without committing anything before a
+/// backup is not counted after a restore, which delays removals and loses nothing, and no reading the
+/// restored site holds exceeds its counter (K-2; ruling of P0-17, finding 72).
 /// </summary>
 public sealed record ClockReadings(
     DateTimeOffset WallClock,
@@ -102,6 +112,10 @@ public sealed record StreamCursor(Sequence Received, Sequence Applied);
 /// </summary>
 public sealed record BufferEntry(ChangeRef Change, ChangeType Type, BufferReason Reason, DateTimeOffset ReceivedAt, RunningTime ReceivedRunTime)
 {
+    /// <summary>
+    /// What the change waits for. A change buffered as unknown (D-9, step 3) or for skew (T-4, step 2) has not been judged for dependencies (step 4) and lists none: a build that cannot read an
+    /// operation cannot know what it depends on (decision 55, finding 126).
+    /// </summary>
     public ValueSet<EntityRef> MissingDependencies { get; init; } = ValueSet<EntityRef>.Empty;
 }
 
@@ -151,7 +165,12 @@ public sealed record DerivedDataState
 
     public ValueMap<ChunkInSpace, EmbeddingView> Embeddings { get; init; } = ValueMap<ChunkInSpace, EmbeddingView>.Empty;
 
-    /// <summary>Per source and space: the semantically active generation here (P-8, G-6).</summary>
+    /// <summary>
+    /// Per source and space: the semantically active generation here (P-8, G-6), over the spaces this site serves only. Selection and keeping are two things: a site that has
+    /// not yet been told what it serves has no semantically active generation and offers nothing to a semantic search, while it removes nothing on the ground of what it
+    /// serves (decision 44), so the chunks and vectors its seed carried stay until it is told (decision 53, finding 114). A generation is semantically active in a space only while its source is
+    /// embeddable there (G-5), whether or not the reconciler has yet removed its vectors (decision 55, finding 129).
+    /// </summary>
     public ValueMap<SourceInSpace, EntityRef> SemanticallyActive { get; init; } = ValueMap<SourceInSpace, EntityRef>.Empty;
 
     /// <summary>What the reconciler has queued for local embedding (G-7).</summary>
@@ -164,6 +183,11 @@ public sealed record DerivedDataState
     public ValueMap<EntityId, SpaceAtSite> Spaces { get; init; } = ValueMap<EntityId, SpaceAtSite>.Empty;
 }
 
+/// <summary>
+/// A generation held at a site. <paramref name="FullTextIndexed"/>: a generation has full-text entries at a site exactly when it is the lexically active generation (P-8) of a
+/// source that is current and live and the site holds its chunks (G-6's first sentence). What a site may keep beyond that is rows, such as the chunks of a deleted page's
+/// current revision while the page is held; the full-text index is what search reads, and a deleted page is not found by search (decision 53, finding 116).
+/// </summary>
 public sealed record HeldGeneration(EntityRef Generation, bool ChunksPresent, bool FullTextIndexed)
 {
     /// <summary>The hash of the chunks held, when they are.</summary>
@@ -193,7 +217,17 @@ public readonly record struct ChunkInSpace(EntityId Chunk, EntityRef Space) : IC
     }
 }
 
-/// <summary>One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060).</summary>
+/// <summary>
+/// One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060). The reference of an <c>Embedding</c> row's removal is derived by each implementation
+/// from the chunk and the space, since an embedding has no identifier of its own (it is keyed by both): it is not compared across implementations, and a test compares the kind of
+/// the row, the cause and the number of removals (decision 53, finding 117). A record of removals names rows the instance held: a stub row of a purged revision, removed by the purge of its page
+/// at the exporter before a seed was taken, never reaches the seeded site, which records no removal for it (decision 55, finding 124).
+/// The record names rows that leave a site: replaced is not removed (decision 54, finding 123). A derived row rewritten under its own identifier has not left: a chunk at an ordinal
+/// the winning text also has (a chunk's identifier is its generation and ordinal, G-1), or a vector for the same chunk and space (G-4). When a generation's text is replaced (G-3), by a
+/// publication received or by a local one, each chunk at an ordinal the winner lacks is removed and recorded, each chunk at an ordinal the winner has is rewritten and records nothing,
+/// and each vector of the losing text is discarded and recorded, all as derived rows. Each removal is recorded as it happens, so a row that is written again under the same identifier and
+/// leaves again is recorded twice.
+/// </summary>
 public sealed record RowRemoval(string Table, RemovalKind Cause)
 {
     public EntityRef? Row { get; init; }

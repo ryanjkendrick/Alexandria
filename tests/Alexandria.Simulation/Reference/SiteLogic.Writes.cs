@@ -26,6 +26,9 @@ internal sealed partial class SiteLogic
 
         public Hlc Hlc { get; } = hlc;
 
+        /// <summary>The changes of the transaction carry no actor (an initialisation).</summary>
+        public bool NoActor { get; init; }
+
         public IReadOnlyList<ChangeRef> Changes => _changes;
 
         public ChangeRef Add(
@@ -39,13 +42,15 @@ internal sealed partial class SiteLogic
             PurgeFields? purge = null,
             bool noActor = false)
         {
-            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], noActor ? null : actor.Id, graph, purge);
+            var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], noActor || NoActor ? null : actor.Id, graph, purge);
             _changes.Add(change);
             return change;
         }
 
         public WriteOutcome<T> Done<T>(T result) => new(result, null, new ValueList<ChangeRef>(_changes)) { Hlc = Hlc };
     }
+
+    private static WriteOutcome<Done> NothingWritten() => new(default(Done), null, ValueList<ChangeRef>.Empty);
 
     private static WriteOutcome<T> Refused<T>(RefusalKind kind) => new(default, new Refusal(kind), ValueList<ChangeRef>.Empty);
 
@@ -168,6 +173,11 @@ internal sealed partial class SiteLogic
             body["IsArchived"] = write.IsArchived.Value;
         }
 
+        if (body.Count == 0)
+        {
+            return NothingWritten(); // decision 47: an update that sets no field changes nothing and writes nothing.
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(EntityKind.Project, write.Project.Id, OperationKind.Update, body, scope: [write.Project]);
         return tx.Done(default(Done));
@@ -245,6 +255,11 @@ internal sealed partial class SiteLogic
             dependencies.AddRange(write.RequestedParent.Value is { } requested ? [requested] : []);
         }
 
+        if (body.Count == 0)
+        {
+            return NothingWritten();
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(EntityKind.Page, write.Page.Id, OperationKind.Update, body, dependencies, [write.Page]);
         return tx.Done(default(Done));
@@ -291,6 +306,11 @@ internal sealed partial class SiteLogic
             body["FolderPath"] = write.FolderPath.Value;
         }
 
+        if (body.Count == 0)
+        {
+            return NothingWritten();
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(EntityKind.Document, write.Document.Id, OperationKind.Update, body, scope: [write.Document]);
         return tx.Done(default(Done));
@@ -305,7 +325,7 @@ internal sealed partial class SiteLogic
             foreach (var child in seen.Rows.Pages.Values
                 .Where(p => seen.Projections.Tree[p.Page.Id].Parent is { } at && at.Id == parent)
                 .OrderBy(p => p.Position.Value, StringComparer.Ordinal)
-                .ThenBy(p => p.Page.Id))
+                .ThenBy(p => p.Page.Id, IdentifierOrder.Entities))
             {
                 result.Add(child.Page.Id);
                 Walk(child.Page.Id);
@@ -590,6 +610,11 @@ internal sealed partial class SiteLogic
             body["IsDisabled"] = write.IsDisabled.Value;
         }
 
+        if (body.Count == 0)
+        {
+            return NothingWritten();
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(EntityKind.Principal, write.Principal.Id, OperationKind.Update, body);
         return tx.Done(default(Done));
@@ -633,6 +658,11 @@ internal sealed partial class SiteLogic
             body["MustChangePassword"] = write.MustChangePassword.Value;
         }
 
+        if (exists && !write.Password.IsSet && !write.IsEnabled.IsSet && !write.IsBreakGlass.IsSet && !write.MustChangePassword.IsSet)
+        {
+            return NothingWritten(); // the creation of the credential with its defaults is not an empty update; an update that sets no field is.
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(EntityKind.LocalCredential, write.Principal.Id, exists ? OperationKind.Update : OperationKind.Create, body, [write.Principal]);
         return tx.Done(default(Done));
@@ -651,15 +681,15 @@ internal sealed partial class SiteLogic
 
         (EntityKind Kind, EntityId Id, EntityRef Subject, EntityRef? Object, string Field, JsonNode Value, EntityRef[] Scope)? relation = write.Relation switch
         {
-            Relation.ProjectMembership r when Has(r.Project) && Has(r.Principal) =>
+            Relation.ProjectMembership r when Has(r.Project) && Has(r.Principal) && !ProjectIsDeleted(seen, r.Project) =>
                 (EntityKind.ProjectMembership, RowIds.Relation("ProjectMembership", Payload.Ref(r.Project), Payload.Ref(r.Principal)), r.Project, r.Principal, "Role", r.Role.ToString(), [r.Project]),
             Relation.LocalGroupMembership r when Has(r.Group) && Has(r.Member) && !IsDirectoryPrincipal(r.Group.Id) =>
                 (EntityKind.LocalGroupMembership, RowIds.Relation("LocalGroupMembership", Payload.Ref(r.Group), Payload.Ref(r.Member)), r.Group, r.Member, "Flag", r.IsMember, []),
-            Relation.LabelAssignment r when Has(r.Label) && Has(r.Target) && ProjectOf(seen, r.Target) is not null =>
+            Relation.LabelAssignment r when Has(r.Label) && Has(r.Target) && ProjectOf(seen, r.Target) is { } home && !ProjectIsDeleted(seen, home) =>
                 (EntityKind.LabelAssignment, RowIds.Relation("LabelAssignment", Payload.Ref(r.Label), Payload.Ref(r.Target)), r.Label, r.Target, "Flag", r.IsAssigned, [r.Target]),
             Relation.RoleAssignment r when Has(r.Subject) =>
                 (EntityKind.RoleAssignment, RowIds.Relation("RoleAssignment", Payload.Ref(r.Subject), r.Role.ToString()), r.Subject, null, "Flag", r.IsRevoked, []),
-            Relation.ProjectModelPolicyEntry r when Has(r.Project) && Has(r.Profile) =>
+            Relation.ProjectModelPolicyEntry r when Has(r.Project) && Has(r.Profile) && !ProjectIsDeleted(seen, r.Project) =>
                 (EntityKind.ProjectModelPolicyEntry, RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(r.Project), Payload.Ref(r.Profile)), r.Project, r.Profile, "Flag", r.IsAllowed, [r.Project]),
             Relation.ModelProfileAccessEntry r when Has(r.Profile) && Has(r.Principal) =>
                 (EntityKind.ModelProfileAccessEntry, RowIds.Relation("ModelProfileAccessEntry", Payload.Ref(r.Profile), Payload.Ref(r.Principal)), r.Profile, r.Principal, "Flag", r.IsAllowed, []),
@@ -732,6 +762,14 @@ internal sealed partial class SiteLogic
 
     private WriteOutcome<EntityRef> CreateConversation(CreateConversation write)
     {
+        // D-1: a local write that names an entity the site does not hold, and has not purged, is refused as invalid.
+        var held = Recomputation.ExistingInRows(Rows());
+        var gone = PurgedNow();
+        if (write.ProjectScope is { } scope && scope.Any(p => !held.Contains(p) && !gone.Contains(p)))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
         var tx = Begin(write.Actor);
         var id = NewId();
         var conversation = new EntityRef(EntityKind.Conversation, id);
@@ -749,6 +787,15 @@ internal sealed partial class SiteLogic
         if (!Rows().Conversations.ContainsKey(write.Conversation.Id))
         {
             return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
+        var known = Recomputation.ExistingInRows(Rows());
+        var purged = PurgedNow();
+        bool Held(EntityRef e) => known.Contains(e) || purged.Contains(e);
+        if ((write.ModelProfile is { } profile && !Held(profile)) // a citation's generation is derived data and is not checked (G-6, D-1).
+            || (write.InReplyTo is { } reply && !Held(reply)) || write.PromptSources.Any(p => !Held(p.Root) || !(Held(p.Source) || purged.Contains(p.Root))) || write.Citations.Any(c => !Held(c.Root) || !(Held(c.Source) || purged.Contains(c.Root))))
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid); // a local write that names an entity the site does not hold is refused as invalid.
         }
 
         // The source of every citation is a prompt source too (data model).

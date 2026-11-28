@@ -1,5 +1,6 @@
 using Alexandria.Core;
 using Alexandria.Core.Clocks;
+using Alexandria.Core.Retention;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Derived;
@@ -49,7 +50,7 @@ public sealed partial class SiteService
                     RestorePhase = state?.RestorePhase,
                     PrunedHistory = state?.PrunedHistory ?? false,
                     HighWaterMark = state?.HighWaterMark ?? ValueMap<OriginStream, Sequence>.Empty,
-                    Alerts = SiteRules.AlertOf(readOnly) is { } alert ? [alert] : [],
+                    Alerts = [.. RefusalAlerts(counter, state, peers, readOnly)],
                 };
             },
             cancellationToken);
@@ -64,7 +65,8 @@ public sealed partial class SiteService
     /// computed now with its figure and never latched, and the figure of the first always (T-8);
     /// the lag of every stream of which something is applied, zero when its applied
     /// watermark has reached the head the peer last reported and otherwise the wall clock less the
-    /// creation time of the change at the watermark, never negative (T-7); from the rule
+    /// creation time of the change at the watermark, never negative (T-7), and none for a stream of
+    /// a deregistered site, whose last report is not read (K-4); from the rule
     /// versions the peers last reported, one alert per peer below this build's minimum and whether
     /// the claim of equal projections is suspended (P-9); and the conversations flagged for a
     /// further request, each with the request that flags it (X-8); and the alerts of G-3 and G-8.
@@ -79,9 +81,16 @@ public sealed partial class SiteService
                 var cursors = await reader.Cursors(cancellationToken);
                 var fenced = await IncarnationMerge.IsFenced(reader, counter, _environment.Site, cancellationToken);
                 var alerts = new List<SiteAlert>();
-                if (SiteRules.AlertOf(ReadOnlyNow(counter, state, peers, fenced)) is { } readOnly)
+                var readOnlyCause = ReadOnlyNow(counter, state, peers, fenced);
+                var readOnly = SiteRules.AlertOf(readOnlyCause);
+                alerts.AddRange(RefusalAlerts(counter, state, peers, readOnlyCause).Select(kind => new SiteAlert(kind)));
+
+                // The guard's own alert stands at an instance whose writes are refused first for
+                // something else, in maintenance for its replay or fenced, as at any other (T-5;
+                // decision 51, the fuzzer's 97).
+                if (ClockAlert(counter, peers) is { } clock && clock != readOnly)
                 {
-                    alerts.Add(new SiteAlert(readOnly));
+                    alerts.Add(new SiteAlert(clock));
                 }
 
                 alerts.AddRange((await reader.Rejections(cancellationToken)).Select(r => new SiteAlert(SiteAlertKind.ChangeRejected)
@@ -135,11 +144,14 @@ public sealed partial class SiteService
                     alerts.Add(new SiteAlert(SiteAlertKind.WallClockParted) { Figure = parted });
                 }
 
-                var heads = peers.SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
+                // T-7, K-4 (decision 50): no lag for a stream of a deregistered site, which is not a
+                // peer and from which nothing more is pulled; nor is its last report read.
+                var deregistered = peers.Where(p => !p.IsPeer).Select(p => p.Site).ToHashSet();
+                var heads = peers.Where(p => p.IsPeer).SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
                 var lag = new Dictionary<OriginStream, TimeSpan>();
                 foreach (var cursor in cursors)
                 {
-                    if (cursor.AppliedWatermark == Sequence.Zero)
+                    if (cursor.AppliedWatermark == Sequence.Zero || deregistered.Contains(cursor.Stream.Site))
                     {
                         continue;
                     }
@@ -172,9 +184,12 @@ public sealed partial class SiteService
     /// K-4's figure for the dashboard (decision 47): per registered peer, the age on the wall clock,
     /// never negative, of the oldest change row in any stream that the peer has not acknowledged by
     /// K-1's rule (its own current stream counted as acknowledged, a report counted only while tied to
-    /// both current incarnations), whatever else may also be keeping the row. The oldest is by this
-    /// site's storing, among every row above the acknowledgement, a row beyond a gap and one stored
-    /// out of sequence order included; a peer that has acknowledged every row held is absent.
+    /// both current incarnations), whatever else may also be keeping the row. The age is K-2's
+    /// wall-clock age of the row (decision 48): the wall clock less the latest of its origin's
+    /// creation time, its HLC's physical time and this site's storing of it, so that a copy just
+    /// stored is not old, whatever its own times say. The oldest is taken among every row above the
+    /// acknowledgement, a row beyond a gap and one stored out of sequence order included; a peer that
+    /// has acknowledged every row held is absent.
     /// </summary>
     private static async Task<ValueMap<SiteId, TimeSpan>> OldestHeldBack(ISiteReader reader, DateTimeOffset wall, RunningTime runTime, CancellationToken cancellationToken)
     {
@@ -193,13 +208,14 @@ public sealed partial class SiteService
                 }
 
                 var after = facts.ReportedApplied(peer, stream) ?? Sequence.Zero;
-                DateTimeOffset? storedFirst = null;
+                DateTimeOffset? latestFirst = null;
                 while (true)
                 {
                     var rows = await reader.ChangesOfStream(stream, after, new Sequence(long.MaxValue), Batch, cancellationToken);
                     foreach (var row in rows.Where(r => !facts.Acknowledged(peer, r.Coordinates)))
                     {
-                        storedFirst = storedFirst is { } known && known <= row.StoredAt ? known : row.StoredAt;
+                        var latest = new RecordTimes(row.StoredAt, row.StoredRunTime) { CreatedAt = row.CreatedAt, Hlc = row.Hlc }.LatestWallClock;
+                        latestFirst = latestFirst is { } known && known <= latest ? known : latest;
                     }
 
                     if (rows.Count < Batch)
@@ -210,12 +226,12 @@ public sealed partial class SiteService
                     after = rows[^1].Sequence;
                 }
 
-                if (storedFirst is not { } stored)
+                if (latestFirst is not { } since)
                 {
                     continue;
                 }
 
-                var age = wall - stored;
+                var age = wall - since;
                 age = age < TimeSpan.Zero ? TimeSpan.Zero : age;
                 oldest[peer.Site] = oldest.TryGetValue(peer.Site, out var held) && held > age ? held : age;
             }
@@ -260,22 +276,35 @@ public sealed partial class SiteService
     }
 
     /// <summary>
-    /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>): one alert while a restore stands
-    /// stopped at the pruned-history check, and one for each peer whose last report shows a stream
-    /// it cannot serve from where this site holds it, naming the peer. Such a stream is never
-    /// selected from that peer, so it cannot advance from it; the rest of the exchange goes on.
+    /// Restore step 3 (<see cref="SiteAlertKind.PrunedHistory"/>), naming the peer whose history was
+    /// pruned on every path that raises it (decision 51, the fuzzer's 96): while a restore or a
+    /// <c>replication enable</c> stands stopped at the pruned-history check, which asked the site's
+    /// peer, one alert for each registered peer (phase 0 has the one it asked); and one for each
+    /// peer whose last report shows a stream it cannot serve from where this site holds it. Such a
+    /// stream is never selected from that peer, so it cannot advance from it; the rest of the
+    /// exchange goes on.
     /// </summary>
     private static List<SiteAlert> PrunedHistoryAlerts(
         IReadOnlyList<ReplicationCursorRow> cursors, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
     {
         var alerts = new List<SiteAlert>();
+        var named = new HashSet<SiteId>();
         if (state?.PrunedHistory == true)
         {
-            alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
+            foreach (var peer in peers.Where(p => p.IsPeer))
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });
+                named.Add(peer.Site);
+            }
+
+            if (named.Count == 0)
+            {
+                alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory));
+            }
         }
 
         var held = cursors.ToDictionary(c => c.Stream, c => c.ReceivedSequence);
-        foreach (var peer in peers.Where(p => p.IsPeer))
+        foreach (var peer in peers.Where(p => p.IsPeer && !named.Contains(p.Site)))
         {
             var unservable = peer.LastReportedIncarnations.Any(i =>
                 i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
@@ -363,6 +392,28 @@ public sealed partial class SiteService
     }
 
     /// <summary>
+    /// The alerts of the reason a write now would be refused, and beside it the alert of a refusal
+    /// as deregistered (K-4): an alert states a condition, not the reason a write is refused, so that
+    /// one stands at an instance that has an incarnation and is not in maintenance for as long as its
+    /// peer's last answer was that refusal, whatever else refuses its writes; an instance already
+    /// retired shows it beside its own (decision 57, the fuzzer's 145). An instance in maintenance
+    /// shows none until it opens, as K-4 has it.
+    /// </summary>
+    private static IEnumerable<SiteAlertKind> RefusalAlerts(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, ReadOnlyCause? readOnly)
+    {
+        if (SiteRules.AlertOf(readOnly) is { } refusing)
+        {
+            yield return refusing;
+        }
+
+        if (readOnly != ReadOnlyCause.DeregisteredByPeer && counter?.Incarnation is not null
+            && state?.Mode != ServiceMode.Maintenance && SiteRules.IsDeregistered(peers))
+        {
+            yield return SiteAlertKind.DeregisteredByPeer;
+        }
+    }
+
+    /// <summary>
     /// Why a write now would be refused for the site as a whole, if it would: fenced for good (I-8),
     /// in maintenance, fenced by a peer's deregistered refusal (K-4), or by the clock guard (T-5), in
     /// the order a write is refused.
@@ -392,6 +443,22 @@ public sealed partial class SiteService
         var decision = Stamp.Decide(
             counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
         return decision.Refusal is { } refusal ? SiteRules.RefusalOf(refusal).ReadOnly : null;
+    }
+
+    /// <summary>
+    /// The alert of the clock guard now (T-5), at any instance that has an incarnation, whatever else
+    /// refuses its writes: a jump, a time awaiting corroboration, or the logical counter exhausted.
+    /// </summary>
+    private SiteAlertKind? ClockAlert(SiteCounter? counter, IReadOnlyList<ReplicationPeerRow> peers)
+    {
+        if (counter?.Incarnation is null)
+        {
+            return null;
+        }
+
+        var decision = Stamp.Decide(
+            counter, _environment.Now(), _environment.SkewBound, () => _environment.Synchronisation.IsSynchronised, peers.Any(p => p.IsPeer));
+        return decision.Refusal is { } refusal ? SiteRules.AlertOf(SiteRules.RefusalOf(refusal).ReadOnly) : null;
     }
 
     /// <summary>

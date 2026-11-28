@@ -201,7 +201,7 @@ internal static class Recomputation
     /// <summary>N-2, N-3: of two creations of one row, the coordinates of the lowest site id are kept, and of two from one site (two incarnations) the one with the lowest HLC. A row the seed delivered has no known creation HLC and counts as the lowest.</summary>
     private static Coordinates LowerOrigin(Coordinates a, Hlc? ha, Coordinates b, Hlc hb)
     {
-        var bySite = a.Origin.CompareTo(b.Origin);
+        var bySite = IdentifierOrder.Sites.Compare(a.Origin, b.Origin);
         if (bySite != 0)
         {
             return bySite < 0 ? a : b;
@@ -582,11 +582,20 @@ internal static class Recomputation
                     {
                         // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
-                        var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) : heldPolicy!;
+                        var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
+                        if (isNew)
+                        {
+                            originHlc[change.Entity] = hlc;
+                        }
+                        else if (change.Operation == OperationKind.Create)
+                        {
+                            policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
+                        }
+
                         policies[id] = policy with
                         {
-                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : isNew ? new(false, hlc) : policy.IsRestricted,
-                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : isNew ? new(null, hlc) : policy.DefaultProfile,
+                            IsRestricted = Payload.Has(body, "IsRestricted") ? Put(policy.IsRestricted, Payload.Flag(body, "IsRestricted"), hlc) : change.Operation == OperationKind.Create ? Put(policy.IsRestricted, false, hlc) : policy.IsRestricted,
+                            DefaultProfile = Payload.Has(body, "DefaultProfile") ? Put(policy.DefaultProfile, Payload.ReferenceOrNull(body, "DefaultProfile"), hlc) : change.Operation == OperationKind.Create ? Put<EntityRef?>(policy.DefaultProfile, null, hlc) : policy.DefaultProfile,
                         };
                         break;
                     }
@@ -688,7 +697,7 @@ internal static class Recomputation
             var origin = OriginOf(entry.Value[0].View.Source);
             var winner = entry.Value
                 .OrderBy(c => c.View.PublishedBySiteId == origin ? 0 : 1)
-                .ThenBy(c => c.View.PublishedBySiteId)
+                .ThenBy(c => c.View.PublishedBySiteId, IdentifierOrder.Sites)
                 .ThenBy(c => c.Hlc ?? default(Hlc))
                 .First();
             return KeyValuePair.Create(entry.Key, winner.View);
@@ -744,6 +753,12 @@ internal static class Recomputation
             removed.AddRange(rows.Attachments.Values.Where(a => Gone(a.Attachment) || Gone(a.Page)).Select(a => new RemovedRow(a.Attachment.Id, a.Page, null)));
         }
 
+        // X-5, K-3: the entity purged that a source's removal is recorded under: the source, or the page or document it belongs to.
+        EntityRef? PurgeOf(EntityRef source) =>
+            Gone(source) ? source
+            : rows.Revisions.TryGetValue(source.Id, out var revision) ? If(Gone(revision.Owner), revision.Owner)
+            : rows.Attachments.TryGetValue(source.Id, out var attachment) ? If(Gone(attachment.Page), attachment.Page)
+            : null;
         var revisions = Filter(rows.Revisions, "Revision", r => r.Revision, r => If(Gone(r.Owner), r.Owner));
         var revisionList = revisions.ToDictionary(e => e.Key, e => e.Value);
         foreach (var record in purged.Values.Where(p => p.Entity.Kind.IsRevisionKind && p.Stub is not null))
@@ -753,6 +768,7 @@ internal static class Recomputation
             {
                 revisionList[record.Entity.Id] = new RevisionView(record.Entity, stub.Graph.Owner, stub.Graph.Parent, stub.Graph.MergedFrom, stub.Hlc, stub.Origin, true);
             }
+
         }
 
         var messages = Filter(rows.Messages, "Message", m => m.Message, m => If(Gone(m.Conversation), m.Conversation))
@@ -771,7 +787,7 @@ internal static class Recomputation
                 r => r.Row.Kind == EntityKind.ProjectMembership || r.Row.Kind == EntityKind.ProjectModelPolicyEntry ? If(Gone(r.Subject), r.Subject)
                     : r.Row.Kind == EntityKind.LabelAssignment && r.Object is { } target ? If(Gone(target), target) : null),
             ProjectModelPolicies = Filter(rows.ProjectModelPolicies, "ProjectModelPolicy", p => new EntityRef(EntityKind.ProjectModelPolicy, p.Project.Id), p => If(Gone(p.Project), p.Project)),
-            Generations = Filter(rows.Generations, "DerivationGeneration", g => g.Generation, g => If(Gone(g.Source) || !SourceRowRemains(g.Source), g.Source)),
+            Generations = Filter(rows.Generations, "DerivationGeneration", g => g.Generation, g => PurgeOf(g.Source) ?? If(!SourceRowRemains(g.Source), g.Source)),
             Conversations = Filter(rows.Conversations, "Conversation", c => c.Conversation, c => If(Gone(c.Conversation), c.Conversation)),
             Messages = new ValueMap<EntityId, MessageView>(messages),
         };

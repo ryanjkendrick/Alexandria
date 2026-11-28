@@ -29,8 +29,9 @@ public sealed record SetGlobalSetting(SiteRef Site, EntityRef Actor, string Key,
 /// <summary>
 /// Sets the role a space has at this site and the exact profile this site runs for it
 /// (<c>SiteEmbeddingSpaceState</c>, site-local): warming, active (a cut-over) or retired. Writes the
-/// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7). A restored or
-/// seeded site serves no space until this is done.
+/// site's own <c>Site.ServedEmbeddingSpaces</c> in the same transaction (R-7, G-7). A new or seeded
+/// site serves no space until this is done; a restored site serves what its backup says it served
+/// (G-6; ruling of P0-17, finding 48). The change to the site's own row carries no actor.
 /// Logs: <c>Site.Update</c>; then, for a cut-over or a retirement, an administrative audit event
 /// (<see cref="AuditActions.EmbeddingRoleChanged"/>).
 /// </summary>
@@ -48,7 +49,9 @@ public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef S
 /// replaces a row another site published (G-3, ruling R2); elsewhere it is a re-derivation (G-8),
 /// which stores the chunks only under the recorded hash and publishes nothing.
 /// <see cref="GenerationPublished.ChunksStored"/> says whether chunks were stored, and the
-/// outcome's changes whether it published.
+/// outcome's changes whether it published. <see cref="GenerationPublished.OutputHash"/> is the hash
+/// of the text this call derived: where the row records another, <c>ChunksStored</c> is false and
+/// the caller can see that the two differ (decision 56, finding 143).
 /// Logs: <c>DerivationGeneration.PublishGeneration</c>, with its chunks, when this site publishes.
 /// </summary>
 public sealed record PublishGeneration(
@@ -67,8 +70,15 @@ public sealed record PublishGeneration(
 /// so that it can be refused as purged once the rows are gone (X-2, X-9; finding N-H1). It carries
 /// the output hash of the text it embedded: by default the
 /// hash of the chunks this site holds for the generation; a test may name another to stand for a
-/// set computed before the site learned its text lost (G-3, D-4). Vectors are generated from
-/// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ.
+/// set computed before the site learned its text lost (G-3, D-4). Such a set writes no vector here,
+/// whoever published the row, and is refused as invalid as below (finding 140). Vectors are generated from
+/// <see cref="VectorSeed"/>, so two sites' sets for one chunk differ. It is what the site's embedding
+/// job would do, and the job embeds only in a space the site serves, active or warming (G-6): into
+/// any other space it is refused as invalid (ruling of P0-17, finding 68). It is refused as invalid too
+/// when it would write no vector, whatever the reason: the vectors are already held (the same generation,
+/// space and output hash), the source is not embeddable in the space (not current, not live, orphaned, its
+/// project's policy forbids the space: G-5), or D-4's judgement would discard the set (D-4; findings 85
+/// and 104).
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
 public sealed record PublishEmbeddings(
@@ -173,11 +183,14 @@ public enum MessageOutcome
 /// pages, documents and projects; of single revisions, versions and attachments (X-6); of
 /// conversations (X-8); or of every conversation of a principal that this site holds (X-8, X-4).
 /// A project's expunge issues one expunge per page and document it holds, then the project's own
-/// (X-4). The result lists every purge issued, in order. Retention purges are issued by
+/// (X-4): the pages it holds, then the documents, each kind in ascending order of identifier, then the
+/// project (ruling of P0-17, finding 75). The result lists every purge issued, in order. Retention purges are issued by
 /// <see cref="RunJob"/> with <see cref="SiteJob.Retention"/>.
 /// Logs, each in a transaction of its own (X-4): for named entities, one purge per entity, a
 /// project's pages and documents before the project, then an administrative audit event
-/// (<see cref="AuditActions.Expunge"/>) with the reason; for a principal's conversations, one purge
+/// (<see cref="AuditActions.Expunge"/>) with the reason. The event targets the entity named when
+/// the action names one; when it names several it has no single target, and its details list them
+/// with the purges (ruling of P0-17, finding 37); for a principal's conversations, one purge
 /// per conversation held, then, after them, the request's administrative audit event
 /// (<see cref="AuditActions.ConversationsOfExpunged"/>), whose HLC the flag of X-8 compares with.
 /// A purge's entity type is the purged kind (finding H4).

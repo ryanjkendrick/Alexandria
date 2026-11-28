@@ -39,21 +39,40 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     // ---- Transactions: work on a copy of the store, commit it when the work succeeds ---------------------
 
-    private async Task<T> Transact<T>(Func<SiteLogic, T> work)
+    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null)
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
         var logic = new SiteLogic(context, copy);
+        var counterBefore = (copy.RunTimeBase, copy.AwakeAtStart);
+        var committedBefore = Fingerprint(copy);
+        var stubRows = logic.HeldStubRows();
         logic.Checkpoint();
         var result = work(logic);
+        if (rollsBackWhen?.Invoke(result) ?? false)
+        {
+            return result; // nothing of the transaction is committed.
+        }
+
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
+        logic.RecordStubRowRemovals(stubRows);
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
         logic.NoteWaiting();
         logic.LearnPending();
         logic.SyncCursorTimes();
+        if (Fingerprint(copy) == committedBefore && !(storesWhen?.Invoke(result) ?? false))
+        {
+            // K-2: the counter is stored with every transaction the site commits and when its service stops; a transaction that
+            // committed nothing (a refused write, an observation) stores nothing, and the counter stays as last stored.
+            (copy.RunTimeBase, copy.AwakeAtStart) = counterBefore;
+        }
+
         _store.CopyFrom(copy);
         return result;
     }
+
+    private static (int Records, long OwnSequence, long Received, long Seen, int Peers, int Receipts, SiteMode Mode, RestoreStep? Step) Fingerprint(ReferenceStore store) =>
+        (store.Records.Count, store.OwnSequence, store.Cursors.Values.Sum(c => c.Received.Value), store.Peers.Values.Sum(p => p.LastSuccessAt?.UtcTicks ?? 0), store.Peers.Count, store.Receipts.Count, store.Mode, store.RestoreStep);
 
     private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
 
@@ -157,6 +176,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
         }
 
+        if (Observe(l => l.Store.NotAdopted))
+        {
+            return new PullHandshake(ExchangeResult.Unreachable); // decision 51 (86): an instance refused by the pruned-history check takes part in no exchange.
+        }
+
         var request = Observe(l => l.Request("Pull"));
         var answer = await responder.Send(Wire.Message(request));
         if (answer is null)
@@ -184,15 +208,17 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
-        await context.Interleaving.Yield();
-        var copy = _store.Clone();
-        var outcome = new SiteLogic(context, copy).ApplyBatch(json, fetch, out var stopped);
-        if (!stopped)
-        {
-            _store.CopyFrom(copy); // a crash in the middle of a batch rolls the whole batch back.
-        }
-
-        return outcome;
+        // A batch is a transaction like any other (decision 56, finding 146): what follows each one, the stub rows it removed among them, follows a batch too. A crash in the
+        // middle of a batch rolls the whole batch back.
+        var stopped = false;
+        return await Transact(
+            l =>
+            {
+                var outcome = l.ApplyBatch(json, fetch, out var crashed);
+                stopped = crashed;
+                return outcome;
+            },
+            rollsBackWhen: _ => stopped);
     }
 
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
@@ -271,19 +297,27 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var json = Wire.Read(request);
         var kind = (string)json["Kind"]!;
         var answer = kind == "Pull"
-            ? await Transact(l => l.Respond(caller, json))
+            ? await Transact(l => l.Respond(caller, json), a => (string)a["Result"]! is not ("NotRegistered" or "Deregistered")) // K-2, decision 52 (106): serving a pull records the puller's report, a site-local transaction that stores the counter.
             : Observe(l => l.Respond(caller, json));
         return Wire.Message(answer);
     }
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
-        Transact(l => l.ReceiveForged(original, forgery));
+        Observe(l => l.Store.NotAdopted)
+            ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118): an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
+            : Transact(l => l.ReceiveForged(original, forgery));
 
     // ---- Restore and seed -----------------------------------------------------------------------------------------
 
     /// <summary>I-6: the read-only incarnation call, which records nothing at the peer; a refusal as not registered, or a peer out of reach, is a peer it cannot reach.</summary>
     private async Task<(PeerAnswer? Answer, bool Deregistered)> CallIncarnations(IPeerChannel peer)
     {
+        // K-4, I-6: a load asks nothing of a peer its loaded rows hold deregistered: for the load that site is not a peer.
+        if (Observe(l => l.Store.Peers.TryGetValue(PeerSite(peer.Peer), out var held) && held.Status == PeerStatus.Deregistered))
+        {
+            return (null, false);
+        }
+
         var answer = await peer.Send(Wire.Message(Observe(l => l.Request("Incarnations"))));
         if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
         {
@@ -292,13 +326,15 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         return (new PeerAnswer(
             [.. ((JsonArray)json["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))],
-            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero)), false);
+            new DateTimeOffset((long)json["Wall"]!, TimeSpan.Zero),
+            PeerSite(peer.Peer)), false);
     }
 
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
     {
         StartService();
-        var (answer, deregistered) = await CallIncarnations(peer);
+        _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
+        var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
         return await Transact(l => l.Restore(restore, answer, deregistered));
     }
 

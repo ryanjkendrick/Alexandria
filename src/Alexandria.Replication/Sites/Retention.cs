@@ -319,7 +319,13 @@ internal static class LostHistory
         bool Past(RunningTime since) => now - since > bound;
         static ChangeKey Key(BufferedObservation b) => new(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc);
 
+        // One alert for each origin of the waiting changes, naming that origin, with the missing
+        // identifiers those changes wait for, all of them, and the waiting changes; the alert of a
+        // wait on a purge buffered as unknown holds each such purge too (decision 57, the fuzzer's
+        // 141).
         var skewedPurges = waitingPurges.Where(p => p.Purge.Entry.Reason == BufferReason.ClockSkew).ToList();
+        var waitingForUnknown = new ByOrigin();
+        var lost = new ByOrigin();
         foreach (var waiting in buffer.Where(b => b.Entry.Reason == BufferReason.MissingDependencies && Past(b.Entry.BufferedRunTime)))
         {
             var missing = waiting.Entry.MissingDependencies;
@@ -329,12 +335,7 @@ internal static class LostHistory
                 .ToList();
             if (unknownPurges.Count != 0)
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.WaitingForUnknownPurge)
-                {
-                    Origin = waiting.Entry.OriginSite,
-                    Subjects = [.. missing],
-                    Changes = [Key(waiting), .. unknownPurges.Select(Key)],
-                });
+                waitingForUnknown.Add(waiting.Entry.OriginSite, missing, [Key(waiting), .. unknownPurges.Select(Key)]);
                 continue;
             }
 
@@ -342,15 +343,16 @@ internal static class LostHistory
             // is reported with that purge, joined to its alert, as a stub it accounts for is.
             if (!WithWaitingPurge(alerts, skewedPurges, missing.Select(m => m.Id), Key(waiting)))
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.LostHistory)
-                {
-                    Origin = waiting.Entry.OriginSite,
-                    Subjects = [.. missing],
-                    Changes = [Key(waiting)],
-                });
+                lost.Add(waiting.Entry.OriginSite, missing, [Key(waiting)]);
             }
         }
 
+        waitingForUnknown.Report(SiteAlertKind.WaitingForUnknownPurge, alerts);
+        lost.Report(SiteAlertKind.LostHistory, alerts);
+
+        // One alert for each origin, holding every stub of that origin and the entities of their
+        // scopes (decisions 54 and 55, the fuzzer's 122).
+        var stubs = new ByOrigin();
         foreach (var stub in await reader.Stubs(cancellationToken))
         {
             var change = stub.ToEnvelope();
@@ -363,10 +365,15 @@ internal static class LostHistory
             var key = new ChangeKey(stub.Id, stub.Coordinates, stub.Hlc);
             if (!WithWaitingPurge(alerts, waitingPurges, scope.Select(e => e.Id), key))
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.StubWithoutPurge) { Origin = stub.OriginSite, Subjects = [.. scope], Changes = [key] });
+                stubs.Add(stub.OriginSite, scope, [key]);
             }
         }
 
+        stubs.Report(SiteAlertKind.StubWithoutPurge, alerts);
+
+        // One alert for each origin of a message's creation, holding every such message of that
+        // origin with its prompt sources (decision 55, the fuzzer's 135).
+        var redactions = new ByOrigin();
         foreach (var message in await reader.RedactedMessages(cancellationToken))
         {
             if (Redaction.DrawsOnAny(message.PromptSources, e => expunged.Contains(e.Id)))
@@ -392,12 +399,48 @@ internal static class LostHistory
             var key = row is null ? (ChangeKey?)null : new ChangeKey(row.Id, row.Coordinates, row.Hlc);
             if (!WithWaitingPurge(alerts, waitingPurges, accountable, key, message.Entity))
             {
-                alerts.Add(new SiteAlert(SiteAlertKind.RedactionWithoutExpunge)
+                redactions.Add(message.OriginSite, [message.Entity, .. sources], key is { } change ? [change] : []);
+            }
+        }
+
+        redactions.Report(SiteAlertKind.RedactionWithoutExpunge, alerts);
+    }
+
+    /// <summary>What one kind of report of D-10 gathers for each origin: its subjects and its changes, each once, one alert for each origin in the order of their identifiers.</summary>
+    private sealed class ByOrigin
+    {
+        private readonly SortedDictionary<SiteId, (List<EntityRef> Subjects, List<ChangeKey> Changes)> _origins = [];
+
+        public void Add(SiteId origin, IEnumerable<EntityRef> subjects, IEnumerable<ChangeKey> changes)
+        {
+            if (!_origins.TryGetValue(origin, out var held))
+            {
+                held = ([], []);
+                _origins[origin] = held;
+            }
+
+            foreach (var subject in subjects)
+            {
+                if (!held.Subjects.Contains(subject))
                 {
-                    Origin = message.OriginSite,
-                    Subjects = [message.Entity, .. sources],
-                    Changes = key is { } change ? [change] : [],
-                });
+                    held.Subjects.Add(subject);
+                }
+            }
+
+            foreach (var change in changes)
+            {
+                if (!held.Changes.Contains(change))
+                {
+                    held.Changes.Add(change);
+                }
+            }
+        }
+
+        public void Report(SiteAlertKind kind, List<SiteAlert> alerts)
+        {
+            foreach (var (origin, held) in _origins)
+            {
+                alerts.Add(new SiteAlert(kind) { Origin = origin, Subjects = [.. held.Subjects], Changes = [.. held.Changes] });
             }
         }
     }

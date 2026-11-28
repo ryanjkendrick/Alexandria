@@ -147,9 +147,9 @@ internal sealed partial class SiteLogic
     /// <summary>The refusal of a write that the clock, a fence or an unfinished restore forbids, or null.</summary>
     public Refusal? ReadOnlyRefusal(bool lookAgain = true, bool replayingMayWrite = false)
     {
-        if (Store.Incarnation is null)
+        if (Store.Incarnation is null || Store.NotAdopted || Store.AdoptionRefused)
         {
-            return new Refusal(RefusalKind.NotAdopted);
+            return new Refusal(RefusalKind.NotAdopted); // I-9: an instance that has adopted no incarnation refuses every write as not adopted, before any other refusal.
         }
 
         if (IsFenced)
@@ -225,9 +225,12 @@ internal sealed partial class SiteLogic
         }
 
         var hlc = new Hlc(physical, logical, Site, CurrentStream.Incarnation);
-        if (physical > wall && (last is null || last.Value.PhysicalMilliseconds <= wall))
+        if (last is null || physical > last.Value.PhysicalMilliseconds)
         {
-            Store.ClockAheadOrigin = Site; // T-8: this site's own stamping put its clock ahead.
+            // T-8 (decision 52): an own stamp that raises the physical time names the site if it is ahead of the wall clock when made, and otherwise
+            // names no one: what was remembered of an earlier event lapses, and a wall clock set back afterwards leaves the site naming itself.
+            // A stamp that raises only the logical counter changes nothing in who is named.
+            Store.ClockAheadOrigin = physical > wall ? Site : null;
         }
 
         Store.LastHlc = hlc;
@@ -260,10 +263,14 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        var carriedAhead = Store.LastHlc is not { } before || received.PhysicalMilliseconds > before.PhysicalMilliseconds;
         Store.LastHlc = received;
-        if (received.PhysicalMilliseconds > WallMilliseconds)
+        if (carriedAhead)
         {
-            Store.ClockAheadOrigin = received.Site; // T-8: the origin of the change that last carried the clock ahead.
+            // T-8 (decision 52): a received change, or a load, that raises the physical time counts only if its HLC was ahead of the wall clock when taken: then
+            // its origin is named; otherwise no one is, and the site names itself should its wall clock be set back. A change that raises only the logical counter
+            // changes nothing in who is named.
+            Store.ClockAheadOrigin = received.PhysicalMilliseconds > WallMilliseconds ? received.Site : null;
         }
     }
 
@@ -274,7 +281,7 @@ internal sealed partial class SiteLogic
         hlc.PhysicalMilliseconds > Math.Max(WallMilliseconds, Store.LastHlc?.PhysicalMilliseconds ?? 0) + BoundMilliseconds;
 
     /// <summary>T-4: the buffer is judged again in every exchange: a deferred change that passes the check now is released, and moves the clock.</summary>
-    private HashSet<ChangeRecord> ReleaseDeferred(OriginStream? only = null)
+    private HashSet<ChangeRecord> ReleaseDeferred(List<DeliveredChange> fromBuffer, OriginStream? only = null)
     {
         // T-4: the deferred changes of a stream are judged again in sequence order; no later change passes while an earlier one is held (D-7).
         var released = new HashSet<ChangeRecord>();
@@ -290,6 +297,7 @@ internal sealed partial class SiteLogic
                 record.Deferred = false;
                 AdvanceTo(record.Envelope.Hlc);
                 released.Add(record);
+                Rejudge(null, fromBuffer, released); // T-4, D-7 (finding 98): each is judged as it is released, so a revision deferred before its own purge is applied and then stubbed by it.
             }
         }
 
@@ -310,32 +318,35 @@ internal sealed partial class SiteLogic
             return Refused<Done>(RefusalKind.Invalid); // T-6: the override passes only changes deferred for skew, and is refused where the named origin has none.
         }
 
+        // T-4, T-6, D-7 (ruling of P0-17, finding 98): the changes it passes are judged in stream order, one at a time, so that a revision deferred
+        // before its own purge is applied and then stubbed by the purge; it is a no-op only if it was received as a stub.
         var released = new HashSet<ChangeRecord>();
         foreach (var record in held)
         {
             record.Deferred = false;
             AdvanceTo(record.Envelope.Hlc);
             released.Add(record);
+            Rejudge(null, [], released);
         }
 
-        Rejudge(null, [], released);
         var tx = Begin(write.Actor);
         AddAudit(tx, AuditClass.Administrative, AuditActions.SkewAccepted, new EntityRef(EntityKind.Site, new EntityId(origin.Value)));
         return tx.Done(default(Done));
     }
 
-    /// <summary>X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer.</summary>
+    /// <summary>X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer, once the bound of D-10 has passed since they were stored (a stub is never deferred itself; ruling of P0-17, finding 95).</summary>
     private IEnumerable<ChangeRecord> StubsNaming(IEnumerable<ChangeRecord> purges)
     {
         var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
-        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains));
+        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains)
+            && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound);
     }
 
     /// <summary>D-10: the creations of messages held redacted, with a prompt source or its page or document named by one of these purges: reported with the purge that waits.</summary>
     private IEnumerable<RedactedMessage> RedactedNaming(IEnumerable<ChangeRecord> purges)
     {
         var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
-        return RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(named.Contains));
+        return RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(named.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound);
     }
 
     // ---- Alerts and figures (T-4, T-5, T-8) -----------------------------------------------------------
@@ -371,7 +382,7 @@ internal sealed partial class SiteLogic
         // T-6: the override's event is stamped after everything it accepted; the alert stands until this site's wall clock has passed it, which is how long the clock runs ahead because of it.
         foreach (var audit in rows.AuditEvents.Values.Where(a => a.Action == AuditActions.SkewAccepted && a.Site == Site && a.Target is not null && WallMilliseconds <= a.Hlc.PhysicalMilliseconds))
         {
-            yield return new Alert(AlertKind.SkewAccepted, true) { Origin = new SiteId(audit.Target!.Value.Id.Value) };
+            yield return new Alert(AlertKind.SkewAccepted, true) { Origin = new SiteId(audit.Target!.Value.Id.Value), Subjects = new ValueSet<EntityRef>([audit.Target!.Value]) };
         }
 
         // T-8, first condition: the site's own HLC is ahead of its wall clock by more than the bound.

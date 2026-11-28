@@ -74,6 +74,11 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         var runTime = RunTime();
         var stamped = await StampedWriter.Open(Environment, writer, stamp, runTime, cancellationToken);
         var result = await Write(stamped, cancellationToken);
+        if (RefusedWhileWriting is { } late)
+        {
+            return Refuse(late);
+        }
+
         await stamped.Settle(Build);
         if (!ShouldCommit(stamped))
         {
@@ -83,6 +88,13 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         var outcome = new LocalWriteOutcome<T>(result, null, stamped.Logged, stamped.Logged.Count == 0 ? null : stamp.Hlc);
         return TransactionEnd<LocalWriteOutcome<T>>.Committed(outcome, stamp.Complete(runTime));
     }
+
+    /// <summary>
+    /// A refusal the handler reached while writing, where only what it would write decides it (a
+    /// local publication of embeddings that would write no vector, D-4); the transaction keeps
+    /// nothing, as for any refusal.
+    /// </summary>
+    protected WriteRefusal? RefusedWhileWriting { get; set; }
 
     /// <summary>The handler's own validation, under the exclusion: null to proceed.</summary>
     protected virtual Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>

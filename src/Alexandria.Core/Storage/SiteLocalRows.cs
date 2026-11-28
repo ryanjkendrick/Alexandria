@@ -169,6 +169,16 @@ public sealed record SiteCounter
     }
 
     /// <summary>
+    /// The origin the drift alert names after a load, of a backup or a seed (T-8; decisions 52 and
+    /// 53): the site written in the highest HLC the loaded rows hold, <paramref name="highest"/>,
+    /// when that HLC is ahead of the wall clock at the load, whatever raised it; and no one
+    /// otherwise, so that a wall clock set back later names this site. Nothing the earlier instance
+    /// remembered is carried over.
+    /// </summary>
+    public static SiteId? LoadedOrigin(Hlc? highest, DateTimeOffset wallClock) =>
+        highest is { } loaded && loaded.PhysicalMilliseconds > HlcClock.PhysicalOf(wallClock) ? loaded.Site : null;
+
+    /// <summary>
     /// The counter of a restored or seeded instance, which T-5 judges as after a reboot against the
     /// last HLC its rows hold: the elapsed-time evidence, the accepted time and the corroboration
     /// readings of the database it was loaded from are set aside (T-5).
