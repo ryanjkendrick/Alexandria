@@ -88,6 +88,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
     private static readonly ConcurrentDictionary<string, Lazy<Task<Server>>> s_servers = new(StringComparer.Ordinal);
 
+    private static readonly ConcurrentDictionary<string, Func<Task>> s_betweenSweepReads = new(StringComparer.Ordinal);
+
     private readonly string _connectionString;
 
     /// <summary>A provider on the server that <paramref name="connectionString"/> reaches.</summary>
@@ -152,6 +154,15 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             await (await server.Value).End();
         }
     }
+
+    /// <summary>
+    /// For the provider's own tests: the sweep that the first contact with the server
+    /// <paramref name="connectionString"/> reaches begins awaits <paramref name="between"/> between its two reads (the
+    /// list of the harness's databases, then the runs that are alive), so that a test can begin a run inside that
+    /// window. Used once.
+    /// </summary>
+    public static void PauseSweepBetweenItsReads(string connectionString, Func<Task> between) =>
+        s_betweenSweepReads[connectionString] = between;
 
     /// <summary>The name of this process's run on the server.</summary>
     public async Task<string> Run() => (await ServerOf(_connectionString)).RunName;
@@ -236,10 +247,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         private readonly Lock _gate = new();
         private readonly Dictionary<object, int> _admitted = new(ReferenceEqualityComparer.Instance);
         private long _lastNumber;
-        private (DateTime At, int Capacity) _capacity;
+        private (DateTime At, int Capacity, int Alone) _capacity;
 
-        private Server(NpgsqlDataSource administration, NpgsqlConnection liveness, NpgsqlConnectionStringBuilder siteConnection, string run)
+        private readonly string _connectionString;
+
+        private Server(NpgsqlDataSource administration, NpgsqlConnection liveness, NpgsqlConnectionStringBuilder siteConnection, string run, string connectionString)
         {
+            _connectionString = connectionString;
             _administration = administration;
             _liveness = liveness;
             _siteConnection = siteConnection;
@@ -298,7 +312,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                 ConnectionIdleLifetime = IdleLifetimeSeconds,
                 ConnectionPruningInterval = 1,
             };
-            return new Server(NpgsqlDataSource.Create(administration.ConnectionString), liveness, site, run);
+            return new Server(NpgsqlDataSource.Create(administration.ConnectionString), liveness, site, run, connectionString);
         }
 
         public IReadOnlyList<string> InUse() => [.. _inUse.Keys.Order(StringComparer.Ordinal)];
@@ -407,7 +421,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
         public async Task<(int Capacity, int Admitted)> Admission()
         {
-            var capacity = await CurrentCapacity(force: true);
+            var (capacity, _) = await CurrentCapacity(force: true);
             lock (_gate)
             {
                 return (capacity, _admitted.Count);
@@ -436,26 +450,29 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
 
         /// <summary>
         /// Admits a test at its first database: it waits while the run's admitted tests fill its share of the
-        /// server's connections. A test that already holds a database never waits, so no test waits on another
-        /// that waits on it. Where not even one test fits, it fails at once.
+        /// server's connections, and while that share has no room at all because other runs share the server
+        /// (the second review's 21). A test that already holds a database never waits, so no test waits on another
+        /// that waits on it. It fails at once only where even a run alone on the server could not fit one test,
+        /// and after thirty minutes of waiting otherwise.
         /// </summary>
         private async Task Admit(object owner)
         {
             var waitedSince = DateTime.UtcNow;
             while (true)
             {
-                var capacity = await CurrentCapacity(force: false);
+                var (capacity, alone) = await CurrentCapacity(force: false);
                 if (capacity < 1)
                 {
-                    capacity = await CurrentCapacity(force: true);
-                    if (capacity < 1)
+                    (capacity, alone) = await CurrentCapacity(force: true);
+                    if (alone < 1)
                     {
                         throw new InvalidOperationException(
-                            $"The PostgreSQL server cannot give this run room for one test: a test may hold up to {ConnectionsPerTest} "
-                            + $"connections ({DatabasesPerTest} sites' databases, two pools each of at most {SitePoolSize}) and the run "
-                            + $"{ConnectionsPerRun} of its own, and the server's max_connections, less its reserved connections and what "
-                            + "other clients hold, shared among the harness's live runs, leaves less. Raise max_connections, or run fewer "
-                            + "test processes against the server at once.");
+                            $"The PostgreSQL server cannot give a run room for one test, even with no other run on it. A test is "
+                            + $"assumed to hold at most {ConnectionsPerTest} connections ({DatabasesPerTest} sites' databases, two pools "
+                            + $"each of at most {SitePoolSize}); that is an assumption, not a measurement, and a test with more instances "
+                            + $"at once may hold more. The run holds {ConnectionsPerRun} of its own. The server's max_connections, less "
+                            + "its reserved connections and what clients other than the harness hold, leaves less. Raise "
+                            + "max_connections, or stop the other clients.");
                     }
                 }
 
@@ -478,7 +495,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                 {
                     throw new InvalidOperationException(
                         $"A test waited thirty minutes for room on the PostgreSQL server: the run admits {capacity} tests at once "
-                        + "from the server's connection limit, and none of those holding databases released them.");
+                        + $"from its share of the server's connection limit (each assumed to hold at most {ConnectionsPerTest}, which is "
+                        + "not measured), and neither its own tests nor the other runs on the server released enough of them.");
                 }
 
                 await Task.Delay(100);
@@ -503,13 +521,16 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             }
         }
 
-        /// <summary>The run's capacity in tests, read from the server at most every two seconds.</summary>
-        private async Task<int> CurrentCapacity(bool force)
+        /// <summary>
+        /// The run's capacity in tests, shared with the harness's other live runs, and what it would be with the
+        /// server to itself; read from the server at most every two seconds.
+        /// </summary>
+        private async Task<(int Shared, int Alone)> CurrentCapacity(bool force)
         {
-            var (at, cached) = _capacity;
+            var (at, cached, cachedAlone) = _capacity;
             if (!force && DateTime.UtcNow - at < TimeSpan.FromSeconds(2))
             {
-                return cached;
+                return (cached, cachedAlone);
             }
 
             await using var command = _administration.CreateCommand(
@@ -526,8 +547,9 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             await using var reader = await command.ExecuteReaderAsync();
             await reader.ReadAsync();
             var capacity = Capacity(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), reader.GetInt32(3));
-            _capacity = (DateTime.UtcNow, capacity);
-            return capacity;
+            var alone = Capacity(reader.GetInt32(0), reader.GetInt32(1), reader.GetInt32(2), 1);
+            _capacity = (DateTime.UtcNow, capacity, alone);
+            return (capacity, alone);
         }
 
         private string NextName() => string.Create(CultureInfo.InvariantCulture, $"{RunName}_{Interlocked.Increment(ref _lastNumber)}");
@@ -576,18 +598,10 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         {
             try
             {
-                var live = new HashSet<string>(StringComparer.Ordinal) { RunName };
-                await using (var command = _administration.CreateCommand(
-                    "SELECT DISTINCT application_name FROM pg_stat_activity WHERE starts_with(application_name, $1)"))
-                {
-                    command.Parameters.Add(new NpgsqlParameter { Value = NamePrefix });
-                    await using var reader = await command.ExecuteReaderAsync();
-                    while (await reader.ReadAsync())
-                    {
-                        live.Add(reader.GetString(0));
-                    }
-                }
-
+                // The databases are listed before the live runs are read. A run opens its session of liveness
+                // before it makes any database, so every database listed belongs to a run that the second
+                // query sees, if that run is still alive; read the other way round, a run that began between
+                // the two queries would have its first databases dropped under it (the second review's 20).
                 var found = new List<(string Name, string? Comment)>();
                 await using (var command = _administration.CreateCommand(
                     "SELECT datname, shobj_description(oid, 'pg_database') FROM pg_database WHERE starts_with(datname, $1)"))
@@ -597,6 +611,23 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                     while (await reader.ReadAsync())
                     {
                         found.Add((reader.GetString(0), reader.IsDBNull(1) ? null : reader.GetString(1)));
+                    }
+                }
+
+                if (s_betweenSweepReads.TryRemove(_connectionString, out var between))
+                {
+                    await between();
+                }
+
+                var live = new HashSet<string>(StringComparer.Ordinal) { RunName };
+                await using (var command = _administration.CreateCommand(
+                    "SELECT DISTINCT application_name FROM pg_stat_activity WHERE starts_with(application_name, $1)"))
+                {
+                    command.Parameters.Add(new NpgsqlParameter { Value = NamePrefix });
+                    await using var reader = await command.ExecuteReaderAsync();
+                    while (await reader.ReadAsync())
+                    {
+                        live.Add(reader.GetString(0));
                     }
                 }
 
