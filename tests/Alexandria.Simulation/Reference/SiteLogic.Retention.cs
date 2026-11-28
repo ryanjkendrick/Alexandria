@@ -57,7 +57,7 @@ internal sealed partial class SiteLogic
         var acknowledged = AcknowledgementCounts(peer.Key, peer.Value) && peer.Value.Acknowledged.TryGetValue(stream, out var watermark) ? watermark : Sequence.Zero;
         if (Store.Retired.TryGetValue(stream.Incarnation, out var retired))
         {
-            return acknowledged >= retired.Fence;
+            return acknowledged >= retired.Fence && acknowledged >= sequence; // a row beyond what the peer holds is not acknowledged, a forged one included.
         }
 
         return (stream.Site == peer.Key && Store.CurrentIncarnations.TryGetValue(peer.Key, out var current) && current.Incarnation == stream.Incarnation)
@@ -135,8 +135,8 @@ internal sealed partial class SiteLogic
             var state0 = projections.Projects[project.Project.Id];
             if (state0.IsDeleted && !state0.HasUnseenContent && RetentionMayPurge(project.Project, null, project.Deletes, project.RestoreHlc, buffered))
             {
-                var held = rows.Pages.Values.Where(p => p.ProjectId.Value == project.Project).OrderBy(p => p.Origin).Select(p => p.Page)
-                    .Concat(rows.Documents.Values.Where(d => d.ProjectId.Value == project.Project).OrderBy(d => d.Origin).Select(d => d.Document))
+                var held = rows.Pages.Values.Where(p => p.ProjectId.Value == project.Project).OrderBy(p => p.Page.Id, IdentifierOrder.Entities).Select(p => p.Page)
+                    .Concat(rows.Documents.Values.Where(d => d.ProjectId.Value == project.Project).OrderBy(d => d.Document.Id, IdentifierOrder.Entities).Select(d => d.Document))
                     .FirstOrDefault();
                 next = held.Kind.Name is null ? project.Project : held;
                 break;

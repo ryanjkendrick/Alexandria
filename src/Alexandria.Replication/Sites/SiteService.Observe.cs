@@ -65,7 +65,8 @@ public sealed partial class SiteService
     /// computed now with its figure and never latched, and the figure of the first always (T-8);
     /// the lag of every stream of which something is applied, zero when its applied
     /// watermark has reached the head the peer last reported and otherwise the wall clock less the
-    /// creation time of the change at the watermark, never negative (T-7); from the rule
+    /// creation time of the change at the watermark, never negative (T-7), and none for a stream of
+    /// a deregistered site, whose last report is not read (K-4); from the rule
     /// versions the peers last reported, one alert per peer below this build's minimum and whether
     /// the claim of equal projections is suspended (P-9); and the conversations flagged for a
     /// further request, each with the request that flags it (X-8); and the alerts of G-3 and G-8.
@@ -136,11 +137,14 @@ public sealed partial class SiteService
                     alerts.Add(new SiteAlert(SiteAlertKind.WallClockParted) { Figure = parted });
                 }
 
-                var heads = peers.SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
+                // T-7, K-4 (decision 50): no lag for a stream of a deregistered site, which is not a
+                // peer and from which nothing more is pulled; nor is its last report read.
+                var deregistered = peers.Where(p => !p.IsPeer).Select(p => p.Site).ToHashSet();
+                var heads = peers.Where(p => p.IsPeer).SelectMany(p => p.LastReportedHeads).GroupBy(h => h.Key).ToDictionary(g => g.Key, g => g.Max(h => h.Value));
                 var lag = new Dictionary<OriginStream, TimeSpan>();
                 foreach (var cursor in cursors)
                 {
-                    if (cursor.AppliedWatermark == Sequence.Zero)
+                    if (cursor.AppliedWatermark == Sequence.Zero || deregistered.Contains(cursor.Stream.Site))
                     {
                         continue;
                     }

@@ -48,7 +48,7 @@ internal static class Projections
     {
         var allocated = new Dictionary<EntityId, string>();
         var taken = new HashSet<string>(StringComparer.Ordinal);
-        foreach (var project in rows.Projects.Values.OrderBy(p => p.RequestedKey.Hlc).ThenBy(p => p.Project.Id))
+        foreach (var project in rows.Projects.Values.OrderBy(p => p.RequestedKey.Hlc).ThenBy(p => p.Project.Id, IdentifierOrder.Entities))
         {
             var key = project.RequestedKey.Value;
             for (var n = 2; taken.Contains(key); n++)
@@ -132,7 +132,7 @@ internal static class Projections
     {
         var graph = rows.Revisions.Values.Where(r => r.Owner == owner).ToDictionary(r => r.Revision.Id);
         var heads = EffectiveHeads(graph);
-        var current = heads.Select(h => graph[h]).OrderBy(r => r.Hlc).ThenByDescending(r => r.Revision.Id).LastOrDefault();
+        var current = heads.Select(h => graph[h]).OrderBy(r => r.Hlc).ThenByDescending(r => r.Revision.Id, IdentifierOrder.Entities).LastOrDefault();
 
         // P-5: D is the records newer than the restore; a record covers a revision that is one of its heads or their ancestor.
         var inForce = deletes.Where(d => restoreHlc is not { } restore || d.DeletedHlc > restore).ToList();
@@ -292,7 +292,7 @@ internal static class Projections
             .OrderBy(g => g.Configuration.Id == active ? 1 : 0)
             .ThenBy(g => g.ExtractorVersion)
             .ThenBy(g => g.ChunkerVersion)
-            .ThenBy(g => g.Configuration.Id)
+            .ThenBy(g => g.Configuration.Id, IdentifierOrder.Entities)
             .LastOrDefault();
     }
 

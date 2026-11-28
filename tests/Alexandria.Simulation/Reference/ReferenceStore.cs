@@ -320,6 +320,9 @@ internal sealed class ReferenceStore
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
     public bool IsolatedRestore { get; set; }
 
+    /// <summary>I-7: a refused `replication enable` left the instance opened isolated, and the alert says why.</summary>
+    public bool EnableRefusedAsPruned { get; set; }
+
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
@@ -383,6 +386,7 @@ internal sealed class ReferenceStore
         Receipts = new(Receipts),
         Forgeries = Forgeries,
         IsolatedRestore = IsolatedRestore,
+        EnableRefusedAsPruned = EnableRefusedAsPruned,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
         AuditStored = new(AuditStored),
@@ -441,6 +445,7 @@ internal sealed class ReferenceStore
         Receipts = other.Receipts;
         Forgeries = other.Forgeries;
         IsolatedRestore = other.IsolatedRestore;
+        EnableRefusedAsPruned = other.EnableRefusedAsPruned;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
         AuditStored = other.AuditStored;

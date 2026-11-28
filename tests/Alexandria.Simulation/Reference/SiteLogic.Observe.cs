@@ -227,7 +227,7 @@ internal sealed partial class SiteLogic
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
-            HighWaterMark = new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
+            HighWaterMark = Store.HwmUnknown ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark), // I-6: while the mark is pending, nothing; the mark once captured.
         };
     }
 
@@ -319,12 +319,12 @@ internal sealed partial class SiteLogic
             });
         }
 
-        if (Store.RestoreStep == RestoreStep.PrunedHistory)
+        if (Store.RestoreStep == RestoreStep.PrunedHistory || Store.EnableRefusedAsPruned)
         {
             alerts.Add(new Alert(AlertKind.PrunedHistory, true)); // Restore step 3: stands while the restore is stopped there.
         }
 
-        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.RefusedAsNotRegistered))
+        foreach (var (peer, record) in Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.RefusedAsNotRegistered))
         {
             alerts.Add(new Alert(AlertKind.PeerNotRegistered, true) { Origin = peer });
         }
@@ -340,12 +340,12 @@ internal sealed partial class SiteLogic
         foreach (var stream in Streams())
         {
             var applied = Applied(stream, buffered);
-            if (applied == Sequence.Zero)
+            if (applied == Sequence.Zero || (Store.Peers.TryGetValue(stream.Site, out var origin) && origin.Status == PeerStatus.Deregistered))
             {
-                continue;
+                continue; // T-7, K-4: nothing applied has no lag; a deregistered site is not a peer, and its last report is not read.
             }
 
-            var heads = Store.Peers.Values.Where(p => p.ReportedHeads.ContainsKey(stream)).Select(p => p.ReportedHeads[stream]).ToList();
+            var heads = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.ReportedHeads.ContainsKey(stream)).Select(p => p.ReportedHeads[stream]).ToList();
             if (heads.Count != 0 && applied >= heads.Max())
             {
                 lag[stream] = TimeSpan.Zero;
@@ -366,7 +366,7 @@ internal sealed partial class SiteLogic
             ConversationsFlaggedForFurtherRequest = new ValueSet<FlaggedConversation>(FlaggedNow()),
             Lag = new ValueMap<OriginStream, TimeSpan>(lag),
             HlcAheadOfWallClock = Store.LastHlc is { } last ? TimeSpan.FromMilliseconds(last.PhysicalMilliseconds - WallMilliseconds) : null,
-            ProjectionsMayDiffer = Store.Peers.Values.Any(p => p.ReportedRules is { } rules && rules.Current != Build.Rules.Current),
+            ProjectionsMayDiffer = Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered && p.ReportedRules is { } rules && rules.Current != Build.Rules.Current),
         };
     }
 }

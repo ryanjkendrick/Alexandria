@@ -166,7 +166,7 @@ public sealed class FuzzRoundThreeModelTests
     // ---- 60, 62: I-6, I-7 --------------------------------------------------------------------------
 
     [RuleFact("I-6", "I-7")]
-    public async Task F60_an_isolated_restore_asks_no_peer_and_captures_no_high_water_mark()
+    public async Task F60_an_isolated_restore_captures_no_high_water_mark()
     {
         await using var w = await SpecWorld.TwoSites();
         await w.Settle();

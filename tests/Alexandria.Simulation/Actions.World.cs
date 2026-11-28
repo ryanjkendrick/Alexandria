@@ -61,7 +61,8 @@ public enum SiteJob
 /// change types it does not know and its removal versions (P-9, D-9). A raised rule version runs
 /// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9),
 /// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
-/// or by <see cref="AcceptSkew"/>.
+/// or by <see cref="AcceptSkew"/>. A build is set for a site: an instance restored or seeded for that
+/// site runs the build last set for it (ruling of P0-17, finding 78).
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;
 
@@ -339,7 +340,9 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// <summary>
 /// <c>replication enable</c> after an isolated restore: the read-only incarnation call, a fresh
 /// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
-/// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay.
+/// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
+/// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
+/// why (dispute 3; ruling of P0-17, finding 69).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {

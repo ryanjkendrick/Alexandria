@@ -238,6 +238,13 @@
 // - `CompleteRestore`: the open check, that the high-water mark is reached and nothing is buffered
 //   below it.
 // - `SetBuild`, `Observe.RecomputedProjections`: the full re-projection (P-1, P-9).
+// - Identifiers are ordered as RFC 9562 byte strings, which is the order of their canonical text
+//   form, and never by a platform's in-memory layout. That order breaks every tie the rules give to an
+//   identifier: two HLCs equal in time and counter (the site), the lowest site identifier of N-3, the
+//   ascending order of X-4 (finding 70).
+// - At an instance that has adopted no incarnation (one loaded and not adopted, one refused by the
+//   pruned-history check) the figures about peers (lag, the changes held back, whether a peer is
+//   current) are not defined; tests and generators do not compare them there (finding 67).
 // - A site's initialisation, its first start, writes its changes with no actor: no principal exists
 //   before them (ruling of P0-17, finding 33). So do the changes of an adoption, its audit event
 //   included: the site adopts, not a principal (finding 47). An isolated restore asks no peer and
@@ -254,6 +261,9 @@
 // ## Restore and seed steps in phase 0
 //
 // 1. **Load.** The harness loads the backup's database (or the seed's rows) into a fresh database.
+//    A restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an
+//    isolated restore included (it captures no mark and replays nothing); what the answer says of a
+//    site whose row the loaded rows do not hold is learned when the row arrives (I-9; findings 65, 78).
 //    A restore or a seed load asks nothing of a peer that its loaded rows hold deregistered and
 //    takes no mark from it: for the load that site is not a peer, and a site so left with no peer
 //    restores as a site with no peer does (K-4, I-6; ruling of P0-17, round two).
