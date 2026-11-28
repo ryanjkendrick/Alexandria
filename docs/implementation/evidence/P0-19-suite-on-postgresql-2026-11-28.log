@@ -1,16 +1,16 @@
-# P0-19 part 2: the whole suite on PostgreSQL from a clean state, with the races on two threads
-# exit code 0; wall time of dotnet test 53 min 13 s
-# Alexandria.Inference.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (44 ms)
-# Alexandria.Assistant.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (47 ms)
-# Alexandria.Web.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (107 ms)
-# Alexandria.Jobs.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (34 ms)
-# Alexandria.Documents.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (81 ms)
-# Alexandria.Core.Tests.dll: 182 passed, 0 failed, 0 skipped, 182 total (5 s)
-# Alexandria.Infrastructure.Tests.dll: 123 passed, 0 failed, 0 skipped, 123 total (1 m 19 s)
-# Alexandria.Replication.Tests.dll: 1604 passed, 0 failed, 0 skipped, 1604 total (52 m 57 s)
+# P0-19 part 2, after the second review: the whole suite on PostgreSQL from a clean state, at the top of the line (with develop merged)
+# exit code 0; wall time of dotnet test 31 min 31 s
+# Alexandria.Assistant.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (31 ms)
+# Alexandria.Inference.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (31 ms)
+# Alexandria.Documents.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (31 ms)
+# Alexandria.Jobs.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (30 ms)
+# Alexandria.Web.Tests.dll: 1 passed, 0 failed, 0 skipped, 1 total (28 ms)
+# Alexandria.Core.Tests.dll: 182 passed, 0 failed, 0 skipped, 182 total (2 s)
+# Alexandria.Infrastructure.Tests.dll: 125 passed, 0 failed, 0 skipped, 125 total (26 s)
+# Alexandria.Replication.Tests.dll: 1627 passed, 0 failed, 0 skipped, 1627 total (31 m 23 s)
 # server: PostgreSQL 19.0 (Debian 19.0-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
-# server settings: max_connections=100; harness databases on the server after the run: 1026
-# commit 9b0dd7a on feature/p0-19-races; started 2026-11-28T03:42:42Z
+# server settings: max_connections=100; harness databases on the server after the run: 1043
+# commit 861a76c on feature/p0-19-races-product; started 2026-11-28T06:36:46Z
 # image: postgres:19, the digest CI pins; container bound to 127.0.0.1; ALEXANDRIA_TEST_PROVIDER=postgres; no ALEXANDRIA_TEST_MUTATION
 # Console output only; paths of the machine are replaced by <worktree> and <home>.
 #
@@ -18,6 +18,7 @@
 # ran with action F first and with S first; in how many the order was read at a site both entered (the rest from the
 # first turn); how many had an overlapped turn; in how many an action asked for the counter while the other held it
 # (a wait for its lock in the server); and how many distinct schedules.
+# OnPostgreSql.NamedRaceTests.The_override_of_a_skew_deferral_raced_against_a_batch_and_a_handshake_applies_each_deferred_change_once | 'B's override of A's skew against B's pull from A' | reps 40 | F first 30, S first 10 | at a site 40 | overlapped 12 | waited 4 | schedules 20
 # Engine.DeterminismTests.Another_seed_gives_other_identifiers | 'two writes' | reps 5 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 5
 # Engine.DeterminismTests.Another_seed_gives_other_identifiers | 'two writes' | reps 5 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 4
 # Engine.DeterminismTests.The_trace_does_not_depend_on_the_culture_of_the_machine | 'two writes' | reps 5 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 5
@@ -25,20 +26,18 @@
 # Engine.DeterminismTests.Two_runs_with_the_same_seed_have_the_same_trace | 'two writes' | reps 5 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 5
 # Engine.DeterminismTests.Two_runs_with_the_same_seed_have_the_same_trace | 'two writes' | reps 5 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 5
 # Spec.P0_8.CommitOrderTests.C001_writes_that_commit_against_each_other_take_gap_free_sequences_whose_order_is_the_order_of_their_hlcs | 'two project creations at one site' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 13 | waited 13 | schedules 10
-# OnPostgreSql.NamedRaceTests.The_override_of_a_skew_deferral_raced_against_a_batch_and_a_handshake_applies_each_deferred_change_once | 'B's override of A's skew against B's pull from A' | reps 40 | F first 30, S first 10 | at a site 40 | overlapped 12 | waited 4 | schedules 20
 # Engine.RaceSafetyTests.A_well_behaved_race_is_untouched_by_the_watchdog | 'two writes at A' | reps 10 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 10
-# Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored | 'a write at A against a pull of B from A' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 27 | waited 13 | schedules 43
-# Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved | 'a write at a stale instance against the pull in which it fences itself' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 21 | waited 13 | schedules 24
 # Product.RetentionPurgeTests.A_local_restore_raced_against_retention_either_keeps_the_page_or_is_refused_as_purged | 'a local restore of p against A's retention' | reps 30 | F first 20, S first 10 | at a site 30 | overlapped 5 | waited 5 | schedules 15
 # Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event | 'an expunge of a revision and an attachment at A against A's application of B's purge of their page' | reps 60 | F first 44, S first 16 | at a site 60 | overlapped 43 | waited 27 | schedules 57
+# Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored | 'a write at A against a pull of B from A' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 27 | waited 13 | schedules 43
+# Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved | 'a write at a stale instance against the pull in which it fences itself' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 21 | waited 13 | schedules 24
 # Product.ExpungeTests.An_expunge_raced_against_a_clock_jump_reports_what_it_committed_when_it_stops | 'an expunge of three pages at A against a jump of A's clock' | reps 30 | F first 17, S first 13 | at a site 0 | overlapped 0 | waited 0 | schedules 6
 # Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "answer") | 'an answer written at A against A's application of B's purge of the page it draws on' | reps 100 | F first 65, S first 35 | at a site 100 | overlapped 32 | waited 12 | schedules 37
 # Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "replicated") | 'an answer written at A against A's application of B's purge of its conversation' | reps 100 | F first 65, S first 35 | at a site 100 | overlapped 32 | waited 12 | schedules 37
-# Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "replicated") | 'A applying B's message against A's purge of the page it draws on' | reps 100 | F first 28, S first 72 | at a site 100 | overlapped 55 | waited 32 | schedules 75
 # OnPostgreSql.ThreadedRaceOnPostgreSqlTests.Two_writers_at_one_site_run_in_both_orders_and_the_second_waits_for_the_counter_in_the_server | 'two project creations at A' | reps 40 | F first 21, S first 19 | at a site 40 | overlapped 5 | waited 5 | schedules 9
 # Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "local") | 'an answer written at A against the owner's delete of its conversation at A' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 13 | waited 13 | schedules 10
 # Model.PurgeModelTests.X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them | 'an expunge of a project and its pages at A against a jump of A's wall clock' | reps 24 | F first 14, S first 10 | at a site 0 | overlapped 0 | waited 0 | schedules 5
-# Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request | 'a conversation created at A against A's request for every conversation of its owner' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 31 | waited 31 | schedules 32
+# Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "replicated") | 'A applying B's message against A's purge of the page it draws on' | reps 100 | F first 28, S first 72 | at a site 100 | overlapped 55 | waited 32 | schedules 75
 # Engine.RaceTests.A_race_explores_more_than_one_interleaving | 'two writes at A' | reps 20 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 13
 # Engine.RaceTests.Prepare_may_act_and_Verify_may_only_observe | 'two writes at A' | reps 2 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 2
 # Engine.RaceTests.Transactions_commit_in_the_order_the_schedule_gives | 'two writes at A' | reps 10 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 5
@@ -46,39 +45,40 @@
 # Engine.RaceTests.A_repetition_replays_alone_from_its_seed | 'two writes at A' | reps 1 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 1
 # Engine.RaceTests.On_a_provider_whose_writers_run_concurrently_each_transaction_begins_when_the_seed_says | 'two writes at A' | reps 8 | F first 3, S first 5 | at a site 0 | overlapped 0 | waited 0 | schedules 6
 # Engine.RaceTests.The_first_repetition_has_the_spec_seed_and_every_repetition_its_own | 'two writes at A' | reps 10 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 8
-# Product.SiteServiceTests.The_site_host_yields_once_before_each_transaction_so_a_race_of_two_writes_has_four_turns | 'two creations' | reps 20 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 6
-# Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "retention") | 'an answer written at A against A's application of B's purge of the page it draws on' | reps 100 | F first 65, S first 35 | at a site 100 | overlapped 32 | waited 12 | schedules 37
 # Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page | 'a revision saved at A against A's application of B's purge of its page' | reps 100 | F first 65, S first 35 | at a site 100 | overlapped 32 | waited 12 | schedules 37
 # Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan | 'a page created in P against the expunge of P, at A' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 31 | waited 31 | schedules 32
+# Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "retention") | 'an answer written at A against A's application of B's purge of the page it draws on' | reps 100 | F first 65, S first 35 | at a site 100 | overlapped 32 | waited 12 | schedules 37
+# Product.SiteServiceTests.The_site_host_yields_once_before_each_transaction_so_a_race_of_two_writes_has_four_turns | 'two creations' | reps 20 | F first 0, S first 0 | at a site 0 | overlapped 0 | waited 0 | schedules 6
+# Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan | 'a page moved into P against the expunge of P, at A' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 31 | waited 31 | schedules 32
+# Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges | 'a conversation created at A against A's request for every conversation of its owner' | reps 60 | F first 31, S first 29 | at a site 60 | overlapped 16 | waited 16 | schedules 23
 # Engine.ThreadedRaceTests.On_threads_two_stops_of_one_instance_stop_it_once | 'two stops of A' | reps 6 | F first 2, S first 4 | at a site 0 | overlapped 0 | waited 0 | schedules 3
 # Engine.ThreadedRaceTests.On_threads_two_builds_set_at_one_instance_leave_the_engine_and_the_host_with_the_same_build | 'two builds at A' | reps 12 | F first 7, S first 5 | at a site 0 | overlapped 0 | waited 0 | schedules 4
-# Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan | 'a page moved into P against the expunge of P, at A' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 31 | waited 31 | schedules 33
-# Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges | 'a conversation created at A against A's request for every conversation of its owner' | reps 60 | F first 31, S first 29 | at a site 60 | overlapped 16 | waited 16 | schedules 23
 # Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "expunge") | 'A applying B's message against A's purge of the page it draws on' | reps 100 | F first 28, S first 72 | at a site 100 | overlapped 55 | waited 32 | schedules 75
 # Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page | 'A applying B's revision against an expunge of its page at A' | reps 100 | F first 28, S first 72 | at a site 100 | overlapped 55 | waited 32 | schedules 75
+# Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request | 'a conversation created at A against A's request for every conversation of its owner' | reps 100 | F first 47, S first 53 | at a site 100 | overlapped 31 | waited 31 | schedules 32
 # Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "expunge") | 'an answer written at A against A's application of B's purge of the page it draws on' | reps 100 | F first 65, S first 35 | at a site 100 | overlapped 32 | waited 12 | schedules 37
 # Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "retention") | 'A applying B's message against A's purge of the page it draws on' | reps 100 | F first 28, S first 72 | at a site 100 | overlapped 58 | waited 33 | schedules 79
 #
 $ dotnet restore --locked-mode
-  Restored <worktree>\tools\counter-load\Alexandria.CounterLoad\Alexandria.CounterLoad.csproj (in 113 ms).
-  Restored <worktree>\tests\Alexandria.Replication.Tests\Alexandria.Replication.Tests.csproj (in 90 ms).
-  Restored <worktree>\tests\Alexandria.Web.Tests\Alexandria.Web.Tests.csproj (in 140 ms).
+  Restored <worktree>\tests\Alexandria.Infrastructure.Tests\Alexandria.Infrastructure.Tests.csproj (in 281 ms).
+  Restored <worktree>\tests\Alexandria.Replication.Tests\Alexandria.Replication.Tests.csproj (in 281 ms).
+  Restored <worktree>\tests\Alexandria.Web.Tests\Alexandria.Web.Tests.csproj (in 99 ms).
 $ dotnet build --no-restore -warnaserror
 
 Build succeeded.
     0 Warning(s)
     0 Error(s)
 
-Time Elapsed 00:00:10.67
+Time Elapsed 00:00:20.93
 $ dotnet test --no-build --logger trx
 Test run for <worktree>\tests\Alexandria.Replication.Tests\bin\Debug\net11.0\Alexandria.Replication.Tests.dll (.NETCoreApp,Version=v11.0)
 Test run for <worktree>\tests\Alexandria.Assistant.Tests\bin\Debug\net11.0\Alexandria.Assistant.Tests.dll (.NETCoreApp,Version=v11.0)
 Test run for <worktree>\tests\Alexandria.Inference.Tests\bin\Debug\net11.0\Alexandria.Inference.Tests.dll (.NETCoreApp,Version=v11.0)
-Test run for <worktree>\tests\Alexandria.Documents.Tests\bin\Debug\net11.0\Alexandria.Documents.Tests.dll (.NETCoreApp,Version=v11.0)
-Test run for <worktree>\tests\Alexandria.Core.Tests\bin\Debug\net11.0\Alexandria.Core.Tests.dll (.NETCoreApp,Version=v11.0)
 Test run for <worktree>\tests\Alexandria.Infrastructure.Tests\bin\Debug\net11.0\Alexandria.Infrastructure.Tests.dll (.NETCoreApp,Version=v11.0)
-Test run for <worktree>\tests\Alexandria.Jobs.Tests\bin\Debug\net11.0\Alexandria.Jobs.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Core.Tests\bin\Debug\net11.0\Alexandria.Core.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Documents.Tests\bin\Debug\net11.0\Alexandria.Documents.Tests.dll (.NETCoreApp,Version=v11.0)
 A total of 1 test files matched the specified pattern.
+Test run for <worktree>\tests\Alexandria.Jobs.Tests\bin\Debug\net11.0\Alexandria.Jobs.Tests.dll (.NETCoreApp,Version=v11.0)
 Test run for <worktree>\tests\Alexandria.Web.Tests\bin\Debug\net11.0\Alexandria.Web.Tests.dll (.NETCoreApp,Version=v11.0)
 A total of 1 test files matched the specified pattern.
 A total of 1 test files matched the specified pattern.
@@ -88,18 +88,18 @@ A total of 1 test files matched the specified pattern.
 A total of 1 test files matched the specified pattern.
 A total of 1 test files matched the specified pattern.
 
-Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 44 ms - Alexandria.Inference.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 31 ms - Alexandria.Assistant.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 47 ms - Alexandria.Assistant.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 31 ms - Alexandria.Inference.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 107 ms - Alexandria.Web.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 31 ms - Alexandria.Documents.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 34 ms - Alexandria.Jobs.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 30 ms - Alexandria.Jobs.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 81 ms - Alexandria.Documents.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 28 ms - Alexandria.Web.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:   182, Skipped:     0, Total:   182, Duration: 5 s - Alexandria.Core.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:   182, Skipped:     0, Total:   182, Duration: 2 s - Alexandria.Core.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:   123, Skipped:     0, Total:   123, Duration: 1 m 19 s - Alexandria.Infrastructure.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:   125, Skipped:     0, Total:   125, Duration: 26 s - Alexandria.Infrastructure.Tests.dll (net11.0)
 
-Passed!  - Failed:     0, Passed:  1604, Skipped:     0, Total:  1604, Duration: 52 m 57 s - Alexandria.Replication.Tests.dll (net11.0)
+Passed!  - Failed:     0, Passed:  1627, Skipped:     0, Total:  1627, Duration: 31 m 23 s - Alexandria.Replication.Tests.dll (net11.0)
