@@ -397,7 +397,15 @@ coordinates of its own.
   from B#2. 142 is the same, and lasting: there the only instance that could tell the product's A again is
   B#2, which stays replaying, so the old B is never fenced and keeps writing.
 
-**Seeded faults.** See the round's report: the nineteen run again.
+**Seeded faults.** The nineteen run again on this round's merged code: the baseline finds nothing (23
+histories, 278 s), and every fault is found by the same seed and comparison as in rounds eight and ten;
+R and D2 still only by the product's own check.
+
+**Where the fixed seeds stand.** The 21 core and 2 extended seeds run clean (the suite and the faults
+script's baseline). A random survey runs clean in 69 of 100 histories with this round's generator (104 of
+150), 76 with round nine's, 97 with the earlier one's. A long run of 1800 s draws about 100 histories, so
+it would meet a difference within minutes until the rows above are ruled and fixed; the largest groups
+are `NoChunksWithRecordedHash` (24 of the 46) and `RowKeptForEmbeddingSet` (8), one sentence each.
 
 ## Round ten
 
