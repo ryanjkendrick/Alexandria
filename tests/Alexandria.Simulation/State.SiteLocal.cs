@@ -159,7 +159,11 @@ public sealed record DerivedDataState
 
     public ValueMap<ChunkInSpace, EmbeddingView> Embeddings { get; init; } = ValueMap<ChunkInSpace, EmbeddingView>.Empty;
 
-    /// <summary>Per source and space: the semantically active generation here (P-8, G-6).</summary>
+    /// <summary>
+    /// Per source and space: the semantically active generation here (P-8, G-6), over the spaces this site serves only. Selection and keeping are two things: a site that has
+    /// not yet been told what it serves has no semantically active generation and offers nothing to a semantic search, while it removes nothing on the ground of what it
+    /// serves (decision 44), so the chunks and vectors its seed carried stay until it is told (decision 53, finding 114).
+    /// </summary>
     public ValueMap<SourceInSpace, EntityRef> SemanticallyActive { get; init; } = ValueMap<SourceInSpace, EntityRef>.Empty;
 
     /// <summary>What the reconciler has queued for local embedding (G-7).</summary>
@@ -172,6 +176,11 @@ public sealed record DerivedDataState
     public ValueMap<EntityId, SpaceAtSite> Spaces { get; init; } = ValueMap<EntityId, SpaceAtSite>.Empty;
 }
 
+/// <summary>
+/// A generation held at a site. <paramref name="FullTextIndexed"/>: a generation has full-text entries at a site exactly when it is the lexically active generation (P-8) of a
+/// source that is current and live and the site holds its chunks (G-6's first sentence). What a site may keep beyond that is rows, such as the chunks of a deleted page's
+/// current revision while the page is held; the full-text index is what search reads, and a deleted page is not found by search (decision 53, finding 116).
+/// </summary>
 public sealed record HeldGeneration(EntityRef Generation, bool ChunksPresent, bool FullTextIndexed)
 {
     /// <summary>The hash of the chunks held, when they are.</summary>
@@ -201,7 +210,11 @@ public readonly record struct ChunkInSpace(EntityId Chunk, EntityRef Space) : IC
     }
 }
 
-/// <summary>One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060).</summary>
+/// <summary>
+/// One removal of a replicated row at a site, recorded at run time with its cause (K-3; C-060). The reference of an <c>Embedding</c> row's removal is derived by each implementation
+/// from the chunk and the space, since an embedding has no identifier of its own (it is keyed by both): it is not compared across implementations, and a test compares the kind of
+/// the row, the cause and the number of removals (decision 53, finding 117).
+/// </summary>
 public sealed record RowRemoval(string Table, RemovalKind Cause)
 {
     public EntityRef? Row { get; init; }

@@ -676,10 +676,15 @@ public sealed partial class SiteService
             var row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == caller);
             if (rules.Refuses(request.Rules))
             {
-                // P-9's refusal merges nothing: the report is kept or not by what this site knows now.
+                // P-9's refusal merges nothing, and keeps of the refused request only the caller's
+                // rule versions, so that the alert can stand: not its acknowledgement, nor what it
+                // says of incarnations (decision 53, the fuzzer's 113). They are kept or not by what
+                // this site knows now, as any report of the peer.
                 if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
                 {
-                    await writer.Put(WithReport(row, request, counter?.Incarnation), cancellationToken);
+                    await writer.Put(
+                        row with { LastReportedRuleVersion = request.Rules.Current, LastReportedMinimumRuleVersion = request.Rules.MinimumCompatible },
+                        cancellationToken);
                 }
 
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, RefusalReason.RuleVersion) { Rules = rules }, null);
