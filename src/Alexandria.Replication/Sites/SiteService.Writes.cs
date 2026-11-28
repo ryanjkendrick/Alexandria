@@ -12,8 +12,10 @@ public sealed partial class SiteService
     /// <summary>
     /// Runs a local write. K-2 (decision 58): only a write that is refused commits nothing and stores
     /// nothing. One that found nothing to keep rolls its own transaction back, since what it did must
-    /// not persist (an idempotent creation of what is held, a derivation storing nothing, a check that
-    /// an expunge runs before its purges), and the counter is then stored in a transaction of its own.
+    /// not persist (an idempotent creation of what is held, a derivation storing nothing), and the
+    /// counter is then stored in a transaction of its own. The check an expunge or a request on a
+    /// principal's conversations runs before its purges is not run so: it is a step of a write whose
+    /// purges and audit event commit and store the counter.
     /// </summary>
     private async Task<LocalWriteOutcome<T>> Run<T>(LocalWrite<T> write, CancellationToken cancellationToken)
     {
@@ -145,7 +147,9 @@ public sealed partial class SiteService
     {
         ArgumentNullException.ThrowIfNull(targets);
         var named = targets.Distinct().ToList();
-        var check = await Run(new ExpungeCheck(_environment, CurrentRunTime, named, reason), cancellationToken);
+        // The check is the first step of the expunge, which goes on to commit its purges and its audit
+        // event: it stores no counter of its own (K-2; decision 58), only a refusal ends the write here.
+        var check = await _transactions.Run(new ExpungeCheck(_environment, CurrentRunTime, named, reason), cancellationToken);
         if (check.Refusal is { } refused)
         {
             return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(refused);
@@ -248,7 +252,9 @@ public sealed partial class SiteService
         EntityRef actor, ConversationRequest request, string reason, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        var check = await Run(new ConversationRequestCheck(_environment, CurrentRunTime, request, reason), cancellationToken);
+        // The check is the first step of the request, which goes on to commit its purges and its audit
+        // event: it stores no counter of its own (K-2; decision 58).
+        var check = await _transactions.Run(new ConversationRequestCheck(_environment, CurrentRunTime, request, reason), cancellationToken);
         if (check.Refusal is { } refused)
         {
             return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(refused);
