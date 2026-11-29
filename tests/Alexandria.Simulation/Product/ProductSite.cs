@@ -7,6 +7,7 @@ using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation.Hosting;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Simulation.Product;
 
@@ -20,10 +21,18 @@ namespace Alexandria.Simulation.Product;
 /// <summary>The product as the engine reaches it.</summary>
 public sealed class ProductSite : ISiteProduct
 {
+    /// <summary>
+    /// Interceptors added, before the harness's own, to the store of every instance this product hosts,
+    /// for the engine's own tests on PostgreSQL. The changes of the proofs of P0-19 are added to every store
+    /// by <see cref="SettingsOf"/> (<see cref="Mutations"/>). A run of the suite adds none, and the product
+    /// never sees where they come from.
+    /// </summary>
+    public Func<SiteHostContext, IReadOnlyList<IInterceptor>>? Mutation { get; init; }
+
     public ISiteHost CreateHost(SiteHostContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return new ProductSiteHost(context);
+        return new ProductSiteHost(context, Mutation?.Invoke(context) ?? []);
     }
 
     /// <summary>
@@ -115,15 +124,21 @@ public sealed class ProductSite : ISiteProduct
     /// PostgreSQL the timeouts and keepalives of P0-18). The product's own tests build their stores
     /// with it, so that they run on whichever database the run uses. Its interceptors record every
     /// statement sent to the database (<see cref="SiteDatabase.Executed"/>), for the guard on ordering
-    /// that a run on PostgreSQL checks at disposal: a caller adds interceptors of its own to them, never
-    /// in place of them.
+    /// that a run on PostgreSQL checks at disposal, and check that every writer's transaction takes the
+    /// counter before it sends anything else (<see cref="WriterOrderGuard"/>): a caller adds interceptors
+    /// of its own to them, never in place of them. <paramref name="checkWriterOrder"/> is false only for the
+    /// allocator's own tests, whose transactions write before the counter on purpose to test
+    /// <c>ISiteTransaction.Prepare</c>, which no transaction of the product uses (decision 56).
     /// </summary>
-    public static SiteDatabaseSettings SettingsOf(SiteDatabase database)
+    public static SiteDatabaseSettings SettingsOf(SiteDatabase database, bool checkWriterOrder = true)
     {
         ArgumentNullException.ThrowIfNull(database);
         var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
         {
-            Interceptors = [new StatementRecorder(database)],
+            // A change a run makes from test code comes first, as a change to the product would.
+            Interceptors = checkWriterOrder && Mutations.ChecksWriterOrder
+                ? [.. Mutations.ForThisRun(), new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
+                : [.. Mutations.ForThisRun(), new StatementRecorder(database)],
         };
         if (settings.Provider == SiteDatabaseProviders.PostgreSql)
         {
@@ -163,13 +178,28 @@ public sealed partial class ProductSiteHost : ISiteHost
     private void Reached(IPeerChannel responder) => _peer = new ChannelLink(responder);
 
     public ProductSiteHost(SiteHostContext context)
+        : this(context, [])
+    {
+    }
+
+    /// <summary>A host whose store also carries <paramref name="mutation"/>, before the harness's own interceptors.</summary>
+    public ProductSiteHost(SiteHostContext context, IReadOnlyList<IInterceptor> mutation)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(mutation);
         Context = context;
         var settings = ProductSite.SettingsOf(context.Database);
         var database = settings with
         {
-            Interceptors = [.. settings.Interceptors, new InterleavingInterceptor(context.Interleaving)],
+            // A change from test code comes first, as a change to the product would: the harness's own
+            // interceptors see the statements it sends, not the ones the product made.
+            Interceptors =
+            [
+                .. mutation,
+                .. settings.Interceptors,
+                new InterleavingInterceptor(context.Interleaving, context.Instance),
+                new ExclusionInterceptor(context.Interleaving, context.Instance),
+            ],
         };
         var sources = context.Sources;
         var environment = new SiteEnvironment(

@@ -18,6 +18,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private readonly ISiteProduct _product;
     private readonly ISiteDatabaseProvider _databases;
     private readonly TimeSpan _raceWatchdog;
+    private readonly TimeSpan _threadedRaceWatchdog;
     private readonly SeededRandom _engineRandom;
     private readonly WorldInterleaving _interleaving = new();
     private readonly Lock _gate = new();
@@ -33,11 +34,12 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private int _acting;
     private bool _verifying;
 
-    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec, TimeSpan raceWatchdog)
+    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec, TimeSpan raceWatchdog, TimeSpan threadedRaceWatchdog)
     {
         _product = product;
         _databases = databases;
         _raceWatchdog = raceWatchdog;
+        _threadedRaceWatchdog = threadedRaceWatchdog;
         Spec = spec;
         _engineRandom = new SeededRandom(SeededRandom.Derive(spec.Seed, "engine"));
         _worldTime = spec.Start;
@@ -372,11 +374,22 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     private async Task<JobReport> RunJob(RunJob run) => await RequireRunning(run.Site, nameof(RunJob)).RequireHost.RunJob(run.Job);
 
+    /// <summary>
+    /// Sets an instance's build. When the two actions of a race run on two threads, two builds set at one
+    /// instance are set one at a time under its <see cref="Lifecycle"/>, so that the engine's record of the
+    /// build and the host's are set in the same order (the review of P0-19, part 1, note 16).
+    /// </summary>
     private async Task<Done> SetBuild(SetBuild set)
     {
         var instance = RequireRunning(set.Site, nameof(SetBuild));
-        await instance.RequireHost.SetBuild(set.Build);
-        instance.Build = set.Build;
+        using (await Lifecycle(instance))
+        {
+            await instance.RequireHost.SetBuild(set.Build);
+            instance.Build = set.Build;
+            var unknown = string.Join(", ", set.Build.UnknownChangeTypes.Select(t => t.ToString()));
+            Record($"recorded the build of {instance}: {Describe(set.Build.Rules)}, unknown [{unknown}]");
+        }
+
         return default;
     }
 
@@ -431,11 +444,12 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     }
 
     /// <summary>
-    /// Makes a change of whether <paramref name="instance"/> runs one at a time, when the two actions of a
-    /// race run on two threads (engine.md, "For P0-19"): otherwise both could find it running and both stop
-    /// it, or one start it while the other stops it. Under the cooperative scheduler one action runs at a
-    /// time and a host may park inside Stop or Start (before a transaction), so a lock held there would
-    /// stall the other action; nothing is taken then, as before.
+    /// Makes a change of whether <paramref name="instance"/> runs, or of its build, one at a time, when the two
+    /// actions of a race run on two threads (engine.md, "Races on two threads"): otherwise both could find it
+    /// running and both stop it, or one start it while the other stops it. A host may wait for its turn inside
+    /// Stop, Start or SetBuild (before a transaction) while it holds the lock; an action that must wait for the
+    /// lock tells the scheduler so (<see cref="ThreadedParticipant.Blocking"/>), which then gives the holder its
+    /// turn. Under the cooperative scheduler one action runs at a time and nothing is taken, as before.
     /// </summary>
     private async Task<IDisposable?> Lifecycle(Instance instance)
     {
@@ -444,7 +458,14 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             return null;
         }
 
-        await instance.Lifecycle.WaitAsync();
+        if (!instance.Lifecycle.Wait(0))
+        {
+            using (ThreadedParticipant.Current?.Blocking($"the lifecycle of {instance}, which the other action holds"))
+            {
+                await instance.Lifecycle.WaitAsync();
+            }
+        }
+
         return new Release(instance.Lifecycle);
     }
 

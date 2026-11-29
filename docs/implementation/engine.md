@@ -736,9 +736,10 @@ at a time, switching only where the host yields:
 4. One action never yields from two pieces of work at once, and never yields from work that lost
    its execution context's flow. Both fail the race.
 
-In production there is no interceptor. On PostgreSQL (P0-19) `Yield` returns at once and the two
-actions run on two threads; no test changes. Without any cooperation a race still runs, but only
-in its two whole orders, which is what C-117 says SQLite can show.
+In production there is no interceptor. On PostgreSQL (P0-19) the two actions run on two threads and
+`Yield` still holds each transaction's start until the scheduler lets it begin ("Races on two
+threads", below); no test changes. Without any cooperation a race still runs, but only in its two
+whole orders, which is what C-117 says SQLite can show.
 
 **How it interleaves.** Both actions start parked. At every moment where the running action has
 parked or ended, the scheduler picks among the parked ones with SplitMix64 seeded by the
@@ -845,49 +846,128 @@ by size a column other than an integer, the HLC's bytes or a boolean, or a name 
 fails the disposal, and with it the test that issued the statement.
 
 **Races on two threads.** The provider says its writers run concurrently, so a race runs its two
-actions on threads of their own and the order is the database's. Whether an instance runs and its
-build are published to every thread at once, world time is kept under the world's lock, and a stop
-or start of one instance is made one at a time on that path (`SimulatedWorld.Lifecycle`); the
-cooperative scheduler takes no such lock, since a host may park inside a stop or a start. Disposing
-a world disposes every host and database even when one fails, and rethrows after.
+actions on threads of their own against one server (`ThreadedRace`). No transaction begins without
+the scheduler's leave: `Yield` holds each action at every transaction's start, as under the
+cooperative scheduler, and the turns are drawn from the repetition's seed at the moments the
+cooperative scheduler draws them, so that a serial repetition runs the schedule SQLite runs for that
+seed. A granted action runs until it next waits at a transaction's start, ends, waits for an
+instance's lifecycle that the other holds, or holds the exclusion: the statement that takes the
+counter has returned (the host reports it, `IInterleaving.Holds`). When it holds the exclusion and
+the next turn drawn is the other action's, waiting at a transaction's start, a coin drawn from a
+stream of its own decides whether the turn is *serial* (the other begins once this transaction has
+ended) or *overlapped* (the other begins now, while this one holds the counter; the schedule marks
+the turn `+`). In an overlapped turn the holder, which waits inside the statement's interceptor for
+the decision, goes on only once the other has sent its first statement, asked for the counter or
+stopped (ten seconds at most), so that the two transactions meet by construction and not by luck of
+timing. What is forced is which transaction begins when, and that an overlapped one has sent its
+first statement while the holder still holds the counter. What is left to the server is everything
+after: the second transaction's wait for the counter's row lock, which only the first's commit or
+rollback ends, and what it reads once it holds it (read committed: what the first committed); every
+statement outside a transaction, which never waits here; and all timing past those points. A
+consistent read begun in an overlapped turn reads the state before the holder's commit, which only
+real concurrency can give.
+
+Each repetition's order is read from what the actions did: which entered first (held the counter or
+began a consistent read) at the first site both entered, or, where they entered none in common,
+which had the first turn. A race of more than one repetition that ran in one order only fails. The
+engine also counts the repetitions with an overlapped turn and those in which an action asked for
+the counter at a site where the other held it, so waited for its lock in the server. Each race
+appends a line to the file `ALEXANDRIA_TEST_RACE_LOG` names: the provider, the race, the test, its
+repetitions, the orders, the overlaps, the waits and its distinct schedules.
+
+A race that makes no progress for the watchdog's bound (60 seconds on two threads unless the engine
+is given another) fails with `RaceStalledException`, which says of each action whether it waits for
+its turn, runs, holds the counter or waits for a lifecycle, the statement it waits at and its server
+session, and what the server says of that session (`pg_stat_activity`: its state, what it waits for,
+`pg_blocking_pids`) and of every session that blocks it. Every action still waiting for its turn is
+then failed, so that nothing is left behind.
+
+Whether an instance runs and its build are published to every thread at once, world time is kept
+under the world's lock, and a stop, a start or a change of build of one instance is made one at a
+time (`SimulatedWorld.Lifecycle`). A host may wait for its turn inside a stop, a start or a change
+of build while the engine holds the lock; the other action, finding the lock held, tells the
+scheduler it waits (`ThreadedParticipant.Blocking`), and the scheduler gives the holder its turn.
+The cooperative scheduler takes no such lock. Disposing a world disposes every host and database
+even when one fails, and rethrows after.
+
+**The guard on a writer's order.** A store made by `ProductSite.SettingsOf` checks that the first
+statement each writer's transaction sends is the one that takes the counter (`WriterOrderGuard`), and
+the PostgreSQL provider fails a database's disposal with every statement that broke it. Exactly what
+it covers:
+
+- Every store of the simulation's instances, and every store of the product's own tests in
+  `Alexandria.Replication.Tests` (`DirectSite`, the exchange tests' instances, the site service's
+  tests), which run the product's own transactions.
+- Not the store tests of `Alexandria.Infrastructure.Tests`: `StoreDatabase` opens all of them
+  unchecked, because their transactions are the test kit's, some of which write before the counter
+  on purpose, to test `ISiteTransaction.Prepare`, which no transaction of the product uses (decision
+  56). The product's transactions are not run there.
+- Only the row lock: product sites use it, and no test runs the single committer's order through the
+  guard.
+- Only a transaction that asks for read committed, which is how the allocator begins every writer's
+  transaction. A write in EF's own implicit transaction (a `SaveChanges` outside the allocator, at an
+  unspecified level) would not be checked; no path of the product writes outside the allocator today.
+- Only on PostgreSQL: the SQLite provider keeps nothing.
+- Not in a run with a change of the proofs that itself sends a statement before the counter's
+  (`reads-before-the-exclusion` and `script`); every test of a run with any change set carries a
+  warning that names it and says whether the guard is on.
 
 **Time.** The specification tests take about 127 minutes on one thread on PostgreSQL (measured on
 the review's run, Docker Desktop). With the admission above a run uses at most seven threads'
 worth of tests on a server of 100 connections, and otherwise as many as the runner's cores: about
 32 minutes on a four-core runner, about 64 on a two-core one. CI's step allows 150 minutes, the
-single-thread time with room, until a measurement on the runner sets it.
+single-thread time with room, until a measurement on the runner sets it. With the races scheduled on
+two threads (part 2) the whole suite took 53 minutes on the development machine, seven tests at a
+time, against 43 for part 1's run; timings on that machine are noisy, since other test jobs ran on it.
 
-## For part 2 of P0-19
+## Proofs that a race can fail (P0-19, part 2)
 
-What part 1 leaves for the races on real threads, and where it is.
+A race test is worth what its mechanism being taken away would do to it. Each change below is made
+from test code, never in the product: an interceptor added before the harness's own to every
+instance's store (`ProductSite.Mutation`, `Product/Mutations.cs`), chosen for a whole run by
+`ALEXANDRIA_TEST_MUTATION`, or a script over a scratch copy of the tree.
 
-- **The threaded path.** `SimulatedWorld.Race` chooses `RaceScheduler.Concurrent` when the provider
-  says `RunsWritersConcurrently`. It starts the two actions with `Task.Run` a moment apart and
-  awaits both; nothing brings them together at the counter, and on PostgreSQL the first action won
-  every repetition of every race that counts its orders (the 18 that fail there, each asserting
-  that both orders occurred or that more than one schedule did). A race that passed most likely
-  ran one order too.
-- **A watchdog belongs there.** The cooperative path fails a stalled race after the engine's
-  watchdog with `RaceStalledException`; `RaceScheduler.Concurrent` bounds nothing, so a race stuck
-  on a lock or on an instance's `Lifecycle` waits until CI's limit. Bound both tasks by the same
-  watchdog and name the actions in the failure, as the cooperative path does.
-- **Forcing an order on real threads.** `InterleavingInterceptor` (Product) is awaited before every
-  transaction a host begins, and on the threaded path `WorldInterleaving.Yield` returns at once.
-  The interleaving point, or a command interceptor on the counter's statement, is harness code and
-  can hold one action at a gate: for one order, hold the second action before its transaction until
-  the first has committed; for the other, let the second take the counter and hold it (or hold the
-  first after its statement on the counter is granted) until the first is seen waiting for the lock
-  (`pg_stat_activity`, `wait_event_type = 'Lock'`). Nothing for it goes into the product.
-- **The lifecycle lock.** `SimulatedWorld.Lifecycle` serialises a stop and a start of one instance
-  on the threaded path only. `SetBuild` writes `Instance.Build` after awaiting the host and outside
-  that lock, so two raced `SetBuild` actions could leave the engine's record and the host's in
-  different orders; no race does this today.
-- **What a race cannot be on PostgreSQL.** A template copy needs its source free of sessions, and
-  fails after five seconds with the provider's message if a transaction is open on it: no race can
-  have `TakeBackup` as an action there.
-- **Two initialisations raced** on a database whose schema exists and holds no counter fail
-  differently: on PostgreSQL the loser's insert of the counter row fails with a unique violation
-  (23505, as `WriterTransactionTests` shows for the store), on SQLite it is told the site is
-  already initialised.
-- **Connections in a race.** The two threads of a race share their test's admission, and a site's
-  pools hold two connections each: at most two writers of one site at once.
+- `counter-locks-nothing`: the counter's statement is not sent and is reported as having found the
+  counter. No writer locks anything before its work; the first lock it takes is its store of the
+  counter at its end, after every read and decision.
+- `purge-check-dropped`: a writer's read of the purge set is rewritten to find nothing.
+- `consistent-read-at-read-committed`: a transaction the product begins at repeatable read is begun
+  at read committed, so a consistent read is not one snapshot.
+- `reads-before-the-exclusion`: a writer's first statement copies the purge set and the
+  conversations, as committed then, into tables of its transaction before it takes the counter, and
+  every later read of either reads the copy. The counter still locks, so sequences do not collide;
+  only what a decision reads is moved before the exclusion.
+- M7, a script over a scratch copy (`docs/implementation/evidence/P0-19-m7-sequence-outside-the-exclusion.py`):
+  a project's creation takes its sequence in a short transaction of its own and then holds no lock,
+  as a database sequence would.
+- M2, a script over a scratch copy (`docs/implementation/evidence/P0-19-m2-read-before-exclusion.py`,
+  run with the variable set to `script`): a local write's purge check reads the purge set before the
+  transaction takes the counter, and decides under the exclusion on what it read then.
+
+A value of the variable that names no change fails every store. Under a change that itself sends
+a statement before the counter's (`reads-before-the-exclusion`, `script`) the guard on a writer's
+order is off; under the others it stays on, and every test of a run with a change set carries a
+warning that names the change and says whether the guard is on. The table of which change fails which race test,
+and in how many repetitions, is `docs/implementation/evidence/P0-19-race-proofs-2026-11-28.log`.
+
+## What a race cannot be on PostgreSQL
+
+A template copy needs its source free of sessions, and fails after five seconds with the provider's
+message if a transaction is open on it: no race can have `TakeBackup` as an action there. The two
+threads of a race share their test's admission, and a site's pools hold two connections each: at
+most two writers of one site at once, which is what a race needs.
+
+## Deadlocks on PostgreSQL
+
+Every writer's first statement is the one that takes the counter (the guard above checks it on every
+statement of every store of a run), and every transaction is at one site, so no two writers hold
+locks in opposite orders. A reader takes no row lock: a consistent read and a plain read take only
+the table locks every statement takes, which conflict with nothing but a change of schema. What is
+left: the creation of the schema, which a site makes once, before its first write, and which two
+initialisations of one empty database at once would race (an operator's error; the product's
+transaction then meets a unique violation, not a deadlock); a test's own connection that holds
+locks in another order (shown by the test of the deadlock's error); and, in the harness, an action
+that waits for an instance's lifecycle while the other holds it, which the scheduler resolves.
+PostgreSQL's report of a deadlock or a failure to serialise on a writer's transaction reaches the
+caller as the retryable `CounterUnavailableException`, and nothing retries it (the change to the
+row lock's allocator that part 2 of P0-19 makes in a pull request of its own).
