@@ -76,6 +76,9 @@ Engine.ThreadedRaceTests.On_threads_two_builds_set_at_one_instance_leave_the_eng
 # Tests of the product branch (feature/p0-19-races-product), each run before and after its change to src/:
 Infrastructure.Tests.OnPostgreSql.WriterTransactionTests.A_writer_the_server_ends_to_break_a_deadlock_gets_the_retryable_error_and_keeps_nothing | product change reverted | fails | yes | the caller got the provider's 40P01
 Infrastructure.Tests.OnPostgreSql.WriterTransactionTests.A_writer_whose_transaction_cannot_be_serialised_gets_the_retryable_error_and_keeps_nothing | product change reverted | fails | yes | the caller got the provider's 40001
+OnPostgreSql.StartRaceTests.Two_initialisations_of_one_database_initialise_it_once_and_tell_the_other_in_the_products_own_terms(provider: "postgres") | the first mapping (any unique violation with no counter found is retryable) | fails | yes | the second caller met CounterUnavailableException where it must be told the site is initialised
+OnPostgreSql.StartRaceTests.A_seed_loaded_into_a_database_that_holds_rows_and_no_counter_gets_the_providers_error_and_is_not_told_to_retry | the first mapping | fails | yes | the caller was told to try again (CounterUnavailableException)
+OnPostgreSql.StartRaceTests.An_adoption_raced_against_a_start_adopts_once_and_fails_neither_caller | AdoptTransaction lets a second caller adopt again (a scratch copy) | fails | yes | two audit events of an adoption where one is expected
 #
 # M4, the script over a scratch copy (python m4-no-lifecycle.py <scratch-tree>):
 #   in tests/Alexandria.Simulation/Engine/SimulatedWorld.cs, Lifecycle(instance) begins

@@ -202,6 +202,92 @@ public sealed class WriterTransactionTests
             await PostgreSqlOnly.Scalar(database, "SELECT data_type FROM information_schema.columns WHERE table_name = 'Change' AND column_name = 'StoredAt'"));
     }
 
+    // P0-19, part 2, item 7: a deadlock made from a second connection. It holds the change log's table,
+    // the writer takes the counter and waits for the table to store its change, and the second connection
+    // then asks for the counter: each waits for the other. The second connection waits ten seconds before
+    // it looks for a deadlock, the writer one, so the server ends the writer's transaction. The caller gets
+    // the retryable error and nothing else; the write kept nothing, took no sequence, and was not tried
+    // again (the store saw one writer's transaction begin).
+    [Fact(Skip = PostgreSqlOnly.Reason, SkipUnless = nameof(PostgreSqlOnly.Configured), SkipType = typeof(PostgreSqlOnly))]
+    public async Task A_writer_the_server_ends_to_break_a_deadlock_gets_the_retryable_error_and_keeps_nothing()
+    {
+        await using var database = await StoreDatabase.OpenPostgreSql();
+        var begun = new BegunCounter();
+        await using var store = new EfSiteStore(database.Settings with { Interceptors = [.. database.Settings.Interceptors, begun] });
+        await store.CreateSchema(Cancel);
+        await store.Transactions.Run(new Initialise(), Cancel);
+        await using var other = new NpgsqlConnection(database.Settings.ConnectionString);
+        await other.OpenAsync(Cancel);
+        await using var holding = await other.BeginTransactionAsync(Cancel);
+        await Run(other, holding, "SET LOCAL deadlock_timeout = '10s'; LOCK TABLE \"Change\" IN EXCLUSIVE MODE");
+        begun.Reset();
+
+        var write = Task.Run(() => store.Transactions.Run(new ProjectWrite(1), Cancel), Cancel);
+        await PostgreSqlOnly.UntilSessionWaitsForALock(database);
+        var otherTakesTheCounter = Run(other, holding, "UPDATE \"SiteCounter\" SET \"NextSequence\" = \"NextSequence\"");
+
+        var error = await Assert.ThrowsAsync<CounterUnavailableException>(() => Within(write));
+        await Within(otherTakesTheCounter);
+        await holding.RollbackAsync(Cancel);
+
+        Assert.Equal(PostgresErrorCodes.DeadlockDetected, Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
+        Assert.Equal(1, begun.Count);
+        var (changes, projects, counter) = await Stored(store);
+        Assert.Empty(changes);
+        Assert.Empty(projects);
+        Assert.Equal(1, counter!.NextSequence.Value);
+    }
+
+    // A serialisation failure reported on a writer's transaction (made here by a trigger of the second
+    // connection's, since at read committed the server raises none of its own on a writer's statements)
+    // reaches the caller as the retryable error too.
+    [Fact(Skip = PostgreSqlOnly.Reason, SkipUnless = nameof(PostgreSqlOnly.Configured), SkipType = typeof(PostgreSqlOnly))]
+    public async Task A_writer_whose_transaction_cannot_be_serialised_gets_the_retryable_error_and_keeps_nothing()
+    {
+        await using var database = await StoreDatabase.OpenPostgreSql();
+        await using var store = new EfSiteStore(database.Settings);
+        await store.CreateSchema(Cancel);
+        await store.Transactions.Run(new Initialise(), Cancel);
+        await PostgreSqlOnly.Execute(
+            database,
+            """
+            CREATE FUNCTION refuse_to_serialise() RETURNS trigger LANGUAGE plpgsql AS
+            $$ BEGIN RAISE EXCEPTION 'could not serialize access' USING ERRCODE = '40001'; END $$;
+            CREATE TRIGGER refuse_to_serialise BEFORE INSERT ON "Change" FOR EACH ROW EXECUTE FUNCTION refuse_to_serialise();
+            """);
+
+        var error = await Assert.ThrowsAsync<CounterUnavailableException>(() => Within(store.Transactions.Run(new ProjectWrite(1), Cancel)));
+
+        Assert.Equal(PostgresErrorCodes.SerializationFailure, Assert.IsType<PostgresException>(error.GetBaseException()).SqlState);
+        var (changes, projects, counter) = await Stored(store);
+        Assert.Empty(changes);
+        Assert.Empty(projects);
+        Assert.Equal(1, counter!.NextSequence.Value);
+    }
+
+    private static async Task Run(NpgsqlConnection connection, NpgsqlTransaction transaction, string sql)
+    {
+        await using var command = new NpgsqlCommand(sql, connection, transaction);
+        await command.ExecuteNonQueryAsync(Cancel);
+    }
+
+    /// <summary>Counts the database transactions a store begins.</summary>
+    private sealed class BegunCounter : DbTransactionInterceptor
+    {
+        private int _count;
+
+        public int Count => Volatile.Read(ref _count);
+
+        public void Reset() => Volatile.Write(ref _count, 0);
+
+        public override ValueTask<DbTransaction> TransactionStartedAsync(
+            DbConnection connection, TransactionEndEventData eventData, DbTransaction result, CancellationToken cancellationToken = default)
+        {
+            Interlocked.Increment(ref _count);
+            return ValueTask.FromResult(result);
+        }
+    }
+
     /// <summary>Reads whether a project is stored, once granted the counter, and commits nothing.</summary>
     private sealed class ReadAtTheCounter(EntityId project) : ISiteTransaction<bool>
     {
