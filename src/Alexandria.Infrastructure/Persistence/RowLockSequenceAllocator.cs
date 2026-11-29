@@ -5,8 +5,8 @@ namespace Alexandria.Infrastructure.Persistence;
 
 /// <summary>
 /// The row-lock mechanism of <see cref="ISequenceAllocator"/> (T-1, T-2): each transaction runs on a
-/// context of its own; its unstamped work is written first, then it takes the exclusion by updating
-/// the one <c>SiteCounter</c> row, which locks it until commit on PostgreSQL and holds the write
+/// context of its own, at read committed (<see cref="SiteDatabaseProviders.WriterIsolation"/>); its
+/// unstamped work is written first, then it takes the exclusion by updating the one <c>SiteCounter</c> row, which locks it until commit on PostgreSQL and holds the write
 /// lock on SQLite (whose write transactions begin immediate), reads the counter under that lock,
 /// does its stamped work, stores the counter and commits. A rollback undoes the counter with
 /// everything else, so a refused or failed write takes no sequence. On PostgreSQL a wait for the
@@ -19,7 +19,7 @@ internal sealed class RowLockSequenceAllocator(Func<SiteDbContext> contexts, str
     {
         ArgumentNullException.ThrowIfNull(transaction);
         await using var context = contexts();
-        await using var database = await context.Database.BeginTransactionAsync(cancellationToken);
+        await using var database = await context.Database.BeginTransactionAsync(SiteDatabaseProviders.WriterIsolation, cancellationToken);
         var data = new SiteDataAccess(context);
 
         await transaction.Prepare(data, cancellationToken);

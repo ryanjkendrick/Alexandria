@@ -185,6 +185,16 @@ public static class SiteDatabaseProviders
     }
 
     /// <summary>
+    /// The isolation every writer's transaction asks for, stated rather than left to the driver or the
+    /// server: read committed, so that each statement sees what was committed before it began, and above
+    /// all a statement issued after the counter is granted sees what the previous holder committed (the
+    /// exclusion of T-1, and the purge set a writer reads under it). Npgsql begins a transaction of
+    /// unspecified level as read committed whatever the database's default; SQLite has no such level and
+    /// runs it serializable, as it runs every transaction, and still begins it immediate.
+    /// </summary>
+    internal const IsolationLevel WriterIsolation = IsolationLevel.ReadCommitted;
+
+    /// <summary>
     /// The isolation of a consistent read: repeatable read on PostgreSQL, which reads one snapshot for
     /// the whole transaction; SQLite's transactions are serializable whatever is asked.
     /// </summary>

@@ -1,0 +1,207 @@
+# P0-19 part 1: the whole suite on PostgreSQL, from a clean state
+# The run's exit code was 1, because 18 tests failed: the races that assert both orders occurred, or more
+# than one schedule, which on two threads ran in one order every time (part 2 of P0-19 decides what they
+# mean there). They are the only failures, the same 18 by name as the earlier runs'. No process reported a
+# fatal error at exit: the provider does no database work at exit. The results files' outcomes were Completed
+# for every assembly but Alexandria.Replication.Tests, Failed for its 18 failures. A run filtered to tests that
+# pass (all 123 of Infrastructure.Tests; 225 of Replication.Tests: the PostgreSQL-only tests and the
+# specification tests of P0-9 and P0-12) exited 0 for both, with results files Completed and every result
+# Passed. Console output only; the results files' paths, which name the machine's account, are left out.
+# commit 68fec4f on feature/p0-19-product
+# server: PostgreSQL 19.0 (Debian 19.0-1.pgdg13+1) on x86_64-pc-linux-gnu, compiled by gcc (Debian 14.2.0-19) 14.2.0, 64-bit
+# server settings: max_connections=100, collation of template1=en_US.utf8
+# image: postgres:19, the digest CI pins; container bound to 127.0.0.1; ALEXANDRIA_TEST_PROVIDER=postgres
+# started 2026-11-27T22:17:07Z
+$ dotnet restore --locked-mode
+  Restored <worktree>\tests\Alexandria.Replication.Tests\Alexandria.Replication.Tests.csproj (in 144 ms).
+  Restored <worktree>\tests\Alexandria.Infrastructure.Tests\Alexandria.Infrastructure.Tests.csproj (in 182 ms).
+  Restored <worktree>\tests\Alexandria.Web.Tests\Alexandria.Web.Tests.csproj (in 147 ms).
+$ dotnet build --no-restore -warnaserror
+
+Build succeeded.
+    0 Warning(s)
+    0 Error(s)
+
+Time Elapsed 00:00:09.76
+$ dotnet test --no-build --logger trx
+Test run for <worktree>\tests\Alexandria.Replication.Tests\bin\Debug\net11.0\Alexandria.Replication.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Documents.Tests\bin\Debug\net11.0\Alexandria.Documents.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Core.Tests\bin\Debug\net11.0\Alexandria.Core.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Infrastructure.Tests\bin\Debug\net11.0\Alexandria.Infrastructure.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Inference.Tests\bin\Debug\net11.0\Alexandria.Inference.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Assistant.Tests\bin\Debug\net11.0\Alexandria.Assistant.Tests.dll (.NETCoreApp,Version=v11.0)
+Test run for <worktree>\tests\Alexandria.Jobs.Tests\bin\Debug\net11.0\Alexandria.Jobs.Tests.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+Test run for <worktree>\tests\Alexandria.Web.Tests\bin\Debug\net11.0\Alexandria.Web.Tests.dll (.NETCoreApp,Version=v11.0)
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+A total of 1 test files matched the specified pattern.
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 41 ms - Alexandria.Documents.Tests.dll (net11.0)
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 34 ms - Alexandria.Inference.Tests.dll (net11.0)
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 35 ms - Alexandria.Assistant.Tests.dll (net11.0)
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 37 ms - Alexandria.Jobs.Tests.dll (net11.0)
+
+Passed!  - Failed:     0, Passed:     1, Skipped:     0, Total:     1, Duration: 42 ms - Alexandria.Web.Tests.dll (net11.0)
+
+Passed!  - Failed:     0, Passed:   182, Skipped:     0, Total:   182, Duration: 3 s - Alexandria.Core.Tests.dll (net11.0)
+
+Passed!  - Failed:     0, Passed:   123, Skipped:     0, Total:   123, Duration: 35 s - Alexandria.Infrastructure.Tests.dll (net11.0)
+[xUnit.net 00:04:01.36]     Alexandria.Replication.Tests.Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored [41 s]
+  Error Message:
+   The race exercised one order only (100 pulls brought their repetition's page, 0 did not).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-8\CommitOrderTests.cs:line 202
+   at Alexandria.Replication.Tests.Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-8\CommitOrderTests.cs:line 210
+--- End of stack trace from previous location ---
+[xUnit.net 00:04:54.12]     Alexandria.Replication.Tests.Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved [4 m 13 s]
+  Error Message:
+   The race exercised one order only (100 writes committed before the fence, 0 refused after it).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-11\SelfFencingTests.cs:line 198
+   at Alexandria.Replication.Tests.Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-11\SelfFencingTests.cs:line 198
+--- End of stack trace from previous location ---
+[xUnit.net 00:05:59.69]     Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event [FAIL]
+  Failed Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event [1 m 45 s]
+  Error Message:
+   Setup: the race interleaved the two actions in more than one way.
+  Stack Trace:
+     at Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event() in <worktree>\tests\Alexandria.Replication.Tests\Product\ExpungeTests.cs:line 74
+   at Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event() in <worktree>\tests\Alexandria.Replication.Tests\Product\ExpungeTests.cs:line 75
+--- End of stack trace from previous location ---
+[xUnit.net 00:06:27.43]     Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_raced_against_a_clock_jump_reports_what_it_committed_when_it_stops [FAIL]
+  Failed Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_raced_against_a_clock_jump_reports_what_it_committed_when_it_stops [14 s]
+  Error Message:
+   Setup: some expunge stopped after a purge had committed.
+  Stack Trace:
+     at Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_raced_against_a_clock_jump_reports_what_it_committed_when_it_stops() in <worktree>\tests\Alexandria.Replication.Tests\Product\ExpungeTests.cs:line 222
+   at Alexandria.Replication.Tests.Product.ExpungeTests.An_expunge_raced_against_a_clock_jump_reports_what_it_committed_when_it_stops() in <worktree>\tests\Alexandria.Replication.Tests\Product\ExpungeTests.cs:line 225
+--- End of stack trace from previous location ---
+[xUnit.net 00:10:31.25]     Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "answer") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "answer") [2 m 44 s]
+  Error Message:
+   The race exercised one order only (100 answers written before the purge was applied, 0 after).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAnAnswerRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 717
+   at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAnAnswerRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 730
+--- End of stack trace from previous location ---
+[xUnit.net 00:13:12.22]     Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "replicated") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "replicated") [2 m 40 s]
+  Error Message:
+   The race exercised one order only (100 purges committed before B's message was applied, 0 after, 0 retention runs that purged nothing).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAReplicatedMessageRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 769
+   at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAReplicatedMessageRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 790
+--- End of stack trace from previous location ---
+[xUnit.net 00:14:25.48]     Alexandria.Replication.Tests.Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "replicated") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "replicated") [3 m 6 s]
+  Error Message:
+   The race exercised one order only (100 answers committed before the purge, 0 refused after it).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(String purge) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\ConversationPurgeTests.cs:line 388
+   at Alexandria.Replication.Tests.Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(String purge) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\ConversationPurgeTests.cs:line 400
+--- End of stack trace from previous location ---
+[xUnit.net 00:18:41.70]     Alexandria.Replication.Tests.Model.PurgeModelTests.X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them [FAIL]
+  Failed Alexandria.Replication.Tests.Model.PurgeModelTests.X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them [9 s]
+  Error Message:
+   The race stopped no expunge part-way, so this run did not exercise the rule.
+  Stack Trace:
+     at Alexandria.Replication.Tests.Model.PurgeModelTests.X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them() in <worktree>\tests\Alexandria.Replication.Tests\Model\PurgeModelTests.cs:line 222
+   at Alexandria.Replication.Tests.Model.PurgeModelTests.X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them() in <worktree>\tests\Alexandria.Replication.Tests\Model\PurgeModelTests.cs:line 222
+--- End of stack trace from previous location ---
+[xUnit.net 00:19:20.77]     Alexandria.Replication.Tests.Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request [56 s]
+  Error Message:
+   The race exercised one order only (100 conversations created before the request found them, 0 after).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\ConversationRequestTests.cs:line 347
+   at Alexandria.Replication.Tests.Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\ConversationRequestTests.cs:line 352
+--- End of stack trace from previous location ---
+[xUnit.net 00:19:29.67]     Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "retention") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "retention") [5 m 25 s]
+  Error Message:
+   The race exercised one order only (100 answers written before the purge was applied, 0 after).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAnAnswerRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 717
+   at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAnAnswerRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 730
+--- End of stack trace from previous location ---
+[xUnit.net 00:22:26.06]     Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "expunge") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "expunge") [2 m 56 s]
+  Error Message:
+   The race exercised one order only (100 purges committed before B's message was applied, 0 after, 0 retention runs that purged nothing).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAReplicatedMessageRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 769
+   at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAReplicatedMessageRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 790
+--- End of stack trace from previous location ---
+[xUnit.net 00:23:27.55]     Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page [2 m 36 s]
+  Error Message:
+   The race exercised one order only (100 saves committed before the purge, 0 refused after it).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 200
+   at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 207
+--- End of stack trace from previous location ---
+[xUnit.net 00:24:16.89]     Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan [49 s]
+  Error Message:
+   The race exercised one order only (100 creations purged with the project, 0 refused).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 327
+   at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 330
+--- End of stack trace from previous location ---
+[xUnit.net 00:25:20.46]     Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan [1 m 1 s]
+  Error Message:
+   The race exercised one order only (100 moves purged with the project, 0 refused).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 384
+   at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 387
+--- End of stack trace from previous location ---
+[xUnit.net 00:25:57.07]     Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "expunge") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "expunge") [3 m 31 s]
+  Error Message:
+   The race exercised one order only (100 answers written before the purge was applied, 0 after).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAnAnswerRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 717
+   at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAnAnswerRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 730
+--- End of stack trace from previous location ---
+[xUnit.net 00:28:01.79]     Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page [2 m 34 s]
+  Error Message:
+   The race exercised one order only (0 revisions applied before the purge, 100 after it).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 267
+   at Alexandria.Replication.Tests.Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page() in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-13\PurgeAtomicityTests.cs:line 274
+--- End of stack trace from previous location ---
+[xUnit.net 00:29:52.50]     Alexandria.Replication.Tests.Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges [FAIL]
+  Failed Alexandria.Replication.Tests.Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges [20 s]
+  Error Message:
+   Setup: the race created conversations between the request's purges (4) and after its audit event (0).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges() in <worktree>\tests\Alexandria.Replication.Tests\Product\ConversationTests.cs:line 106
+   at Alexandria.Replication.Tests.Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges() in <worktree>\tests\Alexandria.Replication.Tests\Product\ConversationTests.cs:line 108
+--- End of stack trace from previous location ---
+[xUnit.net 00:31:06.80]     Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "retention") [FAIL]
+  Failed Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "retention") [5 m 9 s]
+  Error Message:
+   The race exercised one order only (100 purges committed before B's message was applied, 0 after, 0 retention runs that purged nothing).
+  Stack Trace:
+     at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAReplicatedMessageRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 769
+   at Alexandria.Replication.Tests.Spec.P0_14.RedactionTests.AssertAReplicatedMessageRacedAgainstThePurgeOfItsSourceIsNeverLeftWhole(Boolean cite, Boolean retention) in <worktree>\tests\Alexandria.Replication.Tests\Spec\P0-14\RedactionTests.cs:line 790
+--- End of stack trace from previous location ---
+
+Failed!  - Failed:    18, Passed:  1579, Skipped:     0, Total:  1597, Duration: 42 m 27 s - Alexandria.Replication.Tests.dll (net11.0)
+# dotnet test exit code 1; wall time 42 min 40 s
+# databases of the harness on the server after the run: 1032
+# finished 2026-11-27T22:59:58Z
+# sampled every ten seconds during the run: at most 45 sessions of clients on the server, 1032 databases of the harness, 1546 client sockets to the server in TIME_WAIT
+# the run's own databases stay until a later run's first contact drops them in the background: the filtered run above dropped the 1032 of this one while its tests ran, leaving 5

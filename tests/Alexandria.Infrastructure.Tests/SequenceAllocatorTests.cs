@@ -1,5 +1,9 @@
+using System.Collections.Concurrent;
+using System.Data;
+using System.Data.Common;
 using Alexandria.Core;
 using Alexandria.Infrastructure.Persistence;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Alexandria.Infrastructure.Tests.AllocatorKit;
 
 namespace Alexandria.Infrastructure.Tests;
@@ -11,6 +15,24 @@ namespace Alexandria.Infrastructure.Tests;
 public sealed class SequenceAllocatorTests
 {
     public static IEnumerable<object[]> Both() => Mechanisms();
+
+    // The isolation of a writer's transaction is stated, not left to the driver or the server's default
+    // (P0-19, part 1, item 5; the server's side of it is shown by WriterTransactionTests on PostgreSQL).
+    // Before it was stated the writer asked for no level: Unspecified.
+    [Theory]
+    [MemberData(nameof(Both))]
+    public async Task A_writers_transaction_asks_for_read_committed(SequenceMechanism mechanism)
+    {
+        var asked = new IsolationAsked();
+        await using var database = await Database.Open(mechanism, interceptors: [asked]);
+        asked.Levels.Clear(); // the schema's creation, which is no writer's, runs in a transaction of its own
+
+        await database.Store.Transactions.Run(new ProjectWrite(1), TestContext.Current.CancellationToken);
+        await database.Store.Transactions.Run(new ProjectWrite(2) { Ends = Ending.RollBack }, TestContext.Current.CancellationToken);
+
+        Assert.NotEmpty(asked.Levels);
+        Assert.All(asked.Levels, level => Assert.Equal(IsolationLevel.ReadCommitted, level));
+    }
 
     [Theory]
     [MemberData(nameof(Both))]
@@ -153,5 +175,21 @@ public sealed class SequenceAllocatorTests
 
         Assert.Equal(logs[0], logs[1]);
         Assert.Equal(3, logs[0].Count);
+    }
+
+    /// <summary>The isolation level each transaction the store begins asks for.</summary>
+    private sealed class IsolationAsked : DbTransactionInterceptor
+    {
+        public ConcurrentQueue<IsolationLevel> Levels { get; } = new();
+
+        public override ValueTask<InterceptionResult<DbTransaction>> TransactionStartingAsync(
+            DbConnection connection,
+            TransactionStartingEventData eventData,
+            InterceptionResult<DbTransaction> result,
+            CancellationToken cancellationToken = default)
+        {
+            Levels.Enqueue(eventData.IsolationLevel);
+            return ValueTask.FromResult(result);
+        }
     }
 }
