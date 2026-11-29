@@ -6,7 +6,8 @@ using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Apply;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
-using Microsoft.Data.Sqlite;
+using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -429,12 +430,14 @@ public sealed partial class ExchangeTests
 
     private sealed class Instance : IAsyncDisposable
     {
-        private readonly SqliteConnection _keepAlive;
+        private readonly ISiteDatabaseProvider _databases;
+        private readonly SiteDatabase _database;
         private readonly Interleaving _interleaving;
 
-        private Instance(SqliteConnection keepAlive, EfSiteStore store, Interleaving interleaving, SiteService site, TestClock clock)
+        private Instance(ISiteDatabaseProvider databases, SiteDatabase database, EfSiteStore store, Interleaving interleaving, SiteService site, TestClock clock)
         {
-            _keepAlive = keepAlive;
+            _databases = databases;
+            _database = database;
             _interleaving = interleaving;
             Store = store;
             Site = site;
@@ -447,18 +450,16 @@ public sealed partial class ExchangeTests
 
         public TestClock Clock { get; }
 
+        /// <summary>A site's service on a new database of the run's provider (<see cref="TestDatabases"/>).</summary>
         public static async Task<Instance> Create(SiteId site, string name, int seed)
         {
-            var connection = new SqliteConnectionStringBuilder
-            {
-                DataSource = "exchange-test-" + Path.GetRandomFileName(),
-                Mode = SqliteOpenMode.Memory,
-                Cache = SqliteCacheMode.Shared,
-                Pooling = false,
-            }.ToString();
-            var keepAlive = new SqliteConnection(connection);
-            await keepAlive.OpenAsync();
-            var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection));
+            var databases = TestDatabases.Provider;
+            return On(databases, await databases.Create(), site, name, seed);
+        }
+
+        private static Instance On(ISiteDatabaseProvider databases, SiteDatabase database, SiteId site, string name, int seed)
+        {
+            var store = new EfSiteStore(ProductSite.SettingsOf(database));
             var clock = new TestClock(seed);
             var random = new TestRandom(seed);
             var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
@@ -466,7 +467,7 @@ public sealed partial class ExchangeTests
                 PasswordIterations = 1_000,
             };
             var interleaving = new Interleaving(store);
-            return new Instance(keepAlive, store, interleaving, new SiteService(environment, interleaving), clock);
+            return new Instance(databases, database, store, interleaving, new SiteService(environment, interleaving), clock);
         }
 
         public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, Cancel);
@@ -474,10 +475,20 @@ public sealed partial class ExchangeTests
         /// <summary>Runs <paramref name="step"/> against the store once the site's next plain read has returned.</summary>
         public void AfterNextRead(Func<ISiteStore, Task> step) => _interleaving.Arm(step);
 
-        /// <summary>Copies this instance's whole database into another's, as a backup restored there would be.</summary>
-        public void CopyDatabaseTo(Instance target) => _keepAlive.BackupDatabase(target._keepAlive);
+        /// <summary>
+        /// A new instance on a copy of this instance's whole database, as a backup restored there would be,
+        /// with a service of its own whose clock and chance come from <paramref name="seed"/>.
+        /// </summary>
+        public async Task<Instance> Copy(SiteId site, string name, int seed)
+        {
+            var snapshot = await _databases.Snapshot(_database);
+            await using (snapshot)
+            {
+                return On(_databases, await _databases.Restore(snapshot), site, name, seed);
+            }
+        }
 
-        public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
+        public ValueTask DisposeAsync() => _database.DisposeAsync();
     }
 
     /// <summary>A wall clock, the monotonic readings of the current boot and the flag, moved only by the test.</summary>

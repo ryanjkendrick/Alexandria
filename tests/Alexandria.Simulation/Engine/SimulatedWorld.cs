@@ -27,7 +27,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private readonly List<HeldSeed> _seeds = [];
     private readonly List<string> _trace = [];
     private SiteDirectory _directory = new([]);
-    private DateTimeOffset _worldTime;
+    private DateTimeOffset _worldTime; // under _gate: a clock step of one action of a race and a restore of the other may meet
     private EntityRef? _administrator;
     private EntityRef? _jobs;
     private int _acting;
@@ -61,6 +61,18 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     public EntityRef Jobs => _jobs ?? throw new InvalidOperationException("The world is not built.");
 
     public ISimulationObserver Observe => this;
+
+    /// <summary>World time, from which a new instance's machine is set (see <see cref="ChangeClock"/>).</summary>
+    private DateTimeOffset WorldTime
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _worldTime;
+            }
+        }
+    }
 
     /// <summary>
     /// Every action, outcome and decision of the engine so far, formatted without regard to culture.
@@ -218,20 +230,30 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     /// <summary>
     /// Registers a new instance of a site and creates its host, not started: the procedure that
-    /// brings it into being starts it (see <see cref="Bring{T}"/>).
+    /// brings it into being starts it (see <see cref="Bring{T}"/>). The database is the instance's from
+    /// the start: if the instance cannot be registered, the database is disposed here, since the world's
+    /// disposal would not find it.
     /// </summary>
     private async Task<Instance> CreateInstance(
         string name, DateTimeOffset wall, SiteBuild build, SiteDatabase database, Instance? linksFrom)
     {
-        var siteSpec = Spec.Sites.First(s => s.Name == name);
         Instance instance;
-        lock (_gate)
+        try
         {
-            var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
-            var reference = new SiteRef(name, number);
-            var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
-            instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
-            _instances.Add(instance);
+            var siteSpec = Spec.Sites.First(s => s.Name == name);
+            lock (_gate)
+            {
+                var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
+                var reference = new SiteRef(name, number);
+                var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
+                instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
+                _instances.Add(instance);
+            }
+        }
+        catch
+        {
+            await database.DisposeAsync();
+            throw;
         }
 
         if (linksFrom is not null)
@@ -372,6 +394,23 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     private async Task StopHost(Instance instance)
     {
+        using (await Lifecycle(instance))
+        {
+            await StopHeld(instance);
+        }
+    }
+
+    private async Task StartHost(Instance instance)
+    {
+        using (await Lifecycle(instance))
+        {
+            await StartHeld(instance);
+        }
+    }
+
+    /// <summary>Stops a running instance; the caller holds its <see cref="Lifecycle"/>.</summary>
+    private async Task StopHeld(Instance instance)
+    {
         if (instance.IsRunning)
         {
             await instance.RequireHost.Stop();
@@ -380,13 +419,45 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         }
     }
 
-    private async Task StartHost(Instance instance)
+    /// <summary>Starts a stopped instance; the caller holds its <see cref="Lifecycle"/>.</summary>
+    private async Task StartHeld(Instance instance)
     {
         if (!instance.IsRunning)
         {
             await instance.RequireHost.Start();
             instance.IsRunning = true;
             Record($"started {instance}: {instance.Clock}");
+        }
+    }
+
+    /// <summary>
+    /// Makes a change of whether <paramref name="instance"/> runs one at a time, when the two actions of a
+    /// race run on two threads (engine.md, "For P0-19"): otherwise both could find it running and both stop
+    /// it, or one start it while the other stops it. Under the cooperative scheduler one action runs at a
+    /// time and a host may park inside Stop or Start (before a transaction), so a lock held there would
+    /// stall the other action; nothing is taken then, as before.
+    /// </summary>
+    private async Task<IDisposable?> Lifecycle(Instance instance)
+    {
+        if (!_databases.RunsWritersConcurrently)
+        {
+            return null;
+        }
+
+        await instance.Lifecycle.WaitAsync();
+        return new Release(instance.Lifecycle);
+    }
+
+    private sealed class Release(SemaphoreSlim held) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                held.Release();
+            }
         }
     }
 

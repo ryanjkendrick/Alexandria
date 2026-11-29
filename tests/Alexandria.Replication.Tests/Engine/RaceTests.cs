@@ -138,7 +138,7 @@ public class RaceTests
     }
 
     /// <summary>In-memory SQLite presented as a provider with concurrent writers, for the threaded strategy.</summary>
-    private sealed class ConcurrentWriters : ISiteDatabaseProvider
+    internal sealed class ConcurrentWriters : ISiteDatabaseProvider
     {
         private readonly SqliteMemoryDatabaseProvider _inner = new();
 

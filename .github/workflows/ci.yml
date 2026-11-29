@@ -19,7 +19,9 @@ jobs:
   linux:
     name: Build and test (Linux)
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    # The specification suite runs twice here, on SQLite and on PostgreSQL (P0-19); see the limit of
+    # the step that runs it on PostgreSQL.
+    timeout-minutes: 240
     services:
       postgres:
         # Official PostgreSQL 19 image, pinned by digest (tag kept for readers).
@@ -36,7 +38,7 @@ jobs:
           --health-timeout 5s
           --health-retries 12
     env:
-      ALEXANDRIA_TEST_POSTGRES: Host=localhost;Port=5432;Database=alexandria_test;Username=alexandria;Password=alexandria-ci-only
+      ALEXANDRIA_TEST_POSTGRES: Host=127.0.0.1;Port=5432;Database=alexandria_test;Username=alexandria;Password=alexandria-ci-only
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -59,6 +61,32 @@ jobs:
         if: success() || failure()
         shell: pwsh
         run: ./tools/ci/check-test-results.ps1
+      # allowed-skips.txt excuses the tests that exist only for PostgreSQL, for the Windows runner, which
+      # has no server. This runner has one, so here not one of them may be skipped (P0-19).
+      - name: Check that no test for PostgreSQL was skipped on the runner that has it
+        if: success() || failure()
+        shell: pwsh
+        run: |
+          $offences = @()
+          foreach ($file in Get-ChildItem -Recurse -Filter '*.trx' -File | Where-Object { $_.Directory.Name -eq 'TestResults' }) {
+            [xml] $doc = Get-Content -LiteralPath $file.FullName -Raw
+            foreach ($result in $doc.SelectNodes("//*[local-name()='UnitTestResult']")) {
+              $outcome = $result.GetAttribute('outcome')
+              if ($outcome -eq 'Passed' -or $outcome -eq 'Failed') { continue }
+              $name = $result.GetAttribute('testName')
+              $node = $result.SelectSingleNode(".//*[local-name()='ErrorInfo']/*[local-name()='Message']")
+              $message = if ($null -ne $node) { $node.InnerText.Trim() } else { '' }
+              if ($message.StartsWith('PostgreSQL:', [System.StringComparison]::Ordinal) -or $name -match '\.OnPostgreSql\.') {
+                $offences += "${name}: $message"
+              }
+            }
+          }
+          if ($offences.Count -gt 0) {
+            Write-Host "::error::$($offences.Count) test(s) for PostgreSQL did not run on the runner that has the server:"
+            $offences | ForEach-Object { Write-Host "  $_" }
+            exit 1
+          }
+          Write-Host 'Every test for PostgreSQL ran.'
       # The counter load tool (tools/counter-load, docs/implementation/counter-load.md) against the
       # PostgreSQL service above, for each mechanism of the sequence allocator: a short run at a low
       # rate, and fault runs in which a holder takes the counter and idles, is suspended by the
@@ -68,8 +96,8 @@ jobs:
       # the committer, a rollback to a savepoint inside a batch). Every run reads back the change log it
       # wrote and fails unless its sequences have no gap and its HLCs never fall. The step fails if the
       # tool fails or if writes do not resume within the timeouts; it never fails on the target, which a
-      # shared runner cannot measure. No xUnit test needs PostgreSQL. The step has a limit of its own so
-      # that a hang in it cannot take the rest of the job's time.
+      # shared runner cannot measure. The step has a limit of its own so that a hang in it cannot take the
+      # rest of the job's time.
       - name: Counter load tool against PostgreSQL
         timeout-minutes: 10
         env:
@@ -110,6 +138,9 @@ jobs:
           ALEXANDRIA_TEST_PROVIDER: reference
           ALEXANDRIA_IGNORE_PENDING: "1"
         run: dotnet test tests/Alexandria.Replication.Tests --no-build --filter "FullyQualifiedName~.Spec."
+      # The specification suite's run on PostgreSQL (P0-19) joins this job with the races on two
+      # threads: until they can pass there, the step would fail on every race that asserts both
+      # orders, so it is not run on the harness alone.
       - name: Upload test results
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

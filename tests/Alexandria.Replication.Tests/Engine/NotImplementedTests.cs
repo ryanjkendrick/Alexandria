@@ -71,7 +71,12 @@ public class NotImplementedTests
             Assert.Empty(report.ChangesPruned);
         }
 
-        Assert.Throws<NotSupportedException>(() => Simulations.For("postgres"));
+        // PostgreSQL asked for with no connection string fails at once and says what to set; with one, the
+        // engine is made over the product without reaching the server, which the first world does.
+        var missing = Assert.Throws<InvalidOperationException>(() => Simulations.For("postgres", postgres: null));
+        Assert.Contains("ALEXANDRIA_TEST_POSTGRES", missing.Message, StringComparison.Ordinal);
+        Assert.Throws<InvalidOperationException>(() => Simulations.For("Postgres", postgres: " "));
+        Assert.IsType<Alexandria.Simulation.Engine.SimulationEngine>(Simulations.For("postgres", "Host=db.example;Database=postgres"));
         Assert.Throws<InvalidOperationException>(() => Simulations.For("oracle"));
         Assert.IsType<Alexandria.Simulation.Engine.SimulationEngine>(Simulations.For("SQLite"));
     }

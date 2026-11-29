@@ -33,6 +33,9 @@ public abstract class SiteDatabase : IAsyncDisposable
     /// <summary>The provider name of in-memory SQLite.</summary>
     public const string Sqlite = "Sqlite";
 
+    /// <summary>The provider name of PostgreSQL.</summary>
+    public const string PostgreSql = "PostgreSql";
+
     /// <summary>Which database engine this is, such as <see cref="Sqlite"/>.</summary>
     public abstract string Provider { get; }
 
@@ -40,6 +43,24 @@ public abstract class SiteDatabase : IAsyncDisposable
     public abstract string ConnectionString { get; }
 
     public abstract ValueTask DisposeAsync();
+
+    /// <summary>
+    /// Tells the database that a client connects to it with <paramref name="connectionString"/>, which may
+    /// differ from <see cref="ConnectionString"/> (a client adds its own settings). A provider whose clients
+    /// pool their connections closes the idle ones of each such string before it copies or drops the
+    /// database. The SQLite provider needs nothing.
+    /// </summary>
+    public virtual void ConnectsWith(string connectionString)
+    {
+    }
+
+    /// <summary>
+    /// Records a statement a client sent to the database. The PostgreSQL provider checks what was sent when
+    /// the database is disposed (<see cref="SqlOrderingGuard"/>); the SQLite provider keeps nothing.
+    /// </summary>
+    public virtual void Executed(string statement)
+    {
+    }
 
     public override string ToString() => Provider;
 }

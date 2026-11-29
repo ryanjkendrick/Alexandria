@@ -765,11 +765,129 @@ come from the world's seed, and each instance's identifiers and chance from the 
 site name and its instance number. `SimulatedWorld.Trace` lists every action, outcome, batch and
 schedule, formatted without culture.
 
-## For P0-19
+## PostgreSQL (P0-19)
 
-Part of the engine's own state (whether an instance runs, its build, world time, a link's state)
-is changed without locks, on the assumption of one action at a time; the threaded race path needs
-locks there. Snapshotting a live PostgreSQL
-database by `CREATE DATABASE ... TEMPLATE` fails while hosts hold connections to it, so the
-provider must close or pool them out first. Disposing a world disposes every host and database
-even when one fails, and rethrows after.
+`ALEXANDRIA_TEST_PROVIDER=postgres` runs every world on `PostgreSqlDatabaseProvider`, on the
+server whose connection string is in `ALEXANDRIA_TEST_POSTGRES` (decision 7); with no connection
+string the run fails at once and names the variable, and a value of the provider variable that
+names no provider fails wherever it is read. `ProductSite` maps it to the product's PostgreSQL
+provider with a site's default settings (the row lock, and the timeouts and keepalives of P0-18).
+The product's own tests and the store's tests take their databases from the same choice
+(`TestDatabases`), so that a run on PostgreSQL runs them there too.
+
+**Runs and databases.** A process's first use of a server begins a run, named
+`alexandria_harness_`, the server's time and a random number, which holds one session named after
+it for the life of the process: that session says the run is alive. Each site gets a database
+of its own, named after the run and a number, with a comment that says the harness made it. A
+snapshot and a restore are `CREATE DATABASE ... TEMPLATE`. The product pools its connections as a
+site does; every client names the connection strings it uses (`SiteDatabase.ConnectsWith`), and
+the provider closes the idle connections of those pools before it copies a database. Disposing a
+database closes them, ends any session left on it, empties it (its schemas dropped and made
+again, its own settings reset) and renames it, so that a stale connection string reaches nothing;
+the next new database is that one. Copies are always new, so a whole run makes about a thousand.
+
+**The address it connects to.** The driver tries the addresses a host name resolves to in order,
+each until the operating system gives up on it. A server bound to 127.0.0.1 alone and named
+`localhost`, which resolves to ::1 first, does not answer on ::1 at all from a container on this
+development machine, and Windows gives up only after about twenty-one seconds: every new connection
+then waited that long, a test of many connections took minutes, and every bound of ten seconds or a
+minute in a test failed (a run stopped after five hours, once the fuzzer's eleventh round was
+merged, was this, and the commit before that round failed the same way). So a run's first contact tries each
+address of the host once, for three seconds at most, and when the first that answers is not the
+first address, every connection the run makes, the product's included, goes to that address
+(`ServerAddress`). A host that is an address, several hosts, or a socket directory is used as it
+is.
+
+**No work at exit; leftovers by liveness.** A `DROP DATABASE` waits for a checkpoint of the whole
+server, from one to eleven minutes under a run's load, and the test runner gives a process about
+ten seconds to end: drops there marked every run failed. So a run drops nothing of its own. At its
+first contact a run starts, in the background, the drop of the harness's databases whose run
+holds no session (with the harness's comment, or none for a process killed between making and
+marking one); no test waits for it, and nothing of a live run or of anyone else is touched.
+
+**Connections.** Each pool of a site's database holds at most two connections. A test is admitted
+at its first database only while the run's admitted tests, at twelve connections each (three
+sites' databases, two pools of two), fit in the run's share of the server's `max_connections`:
+less its reserved connections and what other clients hold, shared among the harness's live runs,
+less the run's own nine. With the image's default of 100 a run alone admits seven tests at once,
+whatever the machine. Twelve connections a test is an assumption, not a measurement: a test with
+more instances at once may hold more, and the failure's message says so. A test that holds a
+database never waits for room. One that finds no room waits, even when the server's share for its
+run is nothing because other runs share the server; it fails at once only where even a run alone on
+the server could not fit one test.
+
+A wait for room is bounded by the run's progress (`RunAdmission`). An admission and a release are
+progress; a test waits while there is some, for thirty minutes at most. When nothing has been
+admitted or released for five minutes while a test waits, the run can no longer make progress on its
+own, and it is judged stalled, once: that wait fails, naming each test that holds databases, how
+many and since when; the databases of those tests are taken back (released as a disposal releases
+them: their sessions ended, so a test stuck in a statement fails, emptied and renamed), and each such
+test is told why when it disposes its database; and every later test of the run that is not yet
+admitted fails at once with the same reason. One stuck test, or a few, then cost the run five
+minutes, not half an hour for each test that comes after. Before that, while a test waits for room,
+the databases of a test that has sent nothing to any of them, and been given none, for two minutes
+are taken back in the same way (that release is progress, and the run goes on): a test that failed
+before its `await using`, or left work behind, or is stuck outside any statement, gives back its
+connections and its admission. (An attribute run after every test would have been the plain way to
+release what a test leaves; the rule on test sources forbids such attributes, since they can skip a
+test unseen.) A test that never returns at all still holds its thread: the run then ends at CI's
+limit for the step (150 minutes), which fails the job with no results file, or at a hang timeout
+given to `dotnet test`.
+
+The sweep of ended runs lists the harness's databases before it reads which runs are alive: a run
+opens its session of liveness before it makes any database, so a run that begins between the two
+reads is seen alive and its databases are kept.
+
+**The guard on ordering.** `ProductSite.SettingsOf` gives every store a recorder of the statements
+it sends (`SiteDatabase.Executed`). As each PostgreSQL database is released, the statements sent to
+it are read (`SqlOrderingGuard`) and any that orders, takes the least or greatest of, or compares
+by size a column other than an integer, the HLC's bytes or a boolean, or a name that is no column,
+fails the disposal, and with it the test that issued the statement.
+
+**Races on two threads.** The provider says its writers run concurrently, so a race runs its two
+actions on threads of their own and the order is the database's. Whether an instance runs and its
+build are published to every thread at once, world time is kept under the world's lock, and a stop
+or start of one instance is made one at a time on that path (`SimulatedWorld.Lifecycle`); the
+cooperative scheduler takes no such lock, since a host may park inside a stop or a start. Disposing
+a world disposes every host and database even when one fails, and rethrows after.
+
+**Time.** The specification tests take about 127 minutes on one thread on PostgreSQL (measured on
+the review's run, Docker Desktop). With the admission above a run uses at most seven threads'
+worth of tests on a server of 100 connections, and otherwise as many as the runner's cores: about
+32 minutes on a four-core runner, about 64 on a two-core one. CI's step allows 150 minutes, the
+single-thread time with room, until a measurement on the runner sets it.
+
+## For part 2 of P0-19
+
+What part 1 leaves for the races on real threads, and where it is.
+
+- **The threaded path.** `SimulatedWorld.Race` chooses `RaceScheduler.Concurrent` when the provider
+  says `RunsWritersConcurrently`. It starts the two actions with `Task.Run` a moment apart and
+  awaits both; nothing brings them together at the counter, and on PostgreSQL the first action won
+  every repetition of every race that counts its orders (the 18 that fail there, each asserting
+  that both orders occurred or that more than one schedule did). A race that passed most likely
+  ran one order too.
+- **A watchdog belongs there.** The cooperative path fails a stalled race after the engine's
+  watchdog with `RaceStalledException`; `RaceScheduler.Concurrent` bounds nothing, so a race stuck
+  on a lock or on an instance's `Lifecycle` waits until CI's limit. Bound both tasks by the same
+  watchdog and name the actions in the failure, as the cooperative path does.
+- **Forcing an order on real threads.** `InterleavingInterceptor` (Product) is awaited before every
+  transaction a host begins, and on the threaded path `WorldInterleaving.Yield` returns at once.
+  The interleaving point, or a command interceptor on the counter's statement, is harness code and
+  can hold one action at a gate: for one order, hold the second action before its transaction until
+  the first has committed; for the other, let the second take the counter and hold it (or hold the
+  first after its statement on the counter is granted) until the first is seen waiting for the lock
+  (`pg_stat_activity`, `wait_event_type = 'Lock'`). Nothing for it goes into the product.
+- **The lifecycle lock.** `SimulatedWorld.Lifecycle` serialises a stop and a start of one instance
+  on the threaded path only. `SetBuild` writes `Instance.Build` after awaiting the host and outside
+  that lock, so two raced `SetBuild` actions could leave the engine's record and the host's in
+  different orders; no race does this today.
+- **What a race cannot be on PostgreSQL.** A template copy needs its source free of sessions, and
+  fails after five seconds with the provider's message if a transaction is open on it: no race can
+  have `TakeBackup` as an action there.
+- **Two initialisations raced** on a database whose schema exists and holds no counter fail
+  differently: on PostgreSQL the loser's insert of the counter row fails with a unique violation
+  (23505, as `WriterTransactionTests` shows for the store), on SQLite it is told the site is
+  already initialised.
+- **Connections in a race.** The two threads of a race share their test's admission, and a site's
+  pools hold two connections each: at most two writers of one site at once.

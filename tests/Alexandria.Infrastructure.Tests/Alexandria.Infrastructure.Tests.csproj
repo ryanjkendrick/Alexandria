@@ -12,6 +12,8 @@
 
   <ItemGroup>
     <ProjectReference Include="..\..\src\Alexandria.Infrastructure\Alexandria.Infrastructure.csproj" />
+    <!-- The harness's database providers, so that a run on PostgreSQL runs the store's tests there too. -->
+    <ProjectReference Include="..\..\tests\Alexandria.Simulation\Alexandria.Simulation.csproj" />
     <!-- The arithmetic of the counter load tool is tested here, with no database. -->
     <ProjectReference Include="..\..\tools\counter-load\Alexandria.CounterLoad\Alexandria.CounterLoad.csproj" />
   </ItemGroup>
