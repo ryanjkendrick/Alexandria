@@ -185,8 +185,11 @@ public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selec
     public bool DeliverTwice { get; init; }
 
     /// <summary>
-    /// The puller's instance stops after applying this many changes of a batch, before the batch
-    /// commits, as a crash does: the batch rolls back. <see cref="StartInstance"/> brings it back.
+    /// The puller's instance stops after applying this many changes of a batch, before the
+    /// transaction that applied the last of them commits, as a crash does. Each purge of a batch is a
+    /// transaction of its own (X-4): what the batch applied before a purge is committed before it,
+    /// and the purge alone after it. So the batch rolls back to the last purge's boundary, not to
+    /// its start (decision 59). <see cref="StartInstance"/> brings the instance back.
     /// </summary>
     public int? StopAfterApplying { get; init; }
 

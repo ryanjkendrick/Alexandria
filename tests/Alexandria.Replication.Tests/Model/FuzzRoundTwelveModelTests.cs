@@ -66,6 +66,36 @@ public sealed class FuzzRoundTwelveModelTests
         Assert.NotEmpty((await w.Replication(restored.Instance)).HighWaterMark);
     }
 
+    // ---- The shapes "crash1" to "crash6": X-4 ----------------------------------------------------------
+
+    // The fuzzer's shapes "crash2" and "crash3": A adds a revision to a page B holds, expunges it and creates another page; B pulls everything and its instance stops after
+    // applying two or three changes of the batch (the revision, its purge, the expunge's audit event, the page). Each purge is a transaction of its own (X-4): what the batch
+    // applied before the purge is committed before it, and the purge alone after it, so a crash rolls back only to the last purge's boundary (decision 59). Stopped after the
+    // purge was applied but before it committed, B keeps the revision; stopped after the audit event, it keeps the purge too, and not the page.
+    [RuleTheory("X-4", "D-7")]
+    [InlineData(2)]
+    [InlineData(3)]
+    public async Task Fshape_crash_a_crash_inside_a_pulled_batch_rolls_back_only_to_the_last_purges_boundary(int stopAfter)
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.Settle();
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g12", "shape 12"))).Value;
+        await w.Settle();
+        var second = await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, page.Page, page.Revision, "second 20"));
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(second.Value), "reason 21"));
+        var after = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g22", "after 22"))).Value;
+
+        (await w.Pull(w.B, w.A, new PullSelection.Everything(), p => p with { StopAfterApplying = stopAfter })).AssertExchange(ExchangeResult.PullerStopped);
+        await w.StartInstance(w.B);
+
+        Assert.NotNull(await w.StoredChange(w.B, second.Changes[0]));
+        var rows = await w.Registers(w.B);
+        Assert.Equal(stopAfter >= 3, rows.PurgeSet.ContainsKey(second.Value.Id));
+        Assert.False(rows.Pages.ContainsKey(after.Page.Id));
+    }
+
     // ---- The shape "fence": K-4, K-1 -------------------------------------------------------------------
 
     // The fuzzer's shape "fence": A deregisters B and B's pull is refused, so B fences itself; A registers B again and is restored beside, rejoining, so A#2 is A's current instance;

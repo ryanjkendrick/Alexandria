@@ -212,17 +212,27 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
-        // A batch is a transaction like any other (decision 56, finding 146): what follows each one, the stub rows it removed among them, follows a batch too. A crash in the
-        // middle of a batch rolls the whole batch back.
-        var stopped = false;
-        return await Transact(
-            l =>
+        // A batch is a transaction like any other (decision 56, finding 146): what follows each one, the stub rows it removed among them, follows a batch too. X-4, decision 59:
+        // each purge of a batch is a transaction of its own, so a batch that holds one is applied as several, and a crash rolls back only the one it interrupts: what was
+        // applied since the last purge's boundary.
+        var progress = new SiteLogic.BatchProgress();
+        var delivered = new List<DeliveredChange>();
+        var fromBuffer = new List<DeliveredChange>();
+        while (true)
+        {
+            var outcome = await Transact(l => l.ApplyBatch(json, fetch, progress), rollsBackWhen: _ => progress.Stopped);
+            if (progress.Stopped)
             {
-                var outcome = l.ApplyBatch(json, fetch, out var crashed);
-                stopped = crashed;
                 return outcome;
-            },
-            rollsBackWhen: _ => stopped);
+            }
+
+            delivered.AddRange(outcome.Delivered);
+            fromBuffer.AddRange(outcome.FromBuffer);
+            if (progress.Done)
+            {
+                return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+            }
+        }
     }
 
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
