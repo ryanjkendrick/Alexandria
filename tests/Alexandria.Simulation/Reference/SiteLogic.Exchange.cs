@@ -406,7 +406,6 @@ internal sealed partial class SiteLogic
         if (peer is not null)
         {
             peer.BelowMinimum = false;
-            Store.DeregisteredByPeer = false;
             peer.LastReachedRun = RunTime;
 
             // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
@@ -428,9 +427,20 @@ internal sealed partial class SiteLogic
                 // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
                 // answer says nothing of whether the current one has registered this site.
                 peer.RefusedAsNotRegistered = false;
+
+                // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not
+                // one, since it says nothing of whether the current one has registered this site again.
+                Store.DeregisteredByPeer = false;
             }
 
             peer.LastRules = ReadRules(answer["Rules"]!);
+        }
+        else if (peerSite == Store.RestorePeer && Store.HwmUnknown
+            && (answer["By"] is not { } by || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)by!))))
+        {
+            // K-4, decision 59 (c146): a restoring site that holds no row for the peer its restore was pointed at keeps that peer's answer, and the restore takes its pending mark
+            // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row.
+            Store.RestorePeerHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.

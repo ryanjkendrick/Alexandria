@@ -387,6 +387,12 @@ internal sealed class ReferenceStore
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
+    /// <summary>K-4, decision 58 (c146): the peer a restore or an enable was pointed at, which a site that holds no peer row asks for its mark.</summary>
+    public SiteId? RestorePeer { get; set; }
+
+    /// <summary>K-4, decision 59 (c146): the heads that peer reported when it last answered an exchange of this site, held where the site holds no row for it.</summary>
+    public Dictionary<OriginStream, Sequence>? RestorePeerHeads { get; set; }
+
     /// <summary>
     /// K-4, decisions 57 and 58 (145, n134): the peer's last answer was the refusal as deregistered. The alert reads this, not the fence: a later answer of any other kind, a
     /// refusal included, ends the alert, while the fence lifts only when an exchange with the peer completes.
@@ -473,6 +479,8 @@ internal sealed class ReferenceStore
         PendingAdoption = PendingAdoption,
         SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
+        RestorePeer = RestorePeer,
+        RestorePeerHeads = RestorePeerHeads is null ? null : new(RestorePeerHeads),
         LastAnswerDeregistered = LastAnswerDeregistered,
         RemovalLog = RemovalLog.Copy(),
         RunTimeBase = RunTimeBase,
@@ -539,6 +547,8 @@ internal sealed class ReferenceStore
         PendingAdoption = other.PendingAdoption;
         SeededRedacted = other.SeededRedacted;
         DeregisteredByPeer = other.DeregisteredByPeer;
+        RestorePeer = other.RestorePeer;
+        RestorePeerHeads = other.RestorePeerHeads;
         LastAnswerDeregistered = other.LastAnswerDeregistered;
         RemovalLog = other.RemovalLog;
         RunTimeBase = other.RunTimeBase;

@@ -339,13 +339,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         StartService();
         _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
         var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
-        return await Transact(l => l.Restore(restore, answer, deregistered), storesWhen: StoresStep);
+        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered), storesWhen: StoresStep);
     }
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
         var (answer, _) = await CallIncarnations(peer);
-        return await Transact(l => l.EnableReplication(answer), storesWhen: StoresStep);
+        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
     }
 
     public Task<RestoreReport> CompleteRestore() => Transact(l => l.CompleteRestore(), storesWhen: StoresStep);
