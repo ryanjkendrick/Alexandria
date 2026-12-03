@@ -1,4 +1,5 @@
 using Alexandria.Core;
+using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
@@ -116,6 +117,36 @@ public sealed class FuzzerRound12Tests
         Assert.Equal(BufferReason.MissingDependencies, Assert.Single(pull.Delivered, d => d.Change.Id == atB.Changes[0].Id).Buffered);
         Assert.Equal(ChangeDisposition.Applied, await w.Disposition(isolated, atA.Changes[0]));
         Assert.Equal(DispositionKind.Superseded, (await w.Disposition(isolated, atB.Changes[0]))?.Kind);
+    }
+
+    // n150 and c43 (K-2; decision 59): a responder that refuses a request records nothing and so
+    // stores no running time, wherever it finds the refusal. The rare case: B's pull reaches A,
+    // whose first check, a plain read, finds no reason to refuse; before A's handshake transaction
+    // begins, A deregisters B, and A's clock runs on thirty seconds. The handshake's transaction
+    // finds the refusal under the exclusion. It answers with it and rolls back, so A's stored
+    // counter stays where the deregistration stored it.
+    [Fact]
+    public async Task Finding_n150_a_refusal_found_inside_the_responders_handshake_stores_no_running_time()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        var cancel = TestContext.Current.CancellationToken;
+        a.Clock.Advance(TimeSpan.FromSeconds(10));
+        b.Clock.Advance(TimeSpan.FromSeconds(10));
+        RunningTime? deregistered = null;
+        a.Transactions.At(1, () =>
+        {
+            Assert.True(a.Site.DeregisterPeer(admin, DirectSite.SiteB, cancel).GetAwaiter().GetResult().IsCommitted, "Setup: expected A to deregister B.");
+            deregistered = a.Read(r => r.Counter(cancel)).GetAwaiter().GetResult()!.RunTime;
+            a.Clock.Advance(TimeSpan.FromSeconds(30));
+        });
+
+        var pull = await b.PullFrom(a);
+
+        Assert.Equal(ExchangeOutcome.RefusedDeregistered, pull.Outcome);
+        Assert.NotNull(deregistered);
+        Assert.Equal(deregistered, (await a.Read(r => r.Counter(cancel)))!.RunTime);
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");

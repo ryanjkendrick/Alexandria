@@ -742,11 +742,12 @@ public sealed partial class SiteService
         {
             var environment = site._environment;
             var now = environment.Now();
-            // A refusal records nothing of the caller; the step still ends and stores the counter (K-2;
-            // decision 58).
+            // A refusal as not registered or deregistered, or by a site serving no one, records nothing
+            // of the caller, and so stores nothing: it rolls back, as the same refusal found by the
+            // plain read before this transaction stores nothing (K-2; decision 59, the fuzzer's n150).
             if (await RefusalOf(writer, caller, cancellationToken) is { } refused)
             {
-                return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, refused), null);
+                return TransactionEnd<ReplicationMessage>.RolledBack(new RefusedAnswer(now.WallClock, refused));
             }
 
             var rules = RulesStated.Of(site._build.Rules);
