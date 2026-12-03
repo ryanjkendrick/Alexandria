@@ -658,10 +658,13 @@ internal sealed partial class SiteLogic
         return null;
     }
 
-    /// <summary>D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here.</summary>
+    /// <summary>
+    /// D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here. D-5, decision 59 (n61): in the order a pull
+    /// takes changes, ascending site, incarnation and sequence.
+    /// </summary>
     public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
     {
-        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r.Arrival).ToList();
+        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r, BufferOrder).ToList();
         if (waiting.Count == 0)
         {
             return;

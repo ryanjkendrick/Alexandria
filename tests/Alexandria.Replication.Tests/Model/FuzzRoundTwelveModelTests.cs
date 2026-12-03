@@ -96,6 +96,93 @@ public sealed class FuzzRoundTwelveModelTests
         Assert.False(rows.Pages.ContainsKey(after.Page.Id));
     }
 
+    // ---- n61: D-5, T-4 -----------------------------------------------------------------------------------
+
+    // Seed n61, made smaller: B is the lower site and is restored beside, so B#1 is an old instance. A and B#2 run an hour ahead. B#1 receives a project A writes, held for
+    // skew; then B#2's page and attachment, held too; then A's expunge of the attachment, held behind A's project. When the hour has passed, B#1 judges its buffer again in
+    // the order a pull takes changes, ascending site, incarnation and sequence (decision 59), not in the order the streams first came: B#2's creation is applied first and A's
+    // purge then removes it, and the removal is recorded.
+    [RuleFact("D-5", "T-4", "X-4")]
+    public async Task Fn61_a_buffer_is_judged_again_in_ascending_order_of_site_incarnation_and_sequence()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.Settle();
+        var b1 = w.B;
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Pull(b1, w.A);
+        await w.Skew(w.A, TimeSpan.FromHours(1));
+        await w.Skew(b2, TimeSpan.FromHours(1));
+        var early = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p92", "OPS"))).Changes[0];
+        (await w.PullThrough(b1, w.A, early)).Got(early).AssertBuffered(BufferReason.ClockSkew);
+        var page = (await w.ActAssertCommitted(new CreatePage(b2, w.Admin, project, "Page g66", "purged 66"))).Value;
+        var attachment = await w.ActAssertCommitted(new AddAttachment(b2, w.Admin, page.Page, "t67.bin", "file"));
+        await w.Pull(w.A, b2);
+        (await w.PullThrough(b1, w.A, attachment.Changes[0])).Got(attachment.Changes[0]).AssertBuffered(BufferReason.ClockSkew);
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(attachment.Value), "reason 70"));
+        var purge = (await w.Log(w.A)).Changes.Single(c => c.Envelope.Operation == OperationKind.Purge && c.Envelope.EntityId == attachment.Value.Id).Ref;
+        (await w.PullThrough(b1, w.A, purge)).Got(purge).AssertBuffered(BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Handshake(b1, w.A);
+
+        (await w.Disposition(b1, attachment.Changes[0])).AssertDisposition(ChangeDisposition.Applied, "B#2's creation of the attachment, at B#1");
+        Assert.Contains(await w.Removals(b1), r => r.Row == attachment.Value && r.Cause == RemovalKind.Purge && r.PurgedEntity == attachment.Value);
+    }
+
+    // ---- n101: I-6, I-7, K-1 -----------------------------------------------------------------------------
+
+    // Seed n101: A is backed up; A writes and the sites settle; B writes; A is restored, stopped, so its mark asks for B's stream as B then reported it; A#2's first pull
+    // crashes; A#2 exports a seed and B is rebuilt from it, so B's current instance holds less of B's old stream than the mark asks for. A mark is what the peer's current
+    // incarnation reports, and it falls with that report: the changes above it existed only at the peer's lost instance and no exchange can bring them. The restore completes
+    // (decision 59).
+    [RuleFact("I-6", "I-7", "K-1")]
+    public async Task Fn101_a_mark_falls_with_the_report_of_the_peers_current_incarnation()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var project = (await w.Registers(w.B)).Projects.Values.Single().Project;
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g7", "at B"));
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        await w.Pull(a2, w.B, new PullSelection.Everything(), p => p with { StopAfterApplying = 1 });
+        await w.StartInstance(a2);
+        var b2 = (await w.SeedFrom(a2, w.B)).Instance;
+
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        var completed = await w.Act(new CompleteRestore(a2));
+
+        Assert.Equal(RestoreStep.Open, completed.Step);
+    }
+
+    // ---- e10, e77: I-7 -----------------------------------------------------------------------------------
+
+    // Seed e10: B disables A, so it pulls nothing from A in a settle; B is backed up and writes a page; it is restored beside, rejoining, stopped, before A has pulled the
+    // page, so B#2's mark asks for B's old stream only as far as the backup holds it. A then pulls the page, 91 days pass and A prunes B's old stream. A restore stops at
+    // pruned history only where the peer has pruned what its replay still needs (I-7): the page is above B#2's mark, so its pull does not stop it, and it completes. Seeds
+    // e77 and e85 are the same path, at a retired instance whose mark is reached.
+    [RuleFact("I-7")]
+    public async Task Fe10_pruning_above_a_restores_mark_does_not_stop_its_replay()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Disable));
+        await w.Pull(w.B, w.A);
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g30", "before 30"));
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Settle();
+        await w.Elapse(NinetyOneDays);
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "A to prune");
+
+        await w.Pull(b2, w.A);
+
+        Assert.NotEqual(RestoreStep.PrunedHistory, (await w.Replication(b2)).RestoreStep);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(b2))).Step);
+    }
+
     // ---- The shape "fence": K-4, K-1 -------------------------------------------------------------------
 
     // The fuzzer's shape "fence": A deregisters B and B's pull is refused, so B fences itself; A registers B again and is restored beside, rejoining, so A#2 is A's current instance;

@@ -93,7 +93,11 @@
 //   own: an embedding set buffered at step 9 is judged again whenever a generation of its source is
 //   published, embedded or collected at the site, including by a local write or a job. Never when
 //   a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to see a
-//   buffered change apply.
+//   buffered change apply. Whenever a site judges its buffer again, it takes the buffered changes
+//   in the order a pull takes them: ascending site identifier, then incarnation identifier, then
+//   sequence, and not in the order they arrived. A change that has just arrived is judged before
+//   the buffered changes it releases, and a buffered change is never judged before one it depends
+//   on (D-5, decision 59).
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is

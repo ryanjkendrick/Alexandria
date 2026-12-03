@@ -431,6 +431,7 @@ internal sealed partial class SiteLogic
                 // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not
                 // one, since it says nothing of whether the current one has registered this site again.
                 Store.DeregisteredByPeer = false;
+                LowerMarkTo(peerSite, entries);
             }
 
             peer.LastRules = ReadRules(answer["Rules"]!);
@@ -441,6 +442,7 @@ internal sealed partial class SiteLogic
             // K-4, decision 59 (c146): a restoring site that holds no row for the peer its restore was pointed at keeps that peer's answer, and the restore takes its pending mark
             // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row.
             Store.RestorePeerHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+            LowerMarkTo(peerSite, entries);
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.
@@ -478,8 +480,10 @@ internal sealed partial class SiteLogic
         }
 
         // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
-        // when the handshake shows it, not when the restore is next completed.
-        if (peer is not null && peer.Pruned.Count != 0 && Store.Mode == SiteMode.Maintenance && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
+        // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
+        // the mark is pending; what was pruned above a mark already reached is not needed.
+        if (peer is not null && peer.Pruned.Keys.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
+            && Store.Mode == SiteMode.Maintenance && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
             Store.PrunedFrom ??= peerSite;
@@ -492,6 +496,29 @@ internal sealed partial class SiteLogic
             ResponderFenced = answer["Fenced"] is { } responderFenced && (bool)responderFenced,
             PullerFenced = pullerFenced,
         };
+    }
+
+    /// <summary>
+    /// I-6, I-7, K-1, decision 59 (n101): a restore's mark is what the peer's current incarnation reports, and it falls with that report. Where the peer, seeded since, now
+    /// reports less of a stream than a mark not yet reached asks for, the changes above it existed only at the peer's lost instance and no exchange can bring them: the mark is
+    /// what the peer now reports, and the restore can complete. A stream of the peer's own that its current incarnation does not report at all, it reports none of.
+    /// </summary>
+    private void LowerMarkTo(SiteId peerSite, IReadOnlyList<IncarnationEntry> entries)
+    {
+        if (Store.Mode != SiteMode.Maintenance || Store.RestoreStep is not (RestoreStep.Adopted or RestoreStep.Replaying) || Store.HighWaterMark.Count == 0)
+        {
+            return;
+        }
+
+        var buffered = Buffered();
+        foreach (var (stream, mark) in Store.HighWaterMark.ToList())
+        {
+            var reported = entries.FirstOrDefault(e => e.Stream == stream)?.Head ?? (stream.Site == peerSite ? Sequence.Zero : (Sequence?)null);
+            if (reported is { } head && head < mark && Applied(stream, buffered) < mark)
+            {
+                Store.HighWaterMark[stream] = head;
+            }
+        }
     }
 
     // ---- The seed ----------------------------------------------------------------------------------------------
