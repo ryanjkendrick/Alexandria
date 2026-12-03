@@ -378,7 +378,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                 rows = next;
             }
 
-            if (record.Envelope.Operation == OperationKind.PublishGeneration && !record.Excluded)
+            // G-3, D-7, decision 59 (c23): only a publication that is applied stores the chunks it carries; one recorded as superseded or replayed altered nothing and stores nothing.
+            if (record.Envelope.Operation == OperationKind.PublishGeneration && !record.Excluded && disposition.Kind == DispositionKind.Applied)
             {
                 OnGenerationJoined(record, rows);
             }
