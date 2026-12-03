@@ -61,9 +61,15 @@ internal sealed class WriterOrderGuard(SiteDatabase database)
     private void Sending(DbCommand command)
     {
         if (command.Transaction is not { } transaction
-            || !_awaitingCounter.TryGetValue(transaction, out var awaiting)
-            || !awaiting.Value)
+            || !_awaitingCounter.TryGetValue(transaction, out var awaiting))
         {
+            return;
+        }
+
+        if (!awaiting.Value)
+        {
+            // The counter is held: every writer at the site waits while this statement runs (P0-19, part 3).
+            database.SentUnderTheCounter(command.CommandText);
             return;
         }
 

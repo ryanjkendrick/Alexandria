@@ -198,10 +198,19 @@ public static partial class StatementInventory
                     statement = e.Key.Shape,
                 })
                 .ToList();
-            System.IO.Directory.CreateDirectory(Directory);
-            var path = Path.Combine(Directory, $"inventory-{Environment.ProcessId}.json");
-            File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(rows, Indented));
-            File.Move(path + ".tmp", path, overwrite: true);
+            // The file is written from inside a statement's interceptor: a failure to write it must never
+            // reach the product's statement. One that fails is written again with the next new shape.
+            try
+            {
+                System.IO.Directory.CreateDirectory(Directory);
+                var path = Path.Combine(Directory, $"inventory-{Environment.ProcessId}.json");
+                File.WriteAllText(path + ".tmp", JsonSerializer.Serialize(rows, Indented));
+                File.Move(path + ".tmp", path, overwrite: true);
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+                Console.Error.WriteLine($"The statement inventory could not be written: {e.Message}");
+            }
         }
     }
 
