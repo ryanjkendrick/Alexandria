@@ -44,6 +44,16 @@ internal sealed partial class SiteLogic
             }
         }
 
+        // D-5, decision 59 (n107, c60): the batch's own changes join in their order as they arrive; a change that was waiting, or that waits on one released here, is
+        // judged again at the end of the transaction, after every change of the batch or of the part a purge bounds (X-4), in the buffer's order.
+        BatchOutcome Committed()
+        {
+            BatchJudging = false;
+            Rejudge(null, fromBuffer);
+            return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+        }
+
+        BatchJudging = true;
         var changes = (JsonArray)answer["Changes"]!;
         var inThis = 0;
         while (progress.Position < changes.Count)
@@ -59,7 +69,7 @@ internal sealed partial class SiteLogic
             if (isPurge && inThis != 0)
             {
                 // X-4: the changes applied before a purge are committed before it.
-                return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+                return Committed();
             }
 
             // X-4, decision 55, decision 58 (e143): each purge of a pulled batch is applied as a transaction of its own, so a stub row made by one purge and removed by the
@@ -90,7 +100,7 @@ internal sealed partial class SiteLogic
             if (isPurge)
             {
                 // X-4: the purge is committed alone.
-                return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+                return Committed();
             }
         }
 
@@ -105,7 +115,7 @@ internal sealed partial class SiteLogic
             return new BatchOutcome(ExchangeResult.PullerStopped, ValueList<DeliveredChange>.Empty);
         }
 
-        return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+        return Committed();
     }
 
     /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>

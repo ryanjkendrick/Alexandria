@@ -85,9 +85,13 @@
 //   go in order of site name, then instance number, puller first. It stops after a round that
 //   brought no change, fence or incarnation, or after `MaxRounds`.
 // - **The buffer is judged again in every exchange**, one that is only a handshake included (T-4).
-//   Within an exchange a change waiting for a dependency is judged again in the batch that brings
-//   what it waits for (D-5), and the changes of a stream deferred for skew before each batch of
-//   that stream (T-4). Otherwise only `AcceptSkew` judges anything again: it passes the changes
+//   Within an exchange a change waiting for a dependency is judged again at the end of the
+//   transaction that brings what it waits for, not at the moment that arrives: after every change
+//   of the batch, or of the part of a batch that a purge bounds (X-4). A batch's own changes are
+//   applied in their order first, and what waited does not go ahead of them; an embedding set
+//   waiting for a generation is judged again at the same point (D-5, decision 59). The changes of
+//   a stream deferred for skew are judged again before each batch of that stream, never in the
+//   middle of one (T-4). Otherwise only `AcceptSkew` judges anything again: it passes the changes
 //   deferred for skew through the skew check and does nothing else, so their judgement continues
 //   (T-6). D-4 adds one case of its
 //   own: an embedding set buffered at step 9 is judged again whenever a generation of its source is
@@ -95,9 +99,9 @@
 //   a build changes (`SetBuild`) or when time passes: a test pulls after `SetBuild` to see a
 //   buffered change apply. Whenever a site judges its buffer again, it takes the buffered changes
 //   in the order a pull takes them: ascending site identifier, then incarnation identifier, then
-//   sequence, and not in the order they arrived. A change that has just arrived is judged before
-//   the buffered changes it releases, and a buffered change is never judged before one it depends
-//   on (D-5, decision 59).
+//   sequence, and not in the order they arrived. A buffered change is never judged before one it
+//   depends on. Outside a pulled batch (a forged delivery, the handshake, a local write), a change
+//   that has just arrived is judged first and what it releases right after it (D-5, decision 59).
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is

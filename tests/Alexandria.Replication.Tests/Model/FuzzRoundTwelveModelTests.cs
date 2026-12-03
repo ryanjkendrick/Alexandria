@@ -183,6 +183,159 @@ public sealed class FuzzRoundTwelveModelTests
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(b2))).Step);
     }
 
+    // ---- n107, c60, c100: D-5 ------------------------------------------------------------------------------
+
+    // Seed n107: B, the origin of a page, and A each publish its generation in the same millisecond while the link is down, with other texts, and each embeds its own. A is
+    // restored beside from a backup older than the page, and its replay takes A's old stream first: A's publication and set wait for the page. B's stream then brings the
+    // page, B's publication and B's set in one batch. A waiting change is judged again at the end of the transaction that brings what it waits for, after every change of the
+    // batch (decision 59): B's publication is applied first, then A's is superseded and its set, of the losing text, is discarded at step 7 of D-4. No vector is stored for
+    // A's set, and none is removed.
+    [RuleFact("D-5", "G-3", "D-4")]
+    public async Task Fn107_a_waiting_publication_is_judged_after_the_rest_of_the_batch_that_releases_it()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.Settle();
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        var (space, profile) = await CreateSpaceAssertCommitted(w, w.A, SpaceSpec, "embedder");
+        await w.ActAssertCommitted(new SetMember(w.A, w.Admin, new Relation.ProjectModelPolicyEntry(project, profile, true)));
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.A, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        await w.Settle();
+        await w.ActAssertCommitted(new SetEmbeddingRole(w.B, w.Admin, space, profile, EmbeddingSpaceRole.Active));
+        var backup = await w.TakeBackup(w.A);
+        await w.Elapse(TimeSpan.FromSeconds(60));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g70", "shape 70"))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var atB = (await PublishAssertCommitted(w, w.B, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"))).Value;
+        var atA = await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "other two"));
+        var setAtA = (await EmbedAssertCommitted(w, w.A, page.Revision, page.Page, atA.Value.Generation, space)).Changes[0];
+        await EmbedAssertCommitted(w, w.B, page.Revision, page.Page, atB.Generation, space, 3);
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        var siteB = (await w.Replication(w.B)).Site;
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+
+        var pulled = await w.Pull(a2, w.B);
+
+        AssertSetup(pulled.Delivered.Any(d => d.Change.Id == atA.Changes[0].Id && d.Buffered == BufferReason.MissingDependencies), "A's publication to wait at A#2 for the page");
+        (await w.Disposition(a2, atA.Changes[0])).AssertDisposition(ChangeDisposition.Superseded, "A's publication at A#2");
+        (await w.Disposition(a2, setAtA)).AssertDisposition(ChangeDisposition.Discarded(7), "A's set at A#2");
+        Assert.All((await w.Derived(a2)).Embeddings.Values.Where(e => e.Space == space), v => Assert.Equal(siteB, v.OriginSiteId));
+        Assert.DoesNotContain(await w.Removals(a2), r => r.Cause == RemovalKind.DerivedRows);
+    }
+
+    // Seeds c60 and c100, made smaller: B is the lower site and A the origin of a page; while the link is down each publishes the page's generation with other texts. A is
+    // restored from a backup older than the page; its replay takes B's stream first, where B's publication waits for the page, then A's old stream, which brings the page and
+    // A's publication. Judged at the end of that batch (decision 59), the origin's publication is applied and the lower site's, released from the buffer, is superseded.
+    [RuleFact("D-5", "G-3", "N-3")]
+    public async Task Fc60_the_lower_sites_waiting_publication_is_superseded_by_the_origins_in_the_batch_that_releases_it()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g94", "derived 94"))).Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        var atA = await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"));
+        var atB = await PublishAssertCommitted(w, w.B, page.Revision, page.Page, configuration, Chunks("chunk one", "other two"));
+        await w.Heal(w.A, w.B);
+        await w.Settle();
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+
+        var pulled = await w.Pull(a2, w.B);
+
+        AssertSetup(pulled.Delivered.Any(d => d.Change.Id == atB.Changes[0].Id && d.Buffered == BufferReason.MissingDependencies), "B's publication to wait at A#2 for the page");
+        (await w.Disposition(a2, atA.Changes[0])).AssertDisposition(ChangeDisposition.Applied, "A's publication at A#2");
+        (await w.Disposition(a2, atB.Changes[0])).AssertDisposition(ChangeDisposition.Superseded, "B's publication at A#2");
+    }
+
+    // ---- n150, c43: K-2 ------------------------------------------------------------------------------------
+
+    // Seed n150: B deregisters A; 23 days pass and the sites settle, so B refuses A's pull as deregistered; B is backed up and restored beside. A responder that refuses a
+    // request records nothing and stores nothing (decision 59): the backup holds the counter as B last stored it, at the deregistration, and the restored instance starts there.
+    [RuleFact("K-2", "K-4")]
+    public async Task Fn150_a_responder_that_refuses_as_deregistered_stores_no_running_time()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Elapse(TimeSpan.FromSeconds(1987200));
+        var settled = await w.Settle();
+        AssertSetup(settled.Any(r => r.Puller == w.A && r.Result == ExchangeResult.RefusedDeregistered), "B to refuse A's pull as deregistered");
+        var backup = await w.TakeBackup(w.B);
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+
+        Assert.True((await w.Replication(restored.Instance)).Clocks.RunningTime.Elapsed < TimeSpan.FromDays(1), "the refusal B gave as responder stored no running time");
+    }
+
+    // Seed c43 (the unregistered world): 31 days pass and the sites settle, so A refuses B's pull as not registered; A is backed up and restored. A responder that refuses
+    // records nothing and stores nothing (decision 59), and A pulls from nobody, so the restored instance starts from the counter A stored before the 31 days.
+    [RuleFact("K-2", "K-4")]
+    public async Task Fc43_a_responder_that_refuses_as_not_registered_stores_no_running_time()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        await w.Elapse(TimeSpan.FromSeconds(2678400));
+        var settled = await w.Settle();
+        AssertSetup(settled.Any(r => r.Puller == w.B && r.Result == ExchangeResult.NotRegistered), "A to refuse B's pull as not registered");
+        var backup = await w.TakeBackup(w.A);
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true });
+
+        Assert.True((await w.Replication(restored.Instance)).Clocks.RunningTime.Elapsed < TimeSpan.FromDays(1), "the refusal A gave as responder stored no running time");
+    }
+
+    // ---- c23: G-3, D-7 -------------------------------------------------------------------------------------
+
+    // Seed c23: A publishes a generation of its page and B a newer one; 91 days on A collects the older generation's chunks; a forged copy of A's publication, with other
+    // coordinates, reaches A and is recorded as superseded. Only a publication that is applied stores the chunks it carries (G-3, D-7, decision 59): A holds no chunks of the
+    // older generation again, and the next collection, 91 days on, collects nothing.
+    [RuleFact("G-3", "D-7", "G-6")]
+    public async Task Fc23_a_superseded_publication_stores_no_chunks()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, Settings))).Value;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g32", "shape 32"))).Value;
+        await w.Settle();
+        var older = await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"));
+        await PublishAssertCommitted(w, w.B, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk three"), 2, 1);
+        await w.Settle();
+        await w.Elapse(NinetyOneDays);
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChunkCollection)).GenerationsCollected.Contains(older.Value.Generation), "A to collect the older generation");
+        var forged = await w.DeliverForged(w.A, older.Changes[0], new Forgery.OtherCoordinates());
+        forged.Got(forged.Delivered[0].Change).AssertDisposition(ChangeDisposition.Superseded, "the forged copy of A's publication");
+
+        await AssertChunksNotHeld(w, w.A, older.Value.Generation, "a superseded publication stores nothing");
+        await w.Elapse(NinetyOneDays);
+        Assert.Empty((await w.RunJob(w.A, SiteJob.ChunkCollection)).GenerationsCollected);
+    }
+
+    // ---- The shape "nopeer" at its completion: K-4 ---------------------------------------------------------
+
+    // The fuzzer's shape "nopeer", step 7: A, which holds no peer row, is restored with the link down, so its mark is pending; the link comes up and the restore is completed
+    // with no exchange in between. Its completion asks the peer the restore was pointed at, over the link the restore was given, and takes its mark from that answer
+    // (decisions 58 and 59): the mark is shown, and the restore replays until a pull reaches it.
+    [RuleFact("K-4", "I-6", "I-7")]
+    public async Task Fc146_a_restores_completion_asks_the_peer_it_was_pointed_at_for_its_mark()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A", spec => spec with { RegisterPeers = false });
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true });
+        AssertSetup((await w.Replication(restored.Instance)).HighWaterMark.Count == 0, "the mark to be pending with the link down");
+        await w.Heal(restored.Instance, w.B);
+
+        var completed = await w.Act(new CompleteRestore(restored.Instance));
+
+        Assert.Equal(RestoreStep.Replaying, completed.Step);
+        Assert.NotEmpty((await w.Replication(restored.Instance)).HighWaterMark);
+    }
+
     // ---- The shape "fence": K-4, K-1 -------------------------------------------------------------------
 
     // The fuzzer's shape "fence": A deregisters B and B's pull is refused, so B fences itself; A registers B again and is restored beside, rejoining, so A#2 is A's current instance;
