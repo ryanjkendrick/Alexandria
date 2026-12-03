@@ -1,6 +1,7 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
+using static Alexandria.Replication.Tests.Spec.P0_15.DerivedSetup;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -82,6 +83,39 @@ public sealed class FuzzerRound12Tests
         var siteA = (await w.Replication(w.A)).Site;
         var accepted = Assert.Single((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
         Assert.Equal(new EntityRef(EntityKind.Site, new EntityId(siteA.Value)), accepted.Target);
+    }
+
+    // c60 and c100 (I-7, D-5; decision 58), what the product does, unchanged: the pull that replays
+    // an instance enabled after an isolated restore takes the responder's streams in ascending order
+    // of site, as every pull does. B is the lower site. B#2 opens isolated; B#3 is restored beside
+    // it, rejoining, and publishes a generation of A's page, as A does. B#2 is enabled and pulls from
+    // A: B#3's stream comes first, and its publication waits there for the revision, which is in A's
+    // stream. It is judged again at the end of the transaction that brings the revision, after A's
+    // own publication of the row, so it loses to the origin's (N-3) and is recorded superseded.
+    // Which publication is judged first is the question of n107, not of the order of the streams.
+    [Fact]
+    public async Task Finding_c60_an_enabled_instance_takes_the_lower_sites_stream_first()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.Settle();
+        var isolated = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        var current = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g94", "derived 94"))).Value;
+        await w.Settle();
+        var atA = await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"));
+        var atB = await PublishAssertCommitted(w, current, page.Revision, page.Page, configuration, Chunks("chunk one", "other two"));
+        await w.Settle();
+        AssertSetup((await w.Act(new EnableReplication(isolated) { StopBeforeReplay = true })).Step == RestoreStep.Adopted, "B#2 to be enabled");
+
+        var pull = await w.Pull(isolated, w.A);
+
+        var sites = pull.Delivered.Select(d => d.Change.Coordinates.Origin).ToList();
+        Assert.True(sites.IndexOf(sites.Max()) > sites.LastIndexOf(sites.Min()), "Every change of the lower site's streams comes before any of the higher site's.");
+        Assert.Equal(BufferReason.MissingDependencies, Assert.Single(pull.Delivered, d => d.Change.Id == atB.Changes[0].Id).Buffered);
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(isolated, atA.Changes[0]));
+        Assert.Equal(DispositionKind.Superseded, (await w.Disposition(isolated, atB.Changes[0]))?.Kind);
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
