@@ -43,32 +43,73 @@ public static partial class ScanGuard
     /// of its condition (none: the table or its index read whole), with the reason no index of the model can
     /// remove it. Each is in the report of P0-19, part 3.
     /// </summary>
-    public static IReadOnlyList<KnownScan> KnownScans { get; } = [];
+    public static IReadOnlyList<KnownScan> KnownScans { get; } =
+    [
+        Whole("Change", "The lowest sequence of every stream (LowestChanges), in both handshakes and in pruning, groups the whole change log. "
+            + "It already reads only the index on the stream's coordinates; a query for each known stream, sorted and limited to one row, "
+            + "would make it a few index probes. That is a change of the query, not an index."),
+        Scan("Change", ["PurgeScope"], "The change log by a purge's scope (ChangesInScope), in every purge, is a substring match on JSON text. "
+            + "No ordinary index serves LIKE '%...%'. It needs a table of each change's scope members, or a trigram index, which is an "
+            + "extension and raw SQL."),
+        Whole("Message", "Every purge reads every message to find those that cite or draw on the entity (ApplyContext.MessagesNaming): "
+            + "the sources are members of JSON columns, filtered in memory. It needs a table of citations, not an index."),
+        Whole("BufferedChange", "The whole buffer is judged again at every handshake (Receiver.JudgeBufferAgain, T-4), and read whole by a "
+            + "batch's re-judging of skew and by the release of waiting changes, which filter it in memory. Measured in P0-19, part 3, item 3."),
+        Scan("AuditEvent", ["Class"], "Activity audit retention reads every activity event, about half the table. An index on the class was "
+            + "tried at 130,000 events: PostgreSQL uses it and the read is slower. It needs a query of only the events past the period."),
+        Whole("Page", "Re-projection (a seed load, a release that changes the rule version) reads every page; each retention step reads "
+            + "every page's stored projection to find what it may purge."),
+        Whole("Document", "Re-projection reads every document; each retention step reads every document's stored projection."),
+        Whole("Project", "Re-projection reads every project; a write that creates a project or changes a project's key allocates the keys "
+            + "again from the earliest change (P-3), over every project."),
+        Whole("PageRevision", "Re-projection reads every revision (a seed load, a release that changes the rule version)."),
+        Whole("DocumentVersion", "Re-projection reads every version."),
+        Whole("Attachment", "Re-projection reads every attachment."),
+        Whole("PurgedEntity", "Re-projection and retention read the whole purge set."),
+        Whole("DerivationGeneration", "Re-projection reads every generation, for the projections of derived data (P-8, G-5)."),
+        Whole("ProjectModelPolicy", "Re-projection reads every project's model policy."),
+        Whole("ProjectModelPolicyEntry", "Re-projection reads every entry of every project's model policy."),
+        Whole("GenerationStore", "A change of an embedding space's role at this site, and a seed load, note every source, and read every "
+            + "generation's store record to do so (DerivedActivity)."),
+        Whole("DueEmbedding", "The embedding reconciler replaces the whole list of what is due, with a delete of every row."),
+    ];
+
+    private static KnownScan Whole(string table, string reason) => new(table, new HashSet<string>(StringComparer.Ordinal), reason);
+
+    private static KnownScan Scan(string table, string[] columns, string reason) => new(table, columns.ToHashSet(StringComparer.Ordinal), reason);
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<string>> Checked = new(StringComparer.Ordinal);
 
     /// <summary>
     /// The offences among <paramref name="statements"/>, each planned on <paramref name="session"/>, a connection
-    /// to a database with the site's schema that this method may change settings of.
+    /// to a database with the site's schema that this method may change settings of. A statement already planned
+    /// in this process is not planned again unless <paramref name="cached"/> is false (a test that changes the
+    /// schema, to show that the guard sees it).
     /// </summary>
-    public static async Task<IReadOnlyList<string>> Offences(IEnumerable<string> statements, NpgsqlConnection session)
+    public static async Task<IReadOnlyList<string>> Offences(IEnumerable<string> statements, NpgsqlConnection session, bool cached = true)
     {
         ArgumentNullException.ThrowIfNull(statements);
         ArgumentNullException.ThrowIfNull(session);
         var offences = new List<string>();
         var prepared = false;
+        IReadOnlyDictionary<string, string> leading = new Dictionary<string, string>();
         foreach (var (shape, text) in statements.SelectMany(Statements).DistinctBy(s => s.Shape, StringComparer.Ordinal))
         {
-            if (!Checked.TryGetValue(shape, out var found))
+            if (!cached || !Checked.TryGetValue(shape, out var found))
             {
                 if (!prepared)
                 {
                     await Run(session, "SET enable_seqscan = off");
+                    await Run(session, PlanFunction);
+                    leading = await LeadingColumns(session);
                     prepared = true;
                 }
 
-                found = await Check(shape, text, session);
-                Checked.TryAdd(shape, found);
+                found = await Check(shape, text, session, leading);
+                if (cached)
+                {
+                    Checked.TryAdd(shape, found);
+                }
             }
 
             offences.AddRange(found);
@@ -83,17 +124,21 @@ public static partial class ScanGuard
     }
 
     /// <summary>
-    /// The scans of growing tables in a plan (the JSON of <c>EXPLAIN (FORMAT JSON)</c>) that no index serves and
-    /// that are not known: each as the table, the columns of its condition and the node.
+    /// The scans of growing tables in a plan (the JSON of <c>EXPLAIN (FORMAT JSON)</c>) that no index serves: each
+    /// as the table, the columns of its condition and the node. An index scan serves its condition only when the
+    /// condition constrains the index's first column: PostgreSQL can also scan a many-column index on a later
+    /// column alone (a skip scan), which reads the whole index when the first column has as many values as rows.
+    /// <paramref name="leadingColumns"/> gives each index's first column by name; without it every index
+    /// condition is taken to serve.
     /// </summary>
-    public static IReadOnlyList<UnservedScan> Unserved(string planJson)
+    public static IReadOnlyList<UnservedScan> Unserved(string planJson, IReadOnlyDictionary<string, string>? leadingColumns = null)
     {
         ArgumentNullException.ThrowIfNull(planJson);
         using var document = JsonDocument.Parse(planJson);
         var found = new List<UnservedScan>();
         foreach (var root in document.RootElement.EnumerateArray())
         {
-            Visit(root.GetProperty("Plan"), underLimit: false, found);
+            Visit(root.GetProperty("Plan"), underLimit: false, leadingColumns, found);
         }
 
         return found;
@@ -103,12 +148,13 @@ public static partial class ScanGuard
     public static KnownScan? Known(string table, IReadOnlySet<string> columns) =>
         KnownScans.FirstOrDefault(k => k.Table == table && k.Columns.SetEquals(columns));
 
-    private static async Task<IReadOnlyList<string>> Check(string statement, string text, NpgsqlConnection session)
+    private static async Task<IReadOnlyList<string>> Check(string statement, string text, NpgsqlConnection session, IReadOnlyDictionary<string, string> leading)
     {
         string plan;
         try
         {
-            await using var command = new NpgsqlCommand($"EXPLAIN (GENERIC_PLAN, FORMAT JSON) {Positional(text)}", session);
+            await using var command = new NpgsqlCommand("SELECT pg_temp.alexandria_plan($1)", session);
+            command.Parameters.Add(new NpgsqlParameter { Value = Positional(text) });
             plan = (string)(await command.ExecuteScalarAsync())!;
         }
         catch (PostgresException e)
@@ -118,13 +164,13 @@ public static partial class ScanGuard
 
         return
         [
-            .. Unserved(plan)
+            .. Unserved(plan, leading)
                 .Where(s => Known(s.Table, s.Columns) is null)
                 .Select(s => $"\"{s.Table}\" is read by a {s.Node}{(s.Columns.Count == 0 ? " of the whole table" : $" on {string.Join(", ", s.Columns.Order(StringComparer.Ordinal))}")}, which no index serves, under the counter in: {statement}"),
         ];
     }
 
-    private static void Visit(JsonElement node, bool underLimit, List<UnservedScan> found)
+    private static void Visit(JsonElement node, bool underLimit, IReadOnlyDictionary<string, string>? leading, List<UnservedScan> found)
     {
         var type = node.GetProperty("Node Type").GetString()!;
         if (node.TryGetProperty("Relation Name", out var relation) && type != "ModifyTable")
@@ -133,16 +179,22 @@ public static partial class ScanGuard
             if (!SmallTables.ContainsKey(table))
             {
                 var filter = node.TryGetProperty("Filter", out var f) ? f.GetString() ?? string.Empty : string.Empty;
+                var condition = node.TryGetProperty("Index Cond", out var c) ? c.GetString() ?? string.Empty : string.Empty;
                 var served = type switch
                 {
-                    "Index Scan" or "Index Only Scan" => node.TryGetProperty("Index Cond", out _) || (underLimit && filter.Length == 0),
-                    "Bitmap Heap Scan" or "Tid Scan" or "Tid Range Scan" => true,
+                    "Index Scan" or "Index Only Scan" => condition.Length > 0
+                        ? Constrains(node, leading)
+                        : underLimit && filter.Length == 0,
+                    "Bitmap Heap Scan" => BitmapIndexScans(node).All(i => Constrains(i, leading)),
+                    "Tid Scan" or "Tid Range Scan" => true,
                     _ => false,
                 };
                 if (!served)
                 {
-                    var columns = Column().Matches(filter).Select(m => m.Groups["name"].Value).ToHashSet(StringComparer.Ordinal);
-                    found.Add(new UnservedScan(table, columns, type));
+                    var columns = Column().Matches(condition + " " + filter + " " + string.Join(" ", BitmapIndexScans(node).Select(Condition)))
+                        .Select(m => m.Groups["name"].Value)
+                        .ToHashSet(StringComparer.Ordinal);
+                    found.Add(new UnservedScan(table, columns, condition.Length > 0 || type == "Bitmap Heap Scan" ? $"{type} that skips the index's first column" : type));
                 }
             }
         }
@@ -151,9 +203,64 @@ public static partial class ScanGuard
         {
             foreach (var child in children.EnumerateArray())
             {
-                Visit(child, underLimit || type == "Limit", found);
+                Visit(child, underLimit || type == "Limit", leading, found);
             }
         }
+    }
+
+    /// <summary>Whether an index scan's condition constrains its index's first column; true where the columns are not known.</summary>
+    private static bool Constrains(JsonElement indexScan, IReadOnlyDictionary<string, string>? leading) =>
+        leading is null
+        || !indexScan.TryGetProperty("Index Name", out var name)
+        || !leading.TryGetValue(name.GetString()!, out var first)
+        || Condition(indexScan).Contains($"\"{first}\"", StringComparison.Ordinal);
+
+    private static string Condition(JsonElement node) =>
+        node.TryGetProperty("Index Cond", out var c) ? c.GetString() ?? string.Empty : string.Empty;
+
+    /// <summary>The index scans under a bitmap heap scan, through any BitmapAnd or BitmapOr.</summary>
+    private static IEnumerable<JsonElement> BitmapIndexScans(JsonElement node)
+    {
+        if (!node.TryGetProperty("Plans", out var children))
+        {
+            yield break;
+        }
+
+        foreach (var child in children.EnumerateArray())
+        {
+            if (child.GetProperty("Node Type").GetString() == "Bitmap Index Scan")
+            {
+                yield return child;
+            }
+            else if (child.GetProperty("Node Type").GetString() is "BitmapAnd" or "BitmapOr")
+            {
+                foreach (var inner in BitmapIndexScans(child))
+                {
+                    yield return inner;
+                }
+            }
+        }
+    }
+
+    /// <summary>The first column of every index of the database, by the index's name.</summary>
+    private static async Task<IReadOnlyDictionary<string, string>> LeadingColumns(NpgsqlConnection session)
+    {
+        await using var command = new NpgsqlCommand(
+            """
+            SELECT c.relname, a.attname FROM pg_index i
+            JOIN pg_class c ON c.oid = i.indexrelid
+            JOIN pg_namespace n ON n.oid = c.relnamespace AND n.nspname = 'public'
+            JOIN pg_attribute a ON a.attrelid = i.indrelid AND a.attnum = i.indkey[0]
+            """,
+            session);
+        await using var reader = await command.ExecuteReaderAsync();
+        var leading = new Dictionary<string, string>(StringComparer.Ordinal);
+        while (await reader.ReadAsync())
+        {
+            leading[reader.GetString(0)] = reader.GetString(1);
+        }
+
+        return leading;
     }
 
     /// <summary>
@@ -180,6 +287,20 @@ public static partial class ScanGuard
             return $"${n}";
         });
     }
+
+    /// <summary>
+    /// Plans a statement given as text, with its parameters unbound: planned in the server, so that no value is
+    /// sent for them. A client that sends the statement itself must bind every parameter, and the plan then
+    /// takes the values sent, which are not the statement's.
+    /// </summary>
+    private const string PlanFunction = """
+        CREATE OR REPLACE FUNCTION pg_temp.alexandria_plan(statement text) RETURNS text LANGUAGE plpgsql AS $f$
+        DECLARE plan text;
+        BEGIN
+          EXECUTE 'EXPLAIN (GENERIC_PLAN, FORMAT JSON) ' || statement INTO plan;
+          RETURN plan;
+        END $f$
+        """;
 
     private static async Task Run(NpgsqlConnection session, string sql)
     {

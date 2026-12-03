@@ -881,6 +881,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             _underTheCounter.TryAdd(statement, 0);
         }
 
+        public override IReadOnlyCollection<string> StatementsUnderTheCounter => [.. _underTheCounter.Keys];
+
         /// <summary>Closes the idle connections of every pool a client named; one in use is closed when it is returned.</summary>
         public void CloseIdleConnections()
         {

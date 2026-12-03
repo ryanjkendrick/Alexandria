@@ -89,6 +89,9 @@ public abstract class SiteDatabase : IAsyncDisposable
     {
     }
 
+    /// <summary>The distinct statements recorded by <see cref="SentUnderTheCounter"/> so far; none on SQLite.</summary>
+    public virtual IReadOnlyCollection<string> StatementsUnderTheCounter => [];
+
     public override string ToString() => Provider;
 }
 
