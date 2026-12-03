@@ -195,7 +195,7 @@ public sealed partial class SiteService
     {
         foreach (var peer in (await writer.Peers(cancellationToken)).Where(p => p.IsPeer && (only is null || p.Site == only)))
         {
-            await writer.Put(peer with { LastError = PeerError.Deregistered }, cancellationToken);
+            await writer.Put(peer with { LastError = PeerError.Deregistered, FencedAsDeregistered = true }, cancellationToken);
         }
     }
 

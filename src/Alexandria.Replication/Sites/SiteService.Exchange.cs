@@ -354,7 +354,9 @@ public sealed partial class SiteService
         };
         if (error is { } recorded)
         {
-            await _transactions.Run(new PeerUpdate(peer, p => p with { LastError = recorded }), cancellationToken);
+            await _transactions.Run(
+                new PeerUpdate(peer, p => p with { LastError = recorded, FencedAsDeregistered = p.FencedAsDeregistered || recorded == PeerError.Deregistered }),
+                cancellationToken);
         }
 
         return outcome;
@@ -450,6 +452,7 @@ public sealed partial class SiteService
                         LastSuccessIncarnation = counter.Incarnation,
                         LastSuccessAnsweredBy = answer.Reporter,
                         LastError = null,
+                        FencedAsDeregistered = false,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
                         LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible,
