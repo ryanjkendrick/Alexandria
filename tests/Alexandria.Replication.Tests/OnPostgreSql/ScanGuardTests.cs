@@ -45,13 +45,12 @@ public sealed class ScanGuardTests
     };
 
     /// <summary>The indexes of the model that no statement under the counter needs, and why each is there.</summary>
-    public static readonly IReadOnlyDictionary<string, string> NotNeededUnderTheCounter = new Dictionary<string, string>(StringComparer.Ordinal)
-    {
-        // P0-19, part 3: no statement of the whole suite, on either database, reads the store records of
-        // generations by their source; the index is kept up on every write of the table and serves nothing.
-        // Reported to the lead, not removed: removing it changes the model every site gets.
-        ["IX_GenerationStore_Source"] = "nothing: no statement of the product reads GenerationStore by Source",
-    };
+    /// <remarks>
+    /// None. P0-19, part 3 removed the one there was, IX_GenerationStore_Source: no statement of the whole suite,
+    /// on either database, read the store records of generations by their source, and every write of the table
+    /// kept it up to date.
+    /// </remarks>
+    public static readonly IReadOnlyDictionary<string, string> NotNeededUnderTheCounter = new Dictionary<string, string>(StringComparer.Ordinal);
 
     [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
     public async Task Each_index_a_statement_under_the_counter_needs_is_one_whose_absence_the_guard_reports()

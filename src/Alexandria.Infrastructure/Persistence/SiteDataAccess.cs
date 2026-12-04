@@ -44,13 +44,41 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Steps through the index on the stream's coordinates (origin, incarnation, sequence) from one stream to the
+    /// next: the first row of the index, then the first row of the same origin with a greater incarnation, or
+    /// failing that the first row of a greater origin. Each step is one probe of the index, and the row it finds
+    /// is the next stream's lowest; so the cost is a probe for each stream and each origin, where grouping the
+    /// whole log read every entry of the index (P0-19, part 3: it ran in both handshakes, under the counter).
+    /// The order of identifiers is the database's own and differs between the providers, but each step uses the
+    /// order the index is kept in, so every stream is met once whatever that order is, and the result is the
+    /// same set (decided in P0-19, part 3).
+    /// </summary>
     public async Task<IReadOnlyDictionary<OriginStream, Sequence>> LowestChanges(CancellationToken cancellationToken)
     {
-        var lowest = await context.Set<ChangeRow>().AsNoTracking()
-            .GroupBy(c => new { c.OriginSite, c.OriginIncarnation })
-            .Select(g => new { g.Key.OriginSite, g.Key.OriginIncarnation, Lowest = g.Min(c => c.Sequence) })
-            .ToListAsync(cancellationToken);
-        return lowest.ToDictionary(l => new OriginStream(l.OriginSite, l.OriginIncarnation), l => l.Lowest);
+        var changes = context.Set<ChangeRow>().AsNoTracking();
+        var lowest = new Dictionary<OriginStream, Sequence>();
+        var row = await changes
+            .OrderBy(c => c.OriginSite).ThenBy(c => c.OriginIncarnation).ThenBy(c => c.Sequence)
+            .Select(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence })
+            .FirstOrDefaultAsync(cancellationToken);
+        while (row is not null)
+        {
+            lowest[new OriginStream(row.OriginSite, row.OriginIncarnation)] = row.Sequence;
+            var (site, incarnation) = (row.OriginSite, row.OriginIncarnation);
+            row = await changes
+                .Where(c => c.OriginSite == site && c.OriginIncarnation > incarnation)
+                .OrderBy(c => c.OriginIncarnation).ThenBy(c => c.Sequence)
+                .Select(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence })
+                .FirstOrDefaultAsync(cancellationToken)
+                ?? await changes
+                    .Where(c => c.OriginSite > site)
+                    .OrderBy(c => c.OriginSite).ThenBy(c => c.OriginIncarnation).ThenBy(c => c.Sequence)
+                    .Select(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence })
+                    .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        return lowest;
     }
 
     public async Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken)

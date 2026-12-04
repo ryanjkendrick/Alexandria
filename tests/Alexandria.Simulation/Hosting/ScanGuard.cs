@@ -45,9 +45,6 @@ public static partial class ScanGuard
     /// </summary>
     public static IReadOnlyList<KnownScan> KnownScans { get; } =
     [
-        Whole("Change", "The lowest sequence of every stream (LowestChanges), in both handshakes and in pruning, groups the whole change log. "
-            + "It already reads only the index on the stream's coordinates; a query for each known stream, sorted and limited to one row, "
-            + "would make it a few index probes. That is a change of the query, not an index."),
         Scan("Change", ["PurgeScope"], "The change log by a purge's scope (ChangesInScope), in every purge, is a substring match on JSON text. "
             + "No ordinary index serves LIKE '%...%'. It needs a table of each change's scope members, or a trigram index, which is an "
             + "extension and raw SQL."),
