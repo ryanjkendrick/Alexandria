@@ -529,8 +529,12 @@ No lag is reported for a stream of a deregistered site, and its last report is n
 lag (T-7, K-4, decision 50). Identifiers are ordered as RFC 9562 byte strings, the order of their
 canonical text, never by a platform's in-memory layout: every comparison of two identifiers in
 `src` goes through the identifier types' `CompareTo`, which is `GuidOrder`, and the database is asked
-to order only by sequences and removal numbers, never by an identifier column, so SQLite's and
-PostgreSQL's orders of a uuid never decide anything. At an instance that has adopted no incarnation
+to order only by sequences and removal numbers, never by an identifier column, with one exception: the
+walk that finds each stream's lowest sequence (`LowestChanges`, P0-19 part 3) orders the change log by
+origin and incarnation to step through its index from one stream to the next. What it returns, the set
+of streams, asks no rule's question of the order, and it checks each step against `GuidOrder` and fails
+if one does not advance; so SQLite's and PostgreSQL's orders of a uuid never decide anything. At an
+instance that has adopted no incarnation
 the figures about peers are not defined by the contract (decision 50); the product computes them
 without throwing (`UnadoptedInstanceTests`).
 
@@ -919,18 +923,39 @@ the site waits. The guard on a writer's order hands each of them to the database
 server (`ScanGuard`): once in a process, as a generic plan with no parameter value bound (the statement
 is passed to a function in the server as text, since a client that sends it must bind every parameter
 and the plan then uses the values sent), with sequential scans disabled, so that an index is used
-wherever one can serve the statement's conditions, whatever the volume. A table that grows with the
-site's life (every table but those `ScanGuard.SmallTables` names) read by a sequential scan, by an index
-read whole with no limit above it, or by a many-column index whose first column the condition does not
-use (a skip scan, which reads the whole index when the first column has as many values as rows), has no
-index to serve it, and fails the release, and with it the test that sent it. The scans known and left
-are `ScanGuard.KnownScans`, each by its table and the columns of its condition, with its reason; a new
-scan fails the suite until it is given one. What it covers is what the guard on a writer's order covers,
-and only on PostgreSQL. The list, the plans at a million changes and the reasons are in
+wherever one could serve the statement's conditions. A table that grows with the site's life (every
+table but those `ScanGuard.SmallTables` names) read by a sequential scan, by an index read whole with
+no limit that stops the read, or by a many-column index whose first column the condition does not use
+(a skip scan, which reads the whole index when the first column has as many values as rows), has no
+index to serve it, and fails the release, and with it the test that sent it. A limit stops a read only
+through nodes that hand rows on as they come (`ScanGuard.PassRowsThrough`); a sort, an aggregate or a
+join between them reads all of its input first. The scans known and left are `ScanGuard.KnownScans`,
+each keyed by the whole shape of the statement that makes it (its text with every parameter named
+alike), with the table and the columns of its condition, its reason, its cost at the volume and the
+phase that owns it; the same scan in any other statement fails the suite until it is given an entry of
+its own. The guard sees statements, not their callers: a known statement sent from a new place passes.
+
+What a pass shows is that each statement under the counter has an index whose first column its
+condition constrains, and that the generic plan on the test's small database uses it; not the plan
+the server chooses at volume, nor its cost. Two reads pass on indexes of columns with few values: the
+message changes that may name a purged entity (`MessageChangesNaming`, on `IX_Change_EntityType`),
+which the server reads at the volume by a parallel sequential scan of the whole log instead (414 to
+418 ms, in every purge), and the audit events by action (on `IX_AuditEvent_Action`: 0.05 ms for a
+rare action, 43 ms for one of 61,500 events). An index condition that constrains the first column by
+a range, with no limit, passes however much of the index it reads; that is a limit of the guard, not
+checked. What the guard does not see: anything on SQLite (it runs only on PostgreSQL); the statements
+of stores that do not check a writer's order (every store of `Alexandria.Infrastructure.Tests`, as
+above); a run with the changes `reads-before-the-exclusion` or `script`, where the guard on a writer's
+order is off; code paths the suite does not reach; a database that is not released. A statement the
+server cannot plan is an offence; any other failure of the check fails the release.
+
+The list, the plans at a million changes and the reasons are in
 `evidence/P0-19-scans-under-the-counter-2026-12-04.md`. The guard on ordering lets through, by their
 whole shape, the three statements of the walk that finds each stream's lowest sequence
-(`SqlOrderingGuard.IndexWalks`): they order identifiers only to step from one stream to the next in the
-index's own order, which no difference between the providers' orders can change.
+(`SqlOrderingGuard.IndexWalks`): they order identifiers only to step from one stream to the next, and
+what the walk returns, the set of streams, asks no rule's question of the order. Both providers keep
+identifiers, as the product writes them, in the rules' order (`GuidOrder`), and the walk fails if a
+step does not advance in it.
 
 **The inventory of statements.** With `ALEXANDRIA_TEST_STATEMENT_INVENTORY` naming a directory, every
 product store records each distinct statement shape it sends (the text, every parameter named alike),

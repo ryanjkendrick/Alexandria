@@ -10,11 +10,13 @@ for them at the volume stated below, and what was done about each scan of a tabl
 - **The statements.** The harness records every statement each product store sends, by where it runs
   (`StatementInventory`, switched on by `ALEXANDRIA_TEST_STATEMENT_INVENTORY`): in a writer's transaction
   after the counter's statement, before it, in a consistent read, or outside any transaction. A shape is
-  the statement with its parameters named alike. A whole run of the suite on PostgreSQL recorded **231
-  shapes under the counter (101 reads, 130 writes)**, 54 in consistent reads and 137 outside any
-  transaction. Nothing a product writer sends comes before the counter's statement; the only statements
-  recorded there are the counter's own, the store tests' deliberate writes before it (their stores are
-  not checked, engine.md says why) and the test-only change that takes the counter away.
+  the statement with its parameters named alike. A whole run of the suite on PostgreSQL recorded **217
+  distinct shapes under the counter (96 reads, 121 writes)**, 52 in consistent reads and 87 outside any
+  transaction (each test process writes its own file; a shape both recorded is counted once, and the
+  entries of tests that use SQLite whatever the run's provider are left out). Nothing a product writer
+  sends comes before the counter's statement; the only statements recorded there are the counter's own,
+  the store tests' deliberate writes before it (their stores are not checked, engine.md says why) and
+  the test-only change that takes the counter away.
 - **The plans.** Each shape was planned by the server as a generic plan (no parameter value bound),
   once as the server chooses and once with sequential scans disabled, so that an index is used wherever
   one can serve the statement's conditions. A scan of a growing table that stays sequential, or reads an
@@ -38,9 +40,16 @@ for them at the volume stated below, and what was done about each scan of a tabl
 In a run on PostgreSQL every statement a writer sends under the counter is planned as above, once in a
 process, when its database is released, and a scan of a growing table that no index serves fails the
 release, and with it the test that sent it (`ScanGuard`; engine.md, "The guard on scans under the
-counter"). The seventeen scans below that stay are named in `ScanGuard.KnownScans` with their reasons;
-any other fails the suite until it is given one. A whole run with no scan named failed 1,396 tests, every
-one on these seventeen and on nothing else.
+counter"). The scans below that stay are named in `ScanGuard.KnownScans`, each by the whole shape of
+the statement that makes it, with its table, the columns of its condition, its reason, its cost and its
+owner: nineteen entries, one for each of the seventeen rows of the table below, except that rows 6 and 7
+are each two statements (the stored projections read by retention or by the allocation of keys, and the
+whole rows read by re-projection). The same scan in any other statement fails the suite until it is given
+an entry of its own. A whole run with the list empty, before the walk below replaced the grouping, failed
+1,396 tests, every one on seventeen kinds of scan (table, node and condition) and on nothing else: the
+grouping of the change log, and the sixteen kinds of the table below (rows 5 and 8 are one kind, the pages
+read whole). The statements were then found by planning every shape the inventory recorded under the
+counter: twenty with a scan that no index serves, the grouping and the nineteen below.
 
 `OnPostgreSql/ScanGuardTests` drops each index of the model in turn, in a transaction rolled back, over
 a life of two sites that reaches the product's writers, and plans the statements again: the guard
@@ -72,27 +81,54 @@ reports every one of the twenty indexes as needed by a statement under the count
 `IX_GenerationStore_Source` is removed (ruled in this package): no statement of the whole suite, on
 either database, read the table by its source, and every write of the table kept it up to date.
 
-**No index is added.** No statement under the counter has a condition that an ordinary index of the
-model would serve and that none does.
+**No index is added.** No statement under the counter has a condition that an ordinary index would
+make cheaper and that has none. An index on `AuditEvent.Class` does serve scan 3 below, and PostgreSQL
+used it; the read was slower, so it is not added.
+
+**What a pass of the guard shows**, and what it does not, is in engine.md: an index whose first column
+the condition constrains, used in a generic plan on a small database; not the plan the server chooses at
+volume, nor its cost. Two reads under the counter pass on indexes of columns with few values, and are
+named here with the scans that stay: the message changes that may name a purged entity (below the
+table), and the audit events by action (`IX_AuditEvent_Action`), which the server reads by the index at
+the volume in 0.05 ms for a rare action and 43 ms for one of 61,500 events (a bitmap scan).
 
 ## The one query changed: the lowest sequence of every stream
 
 | | Before | After |
 |---|---|---|
 | Statement | `SELECT origin, incarnation, min(sequence) FROM "Change" GROUP BY origin, incarnation` | a walk of the index on the stream's coordinates: its first row, then for each row the first of the next incarnation of the same origin, or failing that of the next origin, each `ORDER BY ... LIMIT 1` |
-| Where | both handshakes (the stream heads each side reports), pruning, the report | the same |
+| Where | both handshakes (the stream heads each side reports), pruning, the report; under the counter only in the responder's handshake | the same |
 | Plan at the volume | Parallel Index Only Scan of the whole unique index: 1,000,605 entries | one Index Scan of the unique index with its condition and a limit for each step: 1 + streams + origins probes |
-| Time at the volume, measured | 357 to 533 ms in the server (EXPLAIN ANALYZE). A warm responder handshake held the counter for 82 to 89 ms, of which this statement was 67 to 73 ms (136 to 162 ms and 116 to 139 ms with other test runs on the machine) | a warm responder handshake held the counter for 19.6 to 21.4 ms, no statement of it over 0.8 ms |
+| Time at the volume, measured | 357 to 533 ms in the server (EXPLAIN ANALYZE). A warm responder handshake held the counter for 82 to 89 ms, of which this statement was 67 to 73 ms (136 to 162 ms and 116 to 139 ms with other test runs on the machine) | a warm responder handshake held the counter for 19.6 to 21.4 ms, no statement of it over 0.8 ms, on a log of two or three streams (its 21 statements against the grouping's 17 are four more probes, one for each stream and each origin) that had never been pruned |
 | Pruning the whole log, measured | 16.9 s holding the counter (the walk is not in the pruning transaction, so it does not change this) | 17.4 s |
+
+**The conditions of the figure after.** The volume's change log held one stream (the grouping returned
+one group), and the log of the handshake measured two or three; neither had been pruned. The walk costs
+a probe for each stream and each origin, and every stream's first probe starts where pruning (K-1)
+deletes, at the stream's lowest rows: until VACUUM removes them, each probe passes over the dead index
+entries of the pruned prefix. The review of this package measured it on a local server with default
+settings and autovacuum off on the change log, two streams of 300,000 changes each: a walk of 5 to 14
+ms; after a delete of all but ten rows of each stream, 89 to 113 ms with no older snapshot open and 120
+to 194 ms with one, and 5 ms after `VACUUM "Change"`. The grouping read those entries too, and every
+live one, so this is no loss against the old query; but the handshake's 20 ms holds only on a log not
+pruned since its last vacuum. A handshake between a prune and the next vacuum at the volume is measured,
+at a volume built again, with the fixes of long work under the counter that follow in this package.
+Recording each stream's lowest sequence as pruning finds it, so that a handshake reads it instead of
+walking, is a new stored fact, and goes to the gate 0 report.
 
 It returns the same rows: the walk meets every stream that has a row, an incarnation no site row names
 included (an out-of-stream change is stored whatever its incarnation). The walk orders identifiers, which
-the guard on ordering refuses; the three statements are let through by their whole shape, because the
-set of distinct streams does not depend on the order the database keeps identifiers in
-(`SqlOrderingGuard.IndexWalks`). Tests: `LowestChangesTests` (what grouping the log gives, for several
-origins, incarnations, gaps and rows out of order; a probe for each stream and each origin; no grouping);
-the guard, which no longer knows the grouping and fails every test on PostgreSQL that reaches it with the
-old query.
+the guard on ordering refuses; the three statements are let through by their whole shape
+(`SqlOrderingGuard.IndexWalks`), because what the walk returns, the set of streams, asks no rule's
+question of the order. Both providers keep identifiers, as the product writes them, in the rules' order
+(`GuidOrder`): the review walked sixteen streams on each and met them in the same order, ascending by
+`GuidOrder`. The walk checks each step against that order and fails if one does not advance: on SQLite an
+identifier stored in another text form (lower case, say, which the product never writes) compares after
+its own value as bound, and the walk would otherwise meet the same stream for ever, under the counter.
+Tests: `LowestChangesTests` (what grouping the log gives, for several origins, incarnations, gaps and rows
+out of order; a probe for each stream and each origin; no grouping; an empty log costs one probe, which
+is not a grouping; a step that does not advance fails within the deadline); the guard, which no longer
+knows the grouping and fails every test on PostgreSQL that reaches it with the old query.
 
 ## The scans that stay
 
