@@ -68,8 +68,10 @@ public sealed partial class SiteService
     /// retention, by the principal background jobs act as, and an administrative audit event (X-4):
     /// a deleted page or document, or of a deleted project its pages and documents one by one and
     /// then the project. The pass ends when nothing more may be purged, or when the site refuses a
-    /// write, keeping what it committed, which is final (X-7). Then, in one transaction, the activity
-    /// audit events past the configured period on both clocks that every peer has acknowledged (K-3).
+    /// write, keeping what it committed, which is final (X-7). Then the activity audit events past the
+    /// configured period on both clocks that every peer has acknowledged (K-3), by transactions of at
+    /// most <see cref="SiteEnvironment.ActivityAuditTransactionEvents"/> events each, one after another,
+    /// each judging from the facts as they stand in it.
     /// </summary>
     public async Task<RetentionResult> RunRetention(CancellationToken cancellationToken = default)
     {
@@ -94,7 +96,16 @@ public sealed partial class SiteService
             changes.AddRange(step.Changes);
         }
 
-        var removed = await _transactions.Run(new ActivityAuditRetention(this), cancellationToken);
+        var removed = 0;
+        bool more;
+        do
+        {
+            var part = await _transactions.Run(new ActivityAuditRetention(this), cancellationToken);
+            removed += part.Removed;
+            more = part.More;
+        }
+        while (more);
+
         return new RetentionResult(purged, changes, removed) { StoppedBy = stopped };
     }
 
@@ -213,27 +224,42 @@ public sealed partial class SiteService
         }
     }
 
+    /// <summary>What one transaction of activity audit retention removed, and whether the next event it read may be removed too.</summary>
+    private sealed record RemovedPart(int Removed, bool More)
+    {
+        public static RemovedPart None { get; } = new(0, false);
+    }
+
     /// <summary>
     /// K-3: the activity audit events past the configured period on both clocks of K-2, measured from
     /// the event's creation time and HLC and this site's receipt of it, that every registered peer has
     /// acknowledged, removed at this site on its own schedule, each removal recorded as the retention
     /// of activity audit events. Administrative events are kept, among them the requests and
-    /// dismissals the flags of X-8 are computed from.
+    /// dismissals the flags of X-8 are computed from. One transaction removes at most
+    /// <see cref="SiteEnvironment.ActivityAuditTransactionEvents"/> of them, and says there is more when
+    /// it stopped at that bound and the next event it read may be removed by the facts it read: the
+    /// next transaction reads and judges again.
     /// </summary>
-    private sealed class ActivityAuditRetention(SiteService site) : ISiteTransaction<int>
+    private sealed class ActivityAuditRetention(SiteService site) : ISiteTransaction<RemovedPart>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<int>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<RemovedPart>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             if (counter?.Incarnation is null)
             {
-                return TransactionEnd<int>.RolledBack(0);
+                return TransactionEnd<RemovedPart>.RolledBack(RemovedPart.None);
             }
 
             if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
             {
-                return TransactionEnd<int>.Committed(0, null);
+                return TransactionEnd<RemovedPart>.Committed(RemovedPart.None, null);
+            }
+
+            var limit = site._environment.ActivityAuditTransactionEvents;
+            if (limit < 1)
+            {
+                throw new InvalidOperationException($"A transaction of activity audit retention removes at least one event, not {limit}.");
             }
 
             var environment = site._environment;
@@ -250,6 +276,7 @@ public sealed partial class SiteService
                 : facts.WallClock - period;
             var stored = notAfter is { } by ? await writer.AuditEventsStoredBy(AuditClass.Activity, by, cancellationToken) : [];
             var forgotten = new List<string>();
+            var more = false;
             foreach (var (audit, receipt) in stored)
             {
                 if (!RemovalAge.HasPassed(
@@ -262,6 +289,13 @@ public sealed partial class SiteService
                     continue;
                 }
 
+                // At the bound, an event that may be removed is left to the next transaction.
+                if (forgotten.Count == limit)
+                {
+                    more = true;
+                    break;
+                }
+
                 writer.Remove(audit, RemovalCause.ActivityAuditRetention, null);
                 forgotten.Add(ReceiptKeys.Audit(audit.Id));
             }
@@ -269,11 +303,10 @@ public sealed partial class SiteService
             // The receipts of the events removed are forgotten together, a statement for each chunk of
             // them rather than one for each event (P0-19, part 3): the same receipts are deleted.
             await writer.ForgetReceipts(ReceiptKind.AuditEvent, forgotten, cancellationToken);
-            var removed = forgotten.Count;
 
-            // K-2 (decision 58): the pass runs to its end and commits, storing the counter, whether
-            // it removed anything or not.
-            return TransactionEnd<int>.Committed(removed, null);
+            // K-2 (decision 58): each transaction of the pass commits, storing the counter, whether it
+            // removed anything or not.
+            return TransactionEnd<RemovedPart>.Committed(new RemovedPart(forgotten.Count, more), null);
         }
     }
 }

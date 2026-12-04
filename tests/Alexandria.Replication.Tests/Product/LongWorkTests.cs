@@ -284,6 +284,39 @@ public sealed partial class LongWorkTests
         }
     }
 
+    // (d) K-3 (the review's finding 1: the events one transaction removes are bounded): with a bound of
+    // 250, the 600 events due and acknowledged are removed by three transactions, of 250, 250 and 100,
+    // each forgetting its receipts by one statement; every event and every receipt is gone, as with no
+    // bound.
+    [Fact]
+    public async Task Activity_audit_retention_removes_the_events_due_by_transactions_of_at_most_the_bound()
+    {
+        const int Events = 600;
+        const int Bound = 250;
+        var log = new StatementLog();
+        var (a, b, admin) = await DirectSite.CreatePair(
+            e => e with { ActivityAuditPeriod = TimeSpan.FromDays(10), ActivityAuditTransactionEvents = Bound }, observer: log);
+        await using var siteA = a;
+        await using var siteB = b;
+        var ids = await ActivityEvents(a, admin, Events);
+        await Settle(a, b);
+        Advance(TimeSpan.FromDays(11), a, b);
+        await Settle(a, b);
+
+        log.Recording = true;
+        Assert.Equal(Events, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+        log.Recording = false;
+
+        Assert.Equal(3, log.Statements.Count(s => s.StartsWith("DELETE FROM \"Receipt\"", StringComparison.Ordinal)));
+        foreach (var id in ids)
+        {
+            Assert.Null(await a.Read(r => r.Find<AuditEventRow>(id, default)));
+            Assert.Null(await a.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(id), default)));
+        }
+
+        Assert.Equal(0, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+    }
+
     // (d) K-3 and K-2 (the review's finding 3: the tick itself): the period counts the age itself
     // (RemovalAge.HasPassed), so an event whose latest wall reading is exactly now less the period is
     // removed; a narrowed read that left that tick out would keep it.
