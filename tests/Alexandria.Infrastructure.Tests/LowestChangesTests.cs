@@ -57,7 +57,12 @@ public sealed class LowestChangesTests
 
         statements.Reset();
         Assert.Empty(await store.Read(r => r.LowestChanges(default), TestContext.Current.CancellationToken));
-        Assert.Single(statements.Sent);
+
+        // The one statement is the walk's first probe, limited to one row: the grouping it replaced was also one
+        // statement and also found nothing, so only the probe's shape tells them apart.
+        var probe = Assert.Single(statements.Sent);
+        Assert.Contains("LIMIT", probe, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("GROUP BY", probe, StringComparison.OrdinalIgnoreCase);
     }
 
     // A step of the walk that does not advance fails at once, whatever the run's provider: here SQLite, where an
