@@ -69,7 +69,11 @@ public sealed class SqlOrderingTests
         Assert.True(statements.Count > 50, $"only {statements.Count} statements were recorded");
         var types = await ColumnTypes(a.ConnectionString);
         Assert.Empty(SqlOrderingGuard.Offences(statements, types));
-        var ordered = statements.SelectMany(SqlOrderingGuard.OrderedOrComparedColumns).Distinct(StringComparer.Ordinal).ToList();
+        // The steps of the index walk that finds each stream's lowest sequence order identifiers, and are let
+        // through by their whole shape (SqlOrderingGuard.IndexWalks, P0-19 part 3); every other statement is held
+        // to integers.
+        var ordered = statements.Where(s => !SqlOrderingGuard.IsIndexWalk(s))
+            .SelectMany(SqlOrderingGuard.OrderedOrComparedColumns).Distinct(StringComparer.Ordinal).ToList();
         Assert.Contains("Sequence", ordered);
         Assert.All(ordered, column => Assert.Subset(SqlOrderingGuard.OrderedTypes.ToHashSet(), types[column].ToHashSet()));
     }
