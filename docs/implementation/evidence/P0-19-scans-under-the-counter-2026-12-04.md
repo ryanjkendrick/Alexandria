@@ -82,7 +82,8 @@ model would serve and that none does.
 | Statement | `SELECT origin, incarnation, min(sequence) FROM "Change" GROUP BY origin, incarnation` | a walk of the index on the stream's coordinates: its first row, then for each row the first of the next incarnation of the same origin, or failing that of the next origin, each `ORDER BY ... LIMIT 1` |
 | Where | both handshakes (the stream heads each side reports), pruning, the report | the same |
 | Plan at the volume | Parallel Index Only Scan of the whole unique index: 1,000,605 entries | one Index Scan of the unique index with its condition and a limit for each step: 1 + streams + origins probes |
-| Time at the volume | 357 to 533 ms in the server (EXPLAIN ANALYZE); 116 to 139 ms of the 136 to 162 ms the responder held the counter in a warm handshake (measured) | see the report of part 3 |
+| Time at the volume, measured | 357 to 533 ms in the server (EXPLAIN ANALYZE). A warm responder handshake held the counter for 82 to 89 ms, of which this statement was 67 to 73 ms (136 to 162 ms and 116 to 139 ms with other test runs on the machine) | a warm responder handshake held the counter for 19.6 to 21.4 ms, no statement of it over 0.8 ms |
+| Pruning the whole log, measured | 16.9 s holding the counter (the walk is not in the pruning transaction, so it does not change this) | 17.4 s |
 
 It returns the same rows: the walk meets every stream that has a row, an incarnation no site row names
 included (an out-of-stream change is stored whatever its incarnation). The walk orders identifiers, which
