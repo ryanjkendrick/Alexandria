@@ -57,6 +57,22 @@ public interface ISiteReader
     /// <summary>Every buffered change, by stream and sequence.</summary>
     Task<IReadOnlyList<BufferedChangeRow>> Buffer(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The changes of one stream held in the buffer for one reason, by sequence: read by a query on the
+    /// stream's coordinates, never by loading the buffer. They are the rows of <see cref="Buffer"/> of that
+    /// stream and reason, in the same order.
+    /// </summary>
+    Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(OriginStream stream, BufferReason reason, CancellationToken cancellationToken);
+
+    /// <summary>The changes of every stream of one origin held in the buffer for one reason, by stream and sequence, as <see cref="BufferedOf(OriginStream, BufferReason, CancellationToken)"/>.</summary>
+    Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(SiteId origin, BufferReason reason, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The buffered entries of the changes named that are in the buffer, by stream and sequence: read by
+    /// queries on their identifiers, never by loading the buffer.
+    /// </summary>
+    Task<IReadOnlyList<BufferedChangeRow>> BufferedEntries(IReadOnlyCollection<ChangeId> changes, CancellationToken cancellationToken);
+
     /// <summary>The buffered changes that wait for an entity, through the index of what they wait for.</summary>
     Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken);
 

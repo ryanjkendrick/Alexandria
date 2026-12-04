@@ -72,14 +72,16 @@ public static partial class ScanGuard
         Entry(
             """SELECT b."ChangeId", b."BufferedRunTime", b."MissingDependencies", b."OriginIncarnation", b."OriginSiteId", b."Reason", b."ReceivedAt", b."Sequence" FROM "BufferedChange" AS b""",
             "BufferedChange", [],
-            "The whole buffer is judged again at every puller handshake (Receiver.JudgeBufferAgain, T-4), and read whole by a batch's "
-                + "re-judging of skew and by the release of waiting changes, which filter it in memory.",
+            "The whole buffer is judged again at every puller handshake (Receiver.JudgeBufferAgain, T-4), and read whole by the facts "
+                + "of retention and by pruning, which filter it in memory. A batch's re-judging of skew and the release of waiting "
+                + "changes read it by stream, reason and identifier (P0-19, part 3).",
             "Seq Scan; the buffer was empty at the volume (it is measured on its own in P0-19, part 3, item 3).",
-            "P0-19, part 3: the buffer read by stream, reason and waiting identifier, ruled for this package."),
+            "The rules (T-4: judging again at a handshake only what may have changed) and phase 1B's exchange work."),
         Entry(
             """SELECT p."Id", p."ParentPageId" AS "Parent", p."IsDisplaced" AS "Displaced", p."IsDeleted" AS "Deleted", p."IsDeleteConflicted" AS "Conflicted" FROM "Page" AS p""",
             "Page", [],
-            "Each retention step reads every page's stored projection (PagesProjected) to find what it may purge.",
+            "Each retention step reads every page's stored projection (PagesProjected) to find what it may purge; re-projection reads it "
+                + "to store only what changed.",
             "Seq Scan of 116,850 rows, 57 ms.",
             "Phase 1B (deletion and retention)."),
         Entry(

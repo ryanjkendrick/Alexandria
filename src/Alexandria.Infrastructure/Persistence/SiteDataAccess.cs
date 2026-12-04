@@ -146,6 +146,35 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Coordinates)];
     }
 
+    public async Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(OriginStream stream, BufferReason reason, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<BufferedChangeRow>().AsNoTracking()
+            .Where(b => b.OriginSite == stream.Site && b.OriginIncarnation == stream.Incarnation && b.Reason == reason)
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(SiteId origin, BufferReason reason, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<BufferedChangeRow>().AsNoTracking()
+            .Where(b => b.OriginSite == origin && b.Reason == reason)
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<BufferedChangeRow>> BufferedEntries(IReadOnlyCollection<ChangeId> changes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var rows = new List<BufferedChangeRow>();
+        foreach (var keys in changes.Distinct().Chunk(KeysPerStatement))
+        {
+            var ids = keys.ToList();
+            rows.AddRange(await context.Set<BufferedChangeRow>().AsNoTracking().Where(b => ids.Contains(b.ChangeId)).ToListAsync(cancellationToken));
+        }
+
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
     public async Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken) =>
         await context.Set<BufferedDependencyRow>().AsNoTracking()
             .Where(d => d.Dependency == dependency)
