@@ -957,6 +957,33 @@ what the walk returns, the set of streams, asks no rule's question of the order.
 identifiers, as the product writes them, in the rules' order (`GuidOrder`), and the walk fails if a
 step does not advance in it.
 
+**A seed load's limits (P0-19, part 3).** A writer's connection on PostgreSQL opens with a lock limit
+of 5 s, a statement limit of 30 s and a limit of 30 s on time idle inside a transaction (P0-18). A seed
+load is one transaction under the counter, and at a million changes it takes about two minutes: the
+connection sat idle in it while the client built the rows of its first flush, and the server ended it
+after about a minute (25P03). So a seed load, and only a seed load, asks the writer's port for limits
+of its own (`ISiteWriter.LiftStatementAndIdleLimits`), as its first act under the counter. On
+PostgreSQL that sets the statement limit and the idle limit to none with `set_config(..., true)`, which
+lasts to the end of the transaction, committed or rolled back, so the pooled connection hands the next
+transaction the limits it was opened with; the lock limit is not touched, so a load that meets a held
+lock still fails after 5 s. On SQLite nothing is sent. Nobody waits on the long hold: the site being
+seeded has no incarnation and no other writer. The load stays all or nothing, and inserts its receipts
+with no read before each, since its database was empty. `SeedLoadLimitTests` probes the limits in force
+at every statement of every writer transaction in the life of a pair of sites: only the load's, from
+the moment it asks, run without the two limits, and later transactions on its connection have them.
+Under the single committer, which no site uses yet, a transaction that asks would lift them for the
+rest of its batch. At the volume the load now completes: 110 s holding the counter, 13,432
+statements, its longest gap 12.8 s (the rows built before the first flush).
+
+The other long work under the counter was cut down in the same part, with the same work done:
+re-projection, and a seed load's store step, write only the projections that differ and find each row
+by its key; pruning takes a stream's prefix in transactions of at most
+`SiteEnvironment.PruneTransactionRows` rows (10,000), each judging the stream from its first row with
+the facts read in it; activity audit retention reads only the receipts stored, and the events created,
+by now less the period; a seed export builds its document once its read has ended; and a batch reads
+the buffer by stream, reason and waiting identifier (the handshake still judges it whole, T-4). The
+figures before and after are in `evidence/P0-19-scans-under-the-counter-2026-12-04.md`.
+
 **The inventory of statements.** With `ALEXANDRIA_TEST_STATEMENT_INVENTORY` naming a directory, every
 product store records each distinct statement shape it sends (the text, every parameter named alike),
 by where it runs: under the counter, in a writer's transaction before it, in a consistent read, in

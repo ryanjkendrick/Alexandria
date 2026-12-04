@@ -82,8 +82,8 @@ reports every one of the twenty indexes as needed by a statement under the count
 either database, read the table by its source, and every write of the table kept it up to date.
 
 **No index is added.** No statement under the counter has a condition that an ordinary index would
-make cheaper and that has none. An index on `AuditEvent.Class` does serve scan 3 below, and PostgreSQL
-used it; the read was slower, so it is not added.
+make cheaper and that has none. An index on `AuditEvent.Class` did serve scan 3 below, now gone, and
+PostgreSQL used it; the read was slower, so it is not added.
 
 **What a pass of the guard shows**, and what it does not, is in engine.md: an index whose first column
 the condition constrains, used in a generic plan on a small database; not the plan the server chooses at
@@ -111,8 +111,8 @@ settings and autovacuum off on the change log, two streams of 300,000 changes ea
 ms; after a delete of all but ten rows of each stream, 89 to 113 ms with no older snapshot open and 120
 to 194 ms with one, and 5 ms after `VACUUM "Change"`. The grouping read those entries too, and every
 live one, so this is no loss against the old query; but the handshake's 20 ms holds only on a log not
-pruned since its last vacuum. A handshake between a prune and the next vacuum at the volume is measured,
-at a volume built again, with the fixes of long work under the counter that follow in this package.
+pruned since its last vacuum. A handshake between a prune and the next vacuum at the volume is measured
+below, under "Long work under the counter".
 Recording each stream's lowest sequence as pruning finds it, so that a handshake reads it instead of
 walking, is a new stored fact, and goes to the gate 0 report.
 
@@ -130,6 +130,34 @@ out of order; a probe for each stream and each origin; no grouping; an empty log
 is not a grouping; a step that does not advance fails within the deadline); the guard, which no longer
 knows the grouping and fails every test on PostgreSQL that reaches it with the old query.
 
+## Long work under the counter: before and after (part 3, items a to f)
+
+Measured on the million-change volume built again with the earlier tool (1,000,605 changes, 467,400
+revisions, 130,380 audit events of which 61,500 activity, 1371 MB), PostgreSQL 19 in Docker Desktop on
+the development machine, one run at a time, each on a fresh copy of the volume. "Before" is the earlier
+measurement, of a volume built the same way on the same machine, with the code before these changes;
+"held" is the time the counter was held.
+
+| Item | Before | After |
+|---|---|---|
+| a. Re-projection (the rule version made due, run at the start) | over 40 minutes in one transaction, not finished | 19.1 s held in one transaction, 12,314 statements, longest statement 1.8 s (every page row), longest gap 2.5 s. The stored projections of the copied units differ from the computed ones in part, so some rows are written; how many was not counted |
+| b. Seed load | ended by the server after about a minute (25P03, idle in transaction), in the first flush | completes: 110.4 s held, 13,432 statements, longest statement 1.4 s, longest gap 12.8 s (after the limits are lifted, while the rows of the first flush are built); the whole load 115.9 s |
+| c. Pruning the whole prefix (1,000,608 changes, minimum age zero) | one transaction, 16.9 s held, 2,216 statements | 101 transactions of at most 10,000 rows, the longest held 645 ms, most 320 to 360 ms; the pass 36.7 s in all (35.7 s in a second run, 102 transactions), as each transaction reads the facts, the buffer and the purge rows again and starts the stream from its first row |
+| d. Activity audit retention, the default period (730 days), the peer's watermarks stale | 33.1 s held, 61,511 statements, longest 501 ms | 36.8 ms held, 11 statements: no receipt is old enough, and the one read of receipts returns none |
+| d. The same, a period of zero: every activity event old enough on the wall clock, none acknowledged | not measured (the read did not depend on the period) | 992 ms held, 113 statements, longest 512 ms (the receipts stored by now). Under a second, so not cut into parts |
+| e. Seed export | the read 34.9 s, 33 statements, longest 5.4 s, longest gap 13.65 s; the whole call 49.0 s | the read 7.4 s, 33 statements, longest 1.8 s, longest gap 0.94 s; the whole call 14.3 s. Under 10 s, so the read keeps its idle limit |
+| f. A batch of 100 changes with 5,000 buffered, each waiting for its page | 671 to 815 ms held, 1,012 statements, longest 12.5 to 12.9 ms (the whole buffer) | 674 to 749 ms held, 1,012 statements, longest 2.5 to 3.7 ms. The batch's time is its 100 changes, not the buffer read. The puller's handshake still judges the whole buffer: 20.4 to 20.9 s, 40,015 statements (T-4, not ruled here) |
+
+**A responder's handshake after a prune, before the next vacuum (finding 4; measured, nothing built).**
+On a fresh copy with autovacuum off on `"Change"`, the whole prefix pruned (1,000,608 changes, 35.7 s,
+102 transactions), then four handshakes from B, `VACUUM "Change"` (2.1 s), and four more. Never pruned,
+on another fresh copy: the first (cold) 267 ms held, warm 17.0 to 19.2 ms, longest statement 0.8 ms.
+After the prune: the first 119 ms held, warm 18.9 to 20.5 ms, of which the walk's first probe, over the
+dead entries of the pruned prefix, was 6.4 to 7.1 ms. After the vacuum: 11.9 to 12.1 ms, longest
+statement 0.7 ms. The log after the prune held almost nothing, so the handshake reported no stream; a
+log pruned in part, with an older snapshot open, or with more streams (a probe each) costs more, as the
+review measured on a local server (89 to 194 ms for two streams of 300,000).
+
 ## The scans that stay
 
 Each reads a growing table under the counter. Times are of the statement in the server at the volume
@@ -140,8 +168,8 @@ Each reads a growing table under the counter. Times are of the statement in the 
 |---|---|---|---|---|---|---|
 | 1 | `Change` by a purge's scope (`ChangesInScope`) | every purge, each in a transaction of its own | Parallel Seq Scan of 1,000,605 rows, 238 to 245 ms | `LIKE '%...%'` on JSON text: no ordinary index serves a substring | a table of each change's scope members, or a trigram index (an extension, and raw SQL) | phase 1B (deletion and retention) |
 | 2 | `Message`, every one (`ApplyContext.MessagesNaming`) | every purge | Seq Scan of 123,000 rows, 31 to 44 ms | the sources are members of JSON columns, filtered in memory | a table of citations and prompt sources | phase 2 (the assistant) |
-| 3 | `AuditEvent` by class (`AuditEventsOf`) | activity audit retention, a job | Seq Scan, 61,500 of 130,380 rows, 28 ms; then one receipt read for each event | half the table matches; an index on the class was tried, PostgreSQL used it, and the read took 55 ms | a query of only the events past the period, with their receipts in one statement | phase 1B |
-| 4 | `BufferedChange`, all (`Buffer`) | every puller handshake (T-4); a batch's re-judging of skew; the release of waiting changes | Seq Scan; empty at the volume (item 3 measures it) | it is read whole and filtered in memory | queries by stream and reason, and by the identifiers waiting | the buffer is small unless something is wrong; with the exchange's later work |
+| 3 | gone (part 3, item d): `AuditEvent` by class (`AuditEventsOf`) | activity audit retention, a job | was a Seq Scan, 61,500 of 130,380 rows, 28 ms; then one receipt read for each event | | now the receipts stored by now less the period, by the receipt's key, and their events by identifier (below) | |
+| 4 | `BufferedChange`, all (`Buffer`) | every puller handshake (T-4); the facts of retention and of pruning. A batch's re-judging of skew and the release of waiting changes read it by stream, reason and identifier since part 3, item f | Seq Scan; empty at the volume (measured with 5,000 buffered, below) | it is read whole and filtered in memory | judging again at a handshake only what may have changed (T-4) | the rules, and phase 1B's exchange work |
 | 5 | `Page`, every stored projection (`PagesProjected`) | every retention step (one purge each) | Seq Scan of 116,850 rows, 57 ms | read whole to find what may be purged | a query of the pages projected as deleted | phase 1B |
 | 6 | `Document`, every stored projection | every retention step; re-projection | Seq Scan of 24,600 rows, 12 ms | as 5 | as 5 | phase 1B |
 | 7 | `Project`, every one | re-projection; a write that creates a project or changes a key (P-3 allocates keys again from the earliest change) | Seq Scan of 6,150 rows, 6 ms | the allocation is over every project | an allocation from the changed key onward | operations, with P-3 |
