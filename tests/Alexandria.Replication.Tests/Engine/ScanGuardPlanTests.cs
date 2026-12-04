@@ -1,4 +1,5 @@
 using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 
 namespace Alexandria.Replication.Tests.Engine;
 
@@ -62,6 +63,28 @@ public sealed class ScanGuardPlanTests
     }
 
     [Fact]
+    public void A_limit_bounds_an_index_read_whole_only_through_nodes_that_pass_rows_through()
+    {
+        // A sort, an aggregate or a join reads all of its input before the limit above it takes a row.
+        var sorted = Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Sort", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "GroupAggregate", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Change", "Index Name": "IX_Change_EntityType" } ] } ] } ] }""")));
+        Assert.Equal(("Change", "Index Only Scan"), (sorted.Table, sorted.Node));
+        Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Sort", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "PageRevision", "Index Name": "PK_PageRevision" } ] } ] }""")));
+        var joined = ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Merge Join", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Chunk", "Index Name": "IX_Chunk_GenerationId" }, { "Node Type": "Unique", "Parent Relationship": "Inner", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Embedding", "Index Name": "IX_Embedding_GenerationId" } ] } ] } ] }"""));
+        Assert.Equal(["Chunk", "Embedding"], joined.Select(s => s.Table).Order(StringComparer.Ordinal));
+
+        // A node that hands rows on as they come keeps the limit's bound; a sub plan hanging from the limit does not.
+        Assert.Empty(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Gather", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Scan", "Parent Relationship": "Outer", "Relation Name": "Change", "Index Name": "PK_Change" } ] } ] }""")));
+        Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Aggregate", "Parent Relationship": "InitPlan", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Change", "Index Name": "PK_Change" } ] }, { "Node Type": "Result", "Parent Relationship": "Outer" } ] }""")));
+        Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "InitPlan", "Relation Name": "Change", "Index Name": "PK_Change" }, { "Node Type": "Result", "Parent Relationship": "Outer" } ] }""")));
+    }
+
+    [Fact]
     public void A_table_that_stays_small_and_the_table_a_statement_writes_are_not_judged()
     {
         Assert.Empty(ScanGuard.Unserved(Plan("""{ "Node Type": "Seq Scan", "Relation Name": "ReplicationPeer", "Filter": "(\"SiteId\" = $1)" }""")));
@@ -70,14 +93,30 @@ public sealed class ScanGuardPlanTests
     }
 
     [Fact]
-    public void Every_known_scan_has_a_reason_and_names_a_table_that_grows()
+    public void Every_known_scan_is_of_one_statement_shape_and_has_a_reason_a_cost_and_an_owner()
     {
         Assert.All(ScanGuard.KnownScans, known =>
         {
             Assert.False(string.IsNullOrWhiteSpace(known.Reason));
+            Assert.False(string.IsNullOrWhiteSpace(known.Cost));
+            Assert.False(string.IsNullOrWhiteSpace(known.Owner));
             Assert.DoesNotContain(known.Table, ScanGuard.SmallTables.Keys);
+            Assert.Equal(known.Shape, Assert.Single(StatementInventory.Shapes(known.Shape)));
+            Assert.Contains($"FROM \"{known.Table}\"", known.Shape, StringComparison.Ordinal);
         });
-        Assert.Equal(ScanGuard.KnownScans.Count, ScanGuard.KnownScans.DistinctBy(k => (k.Table, string.Join(',', k.Columns.Order(StringComparer.Ordinal)))).Count());
+        Assert.Equal(
+            ScanGuard.KnownScans.Count,
+            ScanGuard.KnownScans.DistinctBy(k => (k.Shape, k.Table, string.Join(',', k.Columns.Order(StringComparer.Ordinal)))).Count());
+    }
+
+    [Fact]
+    public void A_known_scan_is_known_only_in_the_statement_it_was_given_for()
+    {
+        var known = ScanGuard.KnownScans.First(k => k.Table == "Message");
+        Assert.Same(known, ScanGuard.Known(known.Shape, "Message", known.Columns));
+        Assert.Null(ScanGuard.Known("""SELECT count(*) FROM "Message" AS m""", "Message", known.Columns));
+        Assert.Null(ScanGuard.Known(known.Shape, "Message", new HashSet<string> { "ConversationId" }));
+        Assert.Null(ScanGuard.Known(known.Shape, "Conversation", known.Columns));
     }
 }
 
