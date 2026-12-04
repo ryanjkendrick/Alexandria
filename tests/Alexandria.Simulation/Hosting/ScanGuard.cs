@@ -13,8 +13,8 @@ namespace Alexandria.Simulation.Hosting;
 /// database is checked as it is disposed: each statement is planned by the server as a generic plan (its
 /// parameters unknown) with sequential scans disabled, so that the plan uses an index wherever one can serve
 /// the statement's conditions, whatever the volume. A scan of a growing table that is still sequential, or that
-/// reads an index whole (no index condition, and no limit above it), has no index to serve it. An offence fails
-/// the disposal, and so the test that issued it. A statement is planned once in a process.
+/// reads an index whole (no index condition, and no limit that stops the read), has no index to serve it. An
+/// offence fails the disposal, and so the test that issued it. A statement is planned once in a process.
 /// </summary>
 public static partial class ScanGuard
 {
@@ -138,11 +138,21 @@ public static partial class ScanGuard
         var found = new List<UnservedScan>();
         foreach (var root in document.RootElement.EnumerateArray())
         {
-            Visit(root.GetProperty("Plan"), underLimit: false, leadingColumns, found);
+            Visit(root.GetProperty("Plan"), boundedByLimit: false, leadingColumns, found);
         }
 
         return found;
     }
+
+    /// <summary>
+    /// The nodes that hand their input's rows on as they come, without reading all of it first, so that a limit
+    /// above them stops the read beneath them. Any other node between a limit and a scan (a sort, an aggregate, a
+    /// join, a hash, a unique) may read all of its input before the limit takes its first row.
+    /// </summary>
+    public static IReadOnlySet<string> PassRowsThrough { get; } = new HashSet<string>(StringComparer.Ordinal)
+    {
+        "Result", "Gather", "Subquery Scan",
+    };
 
     /// <summary>Whether a scan of <paramref name="table"/> with a condition on <paramref name="columns"/> is known and left.</summary>
     public static KnownScan? Known(string table, IReadOnlySet<string> columns) =>
@@ -170,7 +180,13 @@ public static partial class ScanGuard
         ];
     }
 
-    private static void Visit(JsonElement node, bool underLimit, IReadOnlyDictionary<string, string>? leading, List<UnservedScan> found)
+    /// <summary>
+    /// Finds the unserved scans at <paramref name="node"/> and beneath it. <paramref name="boundedByLimit"/> is
+    /// whether a limit stops the reading of this node's rows: the node is a limit's input, or the input of a node
+    /// that is so bounded and passes rows through (<see cref="PassRowsThrough"/>). An init plan or sub plan is
+    /// never bounded by the node it hangs from.
+    /// </summary>
+    private static void Visit(JsonElement node, bool boundedByLimit, IReadOnlyDictionary<string, string>? leading, List<UnservedScan> found)
     {
         var type = node.GetProperty("Node Type").GetString()!;
         if (node.TryGetProperty("Relation Name", out var relation) && type != "ModifyTable")
@@ -184,7 +200,7 @@ public static partial class ScanGuard
                 {
                     "Index Scan" or "Index Only Scan" => condition.Length > 0
                         ? Constrains(node, leading)
-                        : underLimit && filter.Length == 0,
+                        : boundedByLimit && filter.Length == 0,
                     "Bitmap Heap Scan" => BitmapIndexScans(node).All(i => Constrains(i, leading)),
                     "Tid Scan" or "Tid Range Scan" => true,
                     _ => false,
@@ -203,7 +219,10 @@ public static partial class ScanGuard
         {
             foreach (var child in children.EnumerateArray())
             {
-                Visit(child, underLimit || type == "Limit", leading, found);
+                var subPlan = child.TryGetProperty("Parent Relationship", out var relationship)
+                    && relationship.GetString() is "InitPlan" or "SubPlan";
+                var bounded = !subPlan && (type == "Limit" || (boundedByLimit && PassRowsThrough.Contains(type)));
+                Visit(child, bounded, leading, found);
             }
         }
     }

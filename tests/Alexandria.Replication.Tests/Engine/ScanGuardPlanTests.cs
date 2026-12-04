@@ -62,6 +62,28 @@ public sealed class ScanGuardPlanTests
     }
 
     [Fact]
+    public void A_limit_bounds_an_index_read_whole_only_through_nodes_that_pass_rows_through()
+    {
+        // A sort, an aggregate or a join reads all of its input before the limit above it takes a row.
+        var sorted = Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Sort", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "GroupAggregate", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Change", "Index Name": "IX_Change_EntityType" } ] } ] } ] }""")));
+        Assert.Equal(("Change", "Index Only Scan"), (sorted.Table, sorted.Node));
+        Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Sort", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "PageRevision", "Index Name": "PK_PageRevision" } ] } ] }""")));
+        var joined = ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Merge Join", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Chunk", "Index Name": "IX_Chunk_GenerationId" }, { "Node Type": "Unique", "Parent Relationship": "Inner", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Embedding", "Index Name": "IX_Embedding_GenerationId" } ] } ] } ] }"""));
+        Assert.Equal(["Chunk", "Embedding"], joined.Select(s => s.Table).Order(StringComparer.Ordinal));
+
+        // A node that hands rows on as they come keeps the limit's bound; a sub plan hanging from the limit does not.
+        Assert.Empty(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Gather", "Parent Relationship": "Outer", "Plans": [ { "Node Type": "Index Scan", "Parent Relationship": "Outer", "Relation Name": "Change", "Index Name": "PK_Change" } ] } ] }""")));
+        Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Aggregate", "Parent Relationship": "InitPlan", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "Outer", "Relation Name": "Change", "Index Name": "PK_Change" } ] }, { "Node Type": "Result", "Parent Relationship": "Outer" } ] }""")));
+        Assert.Single(ScanGuard.Unserved(Plan(
+            """{ "Node Type": "Limit", "Plans": [ { "Node Type": "Index Only Scan", "Parent Relationship": "InitPlan", "Relation Name": "Change", "Index Name": "PK_Change" }, { "Node Type": "Result", "Parent Relationship": "Outer" } ] }""")));
+    }
+
+    [Fact]
     public void A_table_that_stays_small_and_the_table_a_statement_writes_are_not_judged()
     {
         Assert.Empty(ScanGuard.Unserved(Plan("""{ "Node Type": "Seq Scan", "Relation Name": "ReplicationPeer", "Filter": "(\"SiteId\" = $1)" }""")));
