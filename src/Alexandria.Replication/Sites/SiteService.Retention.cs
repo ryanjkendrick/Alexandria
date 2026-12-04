@@ -249,10 +249,9 @@ public sealed partial class SiteService
                 : facts.WallClock - DateTimeOffset.MinValue < period ? null
                 : facts.WallClock - period;
             var stored = notAfter is { } by ? await writer.AuditEventsStoredBy(AuditClass.Activity, by, cancellationToken) : [];
-            var removed = 0;
+            var forgotten = new List<string>();
             foreach (var (audit, receipt) in stored)
             {
-                var key = ReceiptKeys.Audit(audit.Id);
                 if (!RemovalAge.HasPassed(
                         environment.ActivityAuditPeriod,
                         new RecordTimes(receipt.StoredAt, receipt.StoredRunTime) { CreatedAt = audit.CreatedAt, Hlc = audit.Hlc },
@@ -264,9 +263,13 @@ public sealed partial class SiteService
                 }
 
                 writer.Remove(audit, RemovalCause.ActivityAuditRetention, null);
-                await writer.ForgetReceipt(ReceiptKind.AuditEvent, key, cancellationToken);
-                removed++;
+                forgotten.Add(ReceiptKeys.Audit(audit.Id));
             }
+
+            // The receipts of the events removed are forgotten together, a statement for each chunk of
+            // them rather than one for each event (P0-19, part 3): the same receipts are deleted.
+            await writer.ForgetReceipts(ReceiptKind.AuditEvent, forgotten, cancellationToken);
+            var removed = forgotten.Count;
 
             // K-2 (decision 58): the pass runs to its end and commits, storing the counter, whether
             // it removed anything or not.

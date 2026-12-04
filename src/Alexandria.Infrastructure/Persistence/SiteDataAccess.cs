@@ -515,6 +515,31 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         }
     }
 
+    /// <summary>
+    /// Forgets the receipts of one kind named, one statement for each <see cref="KeysPerStatement"/> of
+    /// them; a receipt this context tracks under one of the keys is no longer tracked.
+    /// </summary>
+    public async Task ForgetReceipts(ReceiptKind kind, IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        if (keys.Count == 0)
+        {
+            return;
+        }
+
+        var named = keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in context.ChangeTracker.Entries<ReceiptRow>().Where(e => e.Entity.Kind == kind && named.Contains(e.Entity.Key)).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        foreach (var chunk in named.Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<ReceiptRow>().Where(r => r.Kind == kind && some.Contains(r.Key)).ExecuteDeleteAsync(cancellationToken);
+        }
+    }
+
     public async Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken)
     {
         foreach (var entry in context.ChangeTracker.Entries<ReceiptRow>().Where(e => e.Entity.Kind == kind && e.Entity.Key == key).ToList())
@@ -913,15 +938,39 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return state;
     }
 
-    /// <summary>The entry this context tracks for another instance with the same key, if any.</summary>
+    /// <summary>
+    /// The entry this context tracks for another instance with the same key, if any: found by the key in
+    /// the context's map of tracked rows, which reads nothing from the database. A search of every
+    /// tracked entry, as this once made, costs the square of the rows removed in one transaction
+    /// (P0-19, part 3: activity audit retention removes tens of thousands). Changes are not detected
+    /// first: what a caller asks of the entry is its state as added, deleted or neither, which no change
+    /// to a property alters.
+    /// </summary>
     private Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry? Tracked(object row)
     {
         var entityType = context.Model.FindEntityType(row.GetType())
             ?? throw new InvalidOperationException($"{row.GetType().Name} is not in the model.");
         var key = entityType.FindPrimaryKey()!;
         var values = key.Properties.Select(p => p.PropertyInfo!.GetValue(row)).ToArray();
-        return context.ChangeTracker.Entries()
-            .Where(e => e.Metadata == entityType)
-            .FirstOrDefault(e => key.Properties.Select(p => e.Property(p.Name).CurrentValue).SequenceEqual(values));
+        var detecting = context.ChangeTracker.AutoDetectChangesEnabled;
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            var find = FindTracked.GetOrAdd(entityType.ClrType, type => FindTrackedOf.MakeGenericMethod(type));
+            return (Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry?)find.Invoke(this, [values]);
+        }
+        finally
+        {
+            context.ChangeTracker.AutoDetectChangesEnabled = detecting;
+        }
     }
+
+    private static readonly System.Reflection.MethodInfo FindTrackedOf =
+        typeof(SiteDataAccess).GetMethod(nameof(TrackedByKey), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, System.Reflection.MethodInfo> FindTracked = new();
+
+    private Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry? TrackedByKey<T>(object?[] values)
+        where T : class =>
+        context.Set<T>().Local.FindEntryUntyped(values);
 }

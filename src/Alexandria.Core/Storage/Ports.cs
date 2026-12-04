@@ -339,6 +339,12 @@ public interface ISiteWriter : ISiteReader
     /// </summary>
     Task LiftStatementAndIdleLimits(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Forgets the receipts of one kind of records that are gone, as <see cref="ForgetReceipt"/> does for
+    /// each, by a statement for each chunk of keys rather than one for each receipt.
+    /// </summary>
+    Task ForgetReceipts(ReceiptKind kind, IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
+
     /// <summary>Forgets the receipt of a record that is gone: an audit event removed, or the delete records of a purged entity.</summary>
     Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
 

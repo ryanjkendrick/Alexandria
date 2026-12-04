@@ -248,6 +248,34 @@ public sealed partial class LongWorkTests
         Assert.Null(await a.Read(r => r.Find<AuditEventRow>(activity.Id, default)));
     }
 
+    // (d) K-3 (the review's finding 1: the pass that removes events): 600 activity events past a period
+    // of ten days and acknowledged by B are removed by one pass at A, each with its receipt; the receipts
+    // are forgotten by a statement for each 500 of them, not one for each event.
+    [Fact]
+    public async Task A_pass_that_removes_600_activity_events_forgets_their_receipts_in_two_statements()
+    {
+        const int Events = 600;
+        var log = new StatementLog();
+        var (a, b, admin) = await DirectSite.CreatePair(e => e with { ActivityAuditPeriod = TimeSpan.FromDays(10) }, observer: log);
+        await using var siteA = a;
+        await using var siteB = b;
+        var ids = await ActivityEvents(a, admin, Events);
+        await Settle(a, b);
+        Advance(TimeSpan.FromDays(11), a, b);
+        await Settle(a, b);
+
+        log.Recording = true;
+        Assert.Equal(Events, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
+        log.Recording = false;
+
+        Assert.Equal(2, log.Statements.Count(s => s.StartsWith("DELETE FROM \"Receipt\"", StringComparison.Ordinal)));
+        foreach (var id in ids)
+        {
+            Assert.Null(await a.Read(r => r.Find<AuditEventRow>(id, default)));
+            Assert.Null(await a.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(id), default)));
+        }
+    }
+
     // (d) K-3 and K-2 (the review's finding 3: the tick itself): the period counts the age itself
     // (RemovalAge.HasPassed), so an event whose latest wall reading is exactly now less the period is
     // removed; a narrowed read that left that tick out would keep it.
@@ -336,6 +364,32 @@ public sealed partial class LongWorkTests
         var (page, _) = (await site.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
         (await site.Site.CreatePage(admin, project.Id, "Child", "Text", page.Id, null, Cancel)).AssertCommitted();
         return (project, page);
+    }
+
+    /// <summary>
+    /// <paramref name="count"/> activity events at the site: one written by the site, and copies of it
+    /// with identifiers of their own and their receipts, added by a write of the test's own (the review's
+    /// way of making many quickly).
+    /// </summary>
+    private static async Task<IReadOnlyList<EntityId>> ActivityEvents(DirectSite site, EntityRef admin, int count)
+    {
+        var first = (await site.Site.WriteAuditEvent(admin, AuditClass.Activity, "viewed", null, Cancel)).AssertCommitted();
+        var row = (await site.Read(r => r.Find<AuditEventRow>(first.Id, default)))!;
+        var receipt = (await site.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(first.Id), default)))!;
+        var clones = Enumerable.Range(1, count - 1).Select(_ => row with { Id = new EntityId(Guid.CreateVersion7()) }).ToList();
+        await site.Store.Transactions.Run(
+            new Rewrite(async w =>
+            {
+                foreach (var clone in clones)
+                {
+                    w.Add(clone);
+                }
+
+                w.AddReceipts(clones.Select(c => receipt with { Key = ReceiptKeys.Audit(c.Id) }));
+                await w.Flush(default);
+            }),
+            Cancel);
+        return [first.Id, .. clones.Select(c => c.Id)];
     }
 
     /// <summary>Content at A, settled and aged past K-2's minimum on both clocks, then one more change of A's that B holds but has not aged.</summary>
