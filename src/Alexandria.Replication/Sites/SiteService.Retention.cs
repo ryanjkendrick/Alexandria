@@ -26,11 +26,14 @@ public sealed record RetentionResult(IReadOnlyList<EntityRef> Purged, IReadOnlyL
 public sealed partial class SiteService
 {
     /// <summary>
-    /// One pass of the pruning of the change log (K-1), one transaction per stream: of each stream
-    /// this site holds rows of, the longest prefix of rows each of which every registered peer has
-    /// acknowledged, past the minimum age on both clocks of K-2, and read by nothing any more (see
-    /// <see cref="Pruning"/>); for a retired incarnation of a peer, nothing until the peer's cursor
-    /// for it has reached the fence. A site in maintenance, or one that has adopted no incarnation,
+    /// One pass of the pruning of the change log (K-1): of each stream this site holds rows of, the
+    /// longest prefix of rows each of which every registered peer has acknowledged, past the minimum
+    /// age on both clocks of K-2, and read by nothing any more (see <see cref="Pruning"/>); for a
+    /// retired incarnation of a peer, nothing until the peer's cursor for it has reached the fence. A
+    /// stream's prefix is pruned by transactions of at most
+    /// <see cref="SiteEnvironment.PruneTransactionRows"/> rows each, one after another; each judges
+    /// the stream from its first row, from the facts as they stand in it, so that a prefix removed
+    /// part way is still a prefix. A site in maintenance, or one that has adopted no incarnation,
     /// prunes nothing. Registers, sets and projections are rows, and pruning leaves them as they are.
     /// </summary>
     public async Task<PruningResult> PruneChangeLog(CancellationToken cancellationToken = default)
@@ -39,7 +42,14 @@ public sealed partial class SiteService
         var pruned = new List<ChangeKey>();
         foreach (var stream in streams.Keys.Order())
         {
-            pruned.AddRange(await _transactions.Run(new PruneStream(this, stream), cancellationToken));
+            bool more;
+            do
+            {
+                var part = await _transactions.Run(new PruneStream(this, stream), cancellationToken);
+                pruned.AddRange(part.Pruned);
+                more = part.More;
+            }
+            while (more);
         }
 
         // K-2 (decision 58): a job that runs to its end commits and stores the counter, a pass with
@@ -99,26 +109,42 @@ public sealed partial class SiteService
     public Task<LocalWriteOutcome<long>> DeregisterPeer(EntityRef actor, SiteId peer, CancellationToken cancellationToken = default) =>
         Run(new DeregisterPeerWrite(_environment, CurrentRunTime, actor.Id, peer), cancellationToken);
 
-    /// <summary>The prunable prefix of one stream, in a transaction under the exclusion.</summary>
-    private sealed class PruneStream(SiteService site, OriginStream stream) : ISiteTransaction<IReadOnlyList<ChangeKey>>
+    /// <summary>What one transaction of pruning removed of a stream, and whether the next row of the stream may be pruned too.</summary>
+    private sealed record PrunedPart(IReadOnlyList<ChangeKey> Pruned, bool More)
+    {
+        public static PrunedPart None { get; } = new([], false);
+    }
+
+    /// <summary>
+    /// The prunable prefix of one stream, at most <see cref="SiteEnvironment.PruneTransactionRows"/> rows
+    /// of it, in a transaction under the exclusion. It says there is more when it stopped at that bound
+    /// and the next row may be pruned by the facts it read: the next transaction judges that row again.
+    /// </summary>
+    private sealed class PruneStream(SiteService site, OriginStream stream) : ISiteTransaction<PrunedPart>
     {
         private const int Batch = 500;
 
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
-        public async Task<TransactionEnd<IReadOnlyList<ChangeKey>>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        public async Task<TransactionEnd<PrunedPart>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             // An instance that has adopted no incarnation runs no job (I-9). One in maintenance prunes
             // nothing, and its pass runs to its end and commits, storing the counter (K-2; decision
             // 58), as every pass that finds nothing to prune does.
             if (counter?.Incarnation is null)
             {
-                return TransactionEnd<IReadOnlyList<ChangeKey>>.RolledBack([]);
+                return TransactionEnd<PrunedPart>.RolledBack(PrunedPart.None);
             }
 
             if ((await writer.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
             {
-                return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed([], null);
+                return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
+            }
+
+            var limit = site._environment.PruneTransactionRows;
+            if (limit < 1)
+            {
+                throw new InvalidOperationException($"A transaction of pruning removes at least one row, not {limit}.");
             }
 
             var environment = site._environment;
@@ -130,7 +156,7 @@ public sealed partial class SiteService
             if (facts.RetiredStreamOfPeer(stream) is { } retired
                 && !(facts.ReportedApplied(retired.Peer, stream) is { } cursor && cursor >= retired.Fence))
             {
-                return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed([], null);
+                return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
             }
 
             var buffered = (await writer.Buffer(cancellationToken)).Select(b => b.ChangeId).ToHashSet();
@@ -138,16 +164,28 @@ public sealed partial class SiteService
             var purged = purgeRows.Select(p => p.EntityId).ToHashSet();
             var expunged = purgeRows.Where(p => p.Expunged).Select(p => p.EntityId).ToHashSet();
 
+            // From the stream's first row, as every transaction of the pass: what the ones before it
+            // removed is gone, and a row stored below what they removed since is judged first.
             var pruned = new List<ChangeKey>();
             var after = Sequence.Zero;
             var last = Sequence.Zero;
+            var more = false;
+            var batch = Math.Min(Batch, limit + 1);
             while (true)
             {
-                var rows = await writer.ChangesOfStream(stream, after, new Sequence(long.MaxValue), Batch, cancellationToken);
+                var rows = await writer.ChangesOfStream(stream, after, new Sequence(long.MaxValue), batch, cancellationToken);
                 var stop = false;
                 foreach (var row in rows)
                 {
-                    if (!Pruning.MayPrune(row, facts, environment.MinimumAge, buffered, purged, expunged))
+                    var mayPrune = Pruning.MayPrune(row, facts, environment.MinimumAge, buffered, purged, expunged);
+                    if (pruned.Count == limit)
+                    {
+                        more = mayPrune;
+                        stop = true;
+                        break;
+                    }
+
+                    if (!mayPrune)
                     {
                         stop = true;
                         break;
@@ -157,7 +195,7 @@ public sealed partial class SiteService
                     last = row.Sequence;
                 }
 
-                if (stop || rows.Count < Batch)
+                if (stop || rows.Count < batch)
                 {
                     break;
                 }
@@ -167,11 +205,11 @@ public sealed partial class SiteService
 
             if (pruned.Count == 0)
             {
-                return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed([], null);
+                return TransactionEnd<PrunedPart>.Committed(PrunedPart.None, null);
             }
 
             await writer.PruneChanges(stream, last, cancellationToken);
-            return TransactionEnd<IReadOnlyList<ChangeKey>>.Committed(pruned, null);
+            return TransactionEnd<PrunedPart>.Committed(new PrunedPart(pruned, more), null);
         }
     }
 
