@@ -1,8 +1,10 @@
 using Alexandria.Core;
 using Alexandria.Core.Storage;
+using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Sites;
 using Alexandria.Replication.Tests.Product;
 using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 using Npgsql;
 
 namespace Alexandria.Replication.Tests.OnPostgreSql;
@@ -96,6 +98,49 @@ public sealed class ScanGuardTests
             NeededUnderTheCounter.OrderBy(i => i.Key, StringComparer.Ordinal).SequenceEqual(needed.OrderBy(i => i.Key, StringComparer.Ordinal)),
             "The indexes that statements under the counter need are not the ones this test names:" + Environment.NewLine + found);
         Assert.Equal(all.Order(StringComparer.Ordinal), NeededUnderTheCounter.Keys.Concat(NotNeededUnderTheCounter.Keys).Order(StringComparer.Ordinal));
+    }
+
+    // A statement that reads a growing table's index whole beneath a limit, but under a sort, an aggregate or a
+    // join that reads all of its input before the limit applies, is reported: the limit does not bound the read.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_whole_index_read_beneath_a_limit_that_does_not_bound_it_is_reported()
+    {
+        await using var database = await TestDatabases.PostgreSql.Create();
+        await new EfSiteStore(ProductSite.SettingsOf(database)).CreateSchema(Cancel);
+        await using var session = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(database.ConnectionString) { Pooling = false }.ConnectionString);
+        await session.OpenAsync(Cancel);
+
+        Assert.NotEmpty(await ScanGuard.Offences(
+            ["SELECT c.\"EntityType\" FROM \"Change\" AS c GROUP BY c.\"EntityType\" ORDER BY count(*) DESC LIMIT 1"], session, cached: false));
+        Assert.NotEmpty(await ScanGuard.Offences(
+            ["SELECT ch.\"GenerationId\" FROM \"Chunk\" AS ch WHERE ch.\"GenerationId\" IN (SELECT e.\"GenerationId\" FROM \"Embedding\" AS e) LIMIT 1"], session, cached: false));
+    }
+
+    // A new statement that reads a growing table whole fails until it is given a reason of its own: a known scan
+    // lets through only the statement it was given for, not every statement that reads the same table the same way.
+    [Fact(Skip = TestDatabases.PostgreSqlSkipReason, SkipUnless = nameof(TestDatabases.PostgreSqlConfigured), SkipType = typeof(TestDatabases))]
+    public async Task A_new_whole_read_does_not_hide_behind_another_statements_known_scan()
+    {
+        await using var database = await TestDatabases.PostgreSql.Create();
+        await new EfSiteStore(ProductSite.SettingsOf(database)).CreateSchema(Cancel);
+        await using var session = new NpgsqlConnection(new NpgsqlConnectionStringBuilder(database.ConnectionString) { Pooling = false }.ConnectionString);
+        await session.OpenAsync(Cancel);
+
+        var letThrough = new List<string>();
+        foreach (var statement in new[]
+        {
+            "SELECT r.\"Id\" FROM \"PageRevision\" AS r ORDER BY r.\"CreatedAt\" DESC LIMIT 1",
+            "SELECT count(*) FROM \"Message\" AS m",
+            "SELECT c.\"Id\" FROM \"Change\" AS c WHERE c.\"PurgeScope\" <> ''",
+        })
+        {
+            if ((await ScanGuard.Offences([statement], session, cached: false)).Count == 0)
+            {
+                letThrough.Add(statement);
+            }
+        }
+
+        Assert.True(letThrough.Count == 0, "let through: " + string.Join(" | ", letThrough));
     }
 
     /// <summary>

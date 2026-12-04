@@ -1,4 +1,5 @@
 using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 
 namespace Alexandria.Replication.Tests.Engine;
 
@@ -92,14 +93,30 @@ public sealed class ScanGuardPlanTests
     }
 
     [Fact]
-    public void Every_known_scan_has_a_reason_and_names_a_table_that_grows()
+    public void Every_known_scan_is_of_one_statement_shape_and_has_a_reason_a_cost_and_an_owner()
     {
         Assert.All(ScanGuard.KnownScans, known =>
         {
             Assert.False(string.IsNullOrWhiteSpace(known.Reason));
+            Assert.False(string.IsNullOrWhiteSpace(known.Cost));
+            Assert.False(string.IsNullOrWhiteSpace(known.Owner));
             Assert.DoesNotContain(known.Table, ScanGuard.SmallTables.Keys);
+            Assert.Equal(known.Shape, Assert.Single(StatementInventory.Shapes(known.Shape)));
+            Assert.Contains($"FROM \"{known.Table}\"", known.Shape, StringComparison.Ordinal);
         });
-        Assert.Equal(ScanGuard.KnownScans.Count, ScanGuard.KnownScans.DistinctBy(k => (k.Table, string.Join(',', k.Columns.Order(StringComparer.Ordinal)))).Count());
+        Assert.Equal(
+            ScanGuard.KnownScans.Count,
+            ScanGuard.KnownScans.DistinctBy(k => (k.Shape, k.Table, string.Join(',', k.Columns.Order(StringComparer.Ordinal)))).Count());
+    }
+
+    [Fact]
+    public void A_known_scan_is_known_only_in_the_statement_it_was_given_for()
+    {
+        var known = ScanGuard.KnownScans.First(k => k.Table == "Message");
+        Assert.Same(known, ScanGuard.Known(known.Shape, "Message", known.Columns));
+        Assert.Null(ScanGuard.Known("""SELECT count(*) FROM "Message" AS m""", "Message", known.Columns));
+        Assert.Null(ScanGuard.Known(known.Shape, "Message", new HashSet<string> { "ConversationId" }));
+        Assert.Null(ScanGuard.Known(known.Shape, "Conversation", known.Columns));
     }
 }
 

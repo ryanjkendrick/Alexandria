@@ -7,14 +7,22 @@ namespace Alexandria.Simulation.Hosting;
 
 /// <summary>
 /// P0-19, part 3: no statement a writer sends under the counter reads a table that grows with the site's life
-/// by scanning it, unless the scan is named here with its reason. Every writer at a site waits while one holds
-/// the counter, so a scan there is paid by all of them. In a run on PostgreSQL the guard on a writer's order
-/// hands every statement sent after the counter's to <see cref="SiteDatabase.SentUnderTheCounter"/>, and each
-/// database is checked as it is disposed: each statement is planned by the server as a generic plan (its
-/// parameters unknown) with sequential scans disabled, so that the plan uses an index wherever one can serve
-/// the statement's conditions, whatever the volume. A scan of a growing table that is still sequential, or that
-/// reads an index whole (no index condition, and no limit that stops the read), has no index to serve it. An
-/// offence fails the disposal, and so the test that issued it. A statement is planned once in a process.
+/// by scanning it, unless that statement's scan is named here with its reason. Every writer at a site waits
+/// while one holds the counter, so a scan there is paid by all of them. In a run on PostgreSQL the guard on a
+/// writer's order hands every statement sent after the counter's to <see cref="SiteDatabase.SentUnderTheCounter"/>,
+/// and each database is checked as it is disposed: each statement is planned by the server as a generic plan
+/// (its parameters unknown) with sequential scans disabled, so that the plan uses an index wherever one could
+/// serve the statement's conditions. A scan of a growing table that is still sequential, or that reads an index
+/// whole (no index condition, and no limit that stops the read), has no index to serve it. An offence fails the
+/// disposal, and so the test that issued it. A statement is planned once in a process.
+/// <para>
+/// What a pass shows: for each such statement an index exists whose first column the statement's condition
+/// constrains, and the generic plan on the test's small database uses it. It does not show the plan the server
+/// chooses at volume, nor its cost: an index on a column of few values (the change log by entity type, the
+/// audit events by action) passes here, and the server may still read the whole table at volume. An index
+/// condition that constrains the first column by a range, with no limit, passes however much of the index it
+/// reads.
+/// </para>
 /// </summary>
 public static partial class ScanGuard
 {
@@ -39,44 +47,151 @@ public static partial class ScanGuard
     };
 
     /// <summary>
-    /// The scans of growing tables under the counter that are known and left, each by its table and the columns
-    /// of its condition (none: the table or its index read whole), with the reason no index of the model can
-    /// remove it. Each is in the report of P0-19, part 3.
+    /// The scans of growing tables under the counter that are known and left. Each is keyed by the whole shape of
+    /// the statement that makes it (its text with every parameter named alike, as <see cref="SqlOrderingGuard.IndexWalks"/>
+    /// is), the table it reads and the columns of its condition (none: the table or its index read whole); so the
+    /// same scan in any other statement fails until it is given an entry of its own. Each has the reason no index
+    /// of the model removes it, its cost at the volume of the report of P0-19, part 3, and the phase that owns it.
     /// </summary>
     public static IReadOnlyList<KnownScan> KnownScans { get; } =
     [
-        Whole("Change", "The lowest sequence of every stream (LowestChanges), in both handshakes and in pruning, groups the whole change log. "
-            + "It already reads only the index on the stream's coordinates; a query for each known stream, sorted and limited to one row, "
-            + "would make it a few index probes. That is a change of the query, not an index."),
-        Scan("Change", ["PurgeScope"], "The change log by a purge's scope (ChangesInScope), in every purge, is a substring match on JSON text. "
-            + "No ordinary index serves LIKE '%...%'. It needs a table of each change's scope members, or a trigram index, which is an "
-            + "extension and raw SQL."),
-        Whole("Message", "Every purge reads every message to find those that cite or draw on the entity (ApplyContext.MessagesNaming): "
-            + "the sources are members of JSON columns, filtered in memory. It needs a table of citations, not an index."),
-        Whole("BufferedChange", "The whole buffer is judged again at every handshake (Receiver.JudgeBufferAgain, T-4), and read whole by a "
-            + "batch's re-judging of skew and by the release of waiting changes, which filter it in memory. Measured in P0-19, part 3, item 3."),
-        Scan("AuditEvent", ["Class"], "Activity audit retention reads every activity event, about half the table. An index on the class was "
-            + "tried at 130,000 events: PostgreSQL uses it and the read is slower. It needs a query of only the events past the period."),
-        Whole("Page", "Re-projection (a seed load, a release that changes the rule version) reads every page; each retention step reads "
-            + "every page's stored projection to find what it may purge."),
-        Whole("Document", "Re-projection reads every document; each retention step reads every document's stored projection."),
-        Whole("Project", "Re-projection reads every project; a write that creates a project or changes a project's key allocates the keys "
-            + "again from the earliest change (P-3), over every project."),
-        Whole("PageRevision", "Re-projection reads every revision (a seed load, a release that changes the rule version)."),
-        Whole("DocumentVersion", "Re-projection reads every version."),
-        Whole("Attachment", "Re-projection reads every attachment."),
-        Whole("PurgedEntity", "Re-projection and retention read the whole purge set."),
-        Whole("DerivationGeneration", "Re-projection reads every generation, for the projections of derived data (P-8, G-5)."),
-        Whole("ProjectModelPolicy", "Re-projection reads every project's model policy."),
-        Whole("ProjectModelPolicyEntry", "Re-projection reads every entry of every project's model policy."),
-        Whole("GenerationStore", "A change of an embedding space's role at this site, and a seed load, note every source, and read every "
-            + "generation's store record to do so (DerivedActivity)."),
-        Whole("DueEmbedding", "The embedding reconciler replaces the whole list of what is due, with a delete of every row."),
+        Entry(
+            """SELECT c."OriginSiteId" AS "OriginSite", c."OriginIncarnation", min(c."Sequence") AS "Lowest" FROM "Change" AS c GROUP BY c."OriginSiteId", c."OriginIncarnation" """,
+            "Change", [],
+            "The lowest sequence of every stream (LowestChanges) groups the whole change log; under the counter in the responder's handshake. "
+                + "It already reads only the index on the stream's coordinates; a query for each stream, sorted and limited to one row, would make "
+                + "it a few index probes. That is a change of the query, not an index.",
+            "Parallel Index Only Scan of the whole unique index, 1,000,605 entries, 357 to 533 ms.",
+            "P0-19, part 3: replaced by a walk of the index in the product."),
+        Entry(
+            """SELECT c."Id", c."ActorId", c."BlobHashes", c."CreatedAt", c."Dependencies", c."Disposition", c."EntityId", c."EntityType", c."Hlc", c."IsStub", c."Operation", c."OriginIncarnation", c."OriginSiteId", c."Payload", c."PurgeRoot", c."PurgeScope", c."PurgedRevision", c."RemovalVersion", c."RevisionGraph", c."Sequence", c."StoredAt", c."StoredRunTime" FROM "Change" AS c WHERE c."PurgeScope" LIKE @p""",
+            "Change", ["PurgeScope"],
+            "The change log by a purge's scope (ChangesInScope), in every purge, is a substring match on JSON text. No ordinary index serves "
+                + "LIKE '%...%'. It needs a table of each change's scope members, or a trigram index, which is an extension and raw SQL.",
+            "Parallel Seq Scan of 1,000,605 rows, 238 to 245 ms.",
+            "Phase 1B (deletion and retention)."),
+        Entry(
+            """SELECT m."Id", m."AuthorId", m."Citations", m."Content", m."ConversationId", m."CreatedAt", m."Hlc", m."InReplyToId", m."IsRedacted", m."ModelProfileId", m."OriginIncarnation", m."OriginSequence", m."OriginSiteId", m."Outcome", m."PromptSources", m."Role" FROM "Message" AS m""",
+            "Message", [],
+            "Every purge reads every message to find those that cite or draw on the entity (ApplyContext.MessagesNaming): the sources are "
+                + "members of JSON columns, filtered in memory. It needs a table of citations, not an index.",
+            "Seq Scan of 123,000 rows, 31 to 44 ms.",
+            "Phase 2 (the assistant)."),
+        Entry(
+            """SELECT b."ChangeId", b."BufferedRunTime", b."MissingDependencies", b."OriginIncarnation", b."OriginSiteId", b."Reason", b."ReceivedAt", b."Sequence" FROM "BufferedChange" AS b""",
+            "BufferedChange", [],
+            "The whole buffer is judged again at every puller handshake (Receiver.JudgeBufferAgain, T-4), and read whole by a batch's "
+                + "re-judging of skew and by the release of waiting changes, which filter it in memory.",
+            "Seq Scan; the buffer was empty at the volume (it is measured on its own in P0-19, part 3, item 3).",
+            "P0-19, part 3: the buffer read by stream, reason and waiting identifier, ruled for this package."),
+        Entry(
+            """SELECT a."Id", a."Action", a."ActorId", a."Class", a."CreatedAt", a."Details", a."Hlc", a."OriginIncarnation", a."OriginSequence", a."OriginSiteId", a."SiteId", a."TargetId", a."TargetType" FROM "AuditEvent" AS a WHERE a."Class" = @p""",
+            "AuditEvent", ["Class"],
+            "Activity audit retention reads every activity event, about half the table. An index on the class serves it, and was tried at "
+                + "130,000 events: PostgreSQL uses it and the read is slower. It needs a query of only the events past the period.",
+            "Seq Scan reading 61,500 of 130,380 rows, 28 ms; then one read of receipts for each event.",
+            "Phase 1B (deletion and retention)."),
+        Entry(
+            """SELECT p."Id", p."ParentPageId" AS "Parent", p."IsDisplaced" AS "Displaced", p."IsDeleted" AS "Deleted", p."IsDeleteConflicted" AS "Conflicted" FROM "Page" AS p""",
+            "Page", [],
+            "Each retention step reads every page's stored projection (PagesProjected) to find what it may purge.",
+            "Seq Scan of 116,850 rows, 57 ms.",
+            "Phase 1B (deletion and retention)."),
+        Entry(
+            """SELECT d."Id", d."IsDeleted" AS "Deleted", d."IsDeleteConflicted" AS "Conflicted" FROM "Document" AS d""",
+            "Document", [],
+            "Each retention step reads every document's stored projection (DocumentsProjected) to find what it may purge.",
+            "Seq Scan of 24,600 rows; not timed alone (the read of the whole rows took 12 ms).",
+            "Phase 1B (deletion and retention)."),
+        Entry(
+            """SELECT p."Id", p."Key", p."IsDeleted" AS "Deleted", p."HasUnseenContent" AS "Unseen" FROM "Project" AS p""",
+            "Project", [],
+            "A write that creates a project or changes a project's key allocates the keys again from the earliest change (P-3), over every "
+                + "project's stored projection (ProjectsProjected).",
+            "Seq Scan of 6,150 rows; not timed alone (the read of the whole rows took 6 ms).",
+            "Operations, with P-3."),
+        Entry(
+            """SELECT p."Id", p."Deletes", p."FieldHlcs", p."IsDeleteConflicted", p."IsDeleted", p."IsDisplaced", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."ParentPageId", p."Position", p."ProjectId", p."ProjectIdOriginIncarnation", p."ProjectIdOriginSequence", p."ProjectIdOriginSiteId", p."RequestedParentId", p."RestoreHlc", p."Title", p."UpdatedHlc" FROM "Page" AS p""",
+            "Page", [],
+            Reprojection("every page"),
+            "Seq Scan of 116,850 rows, 59 ms.",
+            "Operations."),
+        Entry(
+            """SELECT d."Id", d."Deletes", d."FieldHlcs", d."FolderPath", d."IsDeleteConflicted", d."IsDeleted", d."OriginIncarnation", d."OriginSequence", d."OriginSiteId", d."ProjectId", d."ProjectIdOriginIncarnation", d."ProjectIdOriginSequence", d."ProjectIdOriginSiteId", d."RestoreHlc", d."Title", d."UpdatedHlc" FROM "Document" AS d""",
+            "Document", [],
+            Reprojection("every document"),
+            "Seq Scan of 24,600 rows, 12 ms.",
+            "Operations."),
+        Entry(
+            """SELECT p."Id", p."Deletes", p."Description", p."FieldHlcs", p."HasUnseenContent", p."IsArchived", p."IsDeleted", p."Key", p."Name", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."RequestedKey", p."RestoreHlc", p."UpdatedHlc", p."Visibility" FROM "Project" AS p""",
+            "Project", [],
+            Reprojection("every project"),
+            "Seq Scan of 6,150 rows, 6 ms.",
+            "Operations."),
+        Entry(
+            """SELECT p."Id", p."AuthorId", p."CreatedAt", p."Hlc", p."IsStub", p."Markdown", p."MergedFromRevisionIds", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."PageId", p."ParentRevisionId" FROM "PageRevision" AS p""",
+            "PageRevision", [],
+            Reprojection("every page revision"),
+            "Seq Scan of 467,400 rows, 144 ms.",
+            "Operations."),
+        Entry(
+            """SELECT d."Id", d."BlobHash", d."CreatedAt", d."DocumentId", d."FileName", d."Hlc", d."IsStub", d."MediaType", d."MergedFromVersionIds", d."OriginIncarnation", d."OriginSequence", d."OriginSiteId", d."ParentVersionId", d."SizeBytes", d."UploaderId" FROM "DocumentVersion" AS d""",
+            "DocumentVersion", [],
+            Reprojection("every document version"),
+            "Seq Scan of 49,200 rows, 11 ms.",
+            "Operations."),
+        Entry(
+            """SELECT a."Id", a."BlobHash", a."DeletedCreatedAt", a."DeletedHlc", a."DeletedOriginIncarnation", a."DeletedOriginSequence", a."DeletedOriginSiteId", a."FileName", a."MediaType", a."OriginIncarnation", a."OriginSequence", a."OriginSiteId", a."PageId", a."RestoreHlc" FROM "Attachment" AS a""",
+            "Attachment", [],
+            Reprojection("every attachment"),
+            "Seq Scan of 30,750 rows, 7 ms.",
+            "Operations."),
+        Entry(
+            """SELECT p."EntityId", p."ActorId", p."EntityType", p."ExpungeActorId", p."ExpungeHlc", p."ExpungeReason", p."Expunged", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."PurgedHlc", p."Reason", p."StubHlc", p."StubMergedFrom", p."StubOriginIncarnation", p."StubOriginSequence", p."StubOriginSiteId", p."StubOwner", p."StubParent" FROM "PurgedEntity" AS p""",
+            "PurgedEntity", [],
+            "Re-projection and retention read the whole purge set; a query by the entities asked about would not.",
+            "Seq Scan of 6,150 rows, 3 ms.",
+            "Phase 1B (deletion and retention)."),
+        Entry(
+            """SELECT d."Id", d."ChunkerVersion", d."ConfigId", d."CreatedAt", d."ExtractorVersion", d."Hlc", d."OriginIncarnation", d."OriginSequence", d."OriginSiteId", d."OutputHash", d."PublishedBySiteId", d."Source", d."SourceRoot" FROM "DerivationGeneration" AS d""",
+            "DerivationGeneration", [],
+            Reprojection("every generation, for the projections of derived data (P-8, G-5)"),
+            "Seq Scan; the table was empty at the volume.",
+            "Phase 2 (derived data)."),
+        Entry(
+            """SELECT p."ProjectId", p."DefaultProfileId", p."FieldHlcs", p."IsRestricted", p."OriginHlc", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."UpdatedHlc" FROM "ProjectModelPolicy" AS p""",
+            "ProjectModelPolicy", [],
+            Reprojection("every project's model policy"),
+            "Seq Scan; the table was empty at the volume.",
+            "Phase 2 (derived data)."),
+        Entry(
+            """SELECT p."Id", p."IsAllowed", p."OriginHlc", p."OriginIncarnation", p."OriginSequence", p."OriginSiteId", p."ProfileId", p."ProjectId", p."UpdatedHlc" FROM "ProjectModelPolicyEntry" AS p""",
+            "ProjectModelPolicyEntry", [],
+            Reprojection("every entry of every project's model policy"),
+            "Seq Scan; the table was empty at the volume.",
+            "Phase 2 (derived data)."),
+        Entry(
+            """SELECT g."GenerationId", g."ChunksPresent", g."DerivedHash", g."HeldSinceRunTime", g."InactiveSince", g."InactiveSinceRunTime", g."OutputDiffered", g."PeerLacksChunks", g."Source" FROM "GenerationStore" AS g""",
+            "GenerationStore", [],
+            "A change of an embedding space's role at this site, and a seed load, note every source, and read every generation's store "
+                + "record to do so (DerivedActivity). A query by the generations of the space would not.",
+            "Seq Scan; the table was empty at the volume.",
+            "Phase 2 (derived data)."),
+        Entry(
+            """DELETE FROM "DueEmbedding" AS d""",
+            "DueEmbedding", [],
+            "The embedding reconciler replaces the whole list of what is due, with a delete of every row. A difference of the list would not.",
+            "Seq Scan; the table was empty at the volume.",
+            "Phase 2 (derived data)."),
     ];
 
-    private static KnownScan Whole(string table, string reason) => new(table, new HashSet<string>(StringComparer.Ordinal), reason);
+    private static KnownScan Entry(string shape, string table, string[] columns, string reason, string cost, string owner) =>
+        new(shape.Trim(), table, columns.ToHashSet(StringComparer.Ordinal), reason, cost, owner);
 
-    private static KnownScan Scan(string table, string[] columns, string reason) => new(table, columns.ToHashSet(StringComparer.Ordinal), reason);
+    private static string Reprojection(string what) =>
+        $"Re-projection (a seed load, a release that changes the rule version) reads {what}. It reads everything by its nature; "
+            + "only moving it outside the counter would take it from there, which changes the exclusion as built (decision 56) "
+            + "and is decided after phase 0.";
 
     private static readonly ConcurrentDictionary<string, IReadOnlyList<string>> Checked = new(StringComparer.Ordinal);
 
@@ -154,11 +269,14 @@ public static partial class ScanGuard
         "Result", "Gather", "Subquery Scan",
     };
 
-    /// <summary>Whether a scan of <paramref name="table"/> with a condition on <paramref name="columns"/> is known and left.</summary>
-    public static KnownScan? Known(string table, IReadOnlySet<string> columns) =>
-        KnownScans.FirstOrDefault(k => k.Table == table && k.Columns.SetEquals(columns));
+    /// <summary>
+    /// The known scan, if any, of <paramref name="table"/> with a condition on <paramref name="columns"/> in the
+    /// statement of shape <paramref name="shape"/>: the same scan in any other statement is not known.
+    /// </summary>
+    public static KnownScan? Known(string shape, string table, IReadOnlySet<string> columns) =>
+        KnownScans.FirstOrDefault(k => k.Shape == shape && k.Table == table && k.Columns.SetEquals(columns));
 
-    private static async Task<IReadOnlyList<string>> Check(string statement, string text, NpgsqlConnection session, IReadOnlyDictionary<string, string> leading)
+    private static async Task<IReadOnlyList<string>> Check(string shape, string text, NpgsqlConnection session, IReadOnlyDictionary<string, string> leading)
     {
         string plan;
         try
@@ -169,14 +287,14 @@ public static partial class ScanGuard
         }
         catch (PostgresException e)
         {
-            return [$"could not be planned ({e.SqlState}: {e.MessageText}): {statement}"];
+            return [$"could not be planned ({e.SqlState}: {e.MessageText}): {shape}"];
         }
 
         return
         [
             .. Unserved(plan, leading)
-                .Where(s => Known(s.Table, s.Columns) is null)
-                .Select(s => $"\"{s.Table}\" is read by a {s.Node}{(s.Columns.Count == 0 ? " of the whole table" : $" on {string.Join(", ", s.Columns.Order(StringComparer.Ordinal))}")}, which no index serves, under the counter in: {statement}"),
+                .Where(s => Known(shape, s.Table, s.Columns) is null)
+                .Select(s => $"\"{s.Table}\" is read by a {s.Node}{(s.Columns.Count == 0 ? " of the whole table" : $" on {string.Join(", ", s.Columns.Order(StringComparer.Ordinal))}")}, which no index serves, under the counter in: {shape}"),
         ];
     }
 
@@ -334,11 +452,14 @@ public static partial class ScanGuard
     private static partial Regex Column();
 }
 
-/// <summary>A scan of a growing table under the counter that is known and left, and why.</summary>
+/// <summary>A scan of a growing table under the counter that is known and left, in one statement, and why.</summary>
+/// <param name="Shape">The whole shape of the statement that makes it: its text with every parameter named alike.</param>
 /// <param name="Table">The table.</param>
 /// <param name="Columns">The columns of the scan's condition; none when the table or its index is read whole.</param>
-/// <param name="Reason">Why no index of the model removes it.</param>
-public sealed record KnownScan(string Table, IReadOnlySet<string> Columns, string Reason);
+/// <param name="Reason">Why no index of the model removes it, and what would.</param>
+/// <param name="Cost">Its plan and time at the volume of the report of P0-19, part 3.</param>
+/// <param name="Owner">The phase that owns removing it.</param>
+public sealed record KnownScan(string Shape, string Table, IReadOnlySet<string> Columns, string Reason, string Cost, string Owner);
 
 /// <summary>A scan of a growing table that no index serves: the table, the columns of its condition, and the node.</summary>
 public sealed record UnservedScan(string Table, IReadOnlySet<string> Columns, string Node);
