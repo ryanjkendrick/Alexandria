@@ -238,12 +238,22 @@ public sealed partial class SiteService
 
             var environment = site._environment;
             var facts = await RetentionFacts.Read(writer, environment.WallClock.GetUtcNow(), site.CurrentRunTime(), cancellationToken);
+            // The period has passed on the wall clock only for an event created and received by now less
+            // the period, since K-2 measures from the latest of its readings: only those, with their
+            // receipts, are read (P0-19, part 3; reading every activity event and then the receipt of each
+            // held the counter for half a minute at a million changes). The rest of the test, on the
+            // running time, the HLC and the acknowledgements, is made here, as it was on every event.
+            // A period longer than the calendar before now has passed for nothing.
+            var period = environment.ActivityAuditPeriod;
+            DateTimeOffset? notAfter = period < TimeSpan.Zero ? DateTimeOffset.MaxValue
+                : facts.WallClock - DateTimeOffset.MinValue < period ? null
+                : facts.WallClock - period;
+            var stored = notAfter is { } by ? await writer.AuditEventsStoredBy(AuditClass.Activity, by, cancellationToken) : [];
             var removed = 0;
-            foreach (var audit in await writer.AuditEventsOf(AuditClass.Activity, cancellationToken))
+            foreach (var (audit, receipt) in stored)
             {
                 var key = ReceiptKeys.Audit(audit.Id);
-                if (await writer.Receipt(ReceiptKind.AuditEvent, key, cancellationToken) is not { } receipt
-                    || !RemovalAge.HasPassed(
+                if (!RemovalAge.HasPassed(
                         environment.ActivityAuditPeriod,
                         new RecordTimes(receipt.StoredAt, receipt.StoredRunTime) { CreatedAt = audit.CreatedAt, Hlc = audit.Hlc },
                         facts.WallClock,

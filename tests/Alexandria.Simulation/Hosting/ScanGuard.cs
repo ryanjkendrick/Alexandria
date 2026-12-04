@@ -77,13 +77,6 @@ public static partial class ScanGuard
             "Seq Scan; the buffer was empty at the volume (it is measured on its own in P0-19, part 3, item 3).",
             "P0-19, part 3: the buffer read by stream, reason and waiting identifier, ruled for this package."),
         Entry(
-            """SELECT a."Id", a."Action", a."ActorId", a."Class", a."CreatedAt", a."Details", a."Hlc", a."OriginIncarnation", a."OriginSequence", a."OriginSiteId", a."SiteId", a."TargetId", a."TargetType" FROM "AuditEvent" AS a WHERE a."Class" = @p""",
-            "AuditEvent", ["Class"],
-            "Activity audit retention reads every activity event, about half the table. An index on the class serves it, and was tried at "
-                + "130,000 events: PostgreSQL uses it and the read is slower. It needs a query of only the events past the period.",
-            "Seq Scan reading 61,500 of 130,380 rows, 28 ms; then one read of receipts for each event.",
-            "Phase 1B (deletion and retention)."),
-        Entry(
             """SELECT p."Id", p."ParentPageId" AS "Parent", p."IsDisplaced" AS "Displaced", p."IsDeleted" AS "Deleted", p."IsDeleteConflicted" AS "Conflicted" FROM "Page" AS p""",
             "Page", [],
             "Each retention step reads every page's stored projection (PagesProjected) to find what it may purge.",

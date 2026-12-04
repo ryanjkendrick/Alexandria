@@ -187,9 +187,18 @@ public interface ISiteReader
     /// <summary>The messages this site holds in the redacted form (X-7), read by a query on the flag, in key order.</summary>
     Task<IReadOnlyList<MessageRow>> RedactedMessages(CancellationToken cancellationToken);
 
-    /// <summary>The audit events of one class, read by a query on it, in key order (K-3).</summary>
-    Task<IReadOnlyList<AuditEventRow>> AuditEventsOf(AuditClass auditClass, CancellationToken cancellationToken);
+    /// <summary>
+    /// The audit events of one class of which this site keeps a receipt, each with its receipt, where
+    /// both the receipt's storing and the event's creation time are at or before
+    /// <paramref name="notAfter"/>, in key order (K-3): the receipts stored by then are read by one query,
+    /// and their events by queries on their keys, never by loading the table. An event whose age on the
+    /// wall clock cannot have passed is not read.
+    /// </summary>
+    Task<IReadOnlyList<AuditEventReceipt>> AuditEventsStoredBy(AuditClass auditClass, DateTimeOffset notAfter, CancellationToken cancellationToken);
 }
+
+/// <summary>An audit event and this site's receipt of it (K-2, K-3).</summary>
+public sealed record AuditEventReceipt(AuditEventRow Event, ReceiptRow Receipt);
 
 /// <summary>
 /// The projected columns of a page as stored (P-2, P-5): its effective parent (null is its

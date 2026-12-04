@@ -410,11 +410,43 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Id)];
     }
 
-    public async Task<IReadOnlyList<AuditEventRow>> AuditEventsOf(AuditClass auditClass, CancellationToken cancellationToken)
+    /// <summary>
+    /// The receipts of audit events stored by <paramref name="notAfter"/>, in one statement on the receipt's
+    /// key, whose first column is the kind; then their events, by their identifiers, at most
+    /// <see cref="KeysPerStatement"/> in a statement. A receipt's key is the text of its event's identifier
+    /// (<see cref="ReceiptKeys.Audit"/>), which no join of the two tables can compare on both providers
+    /// without SQL of its own, so the receipt is matched to its event here, by that text exactly.
+    /// </summary>
+    public async Task<IReadOnlyList<AuditEventReceipt>> AuditEventsStoredBy(AuditClass auditClass, DateTimeOffset notAfter, CancellationToken cancellationToken)
     {
-        var rows = await context.Set<AuditEventRow>().AsNoTracking().Where(a => a.Class == auditClass).ToListAsync(cancellationToken);
-        return [.. rows.OrderBy(r => r.Id)];
+        var kind = ReceiptKind.AuditEvent;
+        var receipts = await context.Set<ReceiptRow>().AsNoTracking()
+            .Where(r => r.Kind == kind && r.StoredAt <= notAfter)
+            .ToListAsync(cancellationToken);
+        var byEvent = new Dictionary<EntityId, ReceiptRow>();
+        foreach (var receipt in receipts)
+        {
+            if (Guid.TryParse(receipt.Key, out var id) && ReceiptKeys.Audit(new EntityId(id)) == receipt.Key)
+            {
+                byEvent[new EntityId(id)] = receipt;
+            }
+        }
+
+        var found = new List<AuditEventReceipt>();
+        foreach (var keys in byEvent.Keys.Chunk(KeysPerStatement))
+        {
+            var ids = keys.ToList();
+            var events = await context.Set<AuditEventRow>().AsNoTracking()
+                .Where(a => ids.Contains(a.Id) && a.Class == auditClass && a.CreatedAt <= notAfter)
+                .ToListAsync(cancellationToken);
+            found.AddRange(events.Select(e => new AuditEventReceipt(e, byEvent[e.Id])));
+        }
+
+        return [.. found.OrderBy(f => f.Event.Id)];
     }
+
+    /// <summary>The most identifiers one statement that reads rows by a list of them names.</summary>
+    internal const int KeysPerStatement = 500;
 
     public async Task Receive(ReceiptRow receipt, CancellationToken cancellationToken)
     {
