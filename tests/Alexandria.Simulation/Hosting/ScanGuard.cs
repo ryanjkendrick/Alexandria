@@ -72,11 +72,15 @@ public static partial class ScanGuard
         Entry(
             """SELECT b."ChangeId", b."BufferedRunTime", b."MissingDependencies", b."OriginIncarnation", b."OriginSiteId", b."Reason", b."ReceivedAt", b."Sequence" FROM "BufferedChange" AS b""",
             "BufferedChange", [],
-            "The whole buffer is judged again at every puller handshake (Receiver.JudgeBufferAgain, T-4), and read whole by the facts "
-                + "of retention and by pruning, which filter it in memory. A batch's re-judging of skew and the release of waiting "
-                + "changes read it by stream, reason and identifier (P0-19, part 3).",
+            "Read whole, and filtered in memory, by three readers. Every puller handshake judges the whole buffer again "
+                + "(Receiver.JudgeBufferAgain, T-4). The facts of retention (RetentionFacts.Read) read it for whether a change that holds "
+                + "a watermark waits, in every retention step, in the pass over activity audit events and in each transaction of "
+                + "pruning. Pruning reads it again in each of its transactions, for the changes it may not remove: twice in each, "
+                + "about 200 times in a pass at the volume. A batch's re-judging of skew and the release of waiting changes read it "
+                + "by stream, reason and identifier (P0-19, part 3).",
             "Seq Scan; the buffer was empty at the volume (it is measured on its own in P0-19, part 3, item 3).",
-            "The rules (T-4: judging again at a handshake only what may have changed) and phase 1B's exchange work."),
+            "The handshake's: the rules (T-4: judging again at a handshake only what may have changed). The facts of retention's and "
+                + "pruning's: phase 1B (deletion and retention)."),
         Entry(
             """SELECT p."Id", p."ParentPageId" AS "Parent", p."IsDisplaced" AS "Displaced", p."IsDeleted" AS "Deleted", p."IsDeleteConflicted" AS "Conflicted" FROM "Page" AS p""",
             "Page", [],
