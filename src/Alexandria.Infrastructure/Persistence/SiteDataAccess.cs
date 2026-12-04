@@ -745,18 +745,17 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     /// <summary>
     /// Writes projected columns of one row through its tracked entity, the one already tracked in
     /// this context or the row read now with tracking, so that the save writes those columns and no
-    /// other: never a bulk write (K-3), and never a register.
+    /// other: never a bulk write (K-3), and never a register. The tracked row is found by its key in
+    /// the context's map of tracked rows (<c>Find</c>), which reads the database only when it is not
+    /// there; a search of every tracked entry, as each store once made, costs the square of the rows
+    /// stored in one transaction (P0-19, part 3: a re-projection or a seed load stores thousands).
     /// </summary>
     private async Task StoreProjected<T>(EntityId key, IReadOnlyList<(string Column, object? Value)> values, CancellationToken cancellationToken)
         where T : ReplicatedRow
     {
-        var entry = context.ChangeTracker.Entries<T>().FirstOrDefault(e => e.Entity.Entity.Id == key && e.State != EntityState.Deleted);
-        if (entry is null)
-        {
-            var row = await context.Set<T>().SingleOrDefaultAsync(KeyIs<T>(key), cancellationToken)
-                ?? throw new InvalidOperationException($"There is no {typeof(T).Name} {key} to store projections on.");
-            entry = context.Entry(row);
-        }
+        var row = await context.Set<T>().FindAsync([key], cancellationToken)
+            ?? throw new InvalidOperationException($"There is no {typeof(T).Name} {key} to store projections on.");
+        var entry = context.Entry(row);
 
         foreach (var (column, value) in values)
         {

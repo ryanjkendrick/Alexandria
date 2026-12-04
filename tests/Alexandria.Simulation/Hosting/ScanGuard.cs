@@ -92,14 +92,15 @@ public static partial class ScanGuard
         Entry(
             """SELECT d."Id", d."IsDeleted" AS "Deleted", d."IsDeleteConflicted" AS "Conflicted" FROM "Document" AS d""",
             "Document", [],
-            "Each retention step reads every document's stored projection (DocumentsProjected) to find what it may purge.",
+            "Each retention step reads every document's stored projection (DocumentsProjected) to find what it may purge; re-projection "
+                + "reads it to store only what changed.",
             "Seq Scan of 24,600 rows; not timed alone (the read of the whole rows took 12 ms).",
             "Phase 1B (deletion and retention)."),
         Entry(
             """SELECT p."Id", p."Key", p."IsDeleted" AS "Deleted", p."HasUnseenContent" AS "Unseen" FROM "Project" AS p""",
             "Project", [],
             "A write that creates a project or changes a project's key allocates the keys again from the earliest change (P-3), over every "
-                + "project's stored projection (ProjectsProjected).",
+                + "project's stored projection (ProjectsProjected); re-projection reads it to store only what changed.",
             "Seq Scan of 6,150 rows; not timed alone (the read of the whole rows took 6 ms).",
             "Operations, with P-3."),
         Entry(
