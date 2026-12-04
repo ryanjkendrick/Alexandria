@@ -35,6 +35,11 @@ public static partial class SqlOrderingGuard
         var offences = new List<string>();
         foreach (var sql in statements)
         {
+            if (IsIndexWalk(sql))
+            {
+                continue;
+            }
+
             foreach (var column in OrderedOrComparedColumns(sql))
             {
                 if (!columnTypes.TryGetValue(column, out var types))
@@ -49,6 +54,31 @@ public static partial class SqlOrderingGuard
         }
 
         return offences;
+    }
+
+    /// <summary>
+    /// The statements that order identifiers only to step through an index from one distinct key to the next,
+    /// each with its reason. What such a walk returns is the set of distinct keys, which is the same whatever
+    /// order the database keeps identifiers in, since each step uses the order the index itself is kept in;
+    /// so the difference between the providers' orders, which this guard is for, cannot change it. Each is
+    /// named by its whole shape (its text with every parameter named alike), so that no other statement is let
+    /// through.
+    /// </summary>
+    public static IReadOnlyDictionary<string, string> IndexWalks { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
+    {
+        ["""SELECT c."OriginSiteId" AS "OriginSite", c."OriginIncarnation", c."Sequence" FROM "Change" AS c ORDER BY c."OriginSiteId", c."OriginIncarnation", c."Sequence" LIMIT 1"""] =
+            "The lowest sequence of every stream (P0-19, part 3): the first row of the change log's index on the stream's coordinates.",
+        ["""SELECT c."OriginSiteId" AS "OriginSite", c."OriginIncarnation", c."Sequence" FROM "Change" AS c WHERE c."OriginSiteId" = @p AND c."OriginIncarnation" > @p ORDER BY c."OriginIncarnation", c."Sequence" LIMIT 1"""] =
+            "The lowest sequence of every stream: the first row of the next incarnation of the same origin in that index.",
+        ["""SELECT c."OriginSiteId" AS "OriginSite", c."OriginIncarnation", c."Sequence" FROM "Change" AS c WHERE c."OriginSiteId" > @p ORDER BY c."OriginSiteId", c."OriginIncarnation", c."Sequence" LIMIT 1"""] =
+            "The lowest sequence of every stream: the first row of the next origin in that index.",
+    };
+
+    /// <summary>Whether every statement of a command is one of <see cref="IndexWalks"/>.</summary>
+    public static bool IsIndexWalk(string sql)
+    {
+        var shapes = Product.StatementInventory.Shapes(sql).ToList();
+        return shapes.Count > 0 && shapes.All(IndexWalks.ContainsKey);
     }
 
     /// <summary>

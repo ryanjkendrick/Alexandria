@@ -80,3 +80,27 @@ public sealed class ScanGuardPlanTests
         Assert.Equal(ScanGuard.KnownScans.Count, ScanGuard.KnownScans.DistinctBy(k => (k.Table, string.Join(',', k.Columns.Order(StringComparer.Ordinal)))).Count());
     }
 }
+
+// P0-19, part 3: the guard on ordering lets through, by their whole shape, only the statements that step through
+// the change log's index to find each stream's lowest sequence; the same statement ordered otherwise is not let through.
+public sealed class SqlOrderingIndexWalkTests
+{
+    [Fact]
+    public void The_steps_of_the_walk_are_let_through_by_their_whole_shape_and_nothing_else_is()
+    {
+        Assert.Equal(3, SqlOrderingGuard.IndexWalks.Count);
+        Assert.All(SqlOrderingGuard.IndexWalks.Keys, walk => Assert.True(SqlOrderingGuard.IsIndexWalk(walk.Replace("@p", "@__site_0", StringComparison.Ordinal))));
+        var types = new Dictionary<string, IReadOnlySet<string>>(StringComparer.Ordinal)
+        {
+            ["OriginSiteId"] = new HashSet<string> { "uuid" },
+            ["OriginIncarnation"] = new HashSet<string> { "uuid" },
+            ["Sequence"] = new HashSet<string> { "bigint" },
+        };
+        Assert.Empty(SqlOrderingGuard.Offences(SqlOrderingGuard.IndexWalks.Keys, types));
+
+        var otherwise = """SELECT c."OriginSiteId" AS "OriginSite", c."OriginIncarnation", c."Sequence" FROM "Change" AS c ORDER BY c."OriginIncarnation", c."Sequence" LIMIT 1""";
+        Assert.False(SqlOrderingGuard.IsIndexWalk(otherwise));
+        Assert.NotEmpty(SqlOrderingGuard.Offences([otherwise], types));
+        Assert.False(SqlOrderingGuard.IsIndexWalk(SqlOrderingGuard.IndexWalks.Keys.First() + "; SELECT 1"));
+    }
+}
