@@ -115,6 +115,11 @@ public sealed partial class SiteService
                 throw new InvalidOperationException("A seed is loaded only into an empty database.");
             }
 
+            // The one transaction that asks for limits of its own (P0-19, part 3): a site being seeded
+            // has no other writer, so its long hold of the counter stalls nobody, and a seed of a large
+            // site takes minutes, with gaps longer than the idle limit while the rows are taken in. The
+            // load stays all or nothing; the wait for a lock keeps its limit.
+            await writer.LiftStatementAndIdleLimits(cancellationToken);
             foreach (var row in seed.Rows.All())
             {
                 writer.Add(row);
@@ -150,11 +155,11 @@ public sealed partial class SiteService
             // K-2: the delete records and audit events the seed carried count as stored at the
             // import, on both clocks, whatever their own times say; and so do the messages it
             // carried redacted, which D-10 measures from their storing and which came with no
-            // change row.
-            foreach (var (kind, key) in SeedReceipts(seed))
-            {
-                await writer.Receive(new ReceiptRow { Kind = kind, Key = key, StoredAt = now, StoredRunTime = runTime }, cancellationToken);
-            }
+            // change row. The database was empty, so none is held already: each is inserted with no read
+            // before it, once (a receipt is kept once whatever asks for it again).
+            writer.AddReceipts(SeedReceipts(seed)
+                .Distinct()
+                .Select(r => new ReceiptRow { Kind = r.Kind, Key = r.Key, StoredAt = now, StoredRunTime = runTime }));
 
             foreach (var cursor in seed.StartingCursors)
             {

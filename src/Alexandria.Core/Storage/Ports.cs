@@ -299,6 +299,21 @@ public interface ISiteWriter : ISiteReader
     /// </summary>
     Task Receive(ReceiptRow receipt, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Records receipts that the caller knows this site holds none of, each inserted with no read before
+    /// it: a seed load, into an empty database. A receipt held already fails the transaction as it saves.
+    /// </summary>
+    void AddReceipts(IEnumerable<ReceiptRow> receipts);
+
+    /// <summary>
+    /// Asks that the rest of this transaction run with no statement limit and no limit on its time idle
+    /// inside the transaction, where the database has them (PostgreSQL's writer connections); the limit on
+    /// a wait for a lock stays. Only a seed load asks: it holds the counter of a site that nothing else
+    /// writes to, and a large seed takes minutes. Every other transaction keeps the writer's limits, and
+    /// the limits come back when this one ends, whether it commits or not.
+    /// </summary>
+    Task LiftStatementAndIdleLimits(CancellationToken cancellationToken);
+
     /// <summary>Forgets the receipt of a record that is gone: an audit event removed, or the delete records of a purged entity.</summary>
     Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
 

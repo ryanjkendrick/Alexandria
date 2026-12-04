@@ -427,6 +427,33 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         }
     }
 
+    public void AddReceipts(IEnumerable<ReceiptRow> receipts)
+    {
+        ArgumentNullException.ThrowIfNull(receipts);
+        foreach (var receipt in receipts)
+        {
+            context.Add(receipt);
+        }
+    }
+
+    /// <summary>
+    /// On PostgreSQL, <c>statement_timeout</c> and <c>idle_in_transaction_session_timeout</c> set to none
+    /// for the rest of the transaction (<c>set_config</c> with <c>is_local</c>, as <c>SET LOCAL</c>), so
+    /// that the connection's own values return when it ends and a pooled connection hands on nothing.
+    /// <c>lock_timeout</c> is not touched. Under the single committer, which runs several transactions in
+    /// one database transaction, the limits stay lifted for the rest of the batch once one that asked has
+    /// committed its part. On SQLite there are no such limits, and nothing is sent.
+    /// </summary>
+    public async Task LiftStatementAndIdleLimits(CancellationToken cancellationToken)
+    {
+        if (context.Database.IsNpgsql())
+        {
+            await context.Database.ExecuteSqlRawAsync(
+                "SELECT set_config('statement_timeout', '0', true), set_config('idle_in_transaction_session_timeout', '0', true)",
+                cancellationToken);
+        }
+    }
+
     public async Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken)
     {
         foreach (var entry in context.ChangeTracker.Entries<ReceiptRow>().Where(e => e.Entity.Kind == kind && e.Entity.Key == key).ToList())
