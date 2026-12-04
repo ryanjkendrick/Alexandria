@@ -105,7 +105,9 @@ public static class Reprojection
     /// reads what is saved. The projections stored are read once for each table, and only a row whose
     /// projection differs from what it holds is stored: the values every row ends with are the same as
     /// storing every one, and a row whose projection is unchanged is neither read again nor written
-    /// (P0-19, part 3; at a million changes the step held the counter for more than forty minutes).
+    /// (P0-19, part 3; at a million changes the step held the counter for more than forty minutes). The
+    /// rows to be written are read first, by their keys in chunks, so that each store finds its row
+    /// already read rather than reading it by a statement of its own.
     /// </summary>
     public static async Task Store(ISiteWriter writer, CancellationToken cancellationToken)
     {
@@ -114,6 +116,9 @@ public static class Reprojection
         var pages = await writer.PagesProjected(null, cancellationToken);
         var documents = await writer.DocumentsProjected(null, cancellationToken);
         var projects = await writer.ProjectsProjected(null, cancellationToken);
+        var pagesToStore = new List<(EntityId Id, PageProjected Projected)>();
+        var documentsToStore = new List<(EntityId Id, DocumentProjected Projected)>();
+        var order = new List<(EntityId Id, bool IsPage)>();
         foreach (var (id, state) in snapshot.Content)
         {
             if (state.RevisionKind == EntityKind.PageRevision)
@@ -122,7 +127,8 @@ public static class Reprojection
                 var projected = new PageProjected(placement.Parent, placement.IsDisplaced, state.IsDeleted, state.IsDeleteConflicted);
                 if (!pages.TryGetValue(id, out var stored) || stored != projected)
                 {
-                    await writer.Store(id, projected, cancellationToken);
+                    pagesToStore.Add((id, projected));
+                    order.Add((id, true));
                 }
             }
             else
@@ -130,18 +136,41 @@ public static class Reprojection
                 var projected = new DocumentProjected(state.IsDeleted, state.IsDeleteConflicted);
                 if (!documents.TryGetValue(id, out var stored) || stored != projected)
                 {
-                    await writer.Store(id, projected, cancellationToken);
+                    documentsToStore.Add((id, projected));
+                    order.Add((id, false));
                 }
             }
         }
 
+        var projectsToStore = new List<(EntityId Id, ProjectProjected Projected)>();
         foreach (var (id, project) in snapshot.Projects)
         {
             var projected = new ProjectProjected(project.Key, project.IsDeleted, project.HasUnseenContent);
             if (!projects.TryGetValue(id, out var stored) || stored != projected)
             {
-                await writer.Store(id, projected, cancellationToken);
+                projectsToStore.Add((id, projected));
             }
+        }
+
+        await writer.ReadToStore(
+            [.. pagesToStore.Select(p => p.Id)], [.. documentsToStore.Select(d => d.Id)], [.. projectsToStore.Select(p => p.Id)], cancellationToken);
+        var pageValues = pagesToStore.ToDictionary(p => p.Id, p => p.Projected);
+        var documentValues = documentsToStore.ToDictionary(d => d.Id, d => d.Projected);
+        foreach (var (id, isPage) in order)
+        {
+            if (isPage)
+            {
+                await writer.Store(id, pageValues[id], cancellationToken);
+            }
+            else
+            {
+                await writer.Store(id, documentValues[id], cancellationToken);
+            }
+        }
+
+        foreach (var (id, projected) in projectsToStore)
+        {
+            await writer.Store(id, projected, cancellationToken);
         }
 
         await writer.Flush(cancellationToken);

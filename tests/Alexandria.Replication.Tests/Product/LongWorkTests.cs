@@ -41,19 +41,21 @@ public sealed partial class LongWorkTests
         log.Recording = false;
 
         Assert.Equal(2, (await a.Read(r => r.State(default)))!.ProjectionRuleVersion);
-        var projectedRows = new Regex("""FROM "(Page|Document|Project)" AS "?\w+"?\s+WHERE "?\w+"?\."Id" = """);
+        var projectedRows = new Regex("""FROM "(Page|Document|Project)" AS "?\w+"?\s+WHERE "?\w+"?\."Id" = @""");
         Assert.DoesNotContain(log.Statements, s => projectedRows.IsMatch(s));
         Assert.DoesNotContain(log.Statements, s => Regex.IsMatch(s, """UPDATE "(Page|Document|Project)" """));
         Assert.Equal(await a.Site.RecomputeProjections(Cancel), await a.Site.ObserveProjections(Cancel));
     }
 
-    // (a) P-9 (pins that a projection stored wrong is still put right): a page's stored placement and a
-    // project's key are made wrong by a write of the test's own; the re-projection stores the computed
-    // ones, and the stored projections are the recomputed ones again.
+    // (a) P-9 (pins that a projection stored wrong is still put right, and, since the review's finding 8,
+    // that the rows to write are read by their keys together, not each by a statement of its own): a
+    // page's stored placement and a project's key are made wrong by a write of the test's own; the
+    // re-projection stores the computed ones, and the stored projections are the recomputed ones again.
     [Fact]
     public async Task A_reprojection_stores_the_projections_that_differ()
     {
-        var (a, b, admin) = await DirectSite.CreatePair();
+        var log = new StatementLog();
+        var (a, b, admin) = await DirectSite.CreatePair(observer: log);
         await using var siteA = a;
         await using var siteB = b;
         var (project, page) = await Content(a, admin);
@@ -68,9 +70,15 @@ public sealed partial class LongWorkTests
             Cancel);
         AssertSetup(!Equals(expected, await a.Site.ObserveProjections(Cancel)), "the stored projections to differ from the computed ones");
 
+        log.Recording = true;
         await a.Site.Upgrade(new BuildProfile(new RuleVersions(new RuleVersion(2), RuleVersion.One)), Cancel);
+        log.Recording = false;
 
         Assert.Equal(expected, await a.Site.ObserveProjections(Cancel));
+        // A read of one row by its key ends in a limit of one; the read of a chunk of keys does not, though
+        // with one key in the chunk SQLite names it by an equality as well.
+        Assert.DoesNotContain(log.Statements, s => Regex.IsMatch(s, """FROM "(Page|Document|Project)" AS "?\w+"?\s+WHERE "?\w+"?\."Id" = @\w+\s+LIMIT 1"""));
+        Assert.Contains(log.Statements, s => Regex.IsMatch(s, """UPDATE "Page" """));
     }
 
     // (b) K-2 (pins that a seed load inserts the receipts it records with no read of each before it):

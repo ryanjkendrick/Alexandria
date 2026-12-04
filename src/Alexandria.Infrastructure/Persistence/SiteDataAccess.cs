@@ -865,6 +865,33 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             cancellationToken);
     }
 
+    public async Task ReadToStore(
+        IReadOnlyCollection<EntityId> pages, IReadOnlyCollection<EntityId> documents, IReadOnlyCollection<EntityId> projects, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(documents);
+        ArgumentNullException.ThrowIfNull(projects);
+        // Read with tracking, KeysPerStatement keys in a statement; a row tracked already stays as it is
+        // tracked (a query does not overwrite a tracked row).
+        foreach (var chunk in pages.Distinct().Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<PageRow>().Where(r => some.Contains(r.Id)).LoadAsync(cancellationToken);
+        }
+
+        foreach (var chunk in documents.Distinct().Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<DocumentRow>().Where(r => some.Contains(r.Id)).LoadAsync(cancellationToken);
+        }
+
+        foreach (var chunk in projects.Distinct().Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<ProjectRow>().Where(r => some.Contains(r.Id)).LoadAsync(cancellationToken);
+        }
+    }
+
     public async Task Flush(CancellationToken cancellationToken)
     {
         await context.SaveChangesAsync(cancellationToken);

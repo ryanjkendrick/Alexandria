@@ -350,6 +350,14 @@ public interface ISiteWriter : ISiteReader
     /// </summary>
     Task ForgetReceipts(ReceiptKind kind, IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
 
+    /// <summary>
+    /// Reads the pages, documents and projects named, to have their projections stored next in this
+    /// transaction (<see cref="Store(EntityId, PageProjected, CancellationToken)"/> and the others), by
+    /// queries on their keys in chunks: each store then finds its row already read. Nothing is written.
+    /// </summary>
+    Task ReadToStore(
+        IReadOnlyCollection<EntityId> pages, IReadOnlyCollection<EntityId> documents, IReadOnlyCollection<EntityId> projects, CancellationToken cancellationToken);
+
     /// <summary>Forgets the receipt of a record that is gone: an audit event removed, or the delete records of a purged entity.</summary>
     Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
 
