@@ -2,6 +2,7 @@ using System.Data.Common;
 using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
+using Microsoft.Data.Sqlite;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 using static Alexandria.Infrastructure.Tests.AllocatorKit;
 
@@ -57,6 +58,52 @@ public sealed class LowestChangesTests
         statements.Reset();
         Assert.Empty(await store.Read(r => r.LowestChanges(default), TestContext.Current.CancellationToken));
         Assert.Single(statements.Sent);
+    }
+
+    // A step of the walk that does not advance fails at once, whatever the run's provider: here SQLite, where an
+    // identifier is text and one stored in lower case compares after its own value as the provider binds it (upper
+    // case), so the probe for the next incarnation finds the same row again. The product never writes that form;
+    // an operator's SQL, a repair or a tool could. Without the check the walk probed until a deadline cancelled it,
+    // under the counter in the responder's handshake; the grouping it replaced returned at once on the same data.
+    [Fact]
+    public async Task A_step_that_does_not_advance_fails_loudly_instead_of_walking_for_ever()
+    {
+        var path = Path.Combine(Path.GetTempPath(), "alexandria-walk-" + Path.GetRandomFileName() + ".db");
+        var connection = new SqliteConnectionStringBuilder { DataSource = path, Pooling = false }.ToString();
+        try
+        {
+            var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection));
+            await using (store)
+            {
+                await store.CreateSchema(TestContext.Current.CancellationToken);
+                await store.Transactions.Run(new Initialise(), TestContext.Current.CancellationToken);
+                await store.Transactions.Run(
+                    new Write(
+                    [
+                        new Coordinates(new SiteId(Guid.Parse("01000000-0000-0000-0000-000000000000")), new IncarnationId(Guid.Parse("ab000000-0000-0000-0000-000000000000")), new Sequence(1)),
+                        new Coordinates(new SiteId(Guid.Parse("00000002-0000-0000-0000-000000000000")), new IncarnationId(Guid.Parse("000000ab-0000-0000-0000-000000000000")), new Sequence(1)),
+                    ]),
+                    TestContext.Current.CancellationToken);
+                await using (var raw = new SqliteConnection(connection))
+                {
+                    await raw.OpenAsync(TestContext.Current.CancellationToken);
+                    await using var command = raw.CreateCommand();
+                    command.CommandText = "UPDATE \"Change\" SET \"OriginIncarnation\" = lower(\"OriginIncarnation\")";
+                    await command.ExecuteNonQueryAsync(TestContext.Current.CancellationToken);
+                }
+
+                using var deadline = new CancellationTokenSource(TimeSpan.FromSeconds(5));
+                var thrown = await Record.ExceptionAsync(() => store.Read(r => r.LowestChanges(deadline.Token), CancellationToken.None));
+                Assert.False(thrown is OperationCanceledException, "the walk was still probing when the deadline of 5 s cancelled it");
+                var failed = Assert.IsType<InvalidOperationException>(thrown);
+                Assert.Contains("is not after it in the order of identifiers", failed.Message, StringComparison.Ordinal);
+            }
+        }
+        finally
+        {
+            SqliteConnection.ClearAllPools();
+            File.Delete(path);
+        }
     }
 
     private static Guid NewGuid(Random random)
