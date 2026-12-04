@@ -171,6 +171,24 @@ public sealed partial class LongWorkTests
             log.Statements.Count(s => s.StartsWith("DELETE FROM \"Change\"", StringComparison.Ordinal)));
     }
 
+    // (c) K-1 (the review's finding 2: a bound of int.MaxValue, the natural way to say "no bound", once
+    // overflowed the size of the read and made every pass throw): with it, B prunes as with the default.
+    [Fact]
+    public async Task A_bound_of_int_MaxValue_prunes_what_the_default_does()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair(e => e with { PruneTransactionRows = int.MaxValue });
+        await using var siteA = a;
+        await using var siteB = b;
+        (await a.Site.CreateProject(admin, "pmax", "P", Cancel)).AssertCommitted();
+        await Settle(a, b);
+        Advance(PastTheAge, a, b);
+        await Settle(a, b);
+
+        var pruned = (await b.Site.PruneChangeLog(Cancel)).Pruned;
+
+        Assert.NotEmpty(pruned);
+    }
+
     // (d) K-3 (pins that activity audit retention reads no receipt for each event, nor any event its
     // period cannot have passed for on the wall clock): with a period of ten days, the statements of a
     // pass with two activity events written a day ago are the statements of one with seven.
@@ -228,6 +246,28 @@ public sealed partial class LongWorkTests
         Advance(tick + tick, a);
         Assert.Equal(1, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
         Assert.Null(await a.Read(r => r.Find<AuditEventRow>(activity.Id, default)));
+    }
+
+    // (d) K-3 and K-2 (the review's finding 3: the tick itself): the period counts the age itself
+    // (RemovalAge.HasPassed), so an event whose latest wall reading is exactly now less the period is
+    // removed; a narrowed read that left that tick out would keep it.
+    [Fact]
+    public async Task An_activity_audit_event_is_removed_at_the_exact_tick_its_period_passes()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair(e => e with { ActivityAuditPeriod = TimeSpan.FromDays(10) });
+        await using var siteA = a;
+        await using var siteB = b;
+        await Settle(a, b);
+        var activity = (await a.Site.WriteAuditEvent(admin, AuditClass.Activity, "viewed", null, Cancel)).AssertCommitted();
+        var written = (await a.Read(r => r.Find<AuditEventRow>(activity.Id, default)))!;
+        var receipt = (await a.Read(r => r.Receipt(ReceiptKind.AuditEvent, ReceiptKeys.Audit(activity.Id), default)))!;
+        await Settle(a, b);
+        var latest = new[] { written.CreatedAt, receipt.StoredAt, DateTimeOffset.FromUnixTimeMilliseconds(written.Hlc.PhysicalMilliseconds) }.Max();
+        var untilPassed = latest + TimeSpan.FromDays(10) - a.Clock.GetUtcNow();
+        AssertSetup(untilPassed > TimeSpan.Zero, "the period not to have passed yet");
+        Advance(untilPassed, a);
+
+        Assert.Equal(1, (await a.Site.RunRetention(Cancel)).ActivityEventsRemoved);
     }
 
     // (e) The seed export (pins that the document is built once the read has ended): the read the export

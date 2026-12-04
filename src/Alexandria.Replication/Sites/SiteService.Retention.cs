@@ -170,7 +170,7 @@ public sealed partial class SiteService
             var after = Sequence.Zero;
             var last = Sequence.Zero;
             var more = false;
-            var batch = Math.Min(Batch, limit + 1);
+            var batch = limit >= Batch ? Batch : limit + 1;
             while (true)
             {
                 var rows = await writer.ChangesOfStream(stream, after, new Sequence(long.MaxValue), batch, cancellationToken);
