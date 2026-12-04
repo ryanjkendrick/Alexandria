@@ -912,6 +912,34 @@ it covers:
   (`reads-before-the-exclusion` and `script`); every test of a run with any change set carries a
   warning that names it and says whether the guard is on.
 
+**The guard on scans under the counter (P0-19, part 3).** A writer holds the counter for all of its
+work (decision 56), so every statement it sends after the counter's runs while every other writer at
+the site waits. The guard on a writer's order hands each of them to the database
+(`SiteDatabase.SentUnderTheCounter`), and as a PostgreSQL database is released each is planned by the
+server (`ScanGuard`): once in a process, as a generic plan with no parameter value bound (the statement
+is passed to a function in the server as text, since a client that sends it must bind every parameter
+and the plan then uses the values sent), with sequential scans disabled, so that an index is used
+wherever one can serve the statement's conditions, whatever the volume. A table that grows with the
+site's life (every table but those `ScanGuard.SmallTables` names) read by a sequential scan, by an index
+read whole with no limit above it, or by a many-column index whose first column the condition does not
+use (a skip scan, which reads the whole index when the first column has as many values as rows), has no
+index to serve it, and fails the release, and with it the test that sent it. The scans known and left
+are `ScanGuard.KnownScans`, each by its table and the columns of its condition, with its reason; a new
+scan fails the suite until it is given one. What it covers is what the guard on a writer's order covers,
+and only on PostgreSQL. The list, the plans at a million changes and the reasons are in
+`evidence/P0-19-scans-under-the-counter-2026-12-04.md`. The guard on ordering lets through, by their
+whole shape, the three statements of the walk that finds each stream's lowest sequence
+(`SqlOrderingGuard.IndexWalks`): they order identifiers only to step from one stream to the next in the
+index's own order, which no difference between the providers' orders can change.
+
+**The inventory of statements.** With `ALEXANDRIA_TEST_STATEMENT_INVENTORY` naming a directory, every
+product store records each distinct statement shape it sends (the text, every parameter named alike),
+by where it runs: under the counter, in a writer's transaction before it, in a consistent read, in
+another transaction or outside any; with how many times, and the product's frames on the stack the
+first time (an async method's callers above its last resumption are not on the stack, so the frames are
+the near end of the path). Each test process writes one JSON file there. It reads and changes nothing
+of what is sent, and a failure to write the file never reaches the statement.
+
 **Time.** The specification tests take about 127 minutes on one thread on PostgreSQL (measured on
 the review's run, Docker Desktop). With the admission above a run uses at most seven threads'
 worth of tests on a server of 100 connections, and otherwise as many as the runner's cores: about
