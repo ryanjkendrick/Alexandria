@@ -135,9 +135,10 @@ public sealed partial class SiteService
             }
 
             // The one transaction that asks for limits of its own (P0-19, part 3): a site being seeded
-            // has no other writer, so its long hold of the counter stalls nobody, and a seed of a large
-            // site takes minutes, with gaps longer than the idle limit while the rows are taken in. The
-            // load stays all or nothing; the wait for a lock keeps its limit.
+            // holds no counter and no incarnation, so no other writer of it gets past its own checks
+            // (on PostgreSQL there is no counter row to lock yet, and the load takes no exclusion), and a
+            // seed of a large site takes minutes, with long gaps while the rows are taken in. The load
+            // stays all or nothing; the wait for a lock keeps its limit.
             await writer.LiftStatementAndIdleLimits(cancellationToken);
             foreach (var row in seed.Rows.All())
             {

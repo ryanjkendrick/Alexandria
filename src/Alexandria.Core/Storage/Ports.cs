@@ -333,9 +333,14 @@ public interface ISiteWriter : ISiteReader
     /// <summary>
     /// Asks that the rest of this transaction run with no statement limit and no limit on its time idle
     /// inside the transaction, where the database has them (PostgreSQL's writer connections); the limit on
-    /// a wait for a lock stays. Only a seed load asks: it holds the counter of a site that nothing else
-    /// writes to, and a large seed takes minutes. Every other transaction keeps the writer's limits, and
-    /// the limits come back when this one ends, whether it commits or not.
+    /// a wait for a lock stays. Only a seed load asks, into a database that holds no counter yet: a site
+    /// with no counter has no incarnation, so no other writer of it gets past its own checks, and a large
+    /// seed takes minutes. (On PostgreSQL there is then no counter row to lock: the load takes no
+    /// exclusion, and two loads or an initialisation meet only at the commit.) Where the database holds a
+    /// counter the call is refused, by throwing. The limits come back when this transaction ends, whether
+    /// it commits or not; under the single committer, which runs several transactions in one database
+    /// transaction, they are put back as the part that asked commits, so the parts after it keep the
+    /// writer's limits.
     /// </summary>
     Task LiftStatementAndIdleLimits(CancellationToken cancellationToken);
 

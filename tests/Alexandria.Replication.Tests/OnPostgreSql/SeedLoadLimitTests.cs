@@ -9,7 +9,9 @@ namespace Alexandria.Replication.Tests.OnPostgreSql;
 // P0-19, part 3, item b: a seed load asks for its own limits through the writer's port, and gets no
 // statement limit and no idle limit for the rest of its transaction, with the limit on a wait for a
 // lock unchanged. Only the seed load asks: every other writer transaction runs with the writer's
-// limits, among them those that run later on the connection the load used.
+// limits, among them those that run later on the connection the load used. That the lift ends with the
+// transaction, and not with the session, is read on the load's own connection the moment it commits,
+// before the pool's reset could put the connection's settings back (the review's finding 7).
 public sealed class SeedLoadLimitTests
 {
     private const string Lifted = "set_config('statement_timeout'";
@@ -49,6 +51,10 @@ public sealed class SeedLoadLimitTests
         Assert.All(others, p => Assert.Equal(("30s", "30s"), (p.StatementLimit, p.IdleLimit)));
         var loadsConnection = load[0].Backend;
         Assert.Contains(others, p => p.Backend == loadsConnection && p.Sequence > load[^1].Sequence);
+
+        // On the same open connection, outside any transaction, as the load's commit returns.
+        var afterCommit = Assert.Single(probe.AfterCommit, c => c.Transaction == asked.Key);
+        Assert.Equal(("30s", "30s", "5s"), (afterCommit.StatementLimit, afterCommit.IdleLimit, afterCommit.LockLimit));
     }
 
     /// <summary>
@@ -56,11 +62,33 @@ public sealed class SeedLoadLimitTests
     /// as it is sent, by a statement of its own on the same connection that the store's interceptors
     /// do not see.
     /// </summary>
-    private sealed class LimitsProbe : DbCommandInterceptor
+    private sealed class LimitsProbe : DbCommandInterceptor, IDbTransactionInterceptor
     {
+        private readonly ConcurrentDictionary<DbConnection, string> _current = new();
         private long _sequence;
 
         public ConcurrentQueue<Probe> Probes { get; } = new();
+
+        /// <summary>The limits read on a connection as a writer transaction's commit returns, by that transaction.</summary>
+        public ConcurrentQueue<Probe> AfterCommit { get; } = new();
+
+        public async Task TransactionCommittedAsync(DbTransaction transaction, TransactionEndEventData eventData, CancellationToken cancellationToken = default)
+        {
+            if (eventData.Context?.Database is not { } database
+                || Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions.GetDbConnection(database) is not { State: System.Data.ConnectionState.Open } connection
+                || !_current.TryRemove(connection, out var committed))
+            {
+                return;
+            }
+
+            await using var probe = connection.CreateCommand();
+            probe.CommandText = "SELECT current_setting('statement_timeout'), current_setting('idle_in_transaction_session_timeout'), "
+                + "current_setting('lock_timeout'), pg_backend_pid()";
+            await using var reader = await probe.ExecuteReaderAsync(cancellationToken);
+            await reader.ReadAsync(cancellationToken);
+            AfterCommit.Enqueue(new Probe(
+                Interlocked.Increment(ref _sequence), committed, "(after the commit)", reader.GetString(0), reader.GetString(1), reader.GetString(2), reader.GetInt32(3)));
+        }
 
         public override async ValueTask<InterceptionResult<DbDataReader>> ReaderExecutingAsync(
             DbCommand command, CommandEventData eventData, InterceptionResult<DbDataReader> result, CancellationToken cancellationToken = default)
@@ -96,9 +124,11 @@ public sealed class SeedLoadLimitTests
                 + "current_setting('lock_timeout'), pg_backend_pid(), transaction_timestamp()::text";
             await using var reader = await probe.ExecuteReaderAsync(cancellationToken);
             await reader.ReadAsync(cancellationToken);
+            var named = $"{reader.GetInt32(3)} {reader.GetString(4)}";
+            _current[connection] = named;
             Probes.Enqueue(new Probe(
                 Interlocked.Increment(ref _sequence),
-                $"{reader.GetInt32(3)} {reader.GetString(4)}",
+                named,
                 command.CommandText,
                 reader.GetString(0),
                 reader.GetString(1),

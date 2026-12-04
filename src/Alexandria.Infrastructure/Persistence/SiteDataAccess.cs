@@ -502,18 +502,52 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     /// for the rest of the transaction (<c>set_config</c> with <c>is_local</c>, as <c>SET LOCAL</c>), so
     /// that the connection's own values return when it ends and a pooled connection hands on nothing.
     /// <c>lock_timeout</c> is not touched. Under the single committer, which runs several transactions in
-    /// one database transaction, the limits stay lifted for the rest of the batch once one that asked has
-    /// committed its part. On SQLite there are no such limits, and nothing is sent.
+    /// one database transaction, <see cref="PutBackLimits"/> sets them back as the part that asked commits.
+    /// On SQLite there are no such limits, and nothing is sent. On both, a database that holds a counter
+    /// is refused first: an empty site is the one state in which a seed load runs.
     /// </summary>
     public async Task LiftStatementAndIdleLimits(CancellationToken cancellationToken)
     {
+        if (await context.Set<SiteCounter>().AsNoTracking().AnyAsync(cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The statement and idle limits are lifted only for a seed load, into a database that holds no counter; this one holds one.");
+        }
+
         if (context.Database.IsNpgsql())
         {
             await context.Database.ExecuteSqlRawAsync(
                 "SELECT set_config('statement_timeout', '0', true), set_config('idle_in_transaction_session_timeout', '0', true)",
                 cancellationToken);
+            _limitsLifted = true;
         }
     }
+
+    /// <summary>
+    /// Sets the limits that <see cref="LiftStatementAndIdleLimits"/> lifted back to the connection's own,
+    /// for the rest of the database transaction (<c>SET LOCAL ... TO DEFAULT</c>, the value the connection
+    /// was opened with), when this writer lifted them: the single committer calls it as a part commits, so
+    /// that the parts after it in the same database transaction keep the writer's limits. A part rolled
+    /// back to its savepoint has its lift undone by the server; the call after a later part then only sets
+    /// the defaults again.
+    /// </summary>
+    internal async Task PutBackLimits(CancellationToken cancellationToken)
+    {
+        if (!_limitsLifted)
+        {
+            return;
+        }
+
+        await context.Database.ExecuteSqlRawAsync(
+            "SELECT set_config('statement_timeout', reset_val, true) FROM pg_settings WHERE name = 'statement_timeout'",
+            cancellationToken);
+        await context.Database.ExecuteSqlRawAsync(
+            "SELECT set_config('idle_in_transaction_session_timeout', reset_val, true) FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'",
+            cancellationToken);
+        _limitsLifted = false;
+    }
+
+    private bool _limitsLifted;
 
     /// <summary>
     /// Forgets the receipts of one kind named, one statement for each <see cref="KeysPerStatement"/> of
