@@ -77,9 +77,11 @@ try {
         if ($Only -ne '' -and ($Only.Split(',') -notcontains $name)) { continue }
         $patch = Join-Path $faults "$name.patch"
 
-        git apply --check $patch 2>&1 | Out-Null
-        if ($LASTEXITCODE -ne 0) {
-            Write-Host "::error::The fault $name no longer applies to the tree; update its patch."
+        # Inside another repository's working tree (an -Out under a checkout) git apply skips every path
+        # outside the current directory and still succeeds, so every fault would run unseeded: a skip fails.
+        $check = git apply --check -v $patch 2>&1 | Out-String
+        if ($LASTEXITCODE -ne 0 -or $check -match 'Skipped patch') {
+            Write-Host "::error::The fault $name does not apply to the tree (an -Out inside a repository skips it); update its patch or move -Out."
             $failed++
             continue
         }
