@@ -329,6 +329,17 @@ internal sealed partial class SiteLogic
             Store.AuditStored[audit.Origin] = (DateTimeOffset.FromUnixTimeMilliseconds(audit.Hlc.PhysicalMilliseconds), Now, RunTime); // K-2: rows that arrived in a seed count as stored at the import.
         }
 
+        // X-8 (round fourteen, F-36): what a flag reads of the rows the seed carries.
+        foreach (var (id, details) in seed.AuditDetails)
+        {
+            Store.AuditDetails[id] = details;
+        }
+
+        foreach (var (id, written) in seed.MessagesWritten)
+        {
+            Store.MessagesWritten[id] = written;
+        }
+
         Store.Mode = SiteMode.Maintenance;
         var refused = Adopt(peer, NewestOf(seed), true, seed.Exporter);
         if (refused is not null)

@@ -386,6 +386,18 @@ internal sealed class ReferenceStore
     /// <summary>N-2: the identifiers of the directory principals this site has held a creation of, kept apart from the change rows pruning folds away.</summary>
     public HashSet<EntityId> DirectoryPrincipals { get; private set; } = [];
 
+    /// <summary>
+    /// X-8, K-1 (round fourteen, F-36): the details of each audit event row whose change pruning has folded away, or which a seed delivered: a request's principal and
+    /// limits, a dismissal's conversation and request. The contract's view of an audit event does not show them, and a flag is computed from them (X-8).
+    /// </summary>
+    public Dictionary<EntityId, string> AuditDetails { get; private set; } = [];
+
+    /// <summary>
+    /// X-8, K-1 (round fourteen, F-36): for each message row whose change pruning has folded away, or which a seed delivered, its conversation and when it was written (the
+    /// origin's CreatedAt): whether a conversation falls within a request's period is read from its messages (X-8, decision 61).
+    /// </summary>
+    public Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; private set; } = [];
+
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
@@ -499,6 +511,8 @@ internal sealed class ReferenceStore
         AcknowledgedDegraded = AcknowledgedDegraded,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
+        AuditDetails = new(AuditDetails),
+        MessagesWritten = new(MessagesWritten),
         AuditStored = new(AuditStored),
         RemovedAudit = new(RemovedAudit),
         RemovedRows = new(RemovedRows),
@@ -567,6 +581,8 @@ internal sealed class ReferenceStore
         AcknowledgedDegraded = other.AcknowledgedDegraded;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
+        AuditDetails = other.AuditDetails;
+        MessagesWritten = other.MessagesWritten;
         AuditStored = other.AuditStored;
         RemovedAudit = other.RemovedAudit;
         RemovedRows = other.RemovedRows;

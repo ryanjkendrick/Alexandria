@@ -475,7 +475,7 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty); // D-1: it names an entity the site does not hold.
                 }
 
-                var times = ConversationTimes(Counted());
+                var times = ConversationTimes(Counted(), rows);
                 state.Targets = new Queue<EntityRef>(rows.Conversations.Values
                     .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
                     .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
@@ -625,27 +625,71 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// X-8, decision 61 (l39): the times a conversation falls within: when each of its messages was written (the origin's CreatedAt). Its creation is not one: a
-    /// conversation with no message falls within no period, and only a request without a period purges or flags it.
+    /// conversation with no message falls within no period, and only a request without a period purges or flags it. Round fourteen (F-36): read from the message rows
+    /// the site holds, whether or not their changes are still in the log (K-1) or ever were (a seed).
     /// </summary>
-    private static Dictionary<EntityId, List<DateTimeOffset>> ConversationTimes(IEnumerable<ChangeRecord> counted)
+    private Dictionary<EntityId, List<DateTimeOffset>> ConversationTimes(IEnumerable<ChangeRecord> counted, RegisterState rows)
     {
+        var written = HeldMessageTimes(counted);
         var times = new Dictionary<EntityId, List<DateTimeOffset>>();
-        foreach (var record in counted)
+        foreach (var message in rows.Messages.Values)
         {
-            var change = record.Envelope;
-            EntityId? conversation = change.EntityType == EntityKind.Message && !change.IsStub ? Payload.Reference(record.Body, "Conversation").Id : null;
-            if (conversation is { } id)
+            if (written.TryGetValue(message.Message.Id, out var at))
             {
-                if (!times.TryGetValue(id, out var list))
+                if (!times.TryGetValue(message.Conversation.Id, out var list))
                 {
-                    times[id] = list = [];
+                    times[message.Conversation.Id] = list = [];
                 }
 
-                list.Add(change.CreatedAt);
+                list.Add(at.WrittenAt);
             }
         }
 
         return times;
+    }
+
+    /// <summary>X-8 (round fourteen, F-36): each message's conversation and when it was written: from its change where the log holds it, else from what the site kept of the row.</summary>
+    private Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> HeldMessageTimes(IEnumerable<ChangeRecord> counted)
+    {
+        var written = new Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)>(Store.MessagesWritten);
+        foreach (var record in counted.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && !r.Envelope.IsStub))
+        {
+            written[record.Envelope.EntityId] = (Payload.Reference(record.Body, "Conversation").Id, record.Envelope.CreatedAt);
+        }
+
+        return written;
+    }
+
+    /// <summary>X-8 (round fourteen, F-36): each audit event's details: from its change where the log holds it, else from what the site kept of the row.</summary>
+    private Dictionary<EntityId, JsonObject> HeldAuditDetails(IEnumerable<ChangeRecord> counted)
+    {
+        var details = Store.AuditDetails.ToDictionary(e => e.Key, e => (JsonObject)JsonNode.Parse(e.Value)!);
+        foreach (var record in counted.Where(r => r.Envelope.EntityType == EntityKind.AuditEvent && r.Envelope.Operation == OperationKind.Create && !r.Envelope.IsStub))
+        {
+            details[record.Envelope.EntityId] = record.Body;
+        }
+
+        return details;
+    }
+
+    /// <summary>
+    /// K-1, X-8 (round fourteen, F-36): what a flag reads of a message or an audit event row is kept when pruning folds the row's change away, since the row stays: a flag
+    /// is computed from the rows and audit events the site holds, not from its log.
+    /// </summary>
+    private void KeepWhatFlagsRead(IEnumerable<ChangeRecord> pruned)
+    {
+        foreach (var record in pruned.Where(r => r.Envelope.Operation == OperationKind.Create && !r.Envelope.IsStub && r.Envelope.Payload is not null))
+        {
+            if (record.Envelope.EntityType == EntityKind.Message)
+            {
+                Store.MessagesWritten[record.Envelope.EntityId] = (Payload.Reference(record.Body, "Conversation").Id, record.Envelope.CreatedAt);
+            }
+            else if (record.Envelope.EntityType == EntityKind.AuditEvent
+                && Payload.Str(record.Body, "Action") is AuditActions.ConversationsOfExpunged or AuditActions.ConversationFlagDismissed)
+            {
+                Store.AuditDetails[record.Envelope.EntityId] = record.Envelope.Payload!;
+            }
+        }
     }
 
     private static bool WithinLimits(ConversationView conversation, ConversationKind? kind, DateTimeOffset? from, DateTimeOffset? to, Dictionary<EntityId, List<DateTimeOffset>> times) =>
@@ -660,24 +704,26 @@ internal sealed partial class SiteLogic
     /// </summary>
     public IReadOnlyList<FlaggedConversation> FlaggedNow()
     {
+        // X-8, round fourteen (F-36): a flag is computed from the rows and audit events the site holds, so pruning the log (K-1) changes no flag.
         var counted = Counted();
         var rows = Recomputation.Registers(counted, Store.BaseRows);
-        var times = ConversationTimes(counted);
+        var times = ConversationTimes(counted, rows);
+        var details = HeldAuditDetails(counted);
         var flagged = new List<FlaggedConversation>();
-        var audits = counted.Where(r => r.Envelope.EntityType == EntityKind.AuditEvent && !r.Envelope.IsStub).ToList();
-        foreach (var request in audits.Where(r => Payload.Str(r.Body, "Action") == AuditActions.ConversationsOfExpunged))
+        var audits = rows.AuditEvents.Values.Where(a => details.ContainsKey(a.AuditEvent.Id)).ToList();
+        var dismissals = audits.Where(a => a.Action == AuditActions.ConversationFlagDismissed).Select(a => details[a.AuditEvent.Id]).ToList();
+        foreach (var request in audits.Where(a => a.Action == AuditActions.ConversationsOfExpunged))
         {
-            var body = request.Body;
+            var body = details[request.AuditEvent.Id];
             var principal = Payload.Reference(body, "Principal");
             var kind = body["LimitKind"] is { } k ? Enum.Parse<ConversationKind>((string)k!) : (ConversationKind?)null;
             DateTimeOffset? from = body["From"] is { } f ? new DateTimeOffset((long)f!, TimeSpan.Zero) : null;
             DateTimeOffset? to = body["To"] is { } t ? new DateTimeOffset((long)t!, TimeSpan.Zero) : null;
-            var requestRef = request.Envelope.Entity;
-            foreach (var conversation in rows.Conversations.Values.Where(c => c.Owner == principal && c.CreatedHlc < request.Envelope.Hlc && WithinLimits(c, kind, from, to, times)))
+            var requestRef = request.AuditEvent;
+            foreach (var conversation in rows.Conversations.Values.Where(c => c.Owner == principal && c.CreatedHlc < request.Hlc && WithinLimits(c, kind, from, to, times)))
             {
-                var dismissed = audits.Any(a => Payload.Str(a.Body, "Action") == AuditActions.ConversationFlagDismissed
-                    && Payload.ReferenceOrNull(a.Body, "Conversation") == conversation.Conversation
-                    && Payload.ReferenceOrNull(a.Body, "Request") == requestRef);
+                var dismissed = dismissals.Any(d => Payload.ReferenceOrNull(d, "Conversation") == conversation.Conversation
+                    && Payload.ReferenceOrNull(d, "Request") == requestRef);
                 if (!dismissed)
                 {
                     flagged.Add(new FlaggedConversation(conversation.Conversation, requestRef));

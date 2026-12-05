@@ -262,6 +262,9 @@ internal sealed partial class SiteLogic
                 }
             }
 
+            // X-8 (round fourteen, F-36): what a flag reads of a message or audit event row is kept before the change it was read from is folded away.
+            KeepWhatFlagsRead(pruned);
+
             // K-3: the removals the rows still show are recorded before the changes that caused them are folded away.
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();

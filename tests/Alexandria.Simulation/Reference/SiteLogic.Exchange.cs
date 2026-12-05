@@ -66,6 +66,13 @@ internal sealed record SeedPayload(
     /// <summary>T-7: the creation time of the change at each cursor's watermark, which a seed's cursors carry.</summary>
     public IReadOnlyDictionary<OriginStream, DateTimeOffset> CreatedAt { get; init; } = new Dictionary<OriginStream, DateTimeOffset>();
 
+    /// <summary>X-8 (round fourteen, F-36): what a flag reads of the audit event rows the seed carries (their details), which the rows of the contract do not show.</summary>
+    public IReadOnlyDictionary<EntityId, string> AuditDetails { get; init; } = new Dictionary<EntityId, string>();
+
+    /// <summary>X-8 (round fourteen, F-36): what a flag reads of the message rows the seed carries (their conversation and when each was written).</summary>
+    public IReadOnlyDictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; init; } =
+        new Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)>();
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -550,9 +557,11 @@ internal sealed partial class SiteLogic
             }
         }
 
+        var counted = Counted();
+        var rows = Rows();
         return new SeedPayload(
             Site,
-            Rows(),
+            rows,
             new ValueMap<OriginStream, Sequence>(cursors),
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
@@ -561,6 +570,8 @@ internal sealed partial class SiteLogic
         {
             Last = Store.LastHlc,
             CreatedAt = created,
+            AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
+            MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
         };
     }
 
