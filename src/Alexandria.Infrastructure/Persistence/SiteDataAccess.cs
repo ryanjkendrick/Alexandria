@@ -44,13 +44,56 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             .ToListAsync(cancellationToken);
     }
 
+    /// <summary>
+    /// Steps through the index on the stream's coordinates (origin, incarnation, sequence) from one stream to the
+    /// next: the first row of the index, then the first row of the same origin with a greater incarnation, or
+    /// failing that the first row of a greater origin. Each step is one probe of the index, and the row it finds
+    /// is the next stream's lowest; so the cost is a probe for each stream and each origin, where grouping the
+    /// whole log read every entry of the index (P0-19, part 3: under the counter in the responder's handshake;
+    /// the puller's request, pruning, the report and the incarnation answer read it outside the counter).
+    /// Both providers keep identifiers, as the product writes them, in the rules' order (<c>GuidOrder</c>):
+    /// PostgreSQL compares a uuid's bytes in RFC 9562 order, and SQLite compares the upper-case canonical text the
+    /// product stores, which orders the same. So each step meets a stream after the last in that order, and the
+    /// walk checks it: a step that does not advance (an identifier stored in another text form on SQLite compares
+    /// after its own value as bound, and would be met again for ever) fails at once rather than walking without
+    /// end. What the walk returns, the set of streams, asks no rule's question of the order (P0-19, part 3).
+    /// </summary>
     public async Task<IReadOnlyDictionary<OriginStream, Sequence>> LowestChanges(CancellationToken cancellationToken)
     {
-        var lowest = await context.Set<ChangeRow>().AsNoTracking()
-            .GroupBy(c => new { c.OriginSite, c.OriginIncarnation })
-            .Select(g => new { g.Key.OriginSite, g.Key.OriginIncarnation, Lowest = g.Min(c => c.Sequence) })
-            .ToListAsync(cancellationToken);
-        return lowest.ToDictionary(l => new OriginStream(l.OriginSite, l.OriginIncarnation), l => l.Lowest);
+        var changes = context.Set<ChangeRow>().AsNoTracking();
+        var lowest = new Dictionary<OriginStream, Sequence>();
+        OriginStream? last = null;
+        var row = await changes
+            .OrderBy(c => c.OriginSite).ThenBy(c => c.OriginIncarnation).ThenBy(c => c.Sequence)
+            .Select(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence })
+            .FirstOrDefaultAsync(cancellationToken);
+        while (row is not null)
+        {
+            var stream = new OriginStream(row.OriginSite, row.OriginIncarnation);
+            if (last is { } previous && stream.CompareTo(previous) <= 0)
+            {
+                throw new InvalidOperationException(
+                    $"The walk of the change log's index for each stream's lowest sequence stepped from stream {previous} to stream {stream}, "
+                    + "which is not after it in the order of identifiers (GuidOrder): the database orders a stored identifier otherwise "
+                    + "than the product writes it.");
+            }
+
+            lowest[stream] = row.Sequence;
+            last = stream;
+            var (site, incarnation) = (row.OriginSite, row.OriginIncarnation);
+            row = await changes
+                .Where(c => c.OriginSite == site && c.OriginIncarnation > incarnation)
+                .OrderBy(c => c.OriginIncarnation).ThenBy(c => c.Sequence)
+                .Select(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence })
+                .FirstOrDefaultAsync(cancellationToken)
+                ?? await changes
+                    .Where(c => c.OriginSite > site)
+                    .OrderBy(c => c.OriginSite).ThenBy(c => c.OriginIncarnation).ThenBy(c => c.Sequence)
+                    .Select(c => new { c.OriginSite, c.OriginIncarnation, c.Sequence })
+                    .FirstOrDefaultAsync(cancellationToken);
+        }
+
+        return lowest;
     }
 
     public async Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken)

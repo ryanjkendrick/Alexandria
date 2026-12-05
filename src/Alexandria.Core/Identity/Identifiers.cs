@@ -45,6 +45,14 @@ public readonly record struct IncarnationId(Guid Value) : IComparable<Incarnatio
 
     public int CompareTo(IncarnationId other) => GuidOrder.Compare(Value, other.Value);
 
+    public static bool operator <(IncarnationId left, IncarnationId right) => left.CompareTo(right) < 0;
+
+    public static bool operator >(IncarnationId left, IncarnationId right) => left.CompareTo(right) > 0;
+
+    public static bool operator <=(IncarnationId left, IncarnationId right) => left.CompareTo(right) <= 0;
+
+    public static bool operator >=(IncarnationId left, IncarnationId right) => left.CompareTo(right) >= 0;
+
     public override string ToString() => Value.ToString("D");
 }
 

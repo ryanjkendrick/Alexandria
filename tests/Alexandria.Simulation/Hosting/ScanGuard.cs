@@ -56,14 +56,6 @@ public static partial class ScanGuard
     public static IReadOnlyList<KnownScan> KnownScans { get; } =
     [
         Entry(
-            """SELECT c."OriginSiteId" AS "OriginSite", c."OriginIncarnation", min(c."Sequence") AS "Lowest" FROM "Change" AS c GROUP BY c."OriginSiteId", c."OriginIncarnation" """,
-            "Change", [],
-            "The lowest sequence of every stream (LowestChanges) groups the whole change log; under the counter in the responder's handshake. "
-                + "It already reads only the index on the stream's coordinates; a query for each stream, sorted and limited to one row, would make "
-                + "it a few index probes. That is a change of the query, not an index.",
-            "Parallel Index Only Scan of the whole unique index, 1,000,605 entries, 357 to 533 ms.",
-            "P0-19, part 3: replaced by a walk of the index in the product."),
-        Entry(
             """SELECT c."Id", c."ActorId", c."BlobHashes", c."CreatedAt", c."Dependencies", c."Disposition", c."EntityId", c."EntityType", c."Hlc", c."IsStub", c."Operation", c."OriginIncarnation", c."OriginSiteId", c."Payload", c."PurgeRoot", c."PurgeScope", c."PurgedRevision", c."RemovalVersion", c."RevisionGraph", c."Sequence", c."StoredAt", c."StoredRunTime" FROM "Change" AS c WHERE c."PurgeScope" LIKE @p""",
             "Change", ["PurgeScope"],
             "The change log by a purge's scope (ChangesInScope), in every purge, is a substring match on JSON text. No ordinary index serves "

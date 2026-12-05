@@ -28,7 +28,10 @@ public interface ISiteReader
     Task<IReadOnlyList<ChangeRow>> ChangesOfStream(
         OriginStream stream, Sequence after, Sequence through, int limit, CancellationToken cancellationToken);
 
-    /// <summary>For every stream of which this site holds change rows, the lowest sequence it holds, in one query.</summary>
+    /// <summary>
+    /// For every stream of which this site holds change rows, the lowest sequence it holds: one probe of the
+    /// index on the stream's coordinates for each stream and each origin, never a read of the whole log.
+    /// </summary>
     Task<IReadOnlyDictionary<OriginStream, Sequence>> LowestChanges(CancellationToken cancellationToken);
 
     Task<IReadOnlyList<ReplicationPeerRow>> Peers(CancellationToken cancellationToken);

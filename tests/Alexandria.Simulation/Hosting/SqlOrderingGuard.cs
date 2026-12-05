@@ -58,11 +58,12 @@ public static partial class SqlOrderingGuard
 
     /// <summary>
     /// The statements that order identifiers only to step through an index from one distinct key to the next,
-    /// each with its reason. What such a walk returns is the set of distinct keys, which is the same whatever
-    /// order the database keeps identifiers in, since each step uses the order the index itself is kept in;
-    /// so the difference between the providers' orders, which this guard is for, cannot change it. Each is
-    /// named by its whole shape (its text with every parameter named alike), so that no other statement is let
-    /// through.
+    /// each with its reason. What such a walk returns is the set of distinct keys, which asks no rule's
+    /// question of the order of identifiers: no rule's outcome depends on the order in which the walk meets
+    /// them. Both providers keep identifiers, as the product writes them, in the rules' order (GuidOrder:
+    /// PostgreSQL's uuid by its bytes, SQLite's upper-case canonical text, which orders the same), and the
+    /// walk checks each step against that order and fails if one does not advance. Each is named by its
+    /// whole shape (its text with every parameter named alike), so that no other statement is let through.
     /// </summary>
     public static IReadOnlyDictionary<string, string> IndexWalks { get; } = new Dictionary<string, string>(StringComparer.Ordinal)
     {
