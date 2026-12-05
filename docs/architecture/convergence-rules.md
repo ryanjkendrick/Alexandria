@@ -309,9 +309,15 @@ arrived (K-1): a responder that needs what its puller has pruned learns it from 
 request, and need not wait until a pull of its own is answered. A restore whose peer has pruned,
 since the check at its adoption, what its replay still needs stops at that check and is seeded; it
 does not replay for good. The check is made at every handshake and the restore stops at the
-handshake that shows it, not when it is next completed. Where the same handshake shows the instance
-retired, pruned history is the end that is shown, since a seed answers both; the retirement is
-reported beside it. It is not forwarding between three live sites, which is out of scope.
+handshake that shows it, not when it is next completed. It stops only for what its replay still
+needs: a stream still below its mark, or any stream while the mark is pending; what the peer has
+pruned above the mark stops nothing. A mark is what the peer's current incarnation reports, and it
+falls with that report: where the peer, seeded since, reports less of a retired stream than the mark
+asks for, or no longer reports a stream of its own at all, the mark is what it now reports, since
+the changes above it existed only at the peer's lost instance and no exchange can bring them. Where
+the same handshake shows the instance retired, pruned history is the end that is shown, since a seed
+answers both; the retirement is reported beside it. It is not forwarding between three live sites,
+which is out of scope.
 
 **I-8. A retired instance fences itself.** A running instance that learns its incarnation is retired
 stops writing changes of its own and raises an alert, which stands while it is fenced, and that is
@@ -611,7 +617,12 @@ it.
 
 A change buffered for a missing dependency is judged again when what it waits for arrives, in the
 batch that brings it and not only at the next exchange, so that the applied watermark is held back
-no longer than the wait itself.
+no longer than the wait itself. It is judged at the end of the transaction that brings what it waits
+for: after every change of the batch, or of the part of a batch that a purge bounds (X-4), and not
+in the middle, so that what waited does not go ahead of changes that arrived in the same batch. An
+embedding set that waits for a generation is judged then too. A site that judges its buffer again
+takes the buffered changes in the order a pull takes them, by site, then incarnation, then sequence,
+and never one before a change it depends on.
 
 The applied watermark of a stream is recomputed in the transaction in which a change of it enters
 the buffer, leaves it or changes its reason there, since the reason decides whether the change holds
@@ -859,7 +870,10 @@ so, so that nothing created in or moved into the project at that site meanwhile 
 page that the other site moved out of the project meanwhile was named, and is purged at both. An
 item that reaches a purged project afterwards was not named and is orphaned at both sites (X-2). An
 expunge of a project already purged purges the content orphaned in it at the issuing site, as it
-purges the content a project holds. An expunge reports its purges in the order of their changes.
+purges the content a project holds. An expunge reports its purges in the order of their changes. A
+received batch that holds a purge is applied as the changes before it, then the purge alone, then
+the rest, each in its own transaction, so a failure part-way rolls back only to the last purge's
+boundary and what was applied before it stays.
 
 **X-5. What a purge removes.** The entity's rows, its revisions or versions with any stub rows among
 them (X-6), attachments and label assignments, the memberships, model policy and policy entries of a
@@ -1019,10 +1033,11 @@ site id). The loser's chunks are replaced, embeddings derived from them are disc
 names the source. The alert stands while that generation is the lexically active one of its source,
 and is read from what the site holds and not from the log, so pruning the changes does not end it; a
 newer generation, which is the remedy (G-8), ends it. A publication that is applied stores the
-chunks it carries, whatever the generation's rank and whatever the state of its source; only
-collection removes them (G-6), so a site that has applied a publication holds its chunks at step 6
-of D-4. With equal output hashes the same publication wins: the recorded publisher and coordinates
-follow it, and change only when the later publication is the winner (D-7, N-3).
+chunks it carries, whatever the generation's rank and whatever the state of its source, and one that
+is superseded stores none (D-7); only collection removes them (G-6), so a site that has applied a
+publication holds its chunks at step 6 of D-4. With equal output hashes the same publication wins:
+the recorded publisher and coordinates follow it, and change only when the later publication is the
+winner (D-7, N-3).
 
 **G-4. One vector per chunk and space, chosen by origin.** If two sites embed the same chunk in the
 same space from the winning text, the row from the origin site of the source wins, ties by lowest
@@ -1121,10 +1136,12 @@ asked, has not supplied them, the source has no active generation of that identi
 it, and the remedy is the one G-3 already calls for: the extraction difference is fixed and the
 tool-chain version raised, which gives a new generation identifier that every site derives afresh.
 Until then a cut-over waits for the source as for any embeddable one (G-5), and the alert is what
-tells an administrator why. A site never holds chunks of one text under a row that records another,
-and never applies vectors to chunks it does not hold (D-4). None of this overrides G-3: the origin
-site of a source publishes its own derivation even when a row from another site is already there,
-its publication replaces that one, and it stores its chunks under the hash the row then records.
+tells an administrator why. The alert stands only while that generation is the lexically active one
+of its source: a newer generation, which is the remedy, ends it, as it ends the alert of G-3. A site
+never holds chunks of one text under a row that records another, and never applies vectors to chunks
+it does not hold (D-4). None of this overrides G-3: the origin site of a source publishes its own
+derivation even when a row from another site is already there, its publication replaces that one,
+and it stores its chunks under the hash the row then records.
 
 ## Retention and removal
 
@@ -1195,7 +1212,10 @@ K-3, G-6), the minimum age must have passed on both of these:
   commits, whether it found anything to do or nothing, and so does each step of an exchange that
   records anything, a refusal included; a write that is not refused but keeps nothing stores the
   counter in a transaction of its own. A refused write stores nothing, nor does a read served to a
-  peer, nor an instance that has adopted no incarnation.
+  peer, nor an instance that has adopted no incarnation. A responder that refuses a request as
+  deregistered or as not registered records nothing and stores nothing, wherever in its handling the
+  refusal is found; the puller that is refused records the refusal and stores the counter. A refusal
+  by rule version records the caller's rule versions (P-9) and so stores it.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -1241,19 +1261,23 @@ wrote from then on would reach nobody: unlike a peer under I-8, the deregisterin
 more from it. That fence is not the retirement of I-8: the site's incarnation is not retired and
 nothing it wrote is above a fence. An instance that is retired as well reports both conditions: the
 alert of the refusal stands for as long as the peer's last answer was that refusal, whatever else
-refuses its writes. It lifts when the peer has registered the site again and an exchange with that
-peer completes; the site then writes again under the same incarnation, and what it wrote before is
-pulled if the pruned-history check still passes. A seed load or a restore whose read-only
-incarnation call meets this refusal treats the peer, for the load, as one it cannot reach (I-6), and
-is fenced by the refusal from the moment it opens, until it is registered again and an exchange
-completes. The other way round, a restore or a seed load asks nothing of a peer that its own loaded
-rows hold deregistered, and takes no mark from its answer: what the loaded rows themselves hold of a
-stream is its mark still (I-7), and is reached at once. For the load that site is not a peer, since
-the loaded site will pull nothing from it and a mark taken from its answer could never be reached. A
-site so left with no peer restores as a site with no peer does. A site that holds no peer row at all
-is not so left: it asks the peer its restore was pointed at, and while that peer is out of reach its
-mark is pending (I-6). Registering a peer makes it enabled. A site with no peer has no
-acknowledgement to wait for, and only the age conditions apply.
+refuses its writes. The fence is kept apart from the alert: a later answer of another kind ends the
+alert and lifts nothing, and only a completed exchange answered by the peer's current incarnation
+lifts the fence; an old instance's answer does not. It lifts when the peer has registered the site
+again and an exchange with that peer completes; the site then writes again under the same
+incarnation, and what it wrote before is pulled if the pruned-history check still passes. A seed
+load or a restore whose read-only incarnation call meets this refusal treats the peer, for the load,
+as one it cannot reach (I-6), and is fenced by the refusal from the moment it opens, until it is
+registered again and an exchange completes. The other way round, a restore or a seed load asks
+nothing of a peer that its own loaded rows hold deregistered, and takes no mark from its answer:
+what the loaded rows themselves hold of a stream is its mark still (I-7), and is reached at once.
+For the load that site is not a peer, since the loaded site will pull nothing from it and a mark
+taken from its answer could never be reached. A site so left with no peer restores as a site with no
+peer does. A site that holds no peer row at all is not so left: it asks the peer its restore was
+pointed at, and while that peer is out of reach its mark is pending (I-6). When that peer answers,
+at a completion or in an exchange, the restore takes its mark from the answer and goes on as any
+restore does. Registering a peer makes it enabled. A site with no peer has no acknowledgement to
+wait for, and only the age conditions apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
