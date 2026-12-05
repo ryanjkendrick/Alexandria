@@ -141,7 +141,7 @@ public sealed record OracleOptions
 /// model in lockstep, and checks the three comparisons and the invariants after every step where
 /// they are defined.
 /// </summary>
-public static class Oracle
+public static partial class Oracle
 {
     public static async Task<RunReport> Run(History history, OracleOptions? options = null)
     {
@@ -176,7 +176,7 @@ public static class Oracle
     }
 
     /// <summary>The two worlds stepping together.</summary>
-    private sealed class Lockstep(WorldRun product, WorldRun? model, OracleOptions options, RunReport report)
+    private sealed partial class Lockstep(WorldRun product, WorldRun? model, OracleOptions options, RunReport report)
     {
         private readonly Pairing _pairing = new();
         private readonly HashSet<string> _orderOpen = new(StringComparer.Ordinal);
@@ -327,6 +327,11 @@ public static class Oracle
                     _cross = false;
                     _stepCompared = false;
                     report.CrossStopped ??= $"step {step.Id} (a race outcome the model did not produce)";
+                    if (options.Trace)
+                    {
+                        await TraceStep(step, p.Outcome, m.Outcome);
+                    }
+
                     return false;
                 }
 
@@ -618,8 +623,17 @@ public static class Oracle
         private static string RaceText(RaceOutcome race, Names names) =>
             string.Join(" | ", race.Runs.Select(r => RunText(r, names)));
 
+        /// <summary>
+        /// One repetition's two outcomes as one text, for the search of R1: the lines as a multiset, places dropped,
+        /// since the purges of an expunge of several entities follow identifiers each world mints as its own (X-4,
+        /// finding 112). The comparison that follows, once the identifiers are paired, holds the order.
+        /// </summary>
         private static string RunText(RaceOutcomeRun run, Names names) =>
-            string.Join(" ; ", Canon.Lines(run.First, names, "first").Concat(Canon.Lines(run.Second, names, "second")));
+            string.Join(" ; ", Canon.Lines(run.First, names, "first").Concat(Canon.Lines(run.Second, names, "second"))
+                .Select(l => Place().Replace(l, "[]")).Order(StringComparer.Ordinal));
+
+        [System.Text.RegularExpressions.GeneratedRegex(@"\[\d+\]")]
+        private static partial System.Text.RegularExpressions.Regex Place();
 
         /// <summary>The most schedules tried for the model's race of one step (R1).</summary>
         public const int MaxRaceSchedules = 24;
@@ -661,6 +675,11 @@ public static class Oracle
                         }
 
                         var outcome = await Race(world, race, [candidate], record: false);
+                        if (options.Trace && outcome.Outcome is RaceOutcome tried)
+                        {
+                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  model repetition {repetition} with seed {candidate}, schedule {tried.Runs[0].Schedule}: {RunText(tried.Runs[0], _pairing.Model)}");
+                        }
+
                         if (outcome.Outcome is RaceOutcome { Runs.Count: 1 } one && one.Runs[0] is var run && RunText(run, _pairing.Model) == wanted)
                         {
                             chosen.Add(candidate);
@@ -790,7 +809,7 @@ public static class Oracle
                     && type.GetProperty("Refusal")!.GetValue(each) is Refusal refusal && type.GetProperty("Hlc")!.GetValue(each) is Hlc hlc)
                 {
                     Add(new Finding("invariant", $"{world.Implementation} a refused write shows an HLC", step,
-                        $"refused {refusal.Kind}{(refusal.ReadOnlyReason is { } why ? "/" + why : string.Empty)} with Hlc {Canon.Render(hlc, Names.Identity)} and {((System.Collections.ICollection)type.GetProperty("Changes")!.GetValue(each)!).Count} change(s)"));
+                        $"refused {refusal.Kind}{(refusal.ReadOnlyReason is { } why ? "/" + why : string.Empty)} with Hlc {Canon.Render(hlc, Names.Identity)} and {((System.Collections.IEnumerable)type.GetProperty("Changes")!.GetValue(each)!).Cast<object>().Count()} change(s)"));
                 }
             }
         }
