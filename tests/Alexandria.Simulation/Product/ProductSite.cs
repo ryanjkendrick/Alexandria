@@ -133,12 +133,13 @@ public sealed class ProductSite : ISiteProduct
     public static SiteDatabaseSettings SettingsOf(SiteDatabase database, bool checkWriterOrder = true)
     {
         ArgumentNullException.ThrowIfNull(database);
-        var settings = new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString)
+        var provider = ProductSiteHost.ProviderOf(database);
+        var settings = new SiteDatabaseSettings(provider, database.ConnectionString)
         {
             // A change a run makes from test code comes first, as a change to the product would.
             Interceptors = checkWriterOrder && Mutations.ChecksWriterOrder
-                ? [.. Mutations.ForThisRun(), new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors]
-                : [.. Mutations.ForThisRun(), new StatementRecorder(database)],
+                ? [.. Mutations.ForThisRun(), new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors, .. StatementInventory.For(provider)]
+                : [.. Mutations.ForThisRun(), new StatementRecorder(database), .. StatementInventory.For(provider)],
         };
         if (settings.Provider == SiteDatabaseProviders.PostgreSql)
         {

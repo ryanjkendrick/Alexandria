@@ -79,6 +79,19 @@ public abstract class SiteDatabase : IAsyncDisposable
     {
     }
 
+    /// <summary>
+    /// Records a statement a writer's transaction sent after the one that takes the counter, so while every other
+    /// writer at the site waits (P0-19, part 3). The PostgreSQL provider asks the server how it would run each as
+    /// the database is disposed, and fails the disposal with every one that scans a growing table that no index
+    /// serves (<see cref="ScanGuard"/>); the SQLite provider keeps nothing.
+    /// </summary>
+    public virtual void SentUnderTheCounter(string statement)
+    {
+    }
+
+    /// <summary>The distinct statements recorded by <see cref="SentUnderTheCounter"/> so far; none on SQLite.</summary>
+    public virtual IReadOnlyCollection<string> StatementsUnderTheCounter => [];
+
     public override string ToString() => Provider;
 }
 

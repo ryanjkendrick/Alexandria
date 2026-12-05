@@ -424,7 +424,8 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         /// the next new database. A database that cannot be emptied is not used again; a later run drops it.
         /// What the check found is thrown after the database is freed.
         /// </summary>
-        public async Task Release(string name, object owner, IReadOnlyCollection<string> statements, IReadOnlyCollection<string> beforeTheCounter)
+        public async Task Release(
+            string name, object owner, IReadOnlyCollection<string> statements, IReadOnlyCollection<string> beforeTheCounter, IReadOnlyCollection<string> underTheCounter)
         {
             _inUse.TryRemove(name, out _);
             _databases.TryRemove(name, out _);
@@ -433,11 +434,13 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                 await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
                 await Execute($"ALTER DATABASE {Quoted(name)} RESET ALL");
                 IReadOnlyList<string> offences;
+                IReadOnlyList<string> scans;
                 var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = name, Pooling = false };
                 await using (var session = new NpgsqlConnection(connection.ConnectionString))
                 {
                     await session.OpenAsync();
                     offences = statements.Count == 0 ? [] : SqlOrderingGuard.Offences(statements, await ColumnTypes(session));
+                    scans = underTheCounter.Count == 0 ? [] : await ScanGuard.Offences(underTheCounter, session);
                     await using var command = new NpgsqlCommand(
                         """
                         DO $$
@@ -466,6 +469,15 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                         "A statement sent to a site's database orders, or compares by size, a column whose order is not the "
                         + "model's on both databases (P0-19, part 1, item 5):" + Environment.NewLine
                         + string.Join(Environment.NewLine, offences.Distinct(StringComparer.Ordinal)));
+                }
+
+                if (scans.Count > 0)
+                {
+                    throw new InvalidOperationException(
+                        "A writer's transaction read a table that grows with the site's life by scanning it, while it held the "
+                        + "counter and every other writer at the site waited, and no index of the model serves the statement "
+                        + "(P0-19, part 3; ScanGuard):" + Environment.NewLine
+                        + string.Join(Environment.NewLine, scans.Distinct(StringComparer.Ordinal)));
                 }
 
                 if (beforeTheCounter.Count > 0)
@@ -824,6 +836,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         private readonly ConcurrentDictionary<string, byte> _clients = new(StringComparer.Ordinal) { [connectionString] = 0 };
         private readonly ConcurrentDictionary<string, byte> _statements = new(StringComparer.Ordinal);
         private readonly ConcurrentDictionary<string, byte> _beforeTheCounter = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, byte> _underTheCounter = new(StringComparer.Ordinal);
         private int _disposed;
         private string? _takenBack;
         private long _lastActivity = DateTime.UtcNow.Ticks;
@@ -861,6 +874,14 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             ArgumentNullException.ThrowIfNull(statement);
             _beforeTheCounter.TryAdd(statement, 0);
         }
+
+        public override void SentUnderTheCounter(string statement)
+        {
+            ArgumentNullException.ThrowIfNull(statement);
+            _underTheCounter.TryAdd(statement, 0);
+        }
+
+        public override IReadOnlyCollection<string> StatementsUnderTheCounter => [.. _underTheCounter.Keys];
 
         /// <summary>Closes the idle connections of every pool a client named; one in use is closed when it is returned.</summary>
         public void CloseIdleConnections()
@@ -915,7 +936,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         private async Task ReleaseNow()
         {
             CloseIdleConnections();
-            await Server.Release(DatabaseName, Owner, [.. _statements.Keys], [.. _beforeTheCounter.Keys]);
+            await Server.Release(DatabaseName, Owner, [.. _statements.Keys], [.. _beforeTheCounter.Keys], [.. _underTheCounter.Keys]);
         }
 
         public override string ToString() => $"{Provider} {DatabaseName}";
