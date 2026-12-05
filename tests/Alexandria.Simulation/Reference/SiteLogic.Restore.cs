@@ -376,7 +376,7 @@ internal sealed partial class SiteLogic
 
         if (!restore.Rejoin)
         {
-            // I-6, I-7: an isolated restore asks no peer and captures no high-water mark; it opens isolated, also when completed.
+            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; it opens isolated, also when completed.
             Store.HighWaterMark.Clear();
             Store.HwmUnknown = false;
             Store.IsolatedRestore = true;
