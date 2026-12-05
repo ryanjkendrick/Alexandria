@@ -341,7 +341,8 @@ public sealed partial class SiteService
     /// with its alert, since anything it wrote would reach nobody (K-4). That fence is not the
     /// retirement of I-8: the next completed exchange with the peer, which the peer allows only once
     /// it has registered this site again, clears the record and lifts it, and the site writes on
-    /// under the same incarnation.
+    /// under the same incarnation. A site that holds no row for the peer records the deregistered
+    /// refusal on its state, with the same fence and alert (decision 61, the fuzzer's l59).
     /// </summary>
     private async Task<ExchangeOutcome> Refused(SiteId peer, RefusedAnswer refused, CancellationToken cancellationToken)
     {
@@ -354,9 +355,7 @@ public sealed partial class SiteService
         };
         if (error is { } recorded)
         {
-            await _transactions.Run(
-                new PeerUpdate(peer, p => p with { LastError = recorded, FencedAsDeregistered = p.FencedAsDeregistered || recorded == PeerError.Deregistered }),
-                cancellationToken);
+            await _transactions.Run(new RefusalRecord(peer, recorded), cancellationToken);
         }
 
         return outcome;
@@ -421,11 +420,18 @@ public sealed partial class SiteService
             {
                 // P-9's refusal merges nothing: the answer's versions are kept or not by what this
                 // site knows now, as any report of the peer.
-                if (row is not null && await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
+                if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
                 {
-                    await writer.Put(
-                        row with { LastError = PeerError.RuleVersion, LastReportedRuleVersion = answer.Rules.Current, LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible },
-                        cancellationToken);
+                    if (row is not null)
+                    {
+                        await writer.Put(
+                            row with { LastError = PeerError.RuleVersion, LastReportedRuleVersion = answer.Rules.Current, LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible },
+                            cancellationToken);
+                    }
+                    else
+                    {
+                        await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
+                    }
                 }
 
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
@@ -462,6 +468,11 @@ public sealed partial class SiteService
             }
             if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
             {
+                if (row is null)
+                {
+                    await RecordAnswerWithoutPeerRow(writer, completed: true, cancellationToken);
+                }
+
                 await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
             }
 
@@ -481,6 +492,31 @@ public sealed partial class SiteService
                     PullerFenced = pullerFenced,
                 },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// K-4 for a site that holds no row for the peer (decision 61, the fuzzer's l59): an answer of
+        /// the peer's current incarnation other than the deregistered refusal ends the alert of that
+        /// refusal, and a completed exchange also lifts its fence, as they do on a peer row.
+        /// </summary>
+        private static async Task RecordAnswerWithoutPeerRow(ISiteWriter writer, bool completed, CancellationToken cancellationToken)
+        {
+            if (await writer.State(cancellationToken) is not { } state)
+            {
+                return;
+            }
+
+            var next = state with
+            {
+                LastAnsweredDeregisteredWithoutPeerRow = false,
+                FencedAsDeregisteredWithoutPeerRow = state.FencedAsDeregisteredWithoutPeerRow && !completed,
+            };
+            if (next != state)
+            {
+                // Flushed, so that the steps of the handshake that read the state after it see it.
+                await writer.Put(next, cancellationToken);
+                await writer.Flush(cancellationToken);
+            }
         }
 
         /// <summary>
@@ -605,21 +641,40 @@ public sealed partial class SiteService
     }
 
     /// <summary>A transaction that rewrites one peer row, if this site holds it.</summary>
-    private sealed class PeerUpdate(SiteId peer, Func<ReplicationPeerRow, ReplicationPeerRow> update) : ISiteTransaction<bool>
+    /// <summary>
+    /// A refusal recorded by the puller, under the exclusion: on the peer row where it is held; where
+    /// it is not, only a refusal as deregistered is kept, on the state, and any other refusal ends
+    /// the alert of one (K-4; decision 61, the fuzzer's l59).
+    /// </summary>
+    private sealed class RefusalRecord(SiteId peer, PeerError error) : ISiteTransaction<bool>
     {
         public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            // An exchange commits each of its steps and stores the counter (K-2; decision 58): with no
-            // peer row there is nothing to record, and the step still ends.
-            if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is not { } row)
+            var deregistered = error == PeerError.Deregistered;
+            if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
             {
-                return TransactionEnd<bool>.Committed(false, null);
+                await writer.Put(row with { LastError = error, FencedAsDeregistered = row.FencedAsDeregistered || deregistered }, cancellationToken);
+                return TransactionEnd<bool>.Committed(true, null);
             }
 
-            await writer.Put(update(row), cancellationToken);
-            return TransactionEnd<bool>.Committed(true, null);
+            // An exchange commits each of its steps and stores the counter (K-2; decision 58), with
+            // or without anything to record.
+            if (await writer.State(cancellationToken) is { } state)
+            {
+                var next = state with
+                {
+                    FencedAsDeregisteredWithoutPeerRow = state.FencedAsDeregisteredWithoutPeerRow || deregistered,
+                    LastAnsweredDeregisteredWithoutPeerRow = deregistered,
+                };
+                if (next != state)
+                {
+                    await writer.Put(next, cancellationToken);
+                }
+            }
+
+            return TransactionEnd<bool>.Committed(false, null);
         }
     }
 

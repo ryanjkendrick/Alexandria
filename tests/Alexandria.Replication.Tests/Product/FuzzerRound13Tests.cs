@@ -201,6 +201,91 @@ public sealed class FuzzerRound13Tests
         Assert.Equal((await w.Replication(a3)).Cursors.Keys.Append(current).Distinct().Order(), record.ObservedWatermarks.Keys.Order());
     }
 
+    // l59 (K-4; decision 61): a site that receives the refusal as deregistered fences itself
+    // read-only and raises the alert, whether or not it holds a row for the site that refused it. In
+    // a world whose sites did not register each other, A holds no row for B, and B deregisters A;
+    // A's pull is refused as deregistered. A is read-only with the alert, and its writes are refused.
+    // The fence lifts as K-4 says: B registers A again, and A's next pull, answered by B's current
+    // incarnation, completes.
+    [Fact]
+    public async Task Finding_l59_a_site_with_no_peer_row_refused_as_deregistered_is_fenced_until_an_exchange_completes()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        AssertSetup((await w.Replication(w.A)).Peers.Count == 0, "A to hold no peer row");
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.A)).ReadOnly);
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Act(new CreateProject(w.A, w.Admin, "p2", "ops"))).Refusal?.ReadOnlyReason);
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p3", "web"));
+    }
+
+    // l59 with n134 (K-4; decisions 59 and 61): for a site with no peer row as for one with, the
+    // alert follows the last answer and the fence does not. B, on rules 2 with minimum 2,
+    // deregisters A, and A's pull is refused as deregistered; B registers A again, and A's pull is
+    // now refused by rule version, which completes nothing: the alert ends and A stays read-only.
+    [Fact]
+    public async Task Finding_l59_a_refusal_by_rule_version_ends_the_alert_but_not_the_fence_of_a_site_with_no_peer_row()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.A)).ReadOnly);
+
+        await w.SetBuild(w.B, SiteBuild.Current);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+    }
+
+    // l59 (K-4; decision 61), where the fence of a site with no peer row is kept: on its state,
+    // which a backup carries. A, with no row for B, is backed up; B deregisters it, and A, fenced by
+    // B's refusal, is backed up again. Restored isolated from the second backup, it asks B nothing
+    // and keeps the fence and the alert its loaded rows hold. Restored rejoining from the first,
+    // which holds no fence, while B still refuses it, its incarnation call meets the refusal: it
+    // opens degraded, fenced. Once B registers A again, the rejoining instance's pull completes and
+    // the fence lifts.
+    [Fact]
+    public async Task Finding_l59_the_fence_of_a_site_with_no_peer_row_is_carried_in_a_backup_and_met_at_a_restores_call()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var before = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        var fenced = await w.TakeBackup(w.A);
+
+        var isolated = await w.Restore(new RestoreBackup(fenced) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = false });
+
+        AssertSetup(isolated.Step == RestoreStep.OpenIsolated, "the isolated restore to open isolated");
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(isolated.Instance)).ReadOnly);
+        (await w.Report(isolated.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+
+        var rejoining = await w.Restore(new RestoreBackup(before) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true, OpenDegradedIfUnreachable = true });
+        var opened = await w.Act(new CompleteRestore(rejoining.Instance));
+
+        Assert.Equal(RestoreStep.OpenDegraded, opened.Step);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(rejoining.Instance)).ReadOnly);
+        (await w.Report(rejoining.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        (await w.Pull(rejoining.Instance, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Null((await w.Replication(rejoining.Instance)).ReadOnly);
+        await w.ActAssertCommitted(new CreateProject(rejoining.Instance, w.Admin, "p3", "web"));
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 
     private sealed class SetClock(Hlc hlc) : ISiteTransaction<bool>

@@ -185,19 +185,38 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            await MarkDeregistered(writer, only, cancellationToken);
+            if (!await MarkDeregistered(writer, only, cancellationToken) && await writer.State(cancellationToken) is { } state)
+            {
+                await writer.Put(WithoutPeerRowDeregistered(state), cancellationToken);
+            }
+
             return TransactionEnd<bool>.Committed(true, null);
         }
     }
 
-    /// <summary>Records the deregistered refusal on the registered peers' rows, or on the one named (K-4).</summary>
-    private static async Task MarkDeregistered(ISiteWriter writer, SiteId? only, CancellationToken cancellationToken)
+    /// <summary>
+    /// Records the deregistered refusal on the registered peers' rows, or on the one named (K-4).
+    /// False where no such row is held: the caller keeps the refusal on the state (decision 61, the
+    /// fuzzer's l59).
+    /// </summary>
+    private static async Task<bool> MarkDeregistered(ISiteWriter writer, SiteId? only, CancellationToken cancellationToken)
     {
+        var marked = false;
         foreach (var peer in (await writer.Peers(cancellationToken)).Where(p => p.IsPeer && (only is null || p.Site == only)))
         {
             await writer.Put(peer with { LastError = PeerError.Deregistered, FencedAsDeregistered = true }, cancellationToken);
+            marked = true;
         }
+
+        return marked;
     }
+
+    /// <summary>
+    /// K-4 for a site that holds no row for the site that refused it as deregistered: the fence and
+    /// the alert kept on its state (decision 61, the fuzzer's l59).
+    /// </summary>
+    private static SiteStateRow WithoutPeerRowDeregistered(SiteStateRow state) =>
+        state with { FencedAsDeregisteredWithoutPeerRow = true, LastAnsweredDeregisteredWithoutPeerRow = true };
 
     /// <summary>What the incarnation call brought: the peer's incarnations, and its wall clock beside this site's when it arrived.</summary>
     private sealed record IncarnationCall(IReadOnlyList<ReportedIncarnation> Incarnations, DateTimeOffset PeerWallClock, DateTimeOffset OwnWallClock)
@@ -371,10 +390,11 @@ public sealed partial class SiteService
 
         // K-4: a call refused as deregistered reached a peer that refuses this site; the load went on
         // as with a peer out of reach, and the site is fenced by the refusal from the moment it
-        // opens, until the peer registers it again and an exchange with it completes.
-        if (deregistered)
+        // opens, until the peer registers it again and an exchange with it completes. A site that holds
+        // no row for that peer keeps the refusal on its state, written with the state below.
+        if (deregistered && !await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
         {
-            await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken);
+            state = WithoutPeerRowDeregistered(state);
         }
 
         // What the peer says of the incarnations of every other site whose row the loaded rows hold
@@ -510,6 +530,8 @@ public sealed partial class SiteService
 
             // The projections the backup holds were computed under the rule version its state
             // records, which the load keeps so that a release that runs another re-projects (P-9).
+            // So does it keep a deregistered refusal the state holds for a site with no peer row,
+            // the fence and the alert, as a backup's peer rows keep theirs (K-4; decision 61).
             var loaded = await writer.State(cancellationToken);
             await writer.Put(
                 new SiteStateRow
@@ -521,6 +543,8 @@ public sealed partial class SiteService
                     Rejoin = options.Rejoin,
                     OpenDegradedIfUnreachable = options.OpenDegradedIfUnreachable,
                     ProjectionRuleVersion = loaded?.ProjectionRuleVersion,
+                    FencedAsDeregisteredWithoutPeerRow = loaded?.FencedAsDeregisteredWithoutPeerRow ?? false,
+                    LastAnsweredDeregisteredWithoutPeerRow = loaded?.LastAnsweredDeregisteredWithoutPeerRow ?? false,
                 },
                 cancellationToken);
             // T-8 (decisions 52 and 53, the fuzzer's 108 and 115): after a load the alert of an HLC

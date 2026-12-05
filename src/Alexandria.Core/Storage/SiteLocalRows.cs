@@ -310,6 +310,23 @@ public sealed record SiteStateRow
 
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 
+    /// <summary>
+    /// K-4 for a site that holds no row for the site that refused it as deregistered (decision 61,
+    /// the fuzzer's l59): the fence that <see cref="ReplicationPeerRow.FencedAsDeregistered"/> keeps
+    /// where the row is held. Set when that refusal is recorded, at an exchange or at a restore's or
+    /// an enable's incarnation call, and cleared only when an exchange answered by that site's
+    /// current incarnation completes. Phase 0 has one other site, so the refuser is not named.
+    /// </summary>
+    public bool FencedAsDeregisteredWithoutPeerRow { get; init; }
+
+    /// <summary>
+    /// K-4 for a site that holds no row for the site that refused it as deregistered: whether that
+    /// site's last answer was the refusal, which the alert follows, as
+    /// <see cref="ReplicationPeerRow.LastError"/> does where the row is held. A later answer of
+    /// another kind ends it and lifts nothing.
+    /// </summary>
+    public bool LastAnsweredDeregisteredWithoutPeerRow { get; init; }
+
     /// <summary>Why the adoption that follows a load was refused, while the site stays loaded and not adopted.</summary>
     public StampRefusal? AdoptionRefusal { get; init; }
 
