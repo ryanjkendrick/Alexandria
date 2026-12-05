@@ -86,6 +86,33 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Null(change.Envelope.ActorId);
     }
 
+    // ---- The shape fence-isolated: K-4 ---------------------------------------------------------------------------------
+
+    // The fuzzer's shape "fence-isolated", with the link down when B is restored, so that the restore takes no answer from its peer: A deregisters B, B's pull is refused and B
+    // is backed up fenced; A registers B again and B's next pull lifts the fence. B restored isolated from the fenced backup keeps what its loaded rows hold of the peer's last
+    // answer, the fence and the alert alike, until an answer changes them (decision 61). Where the link is up the model's isolated restore makes the incarnation call (step 1 of
+    // Semantics.cs), and its answer, of another kind, ends the alert: that case the round left to the lead (the modeller's report).
+    [RuleFact("K-4", "I-6")]
+    public async Task Fshape_fence_isolated_a_restore_that_takes_no_answer_keeps_the_fence_and_the_alert_its_rows_hold()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p9", "web"));
+        await w.Cut(w.A, w.B);
+
+        var b2 = await w.Restore(new RestoreBackup(backup) { Rejoin = false, ReplaceInstance = true });
+
+        Assert.Equal(RestoreStep.OpenIsolated, b2.Step);
+        (await w.Act(new CreateProject(b2.Instance, w.Admin, "p11", "docs"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+        (await w.Report(b2.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+    }
+
     // ---- The shapes link-reg and link-reg-stopstart: I-6, K-4 ------------------------------------------------------------
 
     // The fuzzer's shapes "link-reg" and "link-reg-stopstart", registered: A is restored rejoining, replacing, while the link is down, so its mark is pending; in the second, A#2
@@ -193,6 +220,25 @@ public sealed class FuzzRoundThirteenModelTests
         var stamped = (await w.Log(b2)).Changes.Where(c => c.Envelope.Coordinates.Stream == new OriginStream(replication.Site, adopted.Incarnation!.Value)).Select(c => c.Envelope.Hlc).Min();
         Assert.Equal(wall.ToUnixTimeMilliseconds() + 1, stamped.PhysicalMilliseconds);
         Assert.Equal(0u, stamped.Logical);
+    }
+
+    // ---- The lead's addenda: what the model does (the model only) ----------------------------------------------------
+
+    // l59, the restore's call: unregistered, B deregisters A; A, which holds no row for B, is restored rejoining with the operator's acknowledgement, and its read-only
+    // incarnation call meets the refusal as deregistered. K-4: the load treats the peer as one it cannot reach and is fenced by the refusal from the moment it opens; the alert
+    // stands. The product on this branch is not fenced there (the product's owner changed it on the product's branch), so the world is the model's.
+    [RuleFact("K-4", "I-6")]
+    public async Task Fl59_a_restore_with_no_peer_row_whose_call_is_refused_as_deregistered_opens_fenced()
+    {
+        await using var w = await OnTheModel(WorldSpec.TwoSites with { RegisterPeers = false });
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        var backup = await w.TakeBackup(w.A);
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true });
+
+        Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
+        (await w.Act(new CreateProject(restored.Instance, w.Admin, "p9", "web"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+        (await w.Report(restored.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
     }
 
     /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>
