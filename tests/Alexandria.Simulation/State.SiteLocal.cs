@@ -114,6 +114,9 @@ public sealed record StreamCursor(Sequence Received, Sequence Applied);
 /// A buffered change and why it waits. That a change waits on an entity named by a purge buffered as
 /// unknown is not stored (it keeps <see cref="BufferReason.MissingDependencies"/>); the report works
 /// it out (D-10, <see cref="AlertKind.WaitingForUnknownPurge"/>).
+/// <see cref="ReceivedAt"/> and <see cref="ReceivedRunTime"/> are the time D-10's bound runs from: the
+/// receipt, or, for a change that first waited as unknown or for skew, the moment it began to wait for a
+/// missing dependency.
 /// </summary>
 public sealed record BufferEntry(ChangeRef Change, ChangeType Type, BufferReason Reason, DateTimeOffset ReceivedAt, RunningTime ReceivedRunTime)
 {
