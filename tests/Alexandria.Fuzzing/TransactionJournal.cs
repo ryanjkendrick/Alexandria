@@ -135,12 +135,16 @@ internal sealed class TransactionJournal
         var lines = new List<Func<Names, string>>();
         var number = _transactions + 1;
         var wrote = 0;
+
+        // R9 of the review: what brought an entity is the change that first stored something about it at the
+        // instance, kept by that change and never overwritten by a later change about the same entity.
+        var heldBefore = before.Rows.Values.Select(r => r.Stored.Envelope.EntityId.Value).ToHashSet();
         foreach (var (id, row) in now.Rows.Where(r => !before.Rows.ContainsKey(r.Key)))
         {
             var envelope = row.Stored.Envelope;
-            if (envelope.Operation != OperationKind.Purge)
+            if (envelope.Operation != OperationKind.Purge && !heldBefore.Contains(envelope.EntityId.Value))
             {
-                _broughtBy[(site, envelope.EntityId.Value)] = (number, row.Stored.Ref);
+                _broughtBy.TryAdd((site, envelope.EntityId.Value), (number, row.Stored.Ref));
             }
 
             if (row.Own)

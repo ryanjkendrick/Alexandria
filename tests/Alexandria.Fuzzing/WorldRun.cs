@@ -83,8 +83,11 @@ public sealed class WorldRun : IAsyncDisposable
         return new WorldSpec(new ValueList<SiteSpec>([a, b])) { Seed = history.Seed, RegisterPeers = !history.Unregistered };
     }
 
-    public static async Task<WorldRun> Create(Implementation implementation, History history) =>
-        new(implementation, await FactoryFor(implementation).CreateAsync(SpecFor(history)));
+    public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null)
+    {
+        var simulation = await FactoryFor(implementation).CreateAsync(SpecFor(history));
+        return new(implementation, plant is null ? simulation : plant(implementation, simulation));
+    }
 
     public ValueTask DisposeAsync() => Sim.DisposeAsync();
 

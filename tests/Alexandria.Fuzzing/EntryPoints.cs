@@ -135,7 +135,7 @@ public sealed class EntryPoints
                 {
                     var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.All }, TimeSpan.FromMinutes(20));
                     await File.WriteAllTextAsync(Path.Combine(output, "reduced-history.json"), reduced.History.ToJson(), TestContext.Current.CancellationToken);
-                    await File.WriteAllTextAsync(Path.Combine(output, "reduced-test.cs"), Reducer.AsTest(reduced), TestContext.Current.CancellationToken);
+                    await File.WriteAllTextAsync(Path.Combine(output, "reduced-test.cs"), Reducer.AsTest(reduced, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.All }), TestContext.Current.CancellationToken);
                 }
             }
         }

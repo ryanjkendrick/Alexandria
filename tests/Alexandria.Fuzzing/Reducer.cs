@@ -65,10 +65,13 @@ public static partial class Reducer
     }
 
     /// <summary>
-    /// Whether a candidate's first finding is the target's: the same comparison and signature and, where
-    /// the target has differing lines, a line of the same shape among the candidate's (identifiers and
-    /// numbers masked). The signature alone names only the first differing path, and the first round
-    /// reduced one history (finding 18) to another difference at the same path.
+    /// Whether a candidate's finding is the target's (R8 of the review): the same comparison and signature;
+    /// every one of the target's differing lines, by its shape (numbers masked, so paired names and
+    /// ordinals may differ), among the candidate's lines of the same side, the product's among the
+    /// product's and the model's among the model's; and for an exception, the same message by its shape.
+    /// The signature alone names only the first differing path: the first round reduced one history
+    /// (finding 18) to another difference at the same path, and one line in common (round thirteen's rule)
+    /// let a reduction keep part of a difference and lose the rest.
     /// </summary>
     public static bool SameFinding(Finding target, Finding found)
     {
@@ -77,23 +80,28 @@ public static partial class Reducer
             return false;
         }
 
-        var wanted = target.Product.Concat(target.Model.Select(l => "model " + l)).Select(Shape).ToHashSet(StringComparer.Ordinal);
-        if (wanted.Count == 0)
+        if (target.Message is not null && (found.Message is null || Shape(found.Message) != Shape(target.Message)))
         {
-            return true;
+            return false;
         }
 
-        return found.Product.Concat(found.Model.Select(l => "model " + l)).Select(Shape).Any(wanted.Contains);
+        var product = found.Product.Select(Shape).ToHashSet(StringComparer.Ordinal);
+        var model = found.Model.Select(Shape).ToHashSet(StringComparer.Ordinal);
+        return target.Product.All(l => product.Contains(Shape(l))) && target.Model.All(l => model.Contains(Shape(l)));
     }
 
-    private static string Shape(string line) => Digits().Replace(line, "N");
+    private static string Shape(string line) => Digits().Replace(Guid().Replace(line, "G"), "N");
 
     [System.Text.RegularExpressions.GeneratedRegex("[0-9]+")]
     private static partial System.Text.RegularExpressions.Regex Digits();
 
+    [System.Text.RegularExpressions.GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
+    private static partial System.Text.RegularExpressions.Regex Guid();
+
     /// <summary>The history as a test of the fixed suite, which fails while the disagreement stands.</summary>
-    public static string AsTest(RunReport report)
+    public static string AsTest(RunReport report, OracleOptions? options = null)
     {
+        options ??= new OracleOptions();
         var finding = report.Findings.FirstOrDefault();
         var text = new StringBuilder();
         text.AppendLine("    // Reduced by the fuzzer's reducer (tests/Alexandria.Fuzzing/Reducer.cs).");
@@ -116,7 +124,12 @@ public static partial class Reducer
         }
 
         text.AppendLine(report.History.Unregistered ? "        ]) { Unregistered = true };" : "        ]);");
-        text.AppendLine("        var report = await Oracle.Run(history);");
+        // R8 of the review: the test runs with the options the reduction ran with.
+        var comparisons = options.Comparisons == Comparisons.All ? "Comparisons.All"
+            : string.Join(" | ", Enum.GetValues<Comparisons>().Where(c => c is not (Comparisons.None or Comparisons.All) && options.Comparisons.HasFlag(c)).Select(c => "Comparisons." + c));
+        var excuses = options.Excuses.Count == 0 ? "[]" : "KnownDisagreements.Named(" + string.Join(", ", options.Excuses.Select(e => Literal(e.Name))) + ")";
+        text.AppendLine(CultureInfo.InvariantCulture,
+            $"        var report = await Oracle.Run(history, new OracleOptions {{ Comparisons = {(comparisons.Length == 0 ? "Comparisons.None" : comparisons)}, StopAtFirst = {Literal(options.StopAtFirst)}, Excuses = {excuses} }});");
         text.AppendLine("        Assert.False(report.Failed, report.Summary());");
         text.AppendLine("    }");
         return text.ToString();

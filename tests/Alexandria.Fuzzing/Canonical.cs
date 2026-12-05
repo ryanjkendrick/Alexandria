@@ -107,6 +107,15 @@ public sealed class Pairing
     {
         var hasP = Product.TryGet(product, out var p);
         var hasM = Model.TryGet(model, out var m);
+
+        // R4 of the review, benign by construction: the changes and entities of one batch of purges were paired
+        // by what each concerns (PairBatch), and X-4 orders them by identifiers each world mints as its own, so
+        // a place in an outcome that lists them pairs them otherwise. Such a place is not a conflict.
+        if (hasP && hasM && Product.OrderKinds.ContainsKey(product) && Model.OrderKinds.ContainsKey(model))
+        {
+            return;
+        }
+
         if (hasP && hasM)
         {
             if (p != m)

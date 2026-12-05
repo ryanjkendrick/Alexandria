@@ -275,6 +275,14 @@ public static partial class KnownDisagreements
     /// </summary>
     public static IReadOnlyList<KnownDisagreement> All { get; } = [];
 
+    /// <summary>The known disagreements of these names (a reduced test names the excuses its reduction ran with, R8).</summary>
+    public static IReadOnlyList<KnownDisagreement> Named(params string[] names)
+    {
+        var known = typeof(KnownDisagreements).GetProperties(System.Reflection.BindingFlags.Public | System.Reflection.BindingFlags.Static)
+            .Where(p => p.PropertyType == typeof(KnownDisagreement)).Select(p => (KnownDisagreement)p.GetValue(null)!).ToDictionary(k => k.Name, StringComparer.Ordinal);
+        return [.. names.Select(n => known.TryGetValue(n, out var k) ? k : throw new ArgumentException($"No known disagreement is named {n}.", nameof(names)))];
+    }
+
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)
             ? Acknowledged().Replace(line, "AcknowledgedWatermarks=*") : null;

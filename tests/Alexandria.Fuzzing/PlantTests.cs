@@ -1,0 +1,233 @@
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// R2 of the review: an oracle that compares nothing must not pass. For each comparison the oracle makes, a short
+/// history with a difference planted in what the model's world reports (<see cref="PlantedWorld"/>; nothing in the
+/// product or the reference model is touched), which the named comparison must report by its kind and signature.
+/// Without the plant the same history runs clean, so each test fails when its comparison is switched off.
+/// </summary>
+public sealed class PlantTests(ITestOutputHelper output)
+{
+    /// <summary>Two sites, a project and two pages at A, settled; a label at A arms the plants; a convergence point.</summary>
+    private static History Plain(params Step[] before) => new(3UL, false,
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+        new CreatePageStep(3, "A", "g3", "r3", "p1", null, "text 3"),
+        new SettleStep(4, 20),
+        .. before,
+        new CreateLabelStep(20, "A", "l20", "planted"),
+        new ConvergeStep(21),
+    ]);
+
+    /// <summary>Plants in the model's world only, armed once the model has created the label (or from the start).</summary>
+    private sealed class Plant
+    {
+        public bool Armed { get; set; }
+
+        public Func<SimulationAction, object?, object?>? Outcome { get; init; }
+
+        public Func<SiteRef, ReplicatedState, ReplicatedState>? State { get; init; }
+
+        public Func<SiteRef, ProjectionState, ProjectionState>? Recomputed { get; init; }
+
+        public Func<SiteRef, DerivedDataState, DerivedDataState>? Derived { get; init; }
+
+        public Func<SiteRef, ReplicationState, ReplicationState>? Replication { get; init; }
+
+        public Func<SiteRef, ChangeLogState, ChangeLogState>? Log { get; init; }
+
+        public Func<SiteRef, SiteReport, SiteReport>? Report { get; init; }
+
+        public Func<SiteRef, ValueList<RowRemoval>, ValueList<RowRemoval>>? Removals { get; init; }
+
+        public ISimulation Wrap(Implementation implementation, ISimulation inner) => implementation != Implementation.Model ? inner : new PlantedWorld(inner)
+        {
+            Outcome = (action, result) =>
+            {
+                Armed |= action is CreateLabel;
+                return Armed && Outcome is not null ? Outcome(action, result) : result;
+            },
+            State = (site, value) => Armed && State is not null ? State(site, value) : value,
+            Recomputed = (site, value) => Armed && Recomputed is not null ? Recomputed(site, value) : value,
+            Derived = (site, value) => Armed && Derived is not null ? Derived(site, value) : value,
+            Replication = (site, value) => Armed && Replication is not null ? Replication(site, value) : value,
+            Log = (site, value) => Armed && Log is not null ? Log(site, value) : value,
+            Report = (site, value) => Armed && Report is not null ? Report(site, value) : value,
+            Removals = (site, value) => Armed && Removals is not null ? Removals(site, value) : value,
+        };
+    }
+
+    private async Task<RunReport> Run(History history, Plant? plant)
+    {
+        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant is null ? null : plant.Wrap });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    private async Task AssertReported(History history, Plant plant, string comparison, string signature)
+    {
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        var planted = await Run(history, plant);
+        Assert.Contains(planted.Findings, f => f.Comparison == comparison && f.Signature.StartsWith(signature, StringComparison.Ordinal));
+    }
+
+    /// <summary>A record cloned with one property set, for an outcome whose type argument the plant does not know.</summary>
+    private static object With(object value, string property, object? to)
+    {
+        var copy = value.GetType().GetMethod("<Clone>$")!.Invoke(value, null)!;
+        value.GetType().GetProperty(property)!.SetValue(copy, to);
+        return copy;
+    }
+
+    /// <summary>A purge's envelope naming another entity, its root moved with it where it locked itself.</summary>
+    private static ChangeEnvelope Naming(ChangeEnvelope e, EntityId entity) =>
+        new(e.Id, e.Coordinates, e.Hlc, e.CreatedAt, e.EntityType, entity, e.PurgeScope, e.Operation, e.Payload, e.Dependencies, e.ActorId, e.BlobHashes, e.IsStub,
+            e.RevisionGraph, e.RemovalVersion, e.PurgeRoot is { } root && root.Id == e.EntityId ? new EntityRef(root.Kind, entity) : e.PurgeRoot, e.PurgedRevision);
+
+    private static bool IsWrite(object? outcome) => outcome?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>);
+
+    private static readonly SiteId Elsewhere = new(Guid.Parse("00000000-0000-0000-0000-0000000000aa"));
+
+    private static readonly IncarnationId ElsewhereIncarnation = new(Guid.Parse("019b76da-0000-7000-8000-0000000000aa"));
+
+    [Fact]
+    public Task An_outcome_planted_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(), new Plant { Outcome = (action, result) => action is CreateLabel && IsWrite(result) ? With(result!, "Hlc", null) : result },
+            "product-model", "outcome differs at");
+
+    [Fact]
+    public Task A_state_planted_is_reported_by_the_comparison_of_state() =>
+        AssertReported(Plain(), new Plant { State = (site, state) => state with { Registers = state.Registers with { Labels = ValueMap<EntityId, LabelView>.Empty } } },
+            "product-model", "State differs at");
+
+    [Fact]
+    public Task A_report_planted_is_reported_by_the_comparison_of_reports() =>
+        AssertReported(Plain(), new Plant { Report = (site, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts, new Alert(AlertKind.SkewAccepted, true)]) } },
+            "product-model", "Report differs at");
+
+    [Fact]
+    public Task A_replication_state_planted_is_reported_by_the_comparison_of_replication() =>
+        AssertReported(Plain(), new Plant { Replication = (site, state) => state with { Clocks = state.Clocks with { WallClock = state.Clocks.WallClock.AddSeconds(1) } } },
+            "product-model", "Replication differs at");
+
+    [Fact]
+    public Task A_log_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(Plain(), new Plant { Log = (site, log) => site.Name == "B" ? log with { Changes = new ValueList<StoredChange>([.. log.Changes.SkipLast(1)]) } : log },
+            "product-model", "Log differs at");
+
+    [Fact]
+    public Task Derived_rows_planted_are_reported_by_the_comparison_of_derived_rows() =>
+        AssertReported(Plain(), new Plant
+        {
+            Derived = (site, derived) => derived with
+            {
+                Generations = new ValueMap<EntityId, HeldGeneration>([.. derived.Generations,
+                    KeyValuePair.Create(new EntityId(Guid.Parse("019b76da-0000-7000-8000-0000000000bb")),
+                        new HeldGeneration(new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("019b76da-0000-7000-8000-0000000000bc"))), true, false))]),
+            },
+        },
+            "product-model", "Derived differs at");
+
+    [Fact]
+    public Task A_removal_planted_is_reported_by_the_comparison_of_removals() =>
+        AssertReported(Plain(), new Plant { Removals = (site, removals) => new ValueList<RowRemoval>([.. removals, new RowRemoval("planted", RemovalKind.DerivedRows)]) },
+            "product-model", "Removals differs at");
+
+    [Fact]
+    public Task A_recomputation_planted_is_reported_by_the_comparison_of_projections() =>
+        AssertReported(Plain(), new Plant { Recomputed = (site, projections) => projections with { Projects = ValueMap<EntityId, ProjectProjection>.Empty } },
+            "incremental", "Model projections differ from their recomputation");
+
+    [Fact]
+    public Task One_site_planted_apart_is_reported_by_the_comparison_of_sites() =>
+        AssertReported(Plain(), new Plant { State = (site, state) => site.Name == "B" ? state with { Registers = state.Registers with { Labels = ValueMap<EntityId, LabelView>.Empty } } : state },
+            "site-site", "Model sites differ after settling");
+
+    [Fact]
+    public Task A_change_planted_in_the_buffer_at_rest_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant
+        {
+            Replication = (site, state) => site.Name != "A" ? state : state with
+            {
+                Buffer = new ValueList<BufferEntry>([.. state.Buffer, new BufferEntry(
+                    new ChangeRef(new ChangeId(Guid.Parse("019b76da-0000-7000-8000-0000000000cc")), new Coordinates(Elsewhere, ElsewhereIncarnation, new Sequence(1)), new Hlc(1000, 0, Elsewhere, ElsewhereIncarnation)),
+                    new ChangeType(EntityKind.Page, OperationKind.Update), BufferReason.UnknownOperation, state.Clocks.WallClock, default)]),
+            },
+        },
+            "invariant", "Model buffered at rest for UnknownOperation");
+
+    [Fact]
+    public Task A_restore_planted_as_left_replaying_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant { Replication = (site, state) => site.Name == "A" ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state },
+            "invariant", "Model a restore left replaying");
+
+    [Fact]
+    public Task A_gap_planted_in_a_stream_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant
+        {
+            Log = (site, log) =>
+            {
+                var stream = log.Changes.GroupBy(c => c.Envelope.Coordinates.Stream).FirstOrDefault(g => g.Count() >= 3);
+                if (stream is null)
+                {
+                    return log;
+                }
+
+                var second = stream.OrderBy(c => c.Envelope.Coordinates.Sequence.Value).ElementAt(1);
+                return log with { Changes = new ValueList<StoredChange>([.. log.Changes.Where(c => c != second)]) };
+            },
+        },
+            "invariant", "Model T-1 a stream stored with a gap");
+
+    [Fact]
+    public Task A_refused_write_planted_with_an_hlc_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant { Outcome = (action, result) => action is CreateLabel && IsWrite(result) ? With(result!, "Refusal", new Refusal(RefusalKind.Invalid)) : result },
+            "invariant", "Model a refused write shows an HLC");
+
+    [Fact]
+    public Task A_retention_planted_to_purge_what_was_not_due_is_reported_by_the_invariant() =>
+        AssertReported(Plain(new RunJobStep(5, "A", SiteJob.Retention)), new Plant
+        {
+            Outcome = (action, result) => result is JobReport { Job: SiteJob.Retention } job
+                ? job with { PurgesIssued = new ValueList<EntityRef>([new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("019b76da-0000-7000-8000-0000000000dd")))]) }
+                : result,
+            Armed = true,
+        },
+            "invariant", "Model X-3 retention purged what was not due");
+
+    [Fact]
+    public Task An_expunge_planted_out_of_order_is_reported_by_the_invariant() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["p1"])), new Plant
+        {
+            // The two page purges at A swap the pages they name, so the later purge names the lower page.
+            Log = (site, log) =>
+            {
+                var pages = log.Changes.Where(c => c.Envelope.Operation == OperationKind.Purge && c.Envelope.EntityType == EntityKind.Page)
+                    .OrderBy(c => c.Envelope.Coordinates.Sequence.Value).ToList();
+                if (site.Name != "A" || pages.Count != 2)
+                {
+                    return log;
+                }
+
+                var (first, second) = (pages[0], pages[1]);
+                return log with
+                {
+                    Changes = new ValueList<StoredChange>([.. log.Changes.Select(c =>
+                        c == first ? c with { Envelope = Naming(c.Envelope, second.Envelope.EntityId) }
+                        : c == second ? c with { Envelope = Naming(c.Envelope, first.Envelope.EntityId) }
+                        : c)]),
+                };
+            },
+            Armed = true,
+        },
+            "invariant", "Model X-4 an expunge purged out of order");
+}

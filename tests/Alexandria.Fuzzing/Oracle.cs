@@ -35,6 +35,9 @@ public sealed record Finding(string Comparison, string Signature, int Step, stri
     /// <summary>For a comparison of product and model: the lines only the model has.</summary>
     public IReadOnlyList<string> Model { get; init; } = [];
 
+    /// <summary>For an exception: its message, which the reducer matches (R8 of the review).</summary>
+    public string? Message { get; init; }
+
     public override string ToString() => $"[{Comparison}] step {Step}: {Signature}{Environment.NewLine}{Detail}";
 }
 
@@ -152,6 +155,13 @@ public sealed record OracleOptions
 
     /// <summary>Record what every instance reports after every step (<see cref="RunReport.Trace"/>).</summary>
     public bool Trace { get; init; }
+
+    /// <summary>
+    /// For the oracle's own tests (R2 of the review): wraps each world's simulation as it is built, so that a
+    /// difference can be planted in what one implementation reports (<see cref="PlantedWorld"/>). Null in every
+    /// run of the fuzzer.
+    /// </summary>
+    public Func<Implementation, ISimulation, ISimulation>? Plant { get; init; }
 }
 
 /// <summary>
@@ -167,8 +177,8 @@ public static partial class Oracle
         var report = new RunReport { History = history };
         var clock = Stopwatch.StartNew();
         var cross = options.Comparisons.HasFlag(Comparisons.ProductAgainstModel);
-        await using var product = await WorldRun.Create(Implementation.Product, history);
-        var run = new Lockstep(product, cross ? await WorldRun.Create(Implementation.Model, history) : null, options, report);
+        await using var product = await WorldRun.Create(Implementation.Product, history, options.Plant);
+        var run = new Lockstep(product, cross ? await WorldRun.Create(Implementation.Model, history, options.Plant) : null, options, report);
         try
         {
             await run.Start();
@@ -219,6 +229,8 @@ public static partial class Oracle
         public WorldRun? Model => model;
 
         public Pairing Pairing => _pairing;
+
+        private int _conflictsSeen;
 
         public async Task Start()
         {
@@ -376,12 +388,12 @@ public static partial class Oracle
 
             if (p.Error is { } pe)
             {
-                Add(new Finding("exception", "product threw " + pe.GetType().Name, step.Id, $"{Describe(p.Action)}{Environment.NewLine}{pe}"));
+                Add(new Finding("exception", "product threw " + pe.GetType().Name, step.Id, $"{Describe(p.Action)}{Environment.NewLine}{pe}") { Message = pe.Message });
             }
 
             if (m?.Error is { } me)
             {
-                Add(new Finding("exception", "model threw " + me.GetType().Name, step.Id, $"{Describe(m.Action)}{Environment.NewLine}{me}"));
+                Add(new Finding("exception", "model threw " + me.GetType().Name, step.Id, $"{Describe(m.Action)}{Environment.NewLine}{me}") { Message = me.Message });
             }
 
             if (p.Error is not null || m?.Error is not null)
@@ -422,6 +434,16 @@ public static partial class Oracle
                 await PairExpunge(step, p, m!);
                 await PairOutcomes(p, m!);
                 await PairObservations();
+
+                // R4 of the review: once what is benign by construction is left out, a conflict of the pairing is a
+                // finding: the first pairing wins and a wrong one renames every later line.
+                if (_pairing.ConflictCount > _conflictsSeen)
+                {
+                    Add(new Finding("pairing", "an identifier met where it was paired otherwise", step.Id,
+                        string.Join(Environment.NewLine, _pairing.Conflicts.Skip(_conflictsSeen).Take(12))));
+                    _conflictsSeen = _pairing.ConflictCount;
+                }
+
                 await CompareWorlds(step, p, m!);
             }
 
@@ -545,14 +567,14 @@ public static partial class Oracle
         /// The shapes of restores the fixed seeds must hold (round six): each mode with and without replacing
         /// the instance, backups of several ages, and the retention jobs run after a restore or a seed.
         /// </summary>
-        private async Task CountRestoreShapes(WorldRun world, Step step, Coverage coverage)
+        private async Task CountRestoreShapes(WorldRun world, Step step, object? outcome, Coverage coverage)
         {
             switch (step)
             {
                 case TakeBackupStep take when world.Site(take.Site) is { } site && await world.IsRunning(site):
                     _backupTaken[(world.Implementation, take.Sym)] = (await world.Observe.Replication(site)).Clocks.WallClock;
                     break;
-                case RestoreBackupStep restore:
+                case RestoreBackupStep restore when Accepted(outcome):
                     coverage.Count($"Restore mode {(restore.Rejoin ? "rejoining" : "isolated")}, {(restore.Stop ? "stopped before the replay" : "through")}, {(restore.Replace ? "replacing" : "beside")}");
                     if (_backupTaken.TryGetValue((world.Implementation, restore.Backup), out var taken)
                         && world.BackupSite(restore.Backup) is { } name && world.Site(name) is { } restored && await world.IsRunning(restored))
@@ -572,6 +594,15 @@ public static partial class Oracle
             }
         }
 
+        /// <summary>
+        /// R6 of the review: a restore's mode counts where the restore was accepted, that is where its report carries
+        /// no refusal, or where the state machine moved and stopped later (pruned history, or replaying with an
+        /// adoption refused); a restore whose command was refused (invalid, not adopted, in maintenance) shows the
+        /// step the instance already stood at and does not count.
+        /// </summary>
+        private static bool Accepted(object? outcome) =>
+            outcome is RestoreReport { Refusal: null } or RestoreReport { Step: RestoreStep.PrunedHistory or RestoreStep.Replaying };
+
         private readonly Dictionary<(Implementation, string), DateTimeOffset> _backupTaken = [];
         private readonly HashSet<Implementation> _restored = [];
 
@@ -581,7 +612,6 @@ public static partial class Oracle
 
         private async Task<StepResult> Perform(WorldRun world, Step step, Coverage coverage)
         {
-            coverage.Count("Step " + step.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal));
             StepResult result;
             try
             {
@@ -599,7 +629,9 @@ public static partial class Oracle
 
             if (result.Skipped is null && result.Error is null)
             {
-                await CountRestoreShapes(world, step, coverage);
+                // R6 of the review: a step counts once performed, not once drawn.
+                coverage.Count("Step " + step.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal));
+                await CountRestoreShapes(world, step, result.Outcome, coverage);
             }
 
             if (result.Skipped is not null)
@@ -802,7 +834,7 @@ public static partial class Oracle
         /// </summary>
         private async Task<WorldRun> ReplayModel()
         {
-            var world = await WorldRun.Create(Implementation.Model, report.History);
+            var world = await WorldRun.Create(Implementation.Model, report.History, options.Plant);
             try
             {
                 foreach (var step in _done)
@@ -1257,14 +1289,17 @@ public static partial class Oracle
         /// <summary>
         /// Invariant X-4 (decision 50, finding 75): an expunge of a project purges the pages it holds, then the
         /// documents, each kind in ascending order of identifier (as RFC 9562 byte strings, which is the
-        /// order of the canonical text), then the project.
+        /// order of the canonical text), then the project. R9 of the review: checked for every expunge whose
+        /// targets are pages, documents and projects, not only one that names a project (an expunge of several
+        /// pages is in the same order). Retention is not checked: X-3 fixes no order among what it purges.
         /// </summary>
         private async Task CheckExpungeOrder(WorldRun world, Step step, StepResult result)
         {
             if (step is not ExpungeStep expunge
                 || result.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } outcome
                 || world.Site(expunge.Site) is not { } site
-                || !expunge.Targets.Any(t => world.Entities.TryGetValue(t, out var e) && e.Kind == EntityKind.Project))
+                || expunge.Targets.Length < 1
+                || !expunge.Targets.All(t => world.Entities.TryGetValue(t, out var e) && (e.Kind == EntityKind.Page || e.Kind == EntityKind.Document || e.Kind == EntityKind.Project)))
             {
                 return;
             }
@@ -1314,6 +1349,14 @@ public static partial class Oracle
             {
                 var pr = await product.Observe.Replication(site);
                 var mr = await model.Observe.Replication(site);
+
+                // R4 of the review, benign by construction: an instance refused by the pruned-history check or
+                // loaded and not adopted has no incarnation defined (E11), so what it shows as current is not paired.
+                if (NoIncarnation(product, site, pr) || NoIncarnation(model, site, mr))
+                {
+                    continue;
+                }
+
                 _pairing.Pair(pr.CurrentIncarnation.Value, mr.CurrentIncarnation.Value);
                 _pairing.Walk(pr.Clocks.Boot, mr.Clocks.Boot);
             }
@@ -1654,10 +1697,12 @@ public static partial class Oracle
             var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
-                onlyP = [.. onlyP.Take(12)];
-                onlyM = [.. onlyM.Take(12)];
+                // R8 of the review: the finding keeps every differing line, which the reducer matches; the text
+                // shows the first twelve of each side.
+                static string Shown(List<string> lines) =>
+                    string.Join(Environment.NewLine + "    ", lines.Take(12)) + (lines.Count > 12 ? $"{Environment.NewLine}    ... and {lines.Count - 12} more" : string.Empty);
                 Add(new Finding("product-model", $"{what} differs at {Path(onlyP.Concat(onlyM))}", step,
-                    $"at {site}:{Environment.NewLine}  product only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyP)}{Environment.NewLine}  model only:{Environment.NewLine}    {string.Join(Environment.NewLine + "    ", onlyM)}")
+                    $"at {site}:{Environment.NewLine}  product only:{Environment.NewLine}    {Shown(onlyP)}{Environment.NewLine}  model only:{Environment.NewLine}    {Shown(onlyM)}")
                 {
                     Product = onlyP,
                     Model = onlyM,
@@ -1784,9 +1829,9 @@ public static partial class Oracle
 
         private static bool IsForged(long sequence) => sequence > 1_000_000;
 
-        private static async Task<(ReplicatedState State, ReplicationState Replication)?> BeforeRetention(WorldRun world, Step step) =>
+        private static async Task<(ReplicatedState State, ReplicationState Replication, ChangeLogState Log)?> BeforeRetention(WorldRun world, Step step) =>
             step is RunJobStep { Job: SiteJob.Retention } run && world.Site(run.Site) is { } site && await world.IsRunning(site)
-                ? (await world.Observe.State(site), await world.Observe.Replication(site))
+                ? (await world.Observe.State(site), await world.Observe.Replication(site), await world.Observe.Log(site))
                 : null;
 
         /// <summary>
@@ -1796,7 +1841,7 @@ public static partial class Oracle
         /// content, or the content of a project purged in the same run (so never what a current peer
         /// restored and this site applied).
         /// </summary>
-        private void CheckRetention(WorldRun world, int step, (ReplicatedState State, ReplicationState Replication)? before, object? outcome)
+        private void CheckRetention(WorldRun world, int step, (ReplicatedState State, ReplicationState Replication, ChangeLogState Log)? before, object? outcome)
         {
             if (before is not { } held || outcome is not JobReport { PurgesIssued.Count: > 0 } job)
             {
@@ -1817,8 +1862,32 @@ public static partial class Oracle
                     Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged what was not due", step,
                         $"{held.Replication.Instance} purged {entity}, which was not a deleted page, document or project retention may purge"));
                 }
+                else if (!projects.Contains(entity.Id) && YoungestDelete(held, entity) is { } young && !Aged(held.Replication.Clocks, young, world.Sim.Spec.Settings.MinimumAge))
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} X-3 retention purged before the minimum age", step,
+                        $"{held.Replication.Instance} purged {entity}, whose latest delete was stored at {young.StoredAt:O} (run time {young.StoredRunTime.Elapsed}) and the site read {held.Replication.Clocks.WallClock:O} (run time {held.Replication.Clocks.RunningTime.Elapsed})"));
+                }
             }
         }
+
+        /// <summary>
+        /// R9 of the review: the latest delete of an entity in the log just before the run. K-2 ages a delete record
+        /// from when it was applied; the log row is stored when received, so its age is at least the record's, and
+        /// a purge before the row's age reaches the minimum is before the record's (the check can miss a record
+        /// that waited in the buffer, never accuse one). A row pruned from the log was older than the minimum age.
+        /// </summary>
+        private static StoredChange? YoungestDelete((ReplicatedState State, ReplicationState Replication, ChangeLogState Log) held, EntityRef entity) =>
+            held.Log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityId == entity.Id)
+                .OrderBy(c => c.StoredAt).LastOrDefault();
+
+        /// <summary>
+        /// The minimum age has passed on both clocks of K-2. The running time is compared only where the row's
+        /// reading is not ahead of the site's (a reading of another run of the counter, such as a restored
+        /// instance's, is not comparable from what the observer shows).
+        /// </summary>
+        private static bool Aged(ClockReadings now, StoredChange row, TimeSpan minimumAge) =>
+            now.WallClock - row.StoredAt >= minimumAge
+            && (row.StoredRunTime.Elapsed > now.RunningTime.Elapsed || now.RunningTime.Elapsed - row.StoredRunTime.Elapsed >= minimumAge);
 
         private static bool WasDue(ReplicatedState before, EntityRef entity, IReadOnlySet<EntityId> purgedProjects)
         {
@@ -1838,7 +1907,7 @@ public static partial class Oracle
             }
 
             return purgedProjects.Contains(projectId)
-                || (projections.Content.TryGetValue(entity.Id, out var content) && content is { IsDeleted: true, IsDeleteConflicted: false });
+                || (projections.Content.TryGetValue(entity.Id, out var content) && content is { IsDeleted: true, IsDeleteConflicted: false, IsOrphaned: false });
         }
 
         /// <summary>Invariants at rest, after a convergence point.</summary>
@@ -1883,9 +1952,9 @@ public static partial class Oracle
                     var retired = state.Incarnations.Any(i => i.Incarnation == state.CurrentIncarnation && !i.IsCurrent)
                         || siteReport.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.SelfFenced);
                     var pruned = stuck == RestoreStep.PrunedHistory || siteReport.Alerts.Any(a => a.IsActive && a.Kind is AlertKind.PrunedHistory);
-                    var peer = world.Site(site.Name == "A" ? "B" : "A");
-                    var waitingOnEachOther = peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
-                        && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
+                    // R9 of the review: no wider than decision 57's limit, two instances both replaying, each the
+                    // other's only holder in reach.
+                    var waitingOnEachOther = await WaitingOnEachOther(world, site, state);
                     // Round thirteen: a restore whose peer was rebuilt from a seed it exported (round eleven, n101) is
                     // no longer counted apart. Decision 59 (I-6, I-7) lets its mark fall with what the peer's current
                     // incarnation reports, so it completes like any other.
@@ -1919,6 +1988,8 @@ public static partial class Oracle
                 && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
         }
 
+        private readonly Dictionary<(string, SiteRef), HashSet<(AlertKind, SiteId?)>> _activeAlerts = [];
+
         private async Task CountBuffers(WorldRun world, Coverage coverage)
         {
             foreach (var site in world.Sim.Sites)
@@ -1945,11 +2016,17 @@ public static partial class Oracle
                 }
 
                 _buffers[key] = state.Buffer;
+                // R6 of the review: an alert counts when it is raised, that is when an instance shows active an alert
+                // of a kind and origin it did not show active at the step before.
                 var alerts = await world.Observe.Report(site);
-                foreach (var kind in alerts.Alerts.Where(a => a.IsActive).Select(a => a.Kind).Distinct())
+                var active = alerts.Alerts.Where(a => a.IsActive).Select(a => (a.Kind, a.Origin)).ToHashSet();
+                var wasActive = _activeAlerts.GetValueOrDefault(key) ?? [];
+                foreach (var kind in active.Where(a => !wasActive.Contains(a)).Select(a => a.Kind))
                 {
                     coverage.Count("Alert " + kind);
                 }
+
+                _activeAlerts[key] = active;
 
                 if (state.ReadOnly is { } why)
                 {
