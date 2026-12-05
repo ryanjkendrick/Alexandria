@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 21 core fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round eight, with the shapes in; `ExtendedSeeds`, 90 and 265, run only by the faults script), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 20 core fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round fourteen, each compared to its end; `ExtendedSeeds`, run only by the faults script), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 18 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 28 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -49,10 +49,13 @@ convergence point every `ConvergeEvery` steps and at the end.
 | Purge | 7 | expunges of pages, documents, revisions, versions, attachments, two at once, projects, conversations; of every conversation of a principal, with kind and period; dismissal of a flag |
 | Retention | 6 | the retention job, change-log pruning, idle time past the minimum age or the lost-history bound, peers registered, enabled, disabled, deregistered |
 | Clocks | 6 | elapse at one instance or all; wall-clock jumps both ways (seconds to thirty days); suspends; service restarts after downtime; reboots with and without the operating system's flag and with a wall-clock error; the flag changed; the wall clock set; the accept-skew override |
-| Builds | 3 | a build not knowing a change type (page update, revision, message, page purge, embedding set), a lower removal version, a higher rule version with and without a raised minimum, and back to the current build |
-| Restore | 5 | backups at any instance; restores rejoining or isolated, stopped before the replay or not, replacing the instance or not, opening degraded or not, on a machine whose clock is off; seeds exported at any instance, including a stale one, loaded stopped or not; completion, `replication enable`, stops and starts |
+| Builds | 4 | a build not knowing a change type (page update, revision, message, page purge, embedding set), a lower removal version, a higher rule version with and without a raised minimum, and back to the current build |
+| Restore | 8 | backups at any instance; restores rejoining or isolated, stopped before the replay or not, replacing the instance or not, opening degraded or not, on a machine whose clock is off; seeds exported at any instance, including a stale one, loaded stopped or not; completion, `replication enable`, stops and starts |
 | Exchange | 24 | pulls of everything, in batches, delivered twice, stopped part-way; handshakes; through a change, in an order, one batch of a stream, interleaved by a seed; settles; links cut and healed; forgeries of every kind |
 | Races | 2 | a content write, a message or a pull raced through the scheduler against a purge |
+| Shapes | 6 | the macros of round eight: one of eleven short shapes per draw |
+| MoreShapes | 4 | the macros of round nine and of round fourteen (a skew of 59, 60, 61, 119 or 120 seconds reaching a receipt; retention meeting an aged, a delete-conflicted and a young delete; a user's conversations a month apart expunged by period): one of twelve per draw |
+| Unregistered | 10 | the chance in hundredths that the world's first site registers no peer |
 
 The weights are per run (`Weights`, `ALEXANDRIA_FUZZ_WEIGHTS`). Older instances are named now and
 then (`A#1` after A was restored), so stale instances write, pull and are pulled from.
@@ -68,12 +71,23 @@ then (`A#1` after A was restored), so stale instances write, pull and are pulled
 `Canonical.cs`): whatever stands at the same place in the two worlds' outcomes of the same step, the
 same symbol, the incarnation each instance writes under, and every change both store at the same
 coordinates with the entity it concerns, gets one name; an identifier nobody paired prints as `?`.
-Collections are compared as multisets after renaming, except the lists whose order the contract fixes
-(a write's changes, the purges of a retention run, a message's prompt sources and citations). The
-purges of an expunge of several entities are not paired by place: X-4 orders them by identifier, and
-each implementation mints its own identifiers for what a history creates, so they are paired by the
-entity each purges, their coordinates and HLCs print as one token per expunge, and the order is checked
-inside each world (the invariant X-4 below; finding 112). What is compared:
+Collections are compared as multisets after renaming, except the lists whose order the contract fixes,
+which are compared by place at every depth (round fourteen, R4): a write's changes ("the HLC of the
+write's last transaction"; X-4 for an expunge's), a message's prompt sources and citations. An expunge's
+purges, in its outcome and its changes, are compared by the sequence of their kinds (pages, then
+documents, then the project, for an expunge of projects; purges then the audit event, for entities
+named together or a principal's conversations, among which the contract fixes no order) and as a
+multiset within it: X-4 orders a kind by identifier, and each
+implementation mints its own identifiers, so they are paired by the entity each purges, their
+coordinates and HLCs print as one token per expunge, and the order within a kind is checked inside
+each world (the invariant X-4 below; finding 112). A retention run's `PurgesIssued` is a multiset: X-3
+fixes no order among what retention purges. An identifier nobody paired prints as `?` with an ordinal
+by its first appearance in that world's rendering (`?1`, `?2`), so two different unpaired identifiers
+never render alike. A pairing that meets an identifier already paired otherwise is a finding
+(`pairing`), but for four conflicts benign by construction: the purges of one batch, paired by what
+each concerns; what an instance with no incarnation shows as current (E11); forged coordinates,
+which print alike (E4); and an item of a list whose identifiers are all named already, which adds
+nothing to the pairing (a reconciler's removals or a collection's chunks, in an order neither fixes). What is compared:
 
 - after every step: the step's outcome; at every instance, `State` (registers and projections),
   `Report` (alerts and figures) and `Replication` (mode, read-only reason, clocks, LastHlc,
@@ -87,15 +101,20 @@ What is left out, and why. None was added to make a run pass; each is listed her
 
 - The identifiers each side mints (UUID v7 of rows and changes, incarnations), compared through the
   pairing; a chunk's identifier, which no change names, prints as `?`.
-- Orders the contract leaves open: every list but those above. An exchange that delivered more than
-  one stream is compared on its result, fences, chunk sets and which changes it brought, not on what
-  became of each, and those changes' dispositions are not compared in the log: the puller chooses
-  the order across streams (Semantics.cs), and with it whether a write arrives applied or superseded,
-  or waits a moment in the buffer.
+- Orders the contract leaves open: every list but those above. Since round fourteen (R5) an exchange
+  that delivered several streams is compared like one of a single stream, dispositions included, in
+  the log too: I-7 fixes the order of streams (ascending site, then incarnation identifier). The one
+  exception is an exchange whose order differs by construction: two incarnations of one site whose
+  identifiers, each world's own, were minted in the same millisecond and sort differently in the two
+  worlds; its dispositions are left out and counted in the summary.
 - A change's payload, which is each implementation's encoding; whether it holds one is compared, and
   what it carries is compared where it lands, in `State`. Its blob hashes (blobs are phase 1A).
-- A race whose two worlds' outcomes differ stops the comparison for the rest of the history: each
-  implementation yields at its own transactions, so the seeded schedule interleaves them differently.
+- A race whose two worlds' outcomes differ at the step's seed is run again in a model world replayed to
+  that step, under up to 24 other seeds (round fourteen, R1): where one gives the product's outcome,
+  the model's world becomes that one and the history goes on compared; where none does, the history
+  ends with the finding "a race outcome the model did not produce in N schedules". A summary says how
+  many histories were compared to their end. A refused outcome carries no `Hlc`, checked in each world
+  at every step.
 - E1, E2 and the SiteInitialised part of E3 (the build's extra row, HLCs in the build's millisecond):
   lifted in the second round, once findings 1, 2 and 30 were fixed; they remain in code, off, as
   `OracleOptions.ExcludeBuildDetails`.
@@ -155,23 +174,47 @@ register, projection, purge set and selection. Left out: the activity audit even
 removed on its own schedule (K-3 b).
 
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
-lowest row to its highest (T-1, K-1). Around every retention run: nothing is purged while the site
-reported a registered peer not current, and what is purged was due (X-3; so never what a current peer
-restored and this site applied). After every expunge of a project, in each world: its purges took the
-pages first, then the documents, each kind in ascending order of identifier as RFC 9562 byte strings,
-then the project (X-4, decision 50). At every convergence point: nothing is buffered as unknown, nor for
-skew at an instance that could run the override (one fenced as retired cannot, I-8), and no newest
-instance is left in maintenance unless refused (pruned history, uncorroborated, fenced).
+lowest row to its highest (T-1, K-1); a refused outcome shows no `Hlc` (round fourteen, R1). Around every
+retention run: nothing is purged while the site reported a registered peer not current, and what is
+purged was due (X-3): a deleted page or document neither delete-conflicted nor orphaned, a deleted
+project without unseen content, or the content of a project purged in the same run (so never what a
+current peer restored and this site applied); and the latest delete of each was stored, by its log row,
+at least the minimum age before on both clocks of K-2 (round fourteen, R9; the row is stored when
+received, so the check may miss a delete that waited in the buffer and never accuses one, and the
+running time is compared only where the row's reading is not ahead of the site's). After every expunge
+that names a project, in each world: its purges took the pages first, then the documents, each kind in
+ascending order of identifier as RFC 9562 byte strings, then the project (X-4, decision 50). At every convergence point: nothing is buffered as unknown, nor for skew at an
+instance that could run the override (one fenced as retired cannot, I-8), and no newest instance is
+left in maintenance unless refused (pruned history, uncorroborated, fenced), adoption refused by the
+counter with no step since (decision 61), or waiting on the other site's restore under decision 57's
+limit (both newest, both replaying, neither isolated).
+
+Not checked, and why (R9): the order of retention's purges (X-3 fixes none), and of entities named
+together in one expunge or a principal's conversations (neither X-4 nor the contract fixes one); a lost suffix of a stream
+(the gap invariant sees one instance's rows only; the comparison of logs at a convergence point shows a
+suffix one implementation lost and the other kept, not one both lost); and at an instance refused by the
+pruned-history check, or loaded and not adopted, anything but its restore step and its alert of pruned
+history (E11: the contract defines nothing else there; its refusals and that it takes part in no exchange
+are compared in the outcomes).
 ## The reducer (deliverable 3)
 
 `Reducer.Reduce` removes steps by halves, quarters and so on down to single steps, keeping a removal
-after which the history still fails with the same comparison and signature. `Reducer.AsTest` prints
-the result as a test for the suite, which fails while the disagreement stands. Every disagreement below
-was reduced this way.
+after which the history still fails with the same finding: since round fourteen (R8) the same
+comparison and signature, every one of the target's differing lines by its shape (numbers masked) on
+its own side, and for an exception the same message. `Reducer.AsTest` prints the result as a test for
+the suite, with the options the reduction ran with (comparisons, stop at first, excuses by name), which
+fails while the disagreement stands. Every disagreement below was reduced this way.
+
+**The oracle's own tests** (round fourteen, R2): `PlantTests` runs a short history with a difference
+planted in what the model's world reports (`PlantedWorld`, through `OracleOptions.Plant`; nothing in
+`src` or `Reference` is touched), one per comparison and invariant, and checks that the named
+comparison reports it by kind and signature and that the history is clean without it. `CanonTests` and
+`ReducerTests` test the canonical form, the pairing and `SameFinding`. With the reviewer's mutant (the
+comparison of lines returns nothing) nine of them fail.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists 20 patches (19 run): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/faults.txt` lists 29 patches (28 run; the nine `OF` faults are the review's, round fourteen): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -184,7 +227,42 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-Round ten's run found every fault by the same seed and comparison as round eight's, below (the
+Round fourteen's run (`pwsh tools/fuzz/run-seeded-faults.ps1 -Limit 900`, nothing excused, `-Out` outside every checkout; the 20 core seeds of round fourteen and extended seed 3, then 22 added): the baseline found nothing (21 histories, 261 s; 22 histories, 280 s with seed 22). A fault counts only when the first finding is the comparison or check its line names (R3). **25 of the 28 are caught that way; G3, OF2 and OF7 are not, and the script exits non-zero.** Twenty-two were caught at commit `2a27e47`; OF1, C1 and D2 again at the next commit, after a pairing conflict was moved behind its step's comparisons (OF1 had been caught first by the `pairing` finding its difference brought) and seed 22 joined the extended set. Only extended seeds catch D2 (seed 3) and C1 (seed 22).
+
+| Fault | Breaks | Seed | Histories | Seconds | Found by |
+|-------|--------|-----:|----------:|--------:|----------|
+| T-receiver-clock-does-not-advance | T-3 | 148 | 1 | 7 | product against model |
+| T2-two-stamps-share-an-hlc | T-3 | 148 | 1 | 6 | product against model |
+| I-fence-merged-by-minimum | I-3 | 135 | 7 | 64 | product against model |
+| I2-fence-not-raised-to-the-received-sequence | I-3, I-5 | 135 | 7 | 65 | product against model |
+| R-higher-write-loses-a-field | R-1, R-2 | 148 | 1 | 7 | **the product's own check throws** |
+| R2-a-replay-counted-as-applied | D-7, R-1 | 20 | 4 | 43 | product against model |
+| P-key-suffix-starts-at-3 | P-3 | 110 | 2 | 29 | product against model |
+| P2-keys-compared-without-normalising | P-3 | 110 | 2 | 28 | product against model |
+| D-waiting-change-not-judged-in-the-batch | D-5 | 31 | 3 | 32 | product against model |
+| D2-an-update-before-its-row-is-not-held | D-1 | 3 (extended) | 21 | 212 | product against model (before the product's check, for the first time) |
+| X-attachment-purge-keeps-its-row | X-5, X-6 | 79 | 5 | 46 | product against model |
+| X3-a-received-stub-moves-the-clock | X-2, T-3 | 148 | 1 | 12 | product against model |
+| G-lower-extractor-ranks-higher | P-8, G-6 | 110 | 2 | 24 | product against model |
+| G2-the-inactive-configuration-ranks-higher | P-8 | 50 | 8 | 72 | product against model |
+| G3-the-lower-chunker-ranks-higher | P-8 |  | 22 | 212 | **not found**; nor in 100 more clean histories of seeds 1 to 150 |
+| K-pruning-before-the-minimum-age | K-1, K-2 | 148 | 1 | 10 | product against model |
+| K2-pruning-without-acknowledgement | K-1 | 56 | 10 | 99 | product against model |
+| C1-incremental-tree-only-on-creation | comparison 1 | 22 (extended) | 22 | 142 | incremental against recomputed alone |
+| C3-received-page-update-not-applied | comparison 3 | 31 | 3 | 25 | site against site alone |
+| OF1-X8-period-start-ignored | X-8 | 132 | 15 | 149 | product against model |
+| OF2-X3-retention-purges-a-delete-conflicted-page | X-3, P-5 |  | 22 | 209 | **not found, and cannot be**: P-5 makes delete-conflicted the opposite of deleted (`ContentLiveness.Of` returns `(deleted, !deleted)`), so the condition the patch drops is always true where it is read |
+| OF3-I6-restore-opens-before-its-mark | I-6 | 148 | 1 | 18 | product against model |
+| OF4-T4-skew-bound-doubled | T-4 | 16 | 18 | 165 | product against model |
+| OF5-D7-superseded-recorded-applied | D-7 | 148 | 1 | 8 | product against model |
+| OF6-D9-buffered-unknown-alert-drops-a-change | D-9 | 148 | 1 | 12 | product against model |
+| OF7-X7-stopped-expunge-writes-no-audit-event | X-7 |  | 22 | 213 | **not found**: an expunge stopped part-way is reached only in histories that first meet F-R1a or F-R1b (below); nor in 97 more clean histories |
+| OF8-X3-retention-ignores-the-minimum-age | X-3, K-2 | 66 | 6 | 55 | product against model |
+| OF9-T4-skew-exactly-at-the-bound-deferred | T-4 | 16 | 18 | 164 | product against model |
+
+G3 was found by extended seed 3 in round thirteen; the widened generator draws seed 3 otherwise. A seed among 151 to 300 was not searched for it. OF2 is the review's own fault and changes nothing a history can observe; widening the generator cannot reach it (R3.3 asks for the generator, not the fault, to change). OF7 waits on F-R1a and F-R1b.
+
+Earlier: round ten's run found every fault by the same seed and comparison as round eight's, below (the
 baseline 23 histories in 336 s, the machine shared). Round eight's run (`pwsh tools/fuzz/run-seeded-faults.ps1`, on the merged code of
 `feature/p0-17-model-fixes-7`, over the 21 core and 2 extended seeds): the baseline found nothing (23
 histories, 281 s), and **every fault run was found; the script exits zero.** Nineteen of the twenty
@@ -229,6 +307,9 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds (round fourteen):** the 20 core seeds took 237 s in the suite's test and 252 s alone with
+  the machine busy; the faults script's baseline over core and extended, 261 s to 280 s. The budget is
+  300 s alone.
 - **Fixed seeds (round eight):** the core set, 21 histories of 40 drawn steps with the shapes, both
   implementations in lockstep with every comparison after every step, is what the suite runs: about
   200 s to 240 s, measured while another run shared the machine (203 s in the test, 238 s as the faults
@@ -243,7 +324,7 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   The smoke run of the long entry point adds one history (about 5 s).
 - **A history** costs 4 to 15 s with both implementations and every comparison (2 to 4 s in round one), about a third of that
   with the product alone; the first in a process pays for compilation (about 5 s more).
-- **The long run:** 1800 s by default, about 600 histories.
+- **The long run:** 1800 s by default; round thirteen's ran 73 histories (default weights, 60 steps), round fourteen's 72.
 - **The seeded faults:** a scratch copy restored and built once (about 1 minute), the baseline over the
   fixed seeds, then per fault a build of the changed project (under a minute) and the fixed seeds until
   the first finding. Measured times are under "Seeded faults found".
@@ -288,6 +369,8 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   around them: the faults not found were reached ("Seeded faults found"), the counters the fixed seeds
   missed were reached where a clean history holds them, and the fixed seeds were extended within the
   budget. The reference model's own record is `reviews/P0-17-model.md`.
+- **Round fourteen** answered the adversarial review of the fuzzer (rulings R1 to R10); nothing is
+  excused. Its record is "Round fourteen" below.
 
 ## Round six: what still differs
 
@@ -320,6 +403,137 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round fourteen
+
+`origin/develop` merged. The round answers the adversarial review of the fuzzer (`reviews` keeps the
+lead's rulings R1 to R10). What the review found, in short: three core seeds compared nothing after a
+race and floors were met on steps not compared; a switched-off comparison passed the suite; nine
+faults of its own went uncaught; a top-level list was compared as a multiset, unpaired identifiers
+printed alike and hundreds of pairing conflicts per seed went unread; dispositions of an exchange of
+several streams were hidden as "order open"; counters counted draws and standing alerts; the reducer
+kept any finding of the same comparison; the invariants were narrower than this page said. Changes to
+the instrument:
+
+- **Races (R1).** Where the two worlds' outcomes of a race differ at the step's seed, the model's world
+  is replayed to that step and the race run again under up to 24 other seeds; the first that gives the
+  product's outcome (compared as a multiset of lines) becomes the model's world and the history goes on
+  compared. Where none does, the finding `race` ("a race outcome the model did not produce in 24
+  schedules") ends the history. A floor counts compared steps only. A refused outcome showing an `Hlc`
+  is an invariant of each world at every step. Each summary gives the histories compared to their end.
+- **Order open (R5).** The dispositions of an exchange of several streams are compared, in the outcome
+  and in the log; the one exception, counted, is two incarnations of one site minted in the same
+  millisecond.
+- **Canonical form and pairing (R4).** Lists whose order the contract fixes are compared in order at
+  every depth; an expunge's purges by the sequence of their kinds where X-4 fixes one (a project's);
+  unpaired identifiers render as ordinals; a pairing conflict is a finding, but for four benign by
+  construction (above, "The oracle"). The hundreds per seed were the purges of one blurred batch
+  paired by their coordinates; they are gone.
+- **Counters (R6).** A step counts when performed, a restore's mode where accepted, an alert when it
+  becomes active.
+- **The oracle's own tests (R2)**, **the reducer (R8)** and **the invariants (R9)**: above. The trace's
+  bringing transaction is kept by the first change that stored an entity, never overwritten; it is still
+  looked up by entity, since a dependency names a row, not a change.
+- **Seeded faults (R3).** The review's nine (`OF1` to `OF9`) joined; each line names the comparison or
+  check that must catch it; the script stops every run at `-Limit`, checks the reverse apply and clears
+  the variables that would change a run. The generator gained a period's first day drawn across the
+  range and three macros (`MoreShapes`): skews of 59, 60, 61, 119 and 120 seconds reaching a receipt,
+  retention meeting aged, young and delete-conflicted deletes, a user's conversations a month apart
+  expunged by period.
+- **The marks' excuse (R7)** is gone; nothing is excused anywhere in this round.
+- **This page (R10)**: the corrections the review listed, the weights, the coverage table of the
+  current core.
+
+**Round thirteen's histories**, traced again with nothing excused (`t14b-<name>` in the round's held
+folder): M1 (e22, c38, n94), M2 (c49, c101), M3 (c19), n126, l20 (M4), l39, l53, l59 and the shapes
+`fence-isolated`, `link-reg`, `link-reg-stopstart` now run clean. **l62 is not gone**: after the
+forged largest counter reaches B, B is backed up and restored rejoining, stopped, degraded, beside;
+B#2's `Replication.RestoreStep` is `Replaying` in the product and null in the model. My reading: the
+model departs (it loses the restore step of the refused adoption); trace `t14b-l62`.
+
+**What differs** (with nothing excused; `q14<tag><seed>` reduced, `t14<tag><seed>` traced, in the
+round's held folder). Readings are mine.
+
+| Shape | Seeds | Reduced | Product | Model | Reading |
+|-------|-------|---------|---------|-------|---------|
+| F-R1a, a stopped expunge's `Hlc` | core seed 75 of round thirteen (7 steps, `q14r1-75`); c 38, 40, 47, 68, 147 | three pages of a project at A; backup A; A restored rejoining, degraded, beside; a race of a pull by the retired A#1 against an expunge of the project at A#1 | refused `IncarnationRetired`, no `Hlc` | refused, with the `Hlc` of its last transaction | `Outcomes.cs`: "null when refused", a stopped expunge included. The model departs. |
+| F-R1b, a race the model does not produce | core seed 77 of round thirteen (8 steps, `q14r1-77`) | three pages of a project at B; backup B; B restored rejoining, degraded, beside; A pulls B; a race of a pull by B#1 against an expunge at B#1 | purges the three pages and the project, then is refused `IncarnationRetired` before its audit event | in 24 schedules never stops between the project's purge and the audit event | X-7 allows a stop between any two transactions; the model has no yield there (inference). To rule. |
+| F-93, an update to a row not held | core seed 93 of round thirteen (8 steps, `q14r5-93`); c 37 the same shape (inference) | chunking configuration made active at A; A pulls B; backup A; A restored rejoining, stopped, replacing; completion; the configuration made active again; convergence | buffers the update until its row arrives (D-1) | applies it, then supersedes the row's creation when it arrives | D-1 and decision 47: the change waits for the row. The model departs. Surfaced by R5. |
+| F-91d, the model's exception at a convergence | seed 91 with the default weights (`r5-default`) | not reduced | accepts the skew | throws "logical counter would overflow" in its skew override | An exception is the model's; it should refuse. |
+| F-36, a flag after change-log pruning | c 36 (13 steps, `q14c-36`) | a user and a conversation at B; settle; A expunges the user's conversations from day 150 (nothing purged; the request written); 182 days; settle; A prunes its log; a page and a revision at B; A pulls them; a message at A in the conversation, citing the revision | flags the conversation for the request (`Report.ConversationsFlaggedForFurtherRequest`) | flags nothing | X-8: a flag is computed "from the rows and audit events the site holds"; K-1 pruned the request's log row, not its audit event. The model reads the requests from its log and loses them when pruned. The model departs. |
+| F-101 | c 101 | not reduced | at a convergence, a pull delivers an audit event, `LastHlc` and `Lag` move | the event is not delivered | Not read further. |
+
+The oracle's own, found and mended this round: an expunge of named entities ordered by kind (c 102),
+coordinates of forgeries used to pair (c 148, 32), and items named already paired again by place (c 60,
+98, 126). None of them is a difference of the implementations.
+
+**Distinct shapes** stayed at twelve or fewer through part one, so the stop rule did not apply.
+
+**Fixed seeds chosen again.** The core is `148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 72, 124,
+132, 107, 63, 16, 21, 125`: all clean and compared to their end (20 histories in 237 s, the faults
+script's baseline 261 s); every step kind and every mode of restore performed. Extended: 3 (catches
+D2) and 22 (catches C1). Round thirteen's core is replaced whole: the widened generator draws other
+histories from the same seeds, and seeds 75, 77, 93 and 47 of the old core meet F-R1a, F-R1b and F-93.
+The floors are two thirds of what the new core reaches on compared steps. Three counters, among them
+two of R1's nine, are reached by no clean history compared to its end, and fail the floors test:
+`D-4 Superseded` (F-93's shape stands in the way), `D-7 Merged (from the buffer)` (F-R1a, seed 47) and
+`X-7 expunge stopped part-way kept its purges` (F-R1a and F-R1b). The other seven of R1's nine are
+reached on compared steps of the core.
+
+**Surveys** (seeds 1 to 150, `Steps=40,ConvergeEvery=20`, nothing excused; n is round nine's generator
+on this round's code, e this round's without the macros, c this round's):
+
+| Histories | Clean | Compared to the end | What differs |
+|-----------|------:|--------------------:|--------------|
+| n | 136 (91 %) | 141 (94 %) | F-R1a 12 (9, 23, 40, 41, 57, 62, 72, 75, 91, 106, 112, 114); n38, the removals of chunks (below); n61, a publication released from the buffer, `Superseded` without moving the clock in the product, `Applied` moving it in the model |
+| e | 149 (99 %) | 149 (99 %) | e53: two changes released from the buffer, `MovedClock` false in the product, true in the model |
+| c | 142 (95 %) | 143 (95 %) | F-R1a 5 (38, 40, 47, 68, 147); F-93's shape (37); F-101 (101); F-36 (36) |
+
+n38 (and the long run's seed 4) is, I think, the oracle's own: both worlds remove one chunk twice
+among six, and list the removals in another order, so the ordinals of the unpaired chunk identifiers
+(R4) fall on different places (`?2, ?2` against `?3, ?3`); the multiplicities agree. Not mended this
+round. n61, e53 and F-101 were not reduced; readings of them are not given.
+
+**Shapes built** (`shapes\<name>.json`, traced in `t14shape-<name>`):
+
+- *An isolated restore whose backup holds the alert of a refusal as not registered, the peer having
+  registered the site since* (`s1`): **agree**. Both carry `PeerNotRegistered` (origin A) into B#2 and
+  clear it at the convergence.
+- *An answered call when replication is enabled, and at a completion whose mark is pending, with the
+  alert of a refusal as deregistered standing and no exchange after* (`s2`, `s2b`): both run alike, but
+  **neither reached its point as built**: no instance carried `DeregisteredByPeer` into the restore
+  (the backups were taken before the refusal). Not built again.
+- *A restore's call refused as not registered while its loaded rows hold the alert of a refusal as
+  deregistered* (`s3`): runs alike in both; that the restore met the refusal was not checked in the trace.
+- *A change that waits for skew and then for a missing dependency* (`s4`): **not reached**. With two
+  sites a missing dependency lies in another stream, and a pull through a change brings its stream's
+  earlier changes with it; what was built waits for skew only (and agrees). A jump of the wall clock
+  makes the site read-only; a synchronised reboot ahead was used instead.
+- *l62's history with a completion after the clock has moved* (`s5`) and *a load whose call is refused
+  as deregistered and whose adoption is refused, completed with the peer out of reach* (`s6`):
+  **differ**, at the restore itself, as l62 does (B#2 `Replaying` in the product, no restore step in
+  the model), before either reaches its point.
+
+**The gate**, at the last commit (the machine ran a game throughout the timed runs: about 55 to 65 %
+of the processor was busy before they started; the times may be high):
+
+- The fixed seeds: the 20 core seeds run clean, each compared to its end, in 252 s alone (237 s in the
+  suite's test earlier, quieter): **holds**, within 300 s.
+- Every floor met on compared steps: **does not hold**. Three counters stay at zero (above).
+- All 28 faults caught by what each names: **does not hold**: 25. G3 not found; OF2 cannot be; OF7
+  waits on F-R1a and F-R1b.
+- The planted-difference tests in the suite pass, and the reviewer's mutant fails nine of them: **holds**.
+- A long run of 1800 s meets no difference: **does not hold**. Default weights, seeds from 1: 72
+  histories in 1810 s (4 in long mode until seed 4 differed, then 68 in survey mode), 60 clean, 61
+  compared to their end. What differs: F-R1a (17, 38, 40, 47, 68), the removals' ordinals (4, 51; the
+  oracle's, I think), F-36's shape (36), a log row at a convergence (37, likely F-93's shape), a page
+  held by the product only (20), a mark of 0 for a stream in the product and none in the model (46,
+  round thirteen's M1 shape on another path), read-only `DeregisteredByPeer` in the model and not in the
+  product (59, round thirteen's l59 shape). None of these was reduced.
+
+**Not reached this round:** reductions of n38, n61, e53, F-101 and the long run's 20, 37, 46, 59; a
+search of seeds above 150 for G3; the shapes s2, s2b and s4 as intended; the mending of the ordinals in
+an unordered list (n38); the forged partial embedding set (carried to a later round by the brief).
 
 ## Round thirteen
 
@@ -1120,80 +1334,163 @@ buffer reason entered and left (from the buffer before and after each step), eve
 every exchange result and fence, what each job did, and every step performed. `Floors.cs` holds the
 floors; `FixedSeedTests.Every_counter_reaches_its_floor_over_the_fixed_seeds` fails below any.
 
-Over the 21 core seeds of round eight, the gate's list and the alerts (value and floor; every floor is in `Floors.cs`, about two thirds of the value, at least one):
+Over the 20 core seeds of round fourteen, on the steps at which product and model were compared (R1), the gate's list and the alerts (value and floor; every floor is in `Floors.cs`, about two thirds of the value, at least one). Since R6 an alert counts once when it becomes active for its kind and origin at an instance, not after every step it stands, and a step counts only when performed, so the values are lower than round eight's. Three counters no clean history compared to its end reaches keep a floor of one and fail the floors test: `D-4 Superseded` (reached in round thirteen only by seed 37, which now differs first: the model supersedes a create the product applies, F-93's shape), `D-7 Merged (from the buffer)` (round thirteen's seed 47, which now fails R1's invariant first, F-R1a) and `X-7 expunge stopped part-way kept its purges` (only histories stopped by F-R1a or F-R1b reach it):
 
 | Counter | Value | Floor |
 |---------|------:|------:|
-| Alert BufferedUnknown | 51 | 34 |
-| Alert ChangeRejected | 225 | 150 |
-| Alert ClockJumped | 31 | 20 |
-| Alert ClockSkewDeferred | 131 | 87 |
-| Alert ClockUncorroborated | 62 | 41 |
-| Alert DeregisteredByPeer | 16 | 10 |
-| Alert GenerationOutputDiffers | 36 | 24 |
-| Alert HlcAheadOfWallClock | 515 | 343 |
-| Alert LostHistory | 31 | 20 |
-| Alert PeerBelowMinimumRuleVersion | 60 | 40 |
-| Alert PrunedHistory | 79 | 52 |
-| Alert SelfFenced | 143 | 95 |
-| Alert SkewAccepted | 87 | 58 |
-| Alert WallClockParted | 180 | 120 |
-| Buffer entered ClockSkew | 68 | 45 |
-| Buffer entered MissingDependencies | 6 | 4 |
-| Buffer entered UnknownOperation | 9 | 6 |
-| Buffer left ClockSkew | 51 | 34 |
+| Alert BufferedUnknown | 7 | 4 |
+| Alert ChangeRejected | 10 | 6 |
+| Alert ClockJumped | 4 | 2 |
+| Alert ClockSkewDeferred | 7 | 4 |
+| Alert ClockUncorroborated | 1 | 1 |
+| Alert DeregisteredByPeer | 2 | 1 |
+| Alert GenerationOutputDiffers | 8 | 5 |
+| Alert HlcAheadOfWallClock | 20 | 13 |
+| Alert LogicalCounterExhausted | 2 | 1 |
+| Alert LostHistory | 2 | 1 |
+| Alert NoChunksWithRecordedHash | 8 | 5 |
+| Alert PeerBelowMinimumRuleVersion | 1 | 1 |
+| Alert PeerNotRegistered | 3 | 2 |
+| Alert PrunedHistory | 2 | 1 |
+| Alert RedactionWithoutExpunge | 1 | 1 |
+| Alert RowKeptForEmbeddingSet | 3 | 2 |
+| Alert SelfFenced | 10 | 6 |
+| Alert SkewAccepted | 8 | 5 |
+| Alert StubWithoutPurge | 3 | 2 |
+| Alert WaitingForUnknownPurge | 2 | 1 |
+| Alert WallClockParted | 8 | 5 |
+| Buffer entered AwaitingGeneration | 4 | 2 |
+| Buffer entered ClockSkew | 35 | 23 |
+| Buffer entered MissingDependencies | 4 | 2 |
+| Buffer entered UnknownOperation | 7 | 4 |
+| Buffer left AwaitingGeneration | 4 | 2 |
+| Buffer left ClockSkew | 23 | 15 |
 | Buffer left MissingDependencies | 2 | 1 |
-| Buffer left UnknownOperation | 9 | 6 |
-| D-4 deferred before judgement (ClockSkew) | 1 | 1 |
+| Buffer left UnknownOperation | 6 | 4 |
+| D-4 Rejected(CoordinatesReused) | 1 | 1 |
+| D-4 Superseded | 0 | 1 |
+| D-4 deferred before judgement (ClockSkew) | 2 | 1 |
 | D-4 deferred before judgement (UnknownOperation) | 1 | 1 |
 | D-4 step 2 buffered | 1 | 1 |
-| D-4 step 3 discarded | 4 | 2 |
-| D-4 step 4 discarded | 2 | 1 |
-| D-4 step 5 discarded | 3 | 2 |
-| D-4 step 6 applied | 15 | 10 |
-| D-4 stub | 2 | 1 |
-| D-7 Applied | 908 | 605 |
-| D-7 Applied (from the buffer) | 34 | 22 |
-| D-7 Discarded(step 3) | 4 | 2 |
+| D-4 step 3 discarded | 12 | 8 |
+| D-4 step 4 discarded | 3 | 2 |
+| D-4 step 5 discarded | 2 | 1 |
+| D-4 step 6 applied | 17 | 11 |
+| D-4 step 7 discarded | 2 | 1 |
+| D-4 step 8 discarded | 1 | 1 |
+| D-4 step 9 buffered | 5 | 3 |
+| D-4 stub | 1 | 1 |
+| D-7 Applied | 1110 | 740 |
+| D-7 Applied (from the buffer) | 27 | 18 |
+| D-7 Discarded(step 3) | 10 | 6 |
+| D-7 Discarded(step 3) (from the buffer) | 2 | 1 |
 | D-7 Discarded(step 4) | 2 | 1 |
-| D-7 Discarded(step 5) | 3 | 2 |
-| D-7 Merged | 6 | 4 |
-| D-7 Merged (from the buffer) | 2 | 1 |
+| D-7 Discarded(step 4) (from the buffer) | 1 | 1 |
+| D-7 Discarded(step 5) | 2 | 1 |
+| D-7 Discarded(step 7) | 2 | 1 |
+| D-7 Discarded(step 8) | 1 | 1 |
+| D-7 Merged | 16 | 10 |
+| D-7 Merged (from the buffer) | 0 | 1 |
 | D-7 NoOpPurged | 1 | 1 |
-| D-7 NoOpPurged (from the buffer) | 1 | 1 |
-| D-7 NoOpStub | 17 | 11 |
-| D-7 Rejected(AboveFence) | 1 | 1 |
-| D-7 Rejected(CoordinatesReused) | 1 | 1 |
+| D-7 NoOpPurged (from the buffer) | 2 | 1 |
+| D-7 NoOpStub | 41 | 27 |
+| D-7 Rejected(AboveFence) | 2 | 1 |
+| D-7 Rejected(CoordinatesReused) | 3 | 2 |
 | D-7 Rejected(Fault) | 2 | 1 |
+| D-7 Rejected(Fault) (from the buffer) | 1 | 1 |
 | D-7 Rejected(SecondWrite) | 1 | 1 |
-| D-7 Replayed | 1 | 1 |
-| D-7 Superseded | 11 | 7 |
+| D-7 Replayed | 4 | 2 |
+| D-7 Superseded | 13 | 8 |
 | D-7 Superseded (from the buffer) | 1 | 1 |
-| D-7 buffered ClockSkew | 71 | 47 |
-| D-7 buffered MissingDependencies | 12 | 8 |
-| D-7 buffered UnknownOperation | 9 | 6 |
-| Exchange Completed | 1403 | 935 |
+| D-7 buffered AwaitingGeneration | 5 | 3 |
+| D-7 buffered ClockSkew | 30 | 20 |
+| D-7 buffered MissingDependencies | 14 | 9 |
+| D-7 buffered UnknownOperation | 6 | 4 |
+| Exchange Completed | 1412 | 941 |
+| Exchange NotRegistered | 11 | 7 |
 | Exchange PullerStopped | 1 | 1 |
-| Exchange RefusedDeregistered | 2 | 1 |
-| Exchange RefusedRuleVersion | 13 | 8 |
-| Exchange Unreachable | 32 | 21 |
-| Restore mode isolated, stopped before the replay, beside | 1 | 1 |
-| Restore mode isolated, stopped before the replay, replacing | 3 | 2 |
-| Restore mode isolated, through, beside | 3 | 2 |
+| Exchange RefusedDeregistered | 9 | 6 |
+| Exchange RefusedRuleVersion | 3 | 2 |
+| Exchange Unreachable | 30 | 20 |
+| G-5 vectors removed | 4 | 2 |
+| G-6 chunks collected | 10 | 6 |
+| G-7 queued for local embedding | 4 | 2 |
+| G-8 chunk set obtained | 1 | 1 |
+| I-8 puller fenced in the exchange | 2 | 1 |
+| I-8 responder fenced in the exchange | 8 | 5 |
+| Job ChangeLogPruning | 65 | 43 |
+| Job ChangeLogPruning after a restore or a seed | 41 | 27 |
+| Job ChunkCollection | 16 | 10 |
+| Job EmbeddingReconciler | 7 | 4 |
+| Job Retention | 52 | 34 |
+| Job Retention after a restore or a seed | 36 | 24 |
+| K-1 pruned | 47 | 31 |
+| Mode Maintenance | 295 | 196 |
+| Mode OpenDegraded | 22 | 14 |
+| Mode OpenIsolated | 82 | 54 |
+| Refusal Invalid | 35 | 23 |
+| Refusal NotAdopted | 3 | 2 |
+| Refusal Purged | 11 | 7 |
+| Refusal ReadOnly/ClockJumped | 11 | 7 |
+| Refusal ReadOnly/ClockUncorroborated | 1 | 1 |
+| Refusal ReadOnly/DeregisteredByPeer | 1 | 1 |
+| Refusal ReadOnly/IncarnationRetired | 4 | 2 |
+| Refusal ReadOnly/LogicalCounterExhausted | 7 | 4 |
+| Refusal ReadOnly/Maintenance | 28 | 18 |
+| Refusal ReadOnly/Stopped | 23 | 15 |
+| Restore Adopted | 22 | 14 |
+| Restore Adopted refused Invalid | 1 | 1 |
+| Restore Open | 41 | 27 |
+| Restore Open refused Invalid | 4 | 2 |
+| Restore OpenDegraded | 3 | 2 |
+| Restore OpenIsolated | 6 | 4 |
+| Restore PrunedHistory | 2 | 1 |
+| Restore Replaying | 19 | 12 |
+| Restore Replaying refused ReadOnly/IncarnationRetired | 4 | 2 |
+| Restore mode isolated, stopped before the replay, beside | 2 | 1 |
+| Restore mode isolated, stopped before the replay, replacing | 1 | 1 |
+| Restore mode isolated, through, beside | 1 | 1 |
 | Restore mode isolated, through, replacing | 1 | 1 |
-| Restore mode rejoining, stopped before the replay, beside | 4 | 2 |
-| Restore mode rejoining, stopped before the replay, replacing | 13 | 8 |
-| Restore mode rejoining, through, beside | 3 | 2 |
-| Restore mode rejoining, through, replacing | 2 | 1 |
-| Restore of a backup aged a day to 90 days | 3 | 2 |
-| Restore of a backup aged over 90 days | 5 | 3 |
-| Restore of a backup aged under a day | 22 | 14 |
-| X-2 buffered change became a stub | 1 | 1 |
-| X-2 local write refused as purged | 15 | 10 |
-| X-2 purge Applied | 62 | 41 |
-| X-2 purge Merged | 8 | 5 |
-| X-2 stub received | 17 | 11 |
+| Restore mode rejoining, stopped before the replay, beside | 2 | 1 |
+| Restore mode rejoining, stopped before the replay, replacing | 18 | 12 |
+| Restore mode rejoining, through, beside | 5 | 3 |
+| Restore mode rejoining, through, replacing | 6 | 4 |
+| Restore of a backup aged a day to 90 days | 4 | 2 |
+| Restore of a backup aged over 90 days | 4 | 2 |
+| Restore of a backup aged under a day | 28 | 18 |
+| T-3 moved the clock | 1175 | 783 |
+| X-2 buffered change became a stub | 2 | 1 |
+| X-2 local write refused as purged | 11 | 7 |
+| X-2 purge Applied | 61 | 40 |
+| X-2 purge Merged | 16 | 10 |
+| X-2 stub received | 41 | 27 |
 | X-2 whole change with a purged scope | 1 | 1 |
+| X-3 retention purged | 6 | 4 |
+| X-7 expunge stopped part-way kept its purges | 0 | 1 |
+
+Which fixed seed holds what among the 20 (round fourteen; chosen from the clean histories of seeds 1 to 150 compared to their end, `Steps=40,ConvergeEvery=20`, nothing excused: the fewest, cheapest per new counter first, over every counter, steps included). What only that seed holds of the gate's list and the restore counters:
+
+- 148: Restore mode isolated, through, replacing
+- 110: D-7 NoOpPurged; X-2 whole change with a purged scope
+- 31: D-4 deferred before judgement (UnknownOperation); D-4 step 4 discarded; D-7 Discarded(step 4); D-7 Discarded(step 4) (from the buffer); Refusal ReadOnly/DeregisteredByPeer
+- 20: nothing alone
+- 79: Refusal NotAdopted
+- 66: Alert PeerBelowMinimumRuleVersion; D-4 step 8 discarded; D-7 Discarded(step 8); Exchange RefusedRuleVersion
+- 135: Alert ClockUncorroborated; Refusal ReadOnly/ClockUncorroborated
+- 50: Alert PeerNotRegistered; D-4 step 2 buffered; Exchange NotRegistered
+- 26: Restore Replaying refused ReadOnly/IncarnationRetired
+- 56: nothing alone
+- 150: Restore mode isolated, through, beside
+- 136: Restore Adopted refused Invalid; Restore mode isolated, stopped before the replay, replacing
+- 72: Exchange PullerStopped
+- 124: Alert RedactionWithoutExpunge
+- 132: D-7 Rejected(SecondWrite)
+- 107: D-4 Rejected(CoordinatesReused)
+- 63: D-7 Superseded (from the buffer)
+- 16: D-7 Rejected(Fault) (from the buffer)
+- 21: G-8 chunk set obtained
+- 125: D-4 stub
+
 
 Which fixed seed holds what (round twelve; the core set of the suite, chosen from the 124 histories of
 seeds 1 to 150 that run clean with every family drawn, both families of macros and the unregistered world
