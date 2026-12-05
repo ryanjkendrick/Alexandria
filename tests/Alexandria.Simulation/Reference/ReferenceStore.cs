@@ -61,6 +61,44 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
         store.LastHlc = new Hlc(at.ToUnixTimeMilliseconds(), uint.MaxValue, last.Site, last.Incarnation);
     }
 
+    /// <summary>
+    /// For the model's own tests only, never the fuzzer's or the specification's: sets the HLC of every change that <paramref name="database"/> holds deferred for skew to the
+    /// largest logical counter of its millisecond, as a change forged at that counter would arrive, so that the override of T-6, which advances the site's HLC to each, cannot
+    /// stamp its audit event after them (T-5; P0-17, round fourteen, F-91d). No step of the contract can stamp so many times in one millisecond, and the contract's forgery
+    /// kinds hold none at that counter. Returns how many changes it set; a database closed since holds none.
+    /// </summary>
+    public static int SetDeferredAtLargestCounter(SiteDatabase database)
+    {
+        if (database is not ReferenceDatabase reference || !s_stores.TryGetValue(reference.Key, out var store))
+        {
+            return 0;
+        }
+
+        var set = 0;
+        foreach (var record in store.Records.Where(r => r.Deferred))
+        {
+            var change = record.Envelope;
+            record.Envelope = new ChangeEnvelope(
+                change.Id,
+                change.Coordinates,
+                new Hlc(change.Hlc.PhysicalMilliseconds, uint.MaxValue, change.Hlc.Site, change.Hlc.Incarnation),
+                change.CreatedAt,
+                change.EntityType,
+                change.EntityId,
+                change.PurgeScope,
+                change.Operation,
+                change.Payload,
+                change.Dependencies,
+                change.ActorId,
+                change.BlobHashes,
+                change.IsStub,
+                change.RevisionGraph);
+            set++;
+        }
+
+        return set;
+    }
+
     private static ReferenceDatabase Open(ReferenceStore store)
     {
         var key = "reference-" + Interlocked.Increment(ref s_last).ToString(CultureInfo.InvariantCulture);
