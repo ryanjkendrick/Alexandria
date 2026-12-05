@@ -64,6 +64,20 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     public ISimulationObserver Observe => this;
 
+    /// <summary>
+    /// An instrument's hook, not part of the contract: awaited at the interleaving point every host
+    /// passes immediately before it begins a transaction at any instance of this world (<see
+    /// cref="IInterleaving.Yield"/>), outside a race only. It may only observe, through
+    /// <see cref="Observe"/>; what it observes there is what every earlier transaction committed. The
+    /// fuzzer's trace uses it to show what each transaction recorded, so that a change released from
+    /// the buffer is shown in the transaction that released it (P0-17, round thirteen).
+    /// </summary>
+    public Func<ValueTask>? BeforeEachTransaction
+    {
+        get => _interleaving.Observer;
+        set => _interleaving.Observer = value;
+    }
+
     /// <summary>World time, from which a new instance's machine is set (see <see cref="ChangeClock"/>).</summary>
     private DateTimeOffset WorldTime
     {

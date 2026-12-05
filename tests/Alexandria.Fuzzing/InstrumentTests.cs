@@ -1,0 +1,69 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>Tests of the fuzzer's own instruments, on short histories built by hand.</summary>
+public sealed partial class InstrumentTests(ITestOutputHelper output)
+{
+    /// <summary>
+    /// Round thirteen: the trace shows a change released from the buffer in the transaction that released
+    /// it, with the transaction that brought what it waited for. B's site is the lower, so a pull takes
+    /// B's stream first: A, restored from a backup taken before its page, receives B's revision of that
+    /// page before its own old stream brings the page and its first revision, and B's revision waits for
+    /// them. Decision 59 (D-5) has it judged again at the end of the transaction that brings what it waits
+    /// for; the trace must let a reader check that in each implementation from what each committed, not
+    /// from the order of the outcome's two lists, which put every release after every delivery. With
+    /// batches of one change the release happens in the middle of the exchange: two more changes of A's
+    /// old stream (a second page) follow it in transactions of their own.
+    /// </summary>
+    [Theory]
+    [InlineData(null)]
+    [InlineData(1)]
+    public async Task The_trace_shows_a_release_from_the_buffer_in_the_transaction_that_made_it(int? batchSize)
+    {
+        var history = new History(1UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "A", "b4"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "text 5"),
+            new SettleStep(6, 20),
+            new AddRevisionStep(7, "B", "r7", "g5", "r5", [], false, "text 7"),
+            new CreatePageStep(8, "A", "g8", "r8", "p2", null, "text 8"),
+            new SettleStep(9, 20),
+            new RestoreBackupStep(10, "b4", true, true, true, false, null),
+            new CompleteRestoreStep(11, "A"),
+            new PullStep(12, "A#2", "B", "Everything", [], 0, 0L, batchSize, false, null),
+            new CompleteRestoreStep(13, "A"),
+        ]);
+
+        var report = await Oracle.Run(history, new OracleOptions { Trace = true });
+        var trace = report.Trace.ToString();
+        output.WriteLine(report.Summary());
+        output.WriteLine(trace);
+
+        Assert.False(report.Failed, report.Summary());
+        var pull = trace[trace.IndexOf("== step 12:", StringComparison.Ordinal)..trace.IndexOf("== step 13:", StringComparison.Ordinal)];
+        foreach (var side in new[] { "product", "model" })
+        {
+            // B's revision is released in the transaction that brought the last of what it waited for.
+            var release = Assert.Single(Release().Matches(pull), m => m.Groups["side"].Value == side);
+            var brought = release.Groups["brought"].Captures.Select(c => int.Parse(c.Value, CultureInfo.InvariantCulture)).ToList();
+            Assert.Equal(batchSize is null ? 2 : 1, brought.Count); // with batches of one the page came first and it waited for the revision only
+            Assert.Equal(int.Parse(release.Groups["tx"].Value, CultureInfo.InvariantCulture), brought.Max());
+
+            // With batches of one, the second page comes after it in transactions of its own.
+            var later = Transaction().Matches(pull).Count(m => m.Groups["side"].Value == side
+                && int.Parse(m.Groups["tx"].Value, CultureInfo.InvariantCulture) > brought.Max());
+            Assert.Equal(batchSize is null ? 0 : 2, later);
+        }
+    }
+
+    [GeneratedRegex(@"^  (?<side>product|model) tx (?<tx>\d+) at A#2: .*released [^|]*PageRevision AddRevision[^|]*?(?:brought by [^;|]* in tx (?<brought>\d+)[^|]*?)+$", RegexOptions.Multiline)]
+    private static partial Regex Release();
+
+    [GeneratedRegex(@"^  (?<side>product|model) tx (?<tx>\d+) at A#2: ", RegexOptions.Multiline)]
+    private static partial Regex Transaction();
+}

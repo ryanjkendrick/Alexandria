@@ -162,11 +162,22 @@ public static class Oracle
         private readonly Dictionary<(string World, SiteRef Site), ValueList<BufferEntry>> _buffers = [];
         private bool _cross = model is not null;
         private Coordinates? _initialisedAt;
+        private TransactionJournal? _journalP;
+        private TransactionJournal? _journalM;
 
         private bool Compare(Comparisons comparison) => options.Comparisons.HasFlag(comparison);
 
         public async Task Start()
         {
+            if (options.Trace)
+            {
+                // Round thirteen: what each transaction recorded, so that a release from the buffer shows where it happens.
+                _journalP = TransactionJournal.Attach(product);
+                _journalM = model is null ? null : TransactionJournal.Attach(model);
+                await (_journalP?.Settle() ?? Task.CompletedTask);
+                await (_journalM?.Settle() ?? Task.CompletedTask);
+            }
+
             if (model is not null)
             {
                 foreach (var site in product.Sim.Sites)
@@ -210,7 +221,9 @@ public static class Oracle
                 ? (await LastOwnSequence(product, ran), await LastOwnSequence(model, ran))
                 : null;
             var p = await Perform(product, step, report.Coverage);
+            await (_journalP?.Settle() ?? Task.CompletedTask);
             var m = model is null ? null : await Perform(model, step, report.ModelCoverage);
+            await (_journalM?.Settle() ?? Task.CompletedTask);
             if (p.Skipped is null)
             {
                 report.StepsPerformed++;
@@ -322,6 +335,15 @@ public static class Oracle
             report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: {Reducer.Literal(step)}");
             report.Trace.AppendLine("  product outcome: " + string.Join(" | ", OutcomeLines(productOutcome, _pairing.Product, full: true)));
             report.Trace.AppendLine("  model outcome: " + string.Join(" | ", OutcomeLines(modelOutcome, _pairing.Model, full: true)));
+            foreach (var (journal, name, names) in new[] { (_journalP, "product", _pairing.Product), (_journalM, "model", _pairing.Model) })
+            {
+                // What each transaction of the step recorded, in the order committed (round thirteen).
+                foreach (var line in journal?.Take(names) ?? [])
+                {
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  {name} {line}");
+                }
+            }
+
             foreach (var (world, names) in new[] { (product, _pairing.Product), (model, _pairing.Model) })
             {
                 if (world is null)
