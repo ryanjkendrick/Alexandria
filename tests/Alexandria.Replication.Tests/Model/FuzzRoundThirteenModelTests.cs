@@ -1,6 +1,8 @@
 using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 
 namespace Alexandria.Replication.Tests.Model;
@@ -31,6 +33,36 @@ public sealed class FuzzRoundThirteenModelTests
 
         Assert.Equal(RestoreStep.Open, completed.Step);
         (await w.Act(new CreateProject(a2, w.Admin, "p9", "after"))).AssertCommitted("a write at A#2 once it opens");
+    }
+
+    // ---- M1's sentence on the fall of a mark: I-7 (the model only) ------------------------------------------------------
+
+    // The fall of a mark is of the peer's part alone: a mark never falls below what the site itself has received of the stream, the loaded rows and what it has received since
+    // (decision 61, and the lead's addendum on which floor). A is restored stopped while B's stream runs ahead of A's backup; a seed is exported at A#2; A#2 then receives one more
+    // change of B's old stream from B's old instance; B is rebuilt from the seed, so B's current instance reports less of that stream than A#2 holds. The mark falls to what A#2
+    // holds, not to what B now reports. The product on this branch shows the peer's report (finding M1, the product's change of the round), so the world is the model's.
+    [RuleFact("I-7", "I-6")]
+    public async Task M1_a_mark_that_falls_with_the_peers_report_never_falls_below_what_the_site_has_received()
+    {
+        await using var w = await OnTheModel(WorldSpec.TwoSites);
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p4", "at B"))).Value;
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g5", "at B 5"));
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g6", "at B 6"));
+        var oldB = await w.CurrentStream(w.B);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var seed = await w.ExportSeed(a2);
+        var loaded = (await w.Replication(a2)).Cursors[oldB].Received;
+        (await w.PullBatch(a2, w.B, oldB, 1)).AssertExchange(ExchangeResult.Completed);
+        var received = (await w.Replication(a2)).Cursors[oldB].Received;
+        AssertSetup(received == new Sequence(loaded.Value + 1) && (await w.Replication(a2)).HighWaterMark[oldB] > received, "A#2 to hold one change of B's old stream more than the seed, below its mark");
+        var b2 = (await w.SeedFrom(seed, w.B)).Instance;
+
+        (await w.Handshake(a2, b2)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(received, (await w.Replication(a2)).HighWaterMark[oldB]);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
     }
 
     // ---- M3, c19: T-5, R-7 ---------------------------------------------------------------------------------------------
@@ -77,6 +109,10 @@ public sealed class FuzzRoundThirteenModelTests
 
         Assert.Equal(conversation, Assert.Single(whole.Purged));
     }
+
+    /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>
+    private static async Task<SpecWorld> OnTheModel(WorldSpec spec) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
