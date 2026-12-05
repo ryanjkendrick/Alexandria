@@ -321,6 +321,133 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
+## Round thirteen
+
+`origin/develop` merged (the rules through decision 59, both sides' fixes of round twelve, P0-19). The
+fuzzing project's lock file was brought up to the merged simulation's dependencies. Changes to the
+instrument:
+
+- **The trace shows each release from the buffer in the transaction that made it.** A journal looks at
+  every running instance before each transaction either implementation begins (the product through
+  its transaction interceptor, the model at the start of each of its transactions: the same yield
+  point the race scheduler uses) and once more after each step, and writes what changed in each
+  instance's log and buffer as one numbered transaction: what it received and with which disposition,
+  what it wrote of its own, and what it released from the buffer, with the reason the change waited
+  and, for each dependency it waited for, the transaction that brought it (`product tx N at X:` and
+  `model tx N at X:` lines under each step). A test of the instrument
+  (`InstrumentTests`) replays a restore that buffers a page's revision for its page and its project,
+  pulls them whole and in batches of one, and checks on both sides that the release is in the
+  transaction that brought the last of them, and that nothing after it releases anything. Both sides
+  release there. A history traced and untraced finds the same.
+- **A restore whose peer was rebuilt from a seed it exported** is no longer counted apart: decision 59
+  lets its mark fall, so a restore left replaying there fails the invariant like any other.
+- **`ALEXANDRIA_FUZZ_EXCUSES`** names diagnostic excuses to add to a run and its reduction. The one
+  there is, `R13-high-water-marks`, covers every high-water mark line; it is never one of the suite's
+  excuses. The surveys below were run without it, then their differing histories again with it, to
+  see what lies behind the round's first difference.
+
+**The fixed seeds are not clean.** Core seeds 143, 73, 135 and 56 (and the smoke run at 143) differ at
+`Replication.HighWaterMark` (M1 below); the other 17 run clean and the floors hold. The extended seeds
+were not run in the suite. With M1 excused the core and extended seeds run clean (the faults script's
+baseline below). They were not chosen again.
+
+**Surveys** (seeds 1 to 150, `Steps=40,ConvergeEvery=20`; sets as in round twelve):
+
+| Histories | Round twelve | Now | Behind M1 |
+|-----------|-------------:|----:|-----------|
+| Round nine's generator (n) | 134 | **116** | 33 of 34 clean; n126 (both sides, below) |
+| The earlier generator (e) | 147 | **121** | 29 of 29 clean |
+| This round's generator (c) | 127 | **99** | 48 of 51 clean; c19, c49, c101 |
+
+Nothing was counted apart.
+
+**What differs** (`q13<set><seed>` reduced, `t13<set><seed>` traced, in the round's held folder):
+
+| Shape | Seeds | Reduced (seed) | Product | Model | Reading |
+|-------|-------|----------------|---------|-------|---------|
+| M1, the value of a restore's mark | n 33, e 29, c 51 (every differing history but n126 first differs here) | unregistered: project at A; backup A; project at A; A restored rejoining, stopped, replacing; A#2 pulls B's changes one at a time (e22). Also c38 (B restored isolated after a race; convergence) and n94 (A restored isolated, that instance backed up and restored rejoining; convergence) | the mark is what the peer reports: 6 (e22), 4 (c38), 0 for a stream the peer never received (n94) | what the loaded rows hold where that is more: 7, 6, 2 | I-7's first sentence takes the mark from "what the loaded rows hold and the head the peer reports"; decision 59's fall is for a peer seeded since, which none of these peers is. My reading: the product departs; but decision 59's "a mark is what the peer's current incarnation reports" can be read the product's way. Behind it, nothing else differs in these histories, and both open at the same step. |
+| M2, a restore with no peer row whose peer was seeded from it since | c 49, 101 | unregistered: backup A; A restored rejoining, stopped, replacing (mark siteB/#3 = 3, from B's answer); seed exported at A#2; B rebuilt from it; convergence (c49) | A#2's mark of B's old stream falls to what B#2 reports (0); A#2 opens and writes; B#2 receives its write | the mark stays 3; A#2 replays for ever | Decision 59 (I-7): where the peer, seeded since, reports less of a retired stream than the mark asks for, the mark is what it now reports. My reading: the model departs on this path (no peer row; n101's path, with a peer row, now completes in both). |
+| M3, the actor of `ClockAcceptedWithoutPeer` | c 19 | unregistered: … A restored isolated, replacing; A#2 reboots 90 s off; … (c19, 19 steps; the reduction ran out of its 20 minutes) | the audit event has no actor | its actor is the site, as a principal | Both now name the site as the target (decision 59). R-7 gives the changes of a first start and of an adoption no actor, "not a principal"; a reboot's acceptance is neither, and no rule names its actor. My reading: the model departs; to rule. |
+
+Both sides also fail one invariant together: **n126** (reduced: an embedding set buffered as an unknown
+operation at B; B restored; A restored; convergence). At rest B#2 and A#2 are both replaying and wait on
+each other (decision 57's known limit, which the oracle allows for), and B#2 still holds the set buffered
+as unknown though the convergence made its build current. The oracle's check of buffers at rest does not
+allow for that limit; whether a replaying instance judges its buffer again when its build changes is not
+written. Left as a finding for the lead.
+
+Round twelve's gate shapes, at the same seeds: running time at a refused exchange (n150, c43), read-only
+after a refusal by rule version (n134, c134), a retired restore meeting pruned history (e77, e85), e10,
+the stream order of an enable replay (c60, c100), a restore with no peer row (c146), collection after a
+forged copy (c23), `NoChunksWithRecordedHash`, and n61/n107 are **gone**. The target of
+`ClockAcceptedWithoutPeer` is gone; c19 now differs on its actor (M3), and c49 on M2.
+
+**Shapes built** (`shapes\<name>.json`, traced in `t13shape-<name>`, and with M1 excused in
+`t13shapex-<name>`):
+
+- *A refusal by rule version from an old instance* (`rv-old`, `rv-current`, `rv-none`, `rv2-old`,
+  `rv2-current`): B restored rejoining beside, A on rules 3 (or 2), 30 s at A, then a pull by B#1 (old),
+  B#2 (current) or nobody, then A backed up and restored to read what it stored. **Agree.** Both store
+  the running time at the refusal, from the old instance as from the current one (31 s; 1 s with no
+  pull). Both record the caller's rule versions (2, minimum 1) when the caller is the current instance,
+  and keep the current instance's (1, 1) when it is the old one.
+- *A peer row's fence carried in a backup and restored* (`fence-rejoin`, `fence-rejoin-stopped`,
+  `fence-isolated`): B refused as deregistered and backed up fenced; A registers B again and a pull
+  lifts the fence; B restored from the fenced backup. Rejoining (with or without a stop): **agree**, the
+  restore's call to A completes and B#2 opens writable. Isolated: **differ**. Both carry the fence
+  (read-only `DeregisteredByPeer`) until the enable's replay from A lifts it; the product carries the
+  alert too (`DeregisteredByPeer`, active), the model none. K-4: the alert stands for as long as the
+  peer's last answer was that refusal, and the loaded row's last answer is the refusal. My reading: the
+  model departs; whether an isolated restore carries an alert is not written.
+- *A restore's link to its peer across a stop and a start* (`link-unreg`, `link-unreg-stopstart`,
+  `link-reg`, `link-reg-stopstart`): A restored rejoining, replacing, while the link is down; with or
+  without a stop and a start; link up; completion; pull; completion; a write; settle. Unregistered:
+  **agree** but for M1. Registered: **differ**, with or without the stop and start: the product takes
+  its mark at the first completion after the link comes up and opens there; the model takes it only at
+  the completion after a pull. I-6 and K-4: when the peer answers, "at a completion or in an exchange",
+  the restore takes its mark. My reading: the model departs. The model forgetting the link across a stop
+  and a start was not seen.
+- *A forged partial embedding set*: **not built.** The contract's forgeries (`Reused`, `Other`, `Second`,
+  `ExtraDependency`, `MaximalCounter`) hold no partial set, and adding one means a forgery kind in both
+  forgers, one of them in the reference model, which this round does not touch.
+
+**More shapes, met by the gate's long run** (default weights; with M1 excused; `q13l<seed>`, `t13l<seed>`):
+
+| Seed | Reduced | Product | Model | Reading |
+|------|---------|---------|-------|---------|
+| l20 (M4) | B's clock an hour ahead; page at A; settle; A's build does not know `AddRevision`; a revision at B; A pulls it (buffered for skew); 31 days; settle (it waits on as unknown) | the buffer entry's `ReceivedAt` and running time are taken again (31 days) | they stay at the receipt (0) | D-10 says the time buffered for skew or as unknown does not count if the change then waits for a missing dependency; for skew to unknown it says nothing. The contract's name is the receipt. My reading: the product departs; to rule. |
+| l39 | a local user and a general conversation of theirs at A, with no message; settle; at B, an expunge of that user's conversations to day 400 | purges nothing; writes the request | purges the conversation | X-8: a conversation falls within a period "when one of its messages was written in it". My reading: the model departs. |
+| l53 | 85 steps (the reducer ran out of its 20 minutes): restores of A, then a project deleted at A#6 | the delete record's `ObservedWatermarks` leaves out A's retired incarnation #26 | records it at 0 | P-6: the delete records, for an incarnation of its own that it has retired, its applied watermark for that stream. My reading: the product departs, by leaving out a zero; not traced further. |
+| l59 | unregistered: B deregisters A; A pulls from B (refused as deregistered on both) | A neither fenced nor alerted | A read-only `DeregisteredByPeer`, alert active | K-4: a site that receives that refusal fences itself and raises an alert; nothing excepts a site with no peer row. My reading: the product departs. |
+| l62 | page at A; B pulls it; a forged copy with the largest logical counter reaches B (read-only `LogicalCounterExhausted` on both); backup B; restore it rejoining, stopped, degraded, beside | not seen: the run stops at the model's exception | throws (`The logical counter would overflow`) in the adoption's stamp | An exception is the model's. My reading: the model departs; what the adoption should do (refuse, or adopt above the counter) is not written. |
+
+**Seeded faults**, run with M1 excused (`ALEXANDRIA_FUZZ_EXCUSES=R13-high-water-marks`), since without it
+the baseline fails at core seed 143: every one of the nineteen found (baseline 23 histories in 259 s, the
+machine quiet), by the same histories as in round twelve: T, T2, I, I2, R, P, P2, G, K, X3 by core seed
+143; D, R2 by 95; X, G2, K2 by 33; C1 by 63 (incremental alone); C3 by 31 (site against site alone); D2 by
+93 and G3 by 3 (extended). R and D2 still only by the product's own check. The first run of the script
+found none: its `-Out` lay inside a checkout, where `git apply` skips every path outside the current
+directory and still succeeds, so every fault ran unseeded. The script now fails a fault whose patch is
+skipped.
+
+**Where the gate stands.** Not met.
+
+- The fixed seeds are not clean: four core seeds meet M1. With M1 excused, the 21 core and 2 extended
+  seeds run clean, and the core alone took 230 s with the machine quiet (under the 300 s budget).
+- The long run of 1800 s (default weights) meets M1 in its first history (seed 1, 40 s). With M1 excused
+  it ran 20 histories in 505 s and met M4 at seed 20; the rest of the 1800 s, in survey mode from seed
+  21, ran 53 histories in 1295 s and met four more (l39, l53, l59, l62): 5 of 73 histories differ besides
+  M1.
+- Clean shares of the surveys: 77 %, 81 % and 66 %; with M1 excused, 99 %, 100 % and 98 %.
+- What is left: the rulings on M1 (the value of a mark), M3, M4 and the isolated restore's alert, and
+  fixes on each side for the others: M2, the registered restore's mark at a completion, l39 and l62 the
+  model's; l53 and l59 the product's. n126 wants a ruling on the oracle's check (or on a replaying
+  instance's buffer).
+
+**Not reached this round:** the fixed seeds were not chosen again (asked not to, and none needs it: every
+fault is still found); the forged partial embedding set; the reduction of l53 and of c19 below 19 steps;
+what the product does in l62.
+
 ## Round twelve
 
 `origin/develop` merged (the rules through decision 58, every fix round through the eleventh, P0-18).
