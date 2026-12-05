@@ -11,6 +11,28 @@ namespace Alexandria.Replication.Tests.Model;
 // the product on this branch does not yet do what the round ruled (the product's changes of the round are on a branch of their own), or where the contract cannot reach the state.
 public sealed class FuzzRoundThirteenModelTests
 {
+    // ---- M2, c49 and c101: I-6, I-7, K-4 ---------------------------------------------------------------------------
+
+    // Seed c49, unregistered: A, which holds no row for B, is backed up and restored rejoining, stopped, replacing; its mark asks for B's stream as B then reported it. A seed is
+    // exported at A#2 and B is rebuilt from it, so B's current instance holds none of B's old stream. A mark falls with the report of the peer's current incarnation on the path
+    // with no peer row too (decision 59): the changes above it existed only at the peer's lost instance, and the restore opens and writes.
+    [RuleFact("I-7", "I-6", "K-4")]
+    public async Task Fc49_a_restore_with_no_peer_row_lets_its_mark_fall_with_the_report_of_the_peers_current_incarnation()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var oldB = await w.CurrentStream(w.B);
+        AssertSetup((await w.Replication(a2)).HighWaterMark.TryGetValue(oldB, out var asked) && asked > Sequence.Zero, "A#2's mark to ask for B's old stream");
+        var b2 = (await w.SeedFrom(a2, w.B)).Instance;
+
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+        var completed = await w.Act(new CompleteRestore(a2));
+
+        Assert.Equal(RestoreStep.Open, completed.Step);
+        (await w.Act(new CreateProject(a2, w.Admin, "p9", "after"))).AssertCommitted("a write at A#2 once it opens");
+    }
+
     // ---- M3, c19: T-5, R-7 ---------------------------------------------------------------------------------------------
 
     // Seed c19, as C-119 builds it: A, a site with no peer, reboots with its clock two hours ahead and accepts the time with an audit event (T-5). The event names the site and
@@ -55,4 +77,7 @@ public sealed class FuzzRoundThirteenModelTests
 
         Assert.Equal(conversation, Assert.Single(whole.Purged));
     }
+
+    private static void AssertSetup(bool holds, string what) =>
+        Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 }

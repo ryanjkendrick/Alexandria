@@ -436,12 +436,17 @@ internal sealed partial class SiteLogic
 
             peer.LastRules = ReadRules(answer["Rules"]!);
         }
-        else if (peerSite == Store.RestorePeer && Store.HwmUnknown
+        else if (peerSite == Store.RestorePeer
             && (answer["By"] is not { } by || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)by!))))
         {
             // K-4, decision 59 (c146): a restoring site that holds no row for the peer its restore was pointed at keeps that peer's answer, and the restore takes its pending mark
-            // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row.
-            Store.RestorePeerHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+            // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row. Decision 59 (n101), round thirteen (c49, c101): a mark
+            // already taken falls with that answer on this path too, as it does where the site holds a row for the peer.
+            if (Store.HwmUnknown)
+            {
+                Store.RestorePeerHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
+            }
+
             LowerMarkTo(peerSite, entries);
         }
 
