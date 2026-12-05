@@ -309,6 +309,88 @@ public sealed class FuzzerRound13Tests
         await w.ActAssertCommitted(new CreateProject(rejoining.Instance, w.Admin, "p3", "web"));
     }
 
+    // I-7 (decisions 59 and 61): one handshake that both lowers a restore's mark and stops the
+    // restore at pruned history keeps the lowered mark. A is backed up, writes a project B pulls,
+    // and B writes one A does not pull; A is restored from the backup beside its old instance,
+    // rejoining, stopped, its mark taken from B. B is rebuilt from a seed A's old instance exports:
+    // B's new incarnation holds less of B's old stream than the mark asks (the write A never pulled
+    // existed only at B's lost instance), and serves A's old stream only from above what A#2 holds,
+    // since a seed carries no change rows. A#2's handshake with it lowers the mark of B's old
+    // stream and finds pruned history for A's old stream.
+    [Fact]
+    public async Task A_handshake_that_lowers_a_restores_mark_and_finds_pruned_history_keeps_the_lowered_mark()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var oldA = await w.CurrentStream(w.A);
+        var oldB = await w.CurrentStream(w.B);
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Pull(w.B, w.A);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p3", "web"));
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false })).Instance;
+        var asked = (await w.Replication(a2)).HighWaterMark;
+        var b2 = (await w.SeedFrom(w.A, w.B)).Instance;
+        var held = (await w.Replication(a2)).Cursors;
+        var reported = (await w.Replication(b2)).Cursors[oldB].Received;
+        AssertSetup(held[oldB].Received <= reported && reported < asked[oldB], "B#2 to hold less of B's old stream than A#2's mark asks, and no less than A#2 holds");
+        AssertSetup(held[oldA].Received < asked[oldA], "A#2's replay still to need A's old stream");
+
+        await w.Handshake(a2, b2);
+
+        var after = await w.Replication(a2);
+        Assert.Equal(RestoreStep.PrunedHistory, after.RestoreStep);
+        Assert.Equal(reported, after.HighWaterMark[oldB]);
+        Assert.Equal(asked[oldA], after.HighWaterMark[oldA]);
+    }
+
+    // K-4, the lead's question to both owners (no ruling yet), what the product does: a running site
+    // refused as not registered by a site it holds no row for. A and B are initialised apart and
+    // never register each other; B pulls from A and is refused as not registered. B records nothing:
+    // it shows no alert of the refusal (that alert is read from a peer row), is not fenced, and
+    // writes on.
+    [Fact]
+    public async Task A_site_with_no_peer_row_refused_as_not_registered_shows_no_alert_and_is_not_fenced()
+    {
+        await using var a = await DirectSite.Create();
+        await using var b = await DirectSite.Create(DirectSite.SiteB, "B", machine: 2);
+        await a.Site.Initialise(Cancel);
+        var adminB = (await b.Site.Initialise(Cancel)).Administrator;
+
+        var pull = await b.PullFrom(a);
+
+        Assert.Equal(ExchangeOutcome.NotRegistered, pull.Outcome);
+        var seen = await b.Site.ObserveReplication(Cancel);
+        Assert.Empty(seen.Peers);
+        Assert.Null(seen.ReadOnly);
+        Assert.DoesNotContain((await b.Site.ObserveReport(Cancel)).Alerts, x => x.Kind is SiteAlertKind.PeerNotRegistered or SiteAlertKind.DeregisteredByPeer);
+        Assert.True((await b.Site.CreateProject(adminB, "p2", "ops", Cancel)).IsCommitted);
+    }
+
+    // c49 (I-7, K-4; decisions 59 and 61, M2), the fuzzer's history in a world whose sites did not
+    // register each other: A is backed up and restored, rejoining, stopped, replacing; A#2 holds no
+    // row for B and takes its mark of B's old stream from B's answer, though it holds nothing of it.
+    // A seed exported at A#2 rebuilds B, which then holds nothing of B's old stream. At convergence
+    // A#2's registration of B is refused in maintenance; A#2 pulls from B#2, whose report of B's old
+    // stream is nothing, so the mark falls to what A#2 holds, nothing, and A#2 opens and writes.
+    [Fact]
+    public async Task Finding_c49_a_restore_with_no_peer_row_whose_peer_was_seeded_from_it_opens()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var oldB = await w.CurrentStream(w.B);
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var asked = (await w.Replication(a2)).HighWaterMark[oldB];
+        AssertSetup(asked > Sequence.Zero && !(await w.Replication(a2)).Cursors.ContainsKey(oldB), "A#2's mark to ask for B's old stream, of which it holds nothing");
+        var b2 = (await w.SeedFrom(a2, w.B)).Instance;
+
+        (await w.Act(new ConfigurePeer(a2, w.Admin, b2, PeerAction.Register))).AssertRefused(RefusalKind.ReadOnly);
+        (await w.Pull(a2, b2)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(Sequence.Zero, (await w.Replication(a2)).HighWaterMark[oldB]);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+        await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "p2", "ops"));
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 
     private sealed class SetClock(Hlc hlc) : ISiteTransaction<bool>
