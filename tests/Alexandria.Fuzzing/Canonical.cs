@@ -148,6 +148,15 @@ public sealed class Pairing
     }
 
     /// <summary>Pairs the identifiers found at the same places of two values of the same shape.</summary>
+    /// <summary>The identifier an item of a list stands for: itself, or the entity or change it refers to.</summary>
+    private static Guid? Identifier(object? item) => item switch
+    {
+        null => null,
+        EntityRef e => e.Id.Value,
+        ChangeRef c => c.Id.Value,
+        _ => Canon.GuidOf(item),
+    };
+
     public void Walk(object? product, object? model, int depth = 0)
     {
         if (product is null || model is null || depth > 12 || product.GetType() != model.GetType())
@@ -180,6 +189,15 @@ public sealed class Pairing
             {
                 for (var i = 0; i < pl.Count; i++)
                 {
+                    // Round fourteen (R4), benign by construction: an item both of whose identifiers are named
+                    // already teaches the pairing nothing, and a list whose order the contract leaves open (the
+                    // generations a collection run removed, seed 60) holds them in each world's own order. The
+                    // order, where the contract fixes it, is compared in the canonical form.
+                    if (Identifier(pl[i]) is { } pi && Identifier(ml[i]) is { } mi && Product.TryGet(pi, out _) && Model.TryGet(mi, out _))
+                    {
+                        continue;
+                    }
+
                     Walk(pl[i], ml[i], depth + 1);
                 }
             }

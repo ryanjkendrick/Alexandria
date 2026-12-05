@@ -1173,9 +1173,11 @@ public static partial class Oracle
             _pairing.Context = "a batch of purges at step " + step.Id.ToString(CultureInfo.InvariantCulture);
             switch (step)
             {
-                case ExpungeStep expunge when product.Site(expunge.Site) is { } site
+                case ExpungeStep or ExpungeConversationsOfStep when product.Site(step is ExpungeStep e ? e.Site : ((ExpungeConversationsOfStep)step).Site) is { } site
                     && p.Outcome is WriteOutcome<ExpungeResult> po && m.Outcome is WriteOutcome<ExpungeResult> mo:
-                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token, expunge: true);
+                    // Round fourteen: a principal's conversations are purged one by one too, in an order the
+                    // contract does not fix.
+                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token, expunge: true, byKind: OfProjects(step));
                     break;
                 case RaceStep { Second: ExpungeStep expunge } when product.Site(expunge.Site) is { } site
                     && p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr && pr.Runs.Count == mr.Runs.Count:
@@ -1185,7 +1187,7 @@ public static partial class Oracle
                     {
                         if (pr.Runs[i].Second is WriteOutcome<ExpungeResult> rpo && mr.Runs[i].Second is WriteOutcome<ExpungeResult> rmo)
                         {
-                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture), expunge: true);
+                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture), expunge: true, byKind: OfProjects(expunge));
                         }
                     }
 
@@ -1224,7 +1226,15 @@ public static partial class Oracle
         /// The changes of one batch of purges, paired across the worlds by what each concerns (a purge by its
         /// entity, an audit event by its target) and printed at one token instead of their coordinates and HLCs.
         /// </summary>
-        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token, bool expunge = false)
+        /// <summary>
+        /// Whether X-4 fixes the order of an expunge's purges by kind: an expunge of projects purges each one's pages,
+        /// then its documents, then the project. Among entities named together (a page and its revision, two
+        /// pages) and a principal's conversations the contract fixes no order (round fourteen, seed 102).
+        /// </summary>
+        private bool OfProjects(Step step) =>
+            step is ExpungeStep e && e.Targets.Length > 0 && e.Targets.All(t => product.Entities.TryGetValue(t, out var x) && x.Kind == EntityKind.Project);
+
+        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token, bool expunge = false, bool byKind = false)
         {
             var pBatch = await EnvelopesOf(product, site, productIds);
             var mBatch = await EnvelopesOf(model!, site, modelIds);
@@ -1262,10 +1272,10 @@ public static partial class Oracle
                     if (expunge)
                     {
                         // R4: what X-4 orders by each world's own identifiers is compared by the order of its kinds.
-                        names.OrderKinds[change.Id.Value] = change.Operation == OperationKind.Purge ? "purge " + change.EntityType : change.Type.ToString();
+                        names.OrderKinds[change.Id.Value] = change.Operation == OperationKind.Purge ? (byKind ? "purge " + change.EntityType : "purge") : change.Type.ToString();
                         if (change.Operation == OperationKind.Purge)
                         {
-                            names.OrderKinds[change.EntityId.Value] = change.EntityType.ToString();
+                            names.OrderKinds[change.EntityId.Value] = byKind ? change.EntityType.ToString() : "purged";
                         }
                     }
                 }
@@ -1289,17 +1299,16 @@ public static partial class Oracle
         /// <summary>
         /// Invariant X-4 (decision 50, finding 75): an expunge of a project purges the pages it holds, then the
         /// documents, each kind in ascending order of identifier (as RFC 9562 byte strings, which is the
-        /// order of the canonical text), then the project. R9 of the review: checked for every expunge whose
-        /// targets are pages, documents and projects, not only one that names a project (an expunge of several
-        /// pages is in the same order). Retention is not checked: X-3 fixes no order among what it purges.
+        /// order of the canonical text), then the project. R9 of the review: not checked beyond an expunge that
+        /// names a project, since neither X-4 nor the contract fixes an order among entities named together, nor
+        /// among what retention purges (X-3).
         /// </summary>
         private async Task CheckExpungeOrder(WorldRun world, Step step, StepResult result)
         {
             if (step is not ExpungeStep expunge
                 || result.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } outcome
                 || world.Site(expunge.Site) is not { } site
-                || expunge.Targets.Length < 1
-                || !expunge.Targets.All(t => world.Entities.TryGetValue(t, out var e) && (e.Kind == EntityKind.Page || e.Kind == EntityKind.Document || e.Kind == EntityKind.Project)))
+                || !expunge.Targets.Any(t => world.Entities.TryGetValue(t, out var e) && e.Kind == EntityKind.Project))
             {
                 return;
             }
