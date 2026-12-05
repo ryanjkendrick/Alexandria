@@ -142,7 +142,9 @@ The figures marked "after the review" (of the long work) were measured later the
 built again, by the same tool, in a new container (1,000,608 changes, three of them B's; 130,382 audit
 events, 61,500 activity and 68,882 administrative; 1373 MB), each run on a fresh copy, one at a time.
 The machine ran slower that evening than for the first figures: the seed export's read, whose code did
-not change, took 9.0 to 11.5 s in five runs against 7.4 s.
+not change, took 9.0 to 11.5 s in five runs against 7.4 s. The machine was in other use that evening,
+which was learned afterwards: the figures marked "after the review" may be higher than a quiet
+machine would give.
 
 | Item | Before | After |
 |---|---|---|
