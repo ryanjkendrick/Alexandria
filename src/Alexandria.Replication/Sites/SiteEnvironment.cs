@@ -25,6 +25,20 @@ public sealed record SiteEnvironment(
     /// <summary>X-3, K-1, G-6: the minimum age of a removal, measured on both clocks of K-2 (90 days by default).</summary>
     public TimeSpan MinimumAge { get; init; } = TimeSpan.FromDays(90);
 
+    /// <summary>
+    /// K-1: the most rows of one stream one transaction of the pruning of the change log removes (10,000
+    /// by default). A long prefix is pruned by several transactions, one after another, each judging
+    /// from the facts as they stand in it, so that none holds the counter for long.
+    /// </summary>
+    public int PruneTransactionRows { get; init; } = 10_000;
+
+    /// <summary>
+    /// K-3: the most activity audit events one transaction of retention removes (2,000 by default). The
+    /// events due in a pass are removed by several transactions, one after another, each judging from
+    /// the facts as they stand in it, so that none holds the counter for long.
+    /// </summary>
+    public int ActivityAuditTransactionEvents { get; init; } = 2_000;
+
     /// <summary>G-7: how long an embeddable source may lack vectors once its origin's backlog has passed it (one hour by default).</summary>
     public TimeSpan EmbeddingGracePeriod { get; init; } = TimeSpan.FromHours(1);
 

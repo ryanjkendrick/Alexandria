@@ -411,7 +411,7 @@ public sealed partial class SiteService
             yield return refusing;
         }
 
-        if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance && SiteRules.LastAnsweredDeregistered(peers))
+        if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance && SiteRules.LastAnsweredDeregistered(peers, state))
         {
             yield return SiteAlertKind.DeregisteredByPeer;
         }
@@ -439,7 +439,7 @@ public sealed partial class SiteService
             return null;
         }
 
-        if (SiteRules.IsDeregistered(peers))
+        if (SiteRules.IsDeregistered(peers, state))
         {
             return ReadOnlyCause.DeregisteredByPeer;
         }

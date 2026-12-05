@@ -954,12 +954,20 @@ its own. The guard sees statements, not their callers: a known statement sent fr
 
 What a pass shows is that each statement under the counter has an index whose first column its
 condition constrains, and that the generic plan on the test's small database uses it; not the plan
-the server chooses at volume, nor its cost. Two reads pass on indexes of columns with few values: the
-message changes that may name a purged entity (`MessageChangesNaming`, on `IX_Change_EntityType`),
+the server chooses at volume, nor its cost. Three reads pass on indexes of columns with few values:
+the message changes that may name a purged entity (`MessageChangesNaming`, on `IX_Change_EntityType`),
 which the server reads at the volume by a parallel sequential scan of the whole log instead (414 to
-418 ms, in every purge), and the audit events by action (on `IX_AuditEvent_Action`: 0.05 ms for a
-rare action, 43 ms for one of 61,500 events). An index condition that constrains the first column by
-a range, with no limit, passes however much of the index it reads; that is a limit of the guard, not
+418 ms, in every purge); the audit events by action (on `IX_AuditEvent_Action`: 0.05 ms for a rare
+action, 43 ms for one of 61,500 events); and the receipts of audit events stored by now less the
+period (`AuditEventsStoredBy`, in every pass of activity audit retention, on the receipt's key, whose
+first column, the kind, has three values). That read returns the receipts of administrative events
+too, which K-3 never removes, so on a site older than the period it reads every one of them, and then
+their events by key, at every pass: at the volume, once the activity events were gone, a pass that
+removed nothing held the counter for 551 to 582 ms (149 statements: the 68,882 administrative receipts
+read in 121 to 132 ms, then their events by key, none returned). Narrowing it needs a stored fact (the
+receipt holds no class), which is left to the gate 0 report. An index condition that constrains the
+first column by a range, with no limit, passes however much of the index it reads; that is a limit of
+the guard, not
 checked. What the guard does not see: anything on SQLite (it runs only on PostgreSQL); the statements
 of stores that do not check a writer's order (every store of `Alexandria.Infrastructure.Tests`, as
 above); a run with the changes `reads-before-the-exclusion` or `script`, where the guard on a writer's
@@ -973,6 +981,52 @@ whole shape, the three statements of the walk that finds each stream's lowest se
 what the walk returns, the set of streams, asks no rule's question of the order. Both providers keep
 identifiers, as the product writes them, in the rules' order (`GuidOrder`), and the walk fails if a
 step does not advance in it.
+
+**A seed load's limits (P0-19, part 3).** A writer's connection on PostgreSQL opens with a lock limit
+of 5 s, a statement limit of 30 s and a limit of 30 s on time idle inside a transaction (P0-18). A seed
+load is one transaction, and at a million changes it takes minutes, with long gaps while the client
+builds the rows it takes in. A load of an older build was ended by the server after about a minute
+(25P03, idle in transaction). So a seed load, and only a seed load, asks the writer's port for limits
+of its own (`ISiteWriter.LiftStatementAndIdleLimits`), as its first act after the counter's statement.
+On PostgreSQL that sets the statement limit and the idle limit to none with `set_config(..., true)`,
+which lasts to the end of the transaction, committed or rolled back, so the pooled connection hands the
+next transaction the limits it was opened with; the lock limit is not touched, so a load that meets a
+held lock still fails after 5 s. On SQLite nothing is sent. The lift refuses, by throwing, where the
+site's database already holds a counter: an empty site is the one state in which a seed load runs. In
+that state the load takes no exclusion on PostgreSQL (there is no counter row for the counter's
+statement to lock), and no other writer waits on it: the others are refused by their own checks, as the
+site has adopted no incarnation, and an initialisation or a second load meets the load only at its
+commit, which the lift makes later but does not cause. The load stays all or nothing, and inserts its
+receipts with no read before each, since its database was empty. `SeedLoadLimitTests` probes the limits
+in force at every statement of every writer transaction of a pair of sites, from the world's creation
+through three rounds of writes and pulls (no retention, pruning, re-projection or restore): only the
+load's, from the moment it asks, run without the two limits, and later transactions on its connection
+have them; and on the load's own connection, read the moment its commit returns, outside any
+transaction and before the pool's reset could restore anything, the limits are the writer's again (a
+lift that lasted the session fails there). Under the single committer, which no site uses yet, the
+limits are put back as the part that asked commits, before its savepoint is released, so the parts
+after it in the same database transaction keep the writer's (`LiftedLimitsOnPostgreSqlTests`).
+
+At the volume (an 811.5 MB seed) the load completes with the lift, and also without it. With it: 223
+and 237 s from the counter's statement to the commit in two runs, 1,159 statements, the longest gap
+19.1 and 20.5 s, the longest statement 3.2 and 6.1 s. With only the call that lifts the limits taken
+out, one run: 260 s, the longest gap 20.2 s, the longest statement 6.2 s, both under the 30 s limits.
+So at this size the lift is not what makes the load complete; the load that failed was of an older
+build. The lift stays, since the gap grows with the seed: scaling the longest gap with the seed's size,
+it would reach 30 s at a seed of about 1.2 GB by these runs, 1.9 GB by the first one's 12.8 s (an
+estimate, not measured).
+
+The other long work under the counter was cut down in the same part, with the same work done:
+re-projection, and a seed load's store step, write only the projections that differ, and read the rows
+to write by their keys, 500 to a statement; pruning takes a stream's prefix in transactions of at most
+`SiteEnvironment.PruneTransactionRows` rows (10,000), each judging the stream from its first row with
+the facts read in it; activity audit retention reads only the receipts stored, and the events created,
+by now less the period, removes the events due by transactions of at most
+`SiteEnvironment.ActivityAuditTransactionEvents` (2,000), each judging from the facts read in it, and
+forgets their receipts 500 to a statement; a seed export builds its document once its read has ended;
+and a batch reads the buffer by stream, reason and waiting identifier (the handshake still judges it
+whole, T-4). The
+figures before and after are in `evidence/P0-19-scans-under-the-counter-2026-12-04.md`.
 
 **The inventory of statements.** With `ALEXANDRIA_TEST_STATEMENT_INVENTORY` naming a directory, every
 product store records each distinct statement shape it sends (the text, every parameter named alike),

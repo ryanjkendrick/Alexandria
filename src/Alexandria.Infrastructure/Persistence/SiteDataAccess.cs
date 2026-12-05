@@ -146,6 +146,35 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Coordinates)];
     }
 
+    public async Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(OriginStream stream, BufferReason reason, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<BufferedChangeRow>().AsNoTracking()
+            .Where(b => b.OriginSite == stream.Site && b.OriginIncarnation == stream.Incarnation && b.Reason == reason)
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(SiteId origin, BufferReason reason, CancellationToken cancellationToken)
+    {
+        var rows = await context.Set<BufferedChangeRow>().AsNoTracking()
+            .Where(b => b.OriginSite == origin && b.Reason == reason)
+            .ToListAsync(cancellationToken);
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
+    public async Task<IReadOnlyList<BufferedChangeRow>> BufferedEntries(IReadOnlyCollection<ChangeId> changes, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(changes);
+        var rows = new List<BufferedChangeRow>();
+        foreach (var keys in changes.Distinct().Chunk(KeysPerStatement))
+        {
+            var ids = keys.ToList();
+            rows.AddRange(await context.Set<BufferedChangeRow>().AsNoTracking().Where(b => ids.Contains(b.ChangeId)).ToListAsync(cancellationToken));
+        }
+
+        return [.. rows.OrderBy(r => r.Coordinates)];
+    }
+
     public async Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken) =>
         await context.Set<BufferedDependencyRow>().AsNoTracking()
             .Where(d => d.Dependency == dependency)
@@ -410,11 +439,43 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return [.. rows.OrderBy(r => r.Id)];
     }
 
-    public async Task<IReadOnlyList<AuditEventRow>> AuditEventsOf(AuditClass auditClass, CancellationToken cancellationToken)
+    /// <summary>
+    /// The receipts of audit events stored by <paramref name="notAfter"/>, in one statement on the receipt's
+    /// key, whose first column is the kind; then their events, by their identifiers, at most
+    /// <see cref="KeysPerStatement"/> in a statement. A receipt's key is the text of its event's identifier
+    /// (<see cref="ReceiptKeys.Audit"/>), which no join of the two tables can compare on both providers
+    /// without SQL of its own, so the receipt is matched to its event here, by that text exactly.
+    /// </summary>
+    public async Task<IReadOnlyList<AuditEventReceipt>> AuditEventsStoredBy(AuditClass auditClass, DateTimeOffset notAfter, CancellationToken cancellationToken)
     {
-        var rows = await context.Set<AuditEventRow>().AsNoTracking().Where(a => a.Class == auditClass).ToListAsync(cancellationToken);
-        return [.. rows.OrderBy(r => r.Id)];
+        var kind = ReceiptKind.AuditEvent;
+        var receipts = await context.Set<ReceiptRow>().AsNoTracking()
+            .Where(r => r.Kind == kind && r.StoredAt <= notAfter)
+            .ToListAsync(cancellationToken);
+        var byEvent = new Dictionary<EntityId, ReceiptRow>();
+        foreach (var receipt in receipts)
+        {
+            if (Guid.TryParse(receipt.Key, out var id) && ReceiptKeys.Audit(new EntityId(id)) == receipt.Key)
+            {
+                byEvent[new EntityId(id)] = receipt;
+            }
+        }
+
+        var found = new List<AuditEventReceipt>();
+        foreach (var keys in byEvent.Keys.Chunk(KeysPerStatement))
+        {
+            var ids = keys.ToList();
+            var events = await context.Set<AuditEventRow>().AsNoTracking()
+                .Where(a => ids.Contains(a.Id) && a.Class == auditClass && a.CreatedAt <= notAfter)
+                .ToListAsync(cancellationToken);
+            found.AddRange(events.Select(e => new AuditEventReceipt(e, byEvent[e.Id])));
+        }
+
+        return [.. found.OrderBy(f => f.Event.Id)];
     }
+
+    /// <summary>The most identifiers one statement that reads rows by a list of them names.</summary>
+    internal const int KeysPerStatement = 500;
 
     public async Task Receive(ReceiptRow receipt, CancellationToken cancellationToken)
     {
@@ -424,6 +485,85 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         if (!tracked && !await context.Set<ReceiptRow>().AsNoTracking().AnyAsync(r => r.Kind == receipt.Kind && r.Key == receipt.Key, cancellationToken))
         {
             context.Add(receipt);
+        }
+    }
+
+    public void AddReceipts(IEnumerable<ReceiptRow> receipts)
+    {
+        ArgumentNullException.ThrowIfNull(receipts);
+        foreach (var receipt in receipts)
+        {
+            context.Add(receipt);
+        }
+    }
+
+    /// <summary>
+    /// On PostgreSQL, <c>statement_timeout</c> and <c>idle_in_transaction_session_timeout</c> set to none
+    /// for the rest of the transaction (<c>set_config</c> with <c>is_local</c>, as <c>SET LOCAL</c>), so
+    /// that the connection's own values return when it ends and a pooled connection hands on nothing.
+    /// <c>lock_timeout</c> is not touched. Under the single committer, which runs several transactions in
+    /// one database transaction, <see cref="PutBackLimits"/> sets them back as the part that asked commits.
+    /// On SQLite there are no such limits, and nothing is sent. On both, a database that holds a counter
+    /// is refused first: an empty site is the one state in which a seed load runs.
+    /// </summary>
+    public async Task LiftStatementAndIdleLimits(CancellationToken cancellationToken)
+    {
+        if (await context.Set<SiteCounter>().AsNoTracking().AnyAsync(cancellationToken))
+        {
+            throw new InvalidOperationException(
+                "The statement and idle limits are lifted only for a seed load, into a database that holds no counter; this one holds one.");
+        }
+
+        if (context.Database.IsNpgsql())
+        {
+            await WriterLimits.Lift(context.Database, cancellationToken);
+            _limitsLifted = true;
+        }
+    }
+
+    /// <summary>
+    /// Sets the limits that <see cref="LiftStatementAndIdleLimits"/> lifted back to the connection's own,
+    /// for the rest of the database transaction (<c>SET LOCAL ... TO DEFAULT</c>, the value the connection
+    /// was opened with), when this writer lifted them: the single committer calls it as a part commits, so
+    /// that the parts after it in the same database transaction keep the writer's limits. A part rolled
+    /// back to its savepoint has its lift undone by the server; the call after a later part then only sets
+    /// the defaults again.
+    /// </summary>
+    internal async Task PutBackLimits(CancellationToken cancellationToken)
+    {
+        if (!_limitsLifted)
+        {
+            return;
+        }
+
+        await WriterLimits.PutBack(context.Database, cancellationToken);
+        _limitsLifted = false;
+    }
+
+    private bool _limitsLifted;
+
+    /// <summary>
+    /// Forgets the receipts of one kind named, one statement for each <see cref="KeysPerStatement"/> of
+    /// them; a receipt this context tracks under one of the keys is no longer tracked.
+    /// </summary>
+    public async Task ForgetReceipts(ReceiptKind kind, IReadOnlyCollection<string> keys, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(keys);
+        if (keys.Count == 0)
+        {
+            return;
+        }
+
+        var named = keys.ToHashSet(StringComparer.Ordinal);
+        foreach (var entry in context.ChangeTracker.Entries<ReceiptRow>().Where(e => e.Entity.Kind == kind && named.Contains(e.Entity.Key)).ToList())
+        {
+            entry.State = EntityState.Detached;
+        }
+
+        foreach (var chunk in named.Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<ReceiptRow>().Where(r => r.Kind == kind && some.Contains(r.Key)).ExecuteDeleteAsync(cancellationToken);
         }
     }
 
@@ -718,6 +858,33 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             cancellationToken);
     }
 
+    public async Task ReadToStore(
+        IReadOnlyCollection<EntityId> pages, IReadOnlyCollection<EntityId> documents, IReadOnlyCollection<EntityId> projects, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(pages);
+        ArgumentNullException.ThrowIfNull(documents);
+        ArgumentNullException.ThrowIfNull(projects);
+        // Read with tracking, KeysPerStatement keys in a statement; a row tracked already stays as it is
+        // tracked (a query does not overwrite a tracked row).
+        foreach (var chunk in pages.Distinct().Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<PageRow>().Where(r => some.Contains(r.Id)).LoadAsync(cancellationToken);
+        }
+
+        foreach (var chunk in documents.Distinct().Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<DocumentRow>().Where(r => some.Contains(r.Id)).LoadAsync(cancellationToken);
+        }
+
+        foreach (var chunk in projects.Distinct().Chunk(KeysPerStatement))
+        {
+            var some = chunk.ToList();
+            await context.Set<ProjectRow>().Where(r => some.Contains(r.Id)).LoadAsync(cancellationToken);
+        }
+    }
+
     public async Task Flush(CancellationToken cancellationToken)
     {
         await context.SaveChangesAsync(cancellationToken);
@@ -745,18 +912,17 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
     /// <summary>
     /// Writes projected columns of one row through its tracked entity, the one already tracked in
     /// this context or the row read now with tracking, so that the save writes those columns and no
-    /// other: never a bulk write (K-3), and never a register.
+    /// other: never a bulk write (K-3), and never a register. The tracked row is found by its key in
+    /// the context's map of tracked rows (<c>Find</c>), which reads the database only when it is not
+    /// there; a search of every tracked entry, as each store once made, costs the square of the rows
+    /// stored in one transaction (P0-19, part 3: a re-projection or a seed load stores thousands).
     /// </summary>
     private async Task StoreProjected<T>(EntityId key, IReadOnlyList<(string Column, object? Value)> values, CancellationToken cancellationToken)
         where T : ReplicatedRow
     {
-        var entry = context.ChangeTracker.Entries<T>().FirstOrDefault(e => e.Entity.Entity.Id == key && e.State != EntityState.Deleted);
-        if (entry is null)
-        {
-            var row = await context.Set<T>().SingleOrDefaultAsync(KeyIs<T>(key), cancellationToken)
-                ?? throw new InvalidOperationException($"There is no {typeof(T).Name} {key} to store projections on.");
-            entry = context.Entry(row);
-        }
+        var row = await context.Set<T>().FindAsync([key], cancellationToken)
+            ?? throw new InvalidOperationException($"There is no {typeof(T).Name} {key} to store projections on.");
+        var entry = context.Entry(row);
 
         foreach (var (column, value) in values)
         {
@@ -826,15 +992,39 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
         return state;
     }
 
-    /// <summary>The entry this context tracks for another instance with the same key, if any.</summary>
+    /// <summary>
+    /// The entry this context tracks for another instance with the same key, if any: found by the key in
+    /// the context's map of tracked rows, which reads nothing from the database. A search of every
+    /// tracked entry, as this once made, costs the square of the rows removed in one transaction
+    /// (P0-19, part 3: activity audit retention removes tens of thousands). Changes are not detected
+    /// first: what a caller asks of the entry is its state as added, deleted or neither, which no change
+    /// to a property alters.
+    /// </summary>
     private Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry? Tracked(object row)
     {
         var entityType = context.Model.FindEntityType(row.GetType())
             ?? throw new InvalidOperationException($"{row.GetType().Name} is not in the model.");
         var key = entityType.FindPrimaryKey()!;
         var values = key.Properties.Select(p => p.PropertyInfo!.GetValue(row)).ToArray();
-        return context.ChangeTracker.Entries()
-            .Where(e => e.Metadata == entityType)
-            .FirstOrDefault(e => key.Properties.Select(p => e.Property(p.Name).CurrentValue).SequenceEqual(values));
+        var detecting = context.ChangeTracker.AutoDetectChangesEnabled;
+        context.ChangeTracker.AutoDetectChangesEnabled = false;
+        try
+        {
+            var find = FindTracked.GetOrAdd(entityType.ClrType, type => FindTrackedOf.MakeGenericMethod(type));
+            return (Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry?)find.Invoke(this, [values]);
+        }
+        finally
+        {
+            context.ChangeTracker.AutoDetectChangesEnabled = detecting;
+        }
     }
+
+    private static readonly System.Reflection.MethodInfo FindTrackedOf =
+        typeof(SiteDataAccess).GetMethod(nameof(TrackedByKey), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!;
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<Type, System.Reflection.MethodInfo> FindTracked = new();
+
+    private Microsoft.EntityFrameworkCore.ChangeTracking.EntityEntry? TrackedByKey<T>(object?[] values)
+        where T : class =>
+        context.Set<T>().Local.FindEntryUntyped(values);
 }

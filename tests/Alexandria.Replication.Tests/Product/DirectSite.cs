@@ -28,6 +28,7 @@ internal sealed class DirectSite : IAsyncDisposable
     private readonly string _name;
     private readonly int _randomSeed;
     private readonly Func<SiteEnvironment, SiteEnvironment>? _configure;
+    private readonly IInterceptor? _observer;
 
     private DirectSite(
         ISiteDatabaseProvider databases,
@@ -38,7 +39,8 @@ internal sealed class DirectSite : IAsyncDisposable
         TransactionHook transactions,
         string name,
         int randomSeed,
-        Func<SiteEnvironment, SiteEnvironment>? configure)
+        Func<SiteEnvironment, SiteEnvironment>? configure,
+        IInterceptor? observer)
     {
         _databases = databases;
         _database = database;
@@ -49,6 +51,7 @@ internal sealed class DirectSite : IAsyncDisposable
         _name = name;
         _randomSeed = randomSeed;
         _configure = configure;
+        _observer = observer;
     }
 
     public EfSiteStore Store { get; }
@@ -66,6 +69,9 @@ internal sealed class DirectSite : IAsyncDisposable
     public EntityRef? Jobs { get; private set; }
 
     public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1, configure: null);
+
+    /// <summary>One site on a machine of its own, not initialised, registering no one: with <see cref="Create()"/>, two sites that never met.</summary>
+    public static async Task<DirectSite> Create(SiteId site, string name, int machine) => await Create(site, name, machine, configure: null);
 
     /// <summary>
     /// Two sites as a world starts: A initialised and registering B, B seeded from A and open, each
@@ -110,10 +116,11 @@ internal sealed class DirectSite : IAsyncDisposable
 
     /// <summary>
     /// A new instance of this site on an empty database, on the same machine, to be seeded
-    /// (<see cref="SiteService.LoadSeed"/>); its identifiers and incarnations are its own.
+    /// (<see cref="SiteService.LoadSeed"/>); its identifiers and incarnations are its own, and its store
+    /// is given the observer this site's was given.
     /// </summary>
     public async Task<DirectSite> NewInstance() =>
-        await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
+        await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure, _observer);
 
     private static async Task<DirectSite> Create(
         SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null,
@@ -139,7 +146,7 @@ internal sealed class DirectSite : IAsyncDisposable
             PasswordIterations = 1_000,
         };
         environment = configure?.Invoke(environment) ?? environment;
-        return Task.FromResult(new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure));
+        return Task.FromResult(new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure, observer));
     }
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);

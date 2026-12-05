@@ -168,29 +168,33 @@ internal static class SiteRules
             return WriteRefusal.NotAdopted;
         }
 
-        if ((await reader.State(cancellationToken))?.Mode == ServiceMode.Maintenance)
+        var state = await reader.State(cancellationToken);
+        if (state?.Mode == ServiceMode.Maintenance)
         {
             return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance);
         }
 
-        return IsDeregistered(await reader.Peers(cancellationToken)) ? WriteRefusal.ReadOnlyBecause(ReadOnlyCause.DeregisteredByPeer) : null;
+        return IsDeregistered(await reader.Peers(cancellationToken), state) ? WriteRefusal.ReadOnlyBecause(ReadOnlyCause.DeregisteredByPeer) : null;
     }
 
     /// <summary>
     /// K-4: whether a peer's refusal of this site as deregistered fences it. The fence is written
     /// under the exclusion as the refusal arrives and cleared by the next exchange with that peer
     /// that completes, which it can only once the peer has registered the site again; a later
-    /// refusal of another kind completes nothing and leaves it (decision 59, the fuzzer's n134).
+    /// refusal of another kind completes nothing and leaves it (decision 59, the fuzzer's n134). A
+    /// site that holds no row for the site that refused it keeps the fence on its state (decision
+    /// 61, the fuzzer's l59): the reason, that anything it wrote would reach nobody, is the same.
     /// </summary>
-    public static bool IsDeregistered(IEnumerable<ReplicationPeerRow> peers) =>
-        peers.Any(p => p.IsPeer && p.FencedAsDeregistered);
+    public static bool IsDeregistered(IEnumerable<ReplicationPeerRow> peers, SiteStateRow? state) =>
+        peers.Any(p => p.IsPeer && p.FencedAsDeregistered) || state?.FencedAsDeregisteredWithoutPeerRow == true;
 
     /// <summary>
     /// K-4: whether a peer of this site answered it last with the deregistered refusal, which the
-    /// alert follows (decisions 57 and 58, the fuzzer's 145 and n134).
+    /// alert follows (decisions 57 and 58, the fuzzer's 145 and n134); for a site that holds no row
+    /// for the site that refused it, as its state keeps it (decision 61, the fuzzer's l59).
     /// </summary>
-    public static bool LastAnsweredDeregistered(IEnumerable<ReplicationPeerRow> peers) =>
-        peers.Any(p => p.IsPeer && p.LastError == PeerError.Deregistered);
+    public static bool LastAnsweredDeregistered(IEnumerable<ReplicationPeerRow> peers, SiteStateRow? state) =>
+        peers.Any(p => p.IsPeer && p.LastError == PeerError.Deregistered) || state?.LastAnsweredDeregisteredWithoutPeerRow == true;
 
     public static WriteRefusal RefusalOf(StampRefusal refusal) => refusal switch
     {

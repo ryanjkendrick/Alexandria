@@ -135,9 +135,10 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>T-5, decision 61 (c19): the audit event names the site and carries no actor: the site accepts by rule, and no principal acts (R-7).</summary>
     private void WriteClockAcceptedWithoutPeer()
     {
-        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, new EntityId(Site.Value)));
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
         AddAudit(tx, AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, new EntityRef(EntityKind.Site, new EntityId(Site.Value)));
     }
 
@@ -216,7 +217,14 @@ internal sealed partial class SiteLogic
         var waiting = Buffered().Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build)).ToHashSet();
         foreach (var record in Store.Records)
         {
-            record.WaitingSince = waiting.Contains(record) ? record.WaitingSince ?? RunTime : null;
+            if (!waiting.Contains(record))
+            {
+                (record.WaitingSince, record.WaitingSinceAt) = (null, null);
+            }
+            else if (record.WaitingSince is null)
+            {
+                (record.WaitingSince, record.WaitingSinceAt) = (RunTime, Now);
+            }
         }
     }
 
@@ -365,7 +373,10 @@ internal sealed partial class SiteLogic
 
     public IEnumerable<Alert> ClockAlerts(RegisterState rows)
     {
-        switch (Guard())
+        // T-5, decision 61 (l62): the guard's alert is shown only at an instance that has an incarnation; an instance loaded and not adopted shows none, as for an adoption
+        // refused as uncorroborated.
+        var adopted = Store.Incarnation is not null && !Store.AdoptionRefused && !Store.NotAdopted;
+        switch (adopted ? Guard() : GuardState.Ok)
         {
             case GuardState.Jumped:
                 yield return new Alert(AlertKind.ClockJumped, true);

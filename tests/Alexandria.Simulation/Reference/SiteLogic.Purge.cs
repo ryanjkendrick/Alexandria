@@ -615,16 +615,17 @@ internal sealed partial class SiteLogic
         return tx.Done(default(Done));
     }
 
-    /// <summary>X-8: the times a conversation was active: its creation and each of its messages (the origin's CreatedAt).</summary>
+    /// <summary>
+    /// X-8, decision 61 (l39): the times a conversation falls within: when each of its messages was written (the origin's CreatedAt). Its creation is not one: a
+    /// conversation with no message falls within no period, and only a request without a period purges or flags it.
+    /// </summary>
     private static Dictionary<EntityId, List<DateTimeOffset>> ConversationTimes(IEnumerable<ChangeRecord> counted)
     {
         var times = new Dictionary<EntityId, List<DateTimeOffset>>();
         foreach (var record in counted)
         {
             var change = record.Envelope;
-            EntityId? conversation = change.EntityType == EntityKind.Conversation && change.Operation == OperationKind.Create
-                ? change.EntityId
-                : change.EntityType == EntityKind.Message && !change.IsStub ? Payload.Reference(record.Body, "Conversation").Id : null;
+            EntityId? conversation = change.EntityType == EntityKind.Message && !change.IsStub ? Payload.Reference(record.Body, "Conversation").Id : null;
             if (conversation is { } id)
             {
                 if (!times.TryGetValue(id, out var list))

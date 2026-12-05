@@ -57,6 +57,22 @@ public interface ISiteReader
     /// <summary>Every buffered change, by stream and sequence.</summary>
     Task<IReadOnlyList<BufferedChangeRow>> Buffer(CancellationToken cancellationToken);
 
+    /// <summary>
+    /// The changes of one stream held in the buffer for one reason, by sequence: read by a query on the
+    /// stream's coordinates, never by loading the buffer. They are the rows of <see cref="Buffer"/> of that
+    /// stream and reason, in the same order.
+    /// </summary>
+    Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(OriginStream stream, BufferReason reason, CancellationToken cancellationToken);
+
+    /// <summary>The changes of every stream of one origin held in the buffer for one reason, by stream and sequence, as <see cref="BufferedOf(OriginStream, BufferReason, CancellationToken)"/>.</summary>
+    Task<IReadOnlyList<BufferedChangeRow>> BufferedOf(SiteId origin, BufferReason reason, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// The buffered entries of the changes named that are in the buffer, by stream and sequence: read by
+    /// queries on their identifiers, never by loading the buffer.
+    /// </summary>
+    Task<IReadOnlyList<BufferedChangeRow>> BufferedEntries(IReadOnlyCollection<ChangeId> changes, CancellationToken cancellationToken);
+
     /// <summary>The buffered changes that wait for an entity, through the index of what they wait for.</summary>
     Task<IReadOnlyList<ChangeId>> WaitingFor(EntityRef dependency, CancellationToken cancellationToken);
 
@@ -187,9 +203,18 @@ public interface ISiteReader
     /// <summary>The messages this site holds in the redacted form (X-7), read by a query on the flag, in key order.</summary>
     Task<IReadOnlyList<MessageRow>> RedactedMessages(CancellationToken cancellationToken);
 
-    /// <summary>The audit events of one class, read by a query on it, in key order (K-3).</summary>
-    Task<IReadOnlyList<AuditEventRow>> AuditEventsOf(AuditClass auditClass, CancellationToken cancellationToken);
+    /// <summary>
+    /// The audit events of one class of which this site keeps a receipt, each with its receipt, where
+    /// both the receipt's storing and the event's creation time are at or before
+    /// <paramref name="notAfter"/>, in key order (K-3): the receipts stored by then are read by one query,
+    /// and their events by queries on their keys, never by loading the table. An event whose age on the
+    /// wall clock cannot have passed is not read.
+    /// </summary>
+    Task<IReadOnlyList<AuditEventReceipt>> AuditEventsStoredBy(AuditClass auditClass, DateTimeOffset notAfter, CancellationToken cancellationToken);
 }
+
+/// <summary>An audit event and this site's receipt of it (K-2, K-3).</summary>
+public sealed record AuditEventReceipt(AuditEventRow Event, ReceiptRow Receipt);
 
 /// <summary>
 /// The projected columns of a page as stored (P-2, P-5): its effective parent (null is its
@@ -298,6 +323,40 @@ public interface ISiteWriter : ISiteReader
     /// receipt of it already: the first storing is kept, never replaced.
     /// </summary>
     Task Receive(ReceiptRow receipt, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Records receipts that the caller knows this site holds none of, each inserted with no read before
+    /// it: a seed load, into an empty database. A receipt held already fails the transaction as it saves.
+    /// </summary>
+    void AddReceipts(IEnumerable<ReceiptRow> receipts);
+
+    /// <summary>
+    /// Asks that the rest of this transaction run with no statement limit and no limit on its time idle
+    /// inside the transaction, where the database has them (PostgreSQL's writer connections); the limit on
+    /// a wait for a lock stays. Only a seed load asks, into a database that holds no counter yet: a site
+    /// with no counter has no incarnation, so no other writer of it gets past its own checks, and a large
+    /// seed takes minutes. (On PostgreSQL there is then no counter row to lock: the load takes no
+    /// exclusion, and two loads or an initialisation meet only at the commit.) Where the database holds a
+    /// counter the call is refused, by throwing. The limits come back when this transaction ends, whether
+    /// it commits or not; under the single committer, which runs several transactions in one database
+    /// transaction, they are put back as the part that asked commits, so the parts after it keep the
+    /// writer's limits.
+    /// </summary>
+    Task LiftStatementAndIdleLimits(CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Forgets the receipts of one kind of records that are gone, as <see cref="ForgetReceipt"/> does for
+    /// each, by a statement for each chunk of keys rather than one for each receipt.
+    /// </summary>
+    Task ForgetReceipts(ReceiptKind kind, IReadOnlyCollection<string> keys, CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Reads the pages, documents and projects named, to have their projections stored next in this
+    /// transaction (<see cref="Store(EntityId, PageProjected, CancellationToken)"/> and the others), by
+    /// queries on their keys in chunks: each store then finds its row already read. Nothing is written.
+    /// </summary>
+    Task ReadToStore(
+        IReadOnlyCollection<EntityId> pages, IReadOnlyCollection<EntityId> documents, IReadOnlyCollection<EntityId> projects, CancellationToken cancellationToken);
 
     /// <summary>Forgets the receipt of a record that is gone: an audit event removed, or the delete records of a purged entity.</summary>
     Task ForgetReceipt(ReceiptKind kind, string key, CancellationToken cancellationToken);
