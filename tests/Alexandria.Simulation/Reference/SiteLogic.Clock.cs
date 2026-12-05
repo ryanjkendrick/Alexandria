@@ -56,10 +56,15 @@ internal sealed partial class SiteLogic
             return GuardState.Jumped;
         }
 
-        return Store.LastHlc is { IsLogicalCounterExhausted: true } counter && counter.PhysicalMilliseconds >= wall
-            ? GuardState.CounterExhausted
-            : GuardState.Ok;
+        return CanStampAbove(Store.LastHlc) ? GuardState.Ok : GuardState.CounterExhausted;
     }
+
+    /// <summary>
+    /// T-5: whether a stamp above <paramref name="last"/> can be taken now. A stamp takes the later of the wall clock and the last HLC's millisecond; in the last HLC's
+    /// millisecond it takes the next logical counter, and a counter that would overflow stops writes rather than wrapping. Every write that stamps is judged by this before
+    /// it stamps, so that none ends in an exception (round fourteen, F-91d).
+    /// </summary>
+    private bool CanStampAbove(Hlc? last) => !(last is { IsLogicalCounterExhausted: true } held && held.PhysicalMilliseconds >= WallMilliseconds);
 
     /// <summary>T-5: a time is accepted; it is the second reference of the guard, and a corroboration event.</summary>
     private void Accept()
@@ -109,7 +114,11 @@ internal sealed partial class SiteLogic
     /// T-5: after a reboot the elapsed-time evidence is gone. A wall clock no further ahead of the last HLC
     /// than the bound is accepted; so is one further ahead when the operating system reports its clock
     /// synchronised; a site with no peer accepts it with an audit event; otherwise the time awaits
-    /// corroboration. A service restart within one boot needs none of this.
+    /// corroboration. A service restart within one boot needs none of this. Round fourteen (F-91d): the
+    /// acceptance of a site with no peer is a write, its audit event; where that event cannot be stamped
+    /// (the logical counter of the last HLC's millisecond is exhausted and the wall clock has not passed
+    /// it) it is not written, and the time goes on awaiting corroboration, until the next start or the
+    /// operating system's flag. This is the model's reading: no rule or ruling says which.
     /// </summary>
     public void OnStart()
     {
@@ -124,7 +133,7 @@ internal sealed partial class SiteLogic
         {
             Accept();
         }
-        else if (!HasPeer())
+        else if (!HasPeer() && CanStampAbove(Store.LastHlc))
         {
             Accept();
             WriteClockAcceptedWithoutPeer();
@@ -336,6 +345,14 @@ internal sealed partial class SiteLogic
         if (held.Count == 0)
         {
             return Refused<Done>(RefusalKind.Invalid); // T-6: the override passes only changes deferred for skew, and is refused where the named origin has none.
+        }
+
+        // T-5, T-6, round fourteen (F-91d): the site's HLC advances to every change the override passes, and its audit event is stamped after them. Where that stamp could
+        // not be taken (a change it would pass holds the largest logical counter of a millisecond the wall clock has not passed), the write is refused read-only as T-5 says
+        // of any write that cannot stamp, before it passes anything: a refused write keeps nothing, and the changes stay deferred.
+        if (!CanStampAbove(held.Select(r => r.Envelope.Hlc).Append(Store.LastHlc ?? default).Max()))
+        {
+            return new WriteOutcome<Done>(default, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted }, ValueList<ChangeRef>.Empty);
         }
 
         // T-4, T-6, D-7 (ruling of P0-17, finding 98): the changes it passes are judged in stream order, one at a time, so that a revision deferred

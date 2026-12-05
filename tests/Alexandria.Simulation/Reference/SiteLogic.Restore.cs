@@ -153,7 +153,7 @@ internal sealed partial class SiteLogic
         var stampAbove = new[] { Store.LastHlc, lastLoaded }
             .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
             .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
-        if (stampAbove.IsLogicalCounterExhausted && stampAbove.PhysicalMilliseconds >= WallMilliseconds)
+        if (!CanStampAbove(stampAbove))
         {
             return RefuseAdoption(ReadOnlyReason.LogicalCounterExhausted);
         }
