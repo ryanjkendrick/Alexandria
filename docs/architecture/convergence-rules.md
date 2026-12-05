@@ -148,8 +148,9 @@ When that elapsed-time evidence is gone (after a reboot), a wall clock no furthe
 last HLC than the skew bound is accepted without corroboration. One further ahead awaits
 corroboration by an independent source: the operating system reports its clock synchronised, or
 the peer's clock agrees within the bound, the bound included; a site with no peer accepts it with
-an audit event. While a time awaits corroboration the site looks at the operating system's flag at
-every write and at its peer's clock at every exchange. Either side of an exchange may be
+an audit event, which names the site and carries no actor: the site accepts by rule, and no
+principal acts (R-7). While a time awaits corroboration the site looks at the operating system's
+flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
 Once a time is accepted, the flag is not read again until the next reboot. A received change
 applied while a time awaits corroboration moves the site's HLC (T-3) but is no evidence about the
@@ -169,7 +170,10 @@ is accepted after a reboot or at an adoption, and whenever an exchange shows the
 agreeing with this site's within the bound. The site keeps the wall-clock and monotonic readings
 taken at the last corroboration, with the boot they were taken in (T-8). A backward jump needs no
 guard: the HLC continues from its last value on the logical counter. A logical counter that would
-overflow stops writes rather than wrapping.
+overflow stops writes rather than wrapping. An adoption is a write: a restore or a seed load whose
+adoption cannot stamp is refused as a write is, for the same reason. It writes nothing replicated
+(I-9), shows no alert of the guard while it has no incarnation, and its adoption is attempted again
+at each completion, so that it goes on once the wall clock has passed the counter's millisecond.
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 passes the changes deferred for skew through the skew check as they are, and does nothing else:
@@ -279,7 +283,9 @@ adoption HLCs of another site's incarnations are not merged: another site's cloc
 only through changes that pass the skew check (T-4), or the merge would be an override nobody ran. A
 restore whose mark was pending because its peer was out of reach makes the same check when the peer
 answers, and adopts afresh where the peer holds an incarnation of the site with a higher adoption
-HLC. A peer that refuses the request as not registered (K-4), or that a transport failure keeps out
+HLC. The peer answers at a completion or in an exchange, whichever comes first, whether or not the
+restore holds a row for it (K-4): the restore takes its mark there and does not wait for a pull. A
+peer that refuses the request as not registered (K-4), or that a transport failure keeps out
 of reach, is one it cannot reach. A restore that cannot reach its peer opens degraded, and only on
 the operator's acknowledgement, because it may lack its own site's later writes, which the peer
 holds. A seed that cannot reach its exporter opens, and not degraded: it adopts a fresh incarnation
@@ -311,10 +317,13 @@ since the check at its adoption, what its replay still needs stops at that check
 does not replay for good. The check is made at every handshake and the restore stops at the
 handshake that shows it, not when it is next completed. It stops only for what its replay still
 needs: a stream still below its mark, or any stream while the mark is pending; what the peer has
-pruned above the mark stops nothing. A mark is what the peer's current incarnation reports, and it
-falls with that report: where the peer, seeded since, reports less of a retired stream than the mark
-asks for, or no longer reports a stream of its own at all, the mark is what it now reports, since
-the changes above it existed only at the peer's lost instance and no exchange can bring them. Where
+pruned above the mark stops nothing. The peer's part of a mark is what the peer's current
+incarnation reports, and it falls with that report: where the peer, seeded since, reports less of a
+retired stream than the mark asks for, or no longer reports a stream of its own at all, that part is
+what it now reports, since the changes above it existed only at the peer's lost instance and no
+exchange can bring them. The fall is of that part alone: a mark never falls below what the site
+itself has received of the stream, the loaded rows and what it has received since, which it holds
+already and has nothing to wait for. Where
 the same handshake shows the instance retired, pruned history is the end that is shown, since a seed
 answers both; the retirement is reported beside it. It is not forwarding between three live sites,
 which is out of scope.
@@ -474,7 +483,9 @@ replicated revision does. The API has an explicit restore. Metadata changes neve
 membership coordinates of the project's content. Each `DeleteProject` records the deleting site's
 applied watermark per origin incarnation: for its own stream, the sequence of the delete's own
 change, and for an incarnation of its own that it has retired, its applied watermark for that
-stream (I-7), which after a replay includes what the peer returned. It also
+stream (I-7), which after a replay includes what the peer returned. A record names every
+incarnation the site keeps a cursor for, one at zero included: a watermark it does not name is zero
+all the same, but a record has one form. It also
 records, in `ObservedAbove`, the membership coordinates of the live content of the project that the
 site holds **above** those watermarks, which is empty unless an unrelated change in a stream is
 buffered. As for a page, a project's delete records what the deleting site can see, so the handler
@@ -530,7 +541,8 @@ release notes. The alert that a peer is below the minimum stands whenever the pe
 below the minimum the site now runs, so it appears as soon as the site is upgraded and not only at
 the next exchange. A request or an answer refused for the rule version records the peer's rule
 versions, so that this alert can stand, and nothing else of what it reports: what such a message
-says beyond its versions is not read.
+says beyond its versions is not read. A request from an old instance of the peer is refused the same
+and records none (K-2).
 
 ## Dependencies and apply
 
@@ -724,7 +736,9 @@ With purged entities settled by X-2 and D-2, the only cause left is lost history
 to reseed the lagging site. A change buffered as unknown (D-9) or for clock skew (T-4) is reported
 as that, with its own remedy, and never as lost history; and the time it spent so buffered does not
 count towards the bound if it then waits on for a missing dependency: the bound runs from when it
-began to wait for that. An embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
+began to wait for that. That is the only time taken again: a change that passes from waiting for
+skew to waiting as unknown, or back, has no bound to restart and keeps the time of its receipt. An
+embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
 never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
 entity named by a purge that waits in the buffer, as unknown or deferred for skew, is reported with
 that purge, after the same bound, and not as lost history: the purge settles it once it applies
@@ -974,7 +988,8 @@ audit event with an HLC, written **after** its purges, so that a conversation cr
 issuing site while they ran is flagged and not missed. A conversation of that principal that is
 not purged, whose `CreatedHlc` is below the request's HLC and that falls within the request's
 limits (its kind, and a period, within which a conversation falls when one of its messages was
-written in it, the bounds included), is flagged at every site until a further request purges it or
+written in it, the bounds included; one with no message falls within no period, and only a request
+without a period purges or flags it), is flagged at every site until a further request purges it or
 a dismissal clears the flag. A dismissal is an audit event naming the conversation and the request,
 and clears the flag of that conversation for that request only. A request that finds nothing to
 purge is still written, because what arrives later is flagged from it. A conversation created
@@ -1215,7 +1230,9 @@ K-3, G-6), the minimum age must have passed on both of these:
   peer, nor an instance that has adopted no incarnation. A responder that refuses a request as
   deregistered or as not registered records nothing and stores nothing, wherever in its handling the
   refusal is found; the puller that is refused records the refusal and stores the counter. A refusal
-  by rule version records the caller's rule versions (P-9) and so stores it.
+  by rule version stores it, and records the caller's rule versions (P-9) where the caller is the
+  peer's current incarnation: a request from an old instance says nothing of what the peer now runs
+  (K-1), and the versions recorded stay those of the current one.
 
 A wrong timestamp on the record can then only delay a removal, because the first clock takes the
 latest. A wrong wall clock at the deciding site cannot hasten one, because the second clock does
@@ -1268,7 +1285,11 @@ again and an exchange with that peer completes; the site then writes again under
 incarnation, and what it wrote before is pulled if the pruned-history check still passes. A seed
 load or a restore whose read-only incarnation call meets this refusal treats the peer, for the load,
 as one it cannot reach (I-6), and is fenced by the refusal from the moment it opens, until it is
-registered again and an exchange completes. The other way round, a restore or a seed load asks
+registered again and an exchange completes. A restore that takes no answer from its peer keeps what
+its loaded rows hold of the peer's last answer, the fence and the alert alike, until an answer
+changes them: the last answer its rows hold is the last it has. A running site that holds no row
+for the peer that refuses it fences itself and raises the alert as any site does, since what it
+writes reaches nobody either. The other way round, a restore or a seed load asks
 nothing of a peer that its own loaded rows hold deregistered, and takes no mark from its answer:
 what the loaded rows themselves hold of a stream is its mark still (I-7), and is reached at once.
 For the load that site is not a peer, since the loaded site will pull nothing from it and a mark
