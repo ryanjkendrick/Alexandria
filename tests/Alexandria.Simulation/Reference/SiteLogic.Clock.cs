@@ -366,7 +366,10 @@ internal sealed partial class SiteLogic
 
     public IEnumerable<Alert> ClockAlerts(RegisterState rows)
     {
-        switch (Guard())
+        // T-5, decision 61 (l62): the guard's alert is shown only at an instance that has an incarnation; an instance loaded and not adopted shows none, as for an adoption
+        // refused as uncorroborated.
+        var adopted = Store.Incarnation is not null && !Store.AdoptionRefused && !Store.NotAdopted;
+        switch (adopted ? Guard() : GuardState.Ok)
         {
             case GuardState.Jumped:
                 yield return new Alert(AlertKind.ClockJumped, true);

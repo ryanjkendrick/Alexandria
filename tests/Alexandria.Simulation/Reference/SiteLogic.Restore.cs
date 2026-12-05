@@ -144,13 +144,18 @@ internal sealed partial class SiteLogic
         var withoutPeer = !accepted && !seeded && LeftWithNoPeer();
         if (!accepted && !withoutPeer)
         {
-            Store.AdoptionRefused = true;
-            Store.Mode = SiteMode.Maintenance;
-            Store.RestoreStep = null;
-            return new RestoreReport(Context.Instance, RestoreStep.Replaying)
-            {
-                Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated },
-            };
+            return RefuseAdoption(ReadOnlyReason.ClockUncorroborated);
+        }
+
+        // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
+        // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
+        // of an adoption refused as uncorroborated; it is attempted again at each completion.
+        var stampAbove = new[] { Store.LastHlc, lastLoaded }
+            .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
+            .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
+        if (stampAbove.IsLogicalCounterExhausted && stampAbove.PhysicalMilliseconds >= WallMilliseconds)
+        {
+            return RefuseAdoption(ReadOnlyReason.LogicalCounterExhausted);
         }
 
         Store.AdoptionRefused = false;
@@ -253,6 +258,21 @@ internal sealed partial class SiteLogic
         Store.Mode = SiteMode.Maintenance;
         Store.RestoreStep = RestoreStep.Adopted;
         return null;
+    }
+
+    /// <summary>
+    /// T-5, I-9: an adoption refused: the instance stays loaded and not adopted, in maintenance, having merged and written nothing; the restore reports the replay with the
+    /// refusal and no incarnation (ruled in P0-11 for a time uncorroborated; decision 61, l62, for a logical counter that cannot stamp).
+    /// </summary>
+    private RestoreReport RefuseAdoption(ReadOnlyReason reason)
+    {
+        Store.AdoptionRefused = true;
+        Store.Mode = SiteMode.Maintenance;
+        Store.RestoreStep = null;
+        return new RestoreReport(Context.Instance, RestoreStep.Replaying)
+        {
+            Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = reason },
+        };
     }
 
     /// <summary>
@@ -466,10 +486,16 @@ internal sealed partial class SiteLogic
         if (Store.AdoptionRefused)
         {
             // A load that was refused as uncorroborated and not adopted: completing it attempts the adoption again with what it was given,
-            // and answers as the refused load did while the time is still not corroborated (ruled in P0-11).
-            if (Store.PendingAdoption is not { } pending || Adopt(pending.Peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is not null)
+            // and answers as the refused load did while the time is still not corroborated (ruled in P0-11). Decision 61 (l62): the same for an adoption
+            // that could not stamp, refused again while the counter still cannot stamp, with the refusal of this attempt.
+            if (Store.PendingAdoption is not { } pending)
             {
                 return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
+            }
+
+            if (Adopt(pending.Peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
+            {
+                return Report(RestoreStep.Replaying, again.Refusal);
             }
 
             Store.PendingAdoption = null;

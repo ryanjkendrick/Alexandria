@@ -46,6 +46,21 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             : throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
     }
 
+    /// <summary>
+    /// For the model's own tests only, never the fuzzer's or the specification's: sets the last HLC that a backup of the reference model holds to the largest logical counter
+    /// of the millisecond <paramref name="at"/>, as a change forged at that counter leaves it, so that the adoption of a restore from it cannot stamp (T-5; P0-17, round
+    /// thirteen, l62). No step of the contract can stamp so many times in one millisecond, and the contract's forgery kinds hold none at that counter.
+    /// </summary>
+    public static void SetLastHlcAtLargestCounter(DatabaseSnapshot backup, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(backup);
+        var store = backup is ReferenceSnapshot reference
+            ? StoreOf(reference.Copy)
+            : throw new ArgumentException("The snapshot was not taken by this provider.", nameof(backup));
+        var last = store.LastHlc ?? throw new InvalidOperationException("The backup holds no HLC.");
+        store.LastHlc = new Hlc(at.ToUnixTimeMilliseconds(), uint.MaxValue, last.Site, last.Incarnation);
+    }
+
     private static ReferenceDatabase Open(ReferenceStore store)
     {
         var key = "reference-" + Interlocked.Increment(ref s_last).ToString(CultureInfo.InvariantCulture);

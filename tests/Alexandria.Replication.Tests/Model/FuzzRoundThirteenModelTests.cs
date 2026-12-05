@@ -2,6 +2,7 @@ using Alexandria.Core;
 using Alexandria.Replication.Tests.Spec.Support;
 using Alexandria.Simulation;
 using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
 using Alexandria.Simulation.Reference;
 using Alexandria.Testing;
 
@@ -141,10 +142,85 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal(conversation, Assert.Single(whole.Purged));
     }
 
+    // ---- l62: T-5, I-9 (the model only) ---------------------------------------------------------------------------------
+
+    // Seed l62: a page at A; B pulls it (here everything A holds, so that the restore has nothing to replay); a change forged at the largest logical counter reaches B; B is backed up and restored rejoining, stopped, degraded, beside. The contract
+    // on this branch has no forgery at that counter, and no step of it stamps so many times in one millisecond, so the backup's last HLC is set to the largest counter of B's
+    // millisecond through a hook of the reference model's provider: the state the forgery leaves. The adoption cannot stamp: it is refused as a write is (decision 61), in the
+    // shape of an adoption refused as uncorroborated: the replay, no incarnation, read-only LogicalCounterExhausted, nothing replicated written, no alert of the guard, writes
+    // refused as not adopted. Completed again in the same millisecond it is refused again; one millisecond later it stamps at counter 0 and goes on as any restore does: with
+    // the peer in reach it takes its mark and opens; out of reach, its mark is pending and it opens degraded on the operator's acknowledgement.
+    [RuleTheory("T-5", "I-9", "I-6")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Fl62_an_adoption_whose_stamp_would_overflow_the_logical_counter_is_refused_and_attempted_again(bool peerInReach)
+    {
+        var databases = new BackupKeepingProvider();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g82", "shape 82"));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        var backup = await w.TakeBackup(w.B);
+        var wall = (await w.Replication(w.B)).Clocks.WallClock;
+        ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(databases.LastBackup!, wall);
+        if (!peerInReach)
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+
+        Assert.Equal(RestoreStep.Replaying, restored.Step);
+        Assert.Null(restored.Incarnation);
+        Assert.Equal(new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted }, restored.Refusal);
+        var b2 = restored.Instance;
+        var replication = await w.Replication(b2);
+        Assert.Equal(SiteMode.Maintenance, replication.Mode);
+        Assert.True(replication.LastHlc is { IsLogicalCounterExhausted: true } last && last.PhysicalMilliseconds == wall.ToUnixTimeMilliseconds(), "the last HLC is still the loaded one");
+        Assert.Equal((await w.Log(w.B)).Changes.Count, (await w.Log(b2)).Changes.Count);
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.LogicalCounterExhausted);
+        (await w.Act(new CreateProject(b2, w.Admin, "p9", "web"))).AssertRefused(RefusalKind.NotAdopted);
+
+        var again = await w.Act(new CompleteRestore(b2));
+
+        Assert.Equal(RestoreStep.Replaying, again.Step);
+        Assert.Equal(ReadOnlyReason.LogicalCounterExhausted, again.Refusal?.ReadOnlyReason);
+
+        await w.Elapse(b2, TimeSpan.FromMilliseconds(1));
+        var adopted = await w.Act(new CompleteRestore(b2));
+
+        Assert.Equal(peerInReach ? RestoreStep.Open : RestoreStep.OpenDegraded, adopted.Step);
+        var stamped = (await w.Log(b2)).Changes.Where(c => c.Envelope.Coordinates.Stream == new OriginStream(replication.Site, adopted.Incarnation!.Value)).Select(c => c.Envelope.Hlc).Min();
+        Assert.Equal(wall.ToUnixTimeMilliseconds() + 1, stamped.PhysicalMilliseconds);
+        Assert.Equal(0u, stamped.Logical);
+    }
+
     /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>
     private static async Task<SpecWorld> OnTheModel(WorldSpec spec) =>
         SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
+
+    /// <summary>The reference model's provider, keeping the last backup it took, so that a test can reach it (l62).</summary>
+    private sealed class BackupKeepingProvider : ISiteDatabaseProvider
+    {
+        private readonly ReferenceDatabaseProvider _inner = new();
+
+        public DatabaseSnapshot? LastBackup { get; private set; }
+
+        public string Name => _inner.Name;
+
+        public bool RunsWritersConcurrently => _inner.RunsWritersConcurrently;
+
+        public Task<SiteDatabase> Create() => _inner.Create();
+
+        public async Task<DatabaseSnapshot> Snapshot(SiteDatabase database)
+        {
+            LastBackup = await _inner.Snapshot(database);
+            return LastBackup;
+        }
+
+        public Task<SiteDatabase> Restore(DatabaseSnapshot snapshot) => _inner.Restore(snapshot);
+    }
 }
