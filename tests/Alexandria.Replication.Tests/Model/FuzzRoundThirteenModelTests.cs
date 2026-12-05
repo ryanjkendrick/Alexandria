@@ -281,8 +281,8 @@ public sealed class FuzzRoundThirteenModelTests
     // refusal as deregistered, and with no answer to corroborate it the adoption is refused as uncorroborated. Then the flag comes on and the restore is completed: its call
     // is refused again ("refused"), or the link is down ("unreachable"); the completion adopts, and K-4 fences the instance by the refusal from the moment it opens, the load's
     // refusal included, with the alert. Or A registers B again ("answered"): the completion's call is answered, A's clock corroborates the time and it adopts; an answer of
-    // another kind ends the alert, and the instance replays what A wrote since. "unreachable" runs on the model only: the product on this branch drops the load's refusal
-    // when a later attempt adopts with its peer out of reach, opens degraded unfenced and commits the write (the modeller's report of round thirteen).
+    // another kind ends the alert, and the instance replays what A wrote since. The product dropped the load's refusal in the "unreachable" case until round thirteen;
+    // every case runs on the configured provider.
     [RuleTheory("K-4", "T-5", "I-6")]
     [InlineData("refused")]
     [InlineData("unreachable")]
@@ -290,7 +290,7 @@ public sealed class FuzzRoundThirteenModelTests
     public async Task A_load_whose_call_was_refused_as_deregistered_is_fenced_when_a_later_attempt_adopts(string atCompletion)
     {
         var spec = WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) };
-        await using var w = atCompletion == "unreachable" ? await OnTheModel(spec) : await SpecWorld.TwoSites(_ => spec);
+        await using var w = await SpecWorld.TwoSites(_ => spec);
         await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
         await w.Settle();
         var backup = await w.TakeBackup(w.B);
@@ -410,10 +410,6 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal(receipt.WallClock, entry.ReceivedAt);
         Assert.Equal(receipt.RunningTime, entry.ReceivedRunTime);
     }
-
-    /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>
-    private static async Task<SpecWorld> OnTheModel(WorldSpec spec) =>
-        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
