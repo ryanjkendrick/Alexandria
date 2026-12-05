@@ -658,10 +658,13 @@ internal sealed partial class SiteLogic
         return null;
     }
 
-    /// <summary>D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here.</summary>
+    /// <summary>
+    /// D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here. D-5, decision 59 (n61): in the order a pull
+    /// takes changes, ascending site, incarnation and sequence.
+    /// </summary>
     public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
     {
-        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r.Arrival).ToList();
+        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r, BufferOrder).ToList();
         if (waiting.Count == 0)
         {
             return;
@@ -1028,11 +1031,15 @@ internal sealed partial class SiteLogic
             }
         }
 
-        // G-8, decision 56 (134): the alert is the end of the rule's sequence: this site's own derivation gave another hash than the row records, and its peer, asked, did not supply
-        // chunks with the recorded hash. That no site holds them is not enough. Decision 58 (n2): and this site holds no chunks under the recorded hash, for a site that holds them
-        // has nothing to be supplied.
+        // G-8: the alert stands while all four hold. Decision 59 (n2 and its group): the generation is the lexically active one of its source (P-8), since a generation a newer one
+        // has replaced is no longer what the source is served from, and the newer one is the remedy, as for the alert of G-3. Decision 58 (n2): this site holds no chunks under the
+        // hash the row records, for a site that holds them has nothing to be supplied. Decision 56 (134): this site's own derivation gave another hash than the row records, and
+        // its peer, asked since, did not supply chunks with the recorded hash; that no site holds them is not enough.
         var unsupplied = Store.Unsupplied
-            .Where(g => rows.Generations.TryGetValue(g, out var row) && Store.DerivedOtherHash.Contains(g) && !(Store.Chunks.TryGetValue(g, out var held) && held.Hash == row.OutputHash))
+            .Where(g => rows.Generations.TryGetValue(g, out var row)
+                && sources.TryGetValue(row.Source.Id, out var projection) && projection.LexicallyActiveGeneration is { } active && active.Id == g
+                && !(Store.Chunks.TryGetValue(g, out var held) && held.Hash == row.OutputHash)
+                && Store.DerivedOtherHash.Contains(g))
             .Select(g => rows.Generations[g].Source).ToList();
         if (unsupplied.Count != 0)
         {

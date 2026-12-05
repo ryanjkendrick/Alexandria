@@ -400,17 +400,18 @@ public sealed partial class SiteService
     /// one stands at an instance that has an incarnation and is not in maintenance for as long as its
     /// peer's last answer was that refusal, whatever else refuses its writes; an instance already
     /// retired shows it beside its own (decision 57, the fuzzer's 145). An instance in maintenance
-    /// shows none until it opens, as K-4 has it.
+    /// shows none until it opens, as K-4 has it. The fence of that refusal outlives the alert: a
+    /// later refusal of another kind ends the alert and leaves the site read-only (decision 59, the
+    /// fuzzer's n134).
     /// </summary>
     private static IEnumerable<SiteAlertKind> RefusalAlerts(SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers, ReadOnlyCause? readOnly)
     {
-        if (SiteRules.AlertOf(readOnly) is { } refusing)
+        if (readOnly != ReadOnlyCause.DeregisteredByPeer && SiteRules.AlertOf(readOnly) is { } refusing)
         {
             yield return refusing;
         }
 
-        if (readOnly != ReadOnlyCause.DeregisteredByPeer && counter?.Incarnation is not null
-            && state?.Mode != ServiceMode.Maintenance && SiteRules.IsDeregistered(peers))
+        if (counter?.Incarnation is not null && state?.Mode != ServiceMode.Maintenance && SiteRules.LastAnsweredDeregistered(peers))
         {
             yield return SiteAlertKind.DeregisteredByPeer;
         }
