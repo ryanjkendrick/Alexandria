@@ -264,8 +264,71 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     }
 
     /// <summary>
+    /// D-5, decision 59 (n61): the order in which a site judges buffered changes again is the order a pull takes them: ascending site identifier, then incarnation identifier,
+    /// compared as bytes, then sequence.
+    /// </summary>
+    public static IComparer<ChangeRecord> BufferOrder { get; } = Comparer<ChangeRecord>.Create((a, b) =>
+        IdentifierOrder.Sites.Compare(a.Stream.Site, b.Stream.Site) is var bySite && bySite != 0 ? bySite
+        : IdentifierOrder.Incarnations.Compare(a.Stream.Incarnation, b.Stream.Incarnation) is var byIncarnation && byIncarnation != 0 ? byIncarnation
+        : a.Envelope.Coordinates.Sequence.CompareTo(b.Envelope.Coordinates.Sequence));
+
+    /// <summary>
+    /// D-5, decision 59 (n107, c60): set while a pulled batch, or the part of one that a purge bounds (X-4), is being applied. A waiting change is judged again at the end of
+    /// the transaction that brings what it waits for, not at the moment that arrives.
+    /// </summary>
+    public bool BatchJudging { get; set; }
+
+    /// <summary>D-1, D-2: the entities that exist for the changes that have joined: the loaded rows', the purged ones, and every row a joined change created.</summary>
+    private HashSet<EntityRef> JoinedEntities(List<ChangeRecord> prefix, List<ChangeRecord> counted)
+    {
+        var existing = Recomputation.ExistingInRows(Store.BaseRows);
+        existing.UnionWith(Recomputation.PurgedEntities(counted.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows));
+        foreach (var record in prefix)
+        {
+            existing.UnionWith(Recomputation.Creates(record.Envelope));
+        }
+
+        return existing;
+    }
+
+    /// <summary>
+    /// D-5, decision 59 (n61): the changes that join now, in the order they are judged. The change that has just arrived comes first; the buffered changes it released follow
+    /// in <see cref="BufferOrder"/>, each once what it depends on has joined (D-1), so that a dependency always joins before the change that waits for it.
+    /// </summary>
+    private List<ChangeRecord> JudgementOrder(List<ChangeRecord> pending, ChangeRecord? subject, List<ChangeRecord> prefix, List<ChangeRecord> counted)
+    {
+        if (BatchJudging && subject is not null)
+        {
+            // D-5, decision 59 (n107, c60): inside a pulled batch only the change that has just arrived joins, and only if what it depends on has already joined; what it
+            // releases, and the change itself where it depends on something released, are judged at the end of the batch's transaction.
+            return pending.Contains(subject) && Recomputation.MissingDependencies(subject.Envelope, JoinedEntities(prefix, counted)).Count == 0 ? [subject] : [];
+        }
+
+        if (pending.Count < 2)
+        {
+            return pending;
+        }
+
+        var existing = JoinedEntities(prefix, counted);
+        var remaining = new List<ChangeRecord>(pending);
+        var ordered = new List<ChangeRecord>();
+        while (remaining.Count != 0)
+        {
+            var ready = remaining.Where(r => Recomputation.MissingDependencies(r.Envelope, existing).Count == 0).ToList();
+            var next = ready.Count == 0 ? remaining[0]
+                : subject is not null && ready.Contains(subject) ? subject
+                : ready.Min(BufferOrder)!;
+            ordered.Add(next);
+            remaining.Remove(next);
+            existing.UnionWith(Recomputation.Creates(next.Envelope));
+        }
+
+        return ordered;
+    }
+
+    /// <summary>
     /// D-1, D-9: judges the buffer again. Every change that counts now and has no disposition yet
-    /// joins the set, one at a time in the order it came to count; its disposition is found by
+    /// joins the set, one at a time in the order of <see cref="JudgementOrder"/>; its disposition is found by
     /// comparing the rows before and after it joins (D-7). Returns the fate of
     /// <paramref name="subject"/>, which is buffered if it did not join.
     /// </summary>
@@ -275,7 +338,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
         var rows = Recomputation.Registers(prefix, Store.BaseRows);
         DeliveredChange? result = null;
-        foreach (var record in counted.Where(r => !r.Own && r.Disposition is null).ToList())
+        foreach (var record in JudgementOrder(counted.Where(r => !r.Own && r.Disposition is null).ToList(), subject, prefix, counted))
         {
             var (disposition, next) = Join(record, prefix, rows);
             if (disposition is null)
@@ -315,7 +378,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
                 rows = next;
             }
 
-            if (record.Envelope.Operation == OperationKind.PublishGeneration && !record.Excluded)
+            // G-3, D-7, decision 59 (c23): only a publication that is applied stores the chunks it carries; one recorded as superseded or replayed altered nothing and stores nothing.
+            if (record.Envelope.Operation == OperationKind.PublishGeneration && !record.Excluded && disposition.Kind == DispositionKind.Applied)
             {
                 OnGenerationJoined(record, rows);
             }
@@ -335,7 +399,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             }
         }
 
-        RetryAwaiting(fromBuffer);
+        if (!BatchJudging)
+        {
+            RetryAwaiting(fromBuffer); // D-5, decision 59: inside a pulled batch, sets waiting for a generation are judged again at the end of the transaction.
+        }
+
         fromBuffer.AddRange(Scrub()); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
         if (subject is not null && result is null)
         {

@@ -354,7 +354,9 @@ public sealed partial class SiteService
         };
         if (error is { } recorded)
         {
-            await _transactions.Run(new PeerUpdate(peer, p => p with { LastError = recorded }), cancellationToken);
+            await _transactions.Run(
+                new PeerUpdate(peer, p => p with { LastError = recorded, FencedAsDeregistered = p.FencedAsDeregistered || recorded == PeerError.Deregistered }),
+                cancellationToken);
         }
 
         return outcome;
@@ -450,6 +452,7 @@ public sealed partial class SiteService
                         LastSuccessIncarnation = counter.Incarnation,
                         LastSuccessAnsweredBy = answer.Reporter,
                         LastError = null,
+                        FencedAsDeregistered = false,
                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
                         LastReportedRuleVersion = answer.Rules.Current,
                         LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible,
@@ -457,6 +460,11 @@ public sealed partial class SiteService
                     },
                     cancellationToken);
             }
+            if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
+            {
+                await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
+            }
+
             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
             await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
 
@@ -473,6 +481,50 @@ public sealed partial class SiteService
                     PullerFenced = pullerFenced,
                 },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// I-6, I-7, K-1 (decision 59, the fuzzer's n101): a restore's high-water mark is what the
+        /// peer's current incarnation reports, and it falls with that report, as an acknowledgement
+        /// can. Where the peer, rebuilt since, now reports less of a retired stream than the mark asks
+        /// for, the changes above that existed only at the peer's lost instance and no exchange can
+        /// bring them, so the mark becomes what the peer now reports; a stream of the peer's own that
+        /// it no longer reports at all counts as reported at nothing. The mark never rises here: it is
+        /// captured once. Called only with an answer of the peer's current incarnation, the merge done.
+        /// </summary>
+        private static async Task LowerMarkToReport(
+            ISiteWriter writer, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+        {
+            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, MarkPending: false } state
+                || state.HighWaterMark.Count == 0)
+            {
+                return;
+            }
+
+            var heads = new Dictionary<OriginStream, Sequence>();
+            foreach (var incarnation in reported)
+            {
+                heads[incarnation.Stream] = heads.TryGetValue(incarnation.Stream, out var known) ? Max(known, incarnation.Head) : incarnation.Head;
+            }
+
+            var retired = (await writer.Sites(cancellationToken))
+                .SelectMany(s => s.RetiredIncarnations.Keys.Select(i => new OriginStream(s.Id, i)))
+                .ToHashSet();
+            var mark = new Dictionary<OriginStream, Sequence>();
+            var fell = false;
+            foreach (var (stream, asked) in state.HighWaterMark)
+            {
+                Sequence? now = heads.TryGetValue(stream, out var head) && retired.Contains(stream) ? head
+                    : !heads.ContainsKey(stream) && stream.Site == peer ? Sequence.Zero
+                    : null;
+                fell |= now < asked;
+                mark[stream] = now is { } lower && lower < asked ? lower : asked;
+            }
+
+            if (fell)
+            {
+                await writer.Put(state with { HighWaterMark = new ValueMap<OriginStream, Sequence>(mark) }, cancellationToken);
+            }
         }
 
         /// <summary>
@@ -690,11 +742,12 @@ public sealed partial class SiteService
         {
             var environment = site._environment;
             var now = environment.Now();
-            // A refusal records nothing of the caller; the step still ends and stores the counter (K-2;
-            // decision 58).
+            // A refusal as not registered or deregistered, or by a site serving no one, records nothing
+            // of the caller, and so stores nothing: it rolls back, as the same refusal found by the
+            // plain read before this transaction stores nothing (K-2; decision 59, the fuzzer's n150).
             if (await RefusalOf(writer, caller, cancellationToken) is { } refused)
             {
-                return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now.WallClock, refused), null);
+                return TransactionEnd<ReplicationMessage>.RolledBack(new RefusedAnswer(now.WallClock, refused));
             }
 
             var rules = RulesStated.Of(site._build.Rules);

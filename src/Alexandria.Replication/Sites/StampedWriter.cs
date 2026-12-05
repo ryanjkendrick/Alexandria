@@ -35,7 +35,9 @@ public sealed class StampedWriter
     /// <summary>
     /// The writer of a stamped transaction. When the guard accepted the time because the site has no
     /// peer, the acceptance is recorded first, by an administrative audit event in the same
-    /// transaction (T-5), whichever path stamped it: a start, a local write or an adoption.
+    /// transaction (T-5), whichever path stamped it: a start, a local write or an adoption. Its target
+    /// is the site, as for the site's other administrative events of its own, its initialisation
+    /// and an incarnation's adoption (decision 59, the fuzzer's c19).
     /// </summary>
     public static async Task<StampedWriter> Open(
         SiteEnvironment environment, ISiteWriter writer, Stamp stamp, RunningTime runTime, CancellationToken cancellationToken)
@@ -46,7 +48,12 @@ public sealed class StampedWriter
         var stamped = new StampedWriter(environment, writer, stamp, runTime, cancellationToken);
         if (stamp.Corroborated == CorroborationSource.NoPeer)
         {
-            await stamped.Audit(AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, null, null, new { Source = "NoPeer" });
+            await stamped.Audit(
+                AuditClass.Administrative,
+                AuditActions.ClockAcceptedWithoutPeer,
+                null,
+                new EntityRef(EntityKind.Site, new EntityId(environment.Site.Value)),
+                new { Source = "NoPeer" });
         }
 
         return stamped;

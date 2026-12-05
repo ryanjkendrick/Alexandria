@@ -24,6 +24,9 @@ internal sealed class ExpungeState
 
     /// <summary>X-7: the refusal that stopped the expunge after some of its purges had committed.</summary>
     public Refusal? Stopped { get; set; }
+
+    /// <summary>K-2, X-7, decision 59: this step only noted that the site began refusing writes; it is a refused write and stores nothing.</summary>
+    public bool StoppedHere { get; set; }
 }
 
 internal sealed partial class SiteLogic
@@ -444,6 +447,7 @@ internal sealed partial class SiteLogic
     /// </summary>
     public WriteOutcome<ExpungeResult>? ExpungeStep(Expunge write, ExpungeState state)
     {
+        state.StoppedHere = false;
         if (!state.Started)
         {
             if (ReadOnlyRefusal() is { } readOnly)
@@ -484,6 +488,7 @@ internal sealed partial class SiteLogic
         {
             // X-7: the site began to refuse writes meanwhile: the purges that committed are kept and the rest are not issued.
             state.Stopped = stopped;
+            state.StoppedHere = true;
             state.Targets.Clear();
             return null;
         }
