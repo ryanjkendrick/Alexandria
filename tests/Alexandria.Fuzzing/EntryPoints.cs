@@ -15,6 +15,7 @@ namespace Alexandria.Fuzzing;
 /// <item><c>ALEXANDRIA_FUZZ_OUT</c>: a directory for the report, the failing history and the reduced test.</item>
 /// <item><c>ALEXANDRIA_FUZZ_WEIGHTS</c>: see <see cref="Weights.FromEnvironment"/>.</item>
 /// <item><c>ALEXANDRIA_FUZZ_HISTORY</c>: a saved history (JSON) to replay instead of drawing.</item>
+/// <item><c>ALEXANDRIA_FUZZ_REDUCE_MINUTES</c>: the reducer's budget, 20 minutes by default.</item>
 /// </list>
 /// </summary>
 public sealed class EntryPoints
@@ -133,7 +134,10 @@ public sealed class EntryPoints
                 await File.WriteAllTextAsync(Path.Combine(output, "failing-history.json"), failed.History.ToJson(), TestContext.Current.CancellationToken);
                 if (Environment.GetEnvironmentVariable("ALEXANDRIA_FUZZ_REDUCE") == "1")
                 {
-                    var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.All }, TimeSpan.FromMinutes(20));
+                    // The reducer's budget, 20 minutes unless ALEXANDRIA_FUZZ_REDUCE_MINUTES says less or more: when it runs out
+                    // the smallest history found so far is written.
+                    var minutes = Number("ALEXANDRIA_FUZZ_REDUCE_MINUTES") ?? 20;
+                    var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.All }, TimeSpan.FromMinutes(minutes));
                     await File.WriteAllTextAsync(Path.Combine(output, "reduced-history.json"), reduced.History.ToJson(), TestContext.Current.CancellationToken);
                     await File.WriteAllTextAsync(Path.Combine(output, "reduced-test.cs"), Reducer.AsTest(reduced, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.All }), TestContext.Current.CancellationToken);
                 }
