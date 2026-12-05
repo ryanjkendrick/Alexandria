@@ -439,19 +439,13 @@ public static partial class Canon
         if (IsMap(type))
         {
             var entries = Entries(value).Select(e => Render(e.Key, names, false, depth + 1, stream) + "=>" + Render(e.Value, names, false, depth + 1, StreamOf(e.Key) ?? stream)).ToList();
-            entries.Sort(StringComparer.Ordinal);
-            return "{" + string.Join(", ", entries) + "}";
+            return "{" + string.Join(", ", SortUnordered(entries)) + "}";
         }
 
         if (value is IEnumerable items)
         {
             var rendered = items.Cast<object?>().Select(i => Render(i, names, false, depth + 1, stream)).ToList();
-            if (!ordered)
-            {
-                rendered.Sort(StringComparer.Ordinal);
-            }
-
-            return "[" + string.Join(", ", rendered) + "]";
+            return "[" + string.Join(", ", ordered ? rendered : SortUnordered(rendered)) + "]";
         }
 
         if (type.Namespace is "Alexandria.Simulation" or "Alexandria.Core")
@@ -496,10 +490,34 @@ public static partial class Canon
     private static partial Regex GuidRegex();
 
     /// <summary>
+    /// The items of an unordered list, or a map's entries, sorted so that their order does not hang on the unpaired
+    /// identifiers each world mints (round fourteen, after R4): by their text with every unpaired identifier read as
+    /// "?", then the items that occur more often in the list first, and only then by the text itself. The last key
+    /// orders only items alike in both, whose unpaired identifiers number alike whichever comes first unless they
+    /// appear elsewhere too.
+    /// </summary>
+    private static List<string> SortUnordered(List<string> items)
+    {
+        if (!items.Any(i => i.Contains(Names.UnpairedOpen, StringComparison.Ordinal)))
+        {
+            items.Sort(StringComparer.Ordinal);
+            return items;
+        }
+
+        var counts = items.GroupBy(i => i, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        return [.. items.OrderBy(i => UnpairedMark().Replace(i, "?"), StringComparer.Ordinal)
+            .ThenByDescending(i => counts[i])
+            .ThenBy(i => i, StringComparer.Ordinal)];
+    }
+
+    /// <summary>
     /// The lines of one world's rendering, made with <see cref="Names.MarkUnpaired"/>, with each unpaired identifier
     /// printed as an ordinal by its first appearance (R4): the lines are put in the order of their text with every
     /// such identifier read as "?", so that two worlds rendering the same values give the same ordinals, then
-    /// numbered in that order.
+    /// numbered in that order. Lines alike under that reading are ordered by how often each occurs (more first), then
+    /// by where else their unpaired identifiers appear (the other lines holding each, read the same way), so that
+    /// the ordinals do not hang on the order in which a world listed an unordered collection (round fourteen, after
+    /// R4: n 38 and the long run's seeds 4 and 51).
     /// </summary>
     public static List<string> Ordinals(IEnumerable<string> lines)
     {
@@ -509,8 +527,37 @@ public static partial class Canon
             return list;
         }
 
+        string Masked(string line) => UnpairedMark().Replace(line, "?");
+        var counts = list.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
+        var whereElse = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var line in list)
+        {
+            foreach (Match match in UnpairedMark().Matches(line))
+            {
+                if (!whereElse.TryGetValue(match.Groups[1].Value, out var holding))
+                {
+                    whereElse[match.Groups[1].Value] = holding = [];
+                }
+
+                holding.Add(Masked(line));
+            }
+        }
+
+        // Each identifier's context once: how many lines hold it and a stable digest of those lines, read alike.
+        var signature = whereElse.ToDictionary(e => e.Key, e =>
+        {
+            var hash = 14695981039346656037UL;
+            foreach (var ch in string.Join("\n", e.Value.Order(StringComparer.Ordinal)))
+            {
+                hash = (hash ^ ch) * 1099511628211UL;
+            }
+
+            return string.Create(CultureInfo.InvariantCulture, $"{e.Value.Count:D6}:{hash:x16}");
+        }, StringComparer.Ordinal);
+        string Context(string line) => string.Join("|", UnpairedMark().Matches(line).Select(m => signature[m.Groups[1].Value]));
+
         var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
-        foreach (var line in list.OrderBy(l => UnpairedMark().Replace(l, "?"), StringComparer.Ordinal))
+        foreach (var line in list.OrderBy(Masked, StringComparer.Ordinal).ThenByDescending(l => counts[l]).ThenBy(Context, StringComparer.Ordinal))
         {
             foreach (Match match in UnpairedMark().Matches(line))
             {

@@ -95,6 +95,46 @@ public sealed class CanonTests
     }
 
     [Fact]
+    public void Ordinals_of_unpaired_identifiers_in_an_unordered_list_do_not_hang_on_its_order()
+    {
+        var pairing = new Pairing();
+        EntityRef Chunk(Guid id) => new(EntityKind.Page, new EntityId(id));
+
+        List<string> Rendered(Names names, object value)
+        {
+            names.MarkUnpaired = true;
+            try
+            {
+                return Canon.Ordinals(Canon.Lines(value, names, "x"));
+            }
+            finally
+            {
+                names.MarkUnpaired = false;
+            }
+        }
+
+        // n 38's shape: one identifier removed twice among others, each world listing them in its own order, as lines
+        // of their own and as a list inside one line.
+        var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var (d, e, f) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
+        var one = new List<EntityRef> { Chunk(a), Chunk(b), Chunk(a), Chunk(c) };
+        var other = new List<EntityRef> { Chunk(d), Chunk(e), Chunk(f), Chunk(e) };
+        Assert.Empty(Canon.Diff(Rendered(pairing.Product, one), Rendered(pairing.Model, other), int.MaxValue).OnlyLeft);
+
+        ValueMap<string, ValueList<EntityRef>> Map(List<EntityRef> items) => new([new("removed", new ValueList<EntityRef>(items))]);
+        Assert.Equal(Rendered(pairing.Product, Map(one)), Rendered(pairing.Model, Map(other)));
+
+        // Every order of the same items renders alike.
+        var reversed = Enumerable.Reverse(one).ToList();
+        Assert.Equal(Rendered(pairing.Product, Map(one)), Rendered(pairing.Product, Map(reversed)));
+        Assert.Empty(Canon.Diff(Rendered(pairing.Product, one), Rendered(pairing.Product, reversed), int.MaxValue).OnlyLeft);
+
+        // A different multiplicity still differs.
+        var three = new List<EntityRef> { Chunk(d), Chunk(e), Chunk(e), Chunk(e) };
+        Assert.NotEmpty(Canon.Diff(Rendered(pairing.Product, one), Rendered(pairing.Model, three), int.MaxValue).OnlyLeft);
+    }
+
+    [Fact]
     public void A_pairing_that_meets_an_identifier_paired_otherwise_counts_a_conflict()
     {
         var (a, b, c) = (Guid.NewGuid(), Guid.NewGuid(), Guid.NewGuid());
