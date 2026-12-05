@@ -148,6 +148,9 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
     public RunningTime? WaitingSince { get; set; }
 
+    /// <summary>D-10: the wall-clock time at <see cref="WaitingSince"/>; a buffered change shows the two as the time its bound runs from.</summary>
+    public DateTimeOffset? WaitingSinceAt { get; set; }
+
     /// <summary>K-2, D-10, decision 56 (144): when, in running time, a received change was applied: what a decision ages from its application ages from this.</summary>
     public RunningTime? AppliedRunTime { get; set; }
 
@@ -159,6 +162,7 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,
+        WaitingSinceAt = WaitingSinceAt,
         AppliedRunTime = AppliedRunTime,
     };
 }

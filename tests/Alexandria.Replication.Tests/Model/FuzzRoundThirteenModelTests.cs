@@ -14,6 +14,8 @@ namespace Alexandria.Replication.Tests.Model;
 // the product on this branch does not yet do what the round ruled (the product's changes of the round are on a branch of their own), or where the contract cannot reach the state.
 public sealed class FuzzRoundThirteenModelTests
 {
+    private static readonly EntityRef NeverArrives = new(EntityKind.Page, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000013d1")));
+
     // ---- M2, c49 and c101: I-6, I-7, K-4 ---------------------------------------------------------------------------
 
     // Seed c49, unregistered: A, which holds no row for B, is backed up and restored rejoining, stopped, replacing; its mark asks for B's stream as B then reported it. A seed is
@@ -239,6 +241,70 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal(RestoreStep.OpenDegraded, restored.Step);
         (await w.Act(new CreateProject(restored.Instance, w.Admin, "p9", "web"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
         (await w.Report(restored.Instance)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+    }
+
+    // ---- The time a buffered change shows: D-10 (the lead's second addenda) ----------------------------------------------
+
+    // A change of A, forged to depend also on a page that never arrives, reaches B while A runs an hour ahead (held for skew) or while B's build cannot read the operation
+    // (held as unknown). Two hours later the change passes that check in an exchange and waits for the missing page. ReceivedAt and ReceivedRunTime are the time D-10's
+    // bound runs from: for a change that first waited as unknown or for skew, the moment it began to wait for a missing dependency.
+    [RuleTheory("D-10", "T-4", "D-9")]
+    [InlineData("skew")]
+    [InlineData("unknown")]
+    public async Task A_change_that_first_waited_for_skew_or_as_unknown_shows_the_moment_it_began_to_wait_for_a_missing_dependency(string first)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        if (first == "skew")
+        {
+            await w.Skew(w.A, TimeSpan.FromHours(1));
+        }
+        else
+        {
+            await w.SetBuild(w.B, Builds.Unknown(EntityKind.Page, OperationKind.Update));
+        }
+
+        var x = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "x" })).Last();
+        var forged = Assert.Single((await w.DeliverForged(w.B, x, new Forgery.ExtraDependency(NeverArrives))).Delivered);
+        forged.AssertBuffered(first == "skew" ? BufferReason.ClockSkew : BufferReason.UnknownOperation, "x again, also depending on a page that never arrives");
+        var receipt = (await w.Replication(w.B)).Clocks;
+        await w.Elapse(TimeSpan.FromHours(2));
+        if (first == "unknown")
+        {
+            await w.SetBuild(w.B, SiteBuild.Current);
+        }
+
+        await w.Handshake(w.B, w.A);
+
+        var state = await w.Replication(w.B);
+        var entry = state.AssertBufferHolds(forged.Change, BufferReason.MissingDependencies);
+        AssertSetup(state.Clocks.RunningTime > receipt.RunningTime, "B's running time to have moved since the receipt");
+        Assert.Equal(state.Clocks.WallClock, entry.ReceivedAt);
+        Assert.Equal(state.Clocks.RunningTime, entry.ReceivedRunTime);
+    }
+
+    // A's update reaches B while A runs an hour ahead and B's build cannot read the operation: held for skew. Two hours later it passes the skew check in an exchange and waits
+    // on as unknown. A change that passes from one of those two reasons to the other has no bound to restart: it shows its receipt (finding M4, l20). The product on this
+    // branch takes the time again there (the product's change of the round is on its own branch), so the world is the model's.
+    [RuleFact("D-10", "T-4", "D-9")]
+    public async Task A_change_that_waited_for_skew_and_then_waits_as_unknown_shows_its_receipt()
+    {
+        await using var w = await OnTheModel(WorldSpec.TwoSites);
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.Skew(w.A, TimeSpan.FromHours(1));
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Page, OperationKind.Update));
+        var x = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "x" })).Last();
+        (await w.Pull(w.B, w.A)).Got(x).AssertBuffered(BufferReason.ClockSkew, "A's update at B, an hour ahead");
+        var receipt = (await w.Replication(w.B)).Clocks;
+        await w.Elapse(TimeSpan.FromHours(2));
+
+        await w.Handshake(w.B, w.A);
+
+        var entry = (await w.Replication(w.B)).AssertBufferHolds(x, BufferReason.UnknownOperation);
+        Assert.Equal(receipt.WallClock, entry.ReceivedAt);
+        Assert.Equal(receipt.RunningTime, entry.ReceivedRunTime);
     }
 
     /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>

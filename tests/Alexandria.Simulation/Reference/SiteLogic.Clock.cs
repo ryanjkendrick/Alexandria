@@ -217,7 +217,14 @@ internal sealed partial class SiteLogic
         var waiting = Buffered().Where(r => !r.Deferred && !r.Awaiting && !Recomputation.IsUnknown(r, Build)).ToHashSet();
         foreach (var record in Store.Records)
         {
-            record.WaitingSince = waiting.Contains(record) ? record.WaitingSince ?? RunTime : null;
+            if (!waiting.Contains(record))
+            {
+                (record.WaitingSince, record.WaitingSinceAt) = (null, null);
+            }
+            else if (record.WaitingSince is null)
+            {
+                (record.WaitingSince, record.WaitingSinceAt) = (RunTime, Now);
+            }
         }
     }
 

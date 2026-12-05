@@ -299,8 +299,8 @@ internal sealed partial class SiteLogic
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,
                 r.Awaiting ? BufferReason.AwaitingGeneration : r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
-                r.StoredAt,
-                r.StoredRunTime)
+                r.WaitingSinceAt ?? r.StoredAt, // D-10: the time the bound runs from, the receipt or the start of a wait for a missing dependency.
+                r.WaitingSince ?? r.StoredRunTime)
             {
                 MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
             })),
