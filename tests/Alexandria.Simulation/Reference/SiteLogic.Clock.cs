@@ -293,9 +293,11 @@ internal sealed partial class SiteLogic
     /// <summary>T-4: the buffer is judged again in every exchange: a deferred change that passes the check now is released, and moves the clock.</summary>
     private HashSet<ChangeRecord> ReleaseDeferred(List<DeliveredChange> fromBuffer, OriginStream? only = null)
     {
-        // T-4: the deferred changes of a stream are judged again in sequence order; no later change passes while an earlier one is held (D-7).
+        // T-4: the deferred changes of a stream are judged again in sequence order; no later change passes while an earlier one is held (D-7). D-5, decision 59 (n61): the
+        // streams are taken in the order a pull takes them, ascending site identifier and then incarnation identifier, not in the order their changes came.
         var released = new HashSet<ChangeRecord>();
-        foreach (var stream in Store.Records.Where(r => r.Deferred && (only is null || r.Stream == only)).Select(r => r.Stream).Distinct().ToList())
+        foreach (var stream in Store.Records.Where(r => r.Deferred && (only is null || r.Stream == only)).Select(r => r.Stream).Distinct()
+            .OrderBy(s => s.Site, IdentifierOrder.Sites).ThenBy(s => s.Incarnation, IdentifierOrder.Incarnations).ToList())
         {
             foreach (var record in Store.Records.Where(r => r.Deferred && r.Stream == stream).OrderBy(r => r.Envelope.Coordinates.Sequence).ToList())
             {
@@ -322,7 +324,7 @@ internal sealed partial class SiteLogic
     private WriteOutcome<Done> AcceptSkew(AcceptSkew write)
     {
         var origin = Context.Directory.IdOf(write.Origin);
-        var held = Store.Records.Where(r => r.Deferred && r.Envelope.Coordinates.Origin == origin).OrderBy(r => r.Stream).ThenBy(r => r.Envelope.Coordinates.Sequence).ToList();
+        var held = Store.Records.Where(r => r.Deferred && r.Envelope.Coordinates.Origin == origin).OrderBy(r => r, BufferOrder).ToList();
         if (held.Count == 0)
         {
             return Refused<Done>(RefusalKind.Invalid); // T-6: the override passes only changes deferred for skew, and is refused where the named origin has none.

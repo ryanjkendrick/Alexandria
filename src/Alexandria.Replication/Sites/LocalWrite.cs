@@ -177,12 +177,19 @@ internal static class SiteRules
     }
 
     /// <summary>
-    /// K-4: whether a peer of this site answered it last with the deregistered refusal. The fence is
-    /// this record, written under the exclusion as the refusal arrives and cleared by the next
-    /// exchange with that peer that completes, which it can only once the peer has registered the
-    /// site again.
+    /// K-4: whether a peer's refusal of this site as deregistered fences it. The fence is written
+    /// under the exclusion as the refusal arrives and cleared by the next exchange with that peer
+    /// that completes, which it can only once the peer has registered the site again; a later
+    /// refusal of another kind completes nothing and leaves it (decision 59, the fuzzer's n134).
     /// </summary>
     public static bool IsDeregistered(IEnumerable<ReplicationPeerRow> peers) =>
+        peers.Any(p => p.IsPeer && p.FencedAsDeregistered);
+
+    /// <summary>
+    /// K-4: whether a peer of this site answered it last with the deregistered refusal, which the
+    /// alert follows (decisions 57 and 58, the fuzzer's 145 and n134).
+    /// </summary>
+    public static bool LastAnsweredDeregistered(IEnumerable<ReplicationPeerRow> peers) =>
         peers.Any(p => p.IsPeer && p.LastError == PeerError.Deregistered);
 
     public static WriteRefusal RefusalOf(StampRefusal refusal) => refusal switch

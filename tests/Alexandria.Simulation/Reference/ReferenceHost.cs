@@ -128,7 +128,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             WriteOutcome<ExpungeResult>? outcome;
             do
             {
-                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null); // a step that is refused stores nothing.
+                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null && !state.StoppedHere); // a step that is refused stores nothing, nor one that notes the site began refusing (X-7).
             }
             while (outcome is null);
             return (WriteOutcome<T>)(object)outcome;
@@ -212,17 +212,27 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
-        // A batch is a transaction like any other (decision 56, finding 146): what follows each one, the stub rows it removed among them, follows a batch too. A crash in the
-        // middle of a batch rolls the whole batch back.
-        var stopped = false;
-        return await Transact(
-            l =>
+        // A batch is a transaction like any other (decision 56, finding 146): what follows each one, the stub rows it removed among them, follows a batch too. X-4, decision 59:
+        // each purge of a batch is a transaction of its own, so a batch that holds one is applied as several, and a crash rolls back only the one it interrupts: what was
+        // applied since the last purge's boundary.
+        var progress = new SiteLogic.BatchProgress();
+        var delivered = new List<DeliveredChange>();
+        var fromBuffer = new List<DeliveredChange>();
+        while (true)
+        {
+            var outcome = await Transact(l => l.ApplyBatch(json, fetch, progress), rollsBackWhen: _ => progress.Stopped);
+            if (progress.Stopped)
             {
-                var outcome = l.ApplyBatch(json, fetch, out var crashed);
-                stopped = crashed;
                 return outcome;
-            },
-            rollsBackWhen: _ => stopped);
+            }
+
+            delivered.AddRange(outcome.Delivered);
+            fromBuffer.AddRange(outcome.FromBuffer);
+            if (progress.Done)
+            {
+                return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+            }
+        }
     }
 
     public async Task<ChunkSetOutcome> PullChunkSets(IPeerChannel responder)
@@ -300,8 +310,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         var json = Wire.Read(request);
         var kind = (string)json["Kind"]!;
+        // K-2, decisions 52 (106) and 58: answering a pull records something and stores the counter; serving batches and chunk sets are reads. Decision 59 (n150, c43): a
+        // refusal as not registered or as deregistered is given from a read and records nothing, so it stores nothing; a refusal by rule version records the peer's versions.
         var answer = kind == "Pull"
-            ? await Transact(l => l.Respond(caller, json)) // K-2, decisions 52 (106) and 58: answering a pull records something, a refusal included, and stores the counter; serving batches and chunk sets are reads.
+            ? await Transact(l => l.Respond(caller, json), storesWhen: a => (string?)a["Result"] is not ("NotRegistered" or "Deregistered"))
             : Observe(l => l.Respond(caller, json));
         return Wire.Message(answer);
     }
@@ -339,16 +351,44 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         StartService();
         _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
         var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
-        return await Transact(l => l.Restore(restore, answer, deregistered), storesWhen: StoresStep);
+        _pointedAt = peer;
+        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered), storesWhen: StoresStep);
     }
 
     public async Task<RestoreReport> EnableReplication(EnableReplication enable, IPeerChannel peer)
     {
         var (answer, _) = await CallIncarnations(peer);
-        return await Transact(l => l.EnableReplication(answer), storesWhen: StoresStep);
+        _pointedAt = peer;
+        return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
     }
 
-    public Task<RestoreReport> CompleteRestore() => Transact(l => l.CompleteRestore(), storesWhen: StoresStep);
+    /// <summary>The link a restore or an enable was given, which its completion uses to ask a peer the site holds no row for (decision 58, K-4).</summary>
+    private IPeerChannel? _pointedAt;
+
+    /// <summary>
+    /// Step 5. K-4, decisions 58 and 59 (c146): a restoring site that holds no row for the peer its restore was pointed at asks that peer, over the link the restore was
+    /// given, while its mark is pending, and takes its mark from the answer. A site with a peer row takes it from what that peer answered in an exchange.
+    /// </summary>
+    public async Task<RestoreReport> CompleteRestore()
+    {
+        PeerAnswer? asked = null;
+        if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.RestorePeer is { } pointed && !l.Store.Peers.ContainsKey(pointed)))
+        {
+            (asked, _) = await CallIncarnations(link);
+        }
+
+        return await Transact(
+            l =>
+            {
+                if (asked is not null)
+                {
+                    l.Store.RestorePeerHeads = asked.Entries.ToDictionary(e => e.Stream, e => e.Head);
+                }
+
+                return l.CompleteRestore();
+            },
+            storesWhen: StoresStep);
+    }
 
     /// <summary>K-2, decision 58: a restore's refusal steps store nothing.</summary>
     private static bool StoresStep(RestoreReport report) => report.Refusal is null && report.Step != RestoreStep.PrunedHistory;

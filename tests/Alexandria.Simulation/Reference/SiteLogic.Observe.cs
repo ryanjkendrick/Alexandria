@@ -8,33 +8,73 @@ namespace Alexandria.Simulation.Reference;
 internal sealed partial class SiteLogic
 {
     /// <summary>
-    /// Applies the changes a responder served for one fetch, in sequence order, each admitted and judged
-    /// (D-7). <paramref name="stopped"/> is set when the fetch asked the instance to stop after applying
-    /// some of them: the caller then discards the transaction.
+    /// Where the application of one pulled batch stands across its transactions: X-4 makes each purge of a batch a transaction of its own, so a batch that holds a purge is
+    /// applied as several transactions (the changes before the purge, the purge alone, the changes after it).
     /// </summary>
-    public BatchOutcome ApplyBatch(JsonObject answer, StreamFetch fetch, out bool stopped)
+    public sealed class BatchProgress
+    {
+        /// <summary>The position in the served changes the next transaction starts from.</summary>
+        public int Position { get; set; }
+
+        /// <summary>The changes applied so far, in every transaction of the batch, for <see cref="StreamFetch.StopAfterApplying"/>.</summary>
+        public int Applied { get; set; }
+
+        /// <summary>The instance stopped inside the current transaction, as a crash does: that transaction is discarded and those before it stay committed.</summary>
+        public bool Stopped { get; set; }
+
+        /// <summary>The batch is applied to its end.</summary>
+        public bool Done { get; set; }
+    }
+
+    /// <summary>
+    /// Applies the changes a responder served for one fetch, in sequence order, each admitted and judged (D-7), as one transaction of the batch: it ends before a purge, so
+    /// that what came before is committed first, and after a purge, which is a transaction of its own (X-4). <see cref="BatchProgress.Stopped"/> is set when the fetch asked
+    /// the instance to stop after applying some of them: the caller then discards this transaction, and only this one (decision 59).
+    /// </summary>
+    public BatchOutcome ApplyBatch(JsonObject answer, StreamFetch fetch, BatchProgress progress)
     {
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>();
-        var applied = 0;
-        stopped = false;
-        var released = ReleaseDeferred(fromBuffer, fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
-        if (released.Count != 0)
+        if (progress.Position == 0)
         {
-            Rejudge(null, fromBuffer, released);
+            var released = ReleaseDeferred(fromBuffer, fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
+            if (released.Count != 0)
+            {
+                Rejudge(null, fromBuffer, released);
+            }
         }
 
-        foreach (var node in (JsonArray)answer["Changes"]!)
+        // D-5, decision 59 (n107, c60): the batch's own changes join in their order as they arrive; a change that was waiting, or that waits on one released here, is
+        // judged again at the end of the transaction, after every change of the batch or of the part a purge bounds (X-4), in the buffer's order.
+        BatchOutcome Committed()
         {
-            var change = Wire.ReadChange(node!);
+            BatchJudging = false;
+            Rejudge(null, fromBuffer);
+            return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+        }
+
+        BatchJudging = true;
+        var changes = (JsonArray)answer["Changes"]!;
+        var inThis = 0;
+        while (progress.Position < changes.Count)
+        {
+            var change = Wire.ReadChange(changes[progress.Position]!);
             if (change.Coordinates.Stream != fetch.Stream || change.Coordinates.Sequence > fetch.Through)
             {
+                progress.Position++;
                 continue;
+            }
+
+            var isPurge = change.Operation == OperationKind.Purge;
+            if (isPurge && inThis != 0)
+            {
+                // X-4: the changes applied before a purge are committed before it.
+                return Committed();
             }
 
             // X-4, decision 55, decision 58 (e143): each purge of a pulled batch is applied as a transaction of its own, so a stub row made by one purge and removed by the
             // next in the same batch was held between them, and its removal is recorded.
-            var stubRows = change.Operation == OperationKind.Purge ? HeldStubRows() : null;
+            var stubRows = isPurge ? HeldStubRows() : null;
             var outcome = Admit(change, true, fromBuffer);
             if (stubRows is not null)
             {
@@ -42,26 +82,40 @@ internal sealed partial class SiteLogic
             }
 
             delivered.Add(outcome);
-            applied++;
+            progress.Position++;
+            progress.Applied++;
+            inThis++;
             if (outcome.Disposition is { Rejection: RejectionReason.AboveFence })
             {
-                break; // D-5: the batch that meets a change above a fence stops there.
+                progress.Done = true; // D-5: the batch that meets a change above a fence stops there.
+                break;
             }
 
-            if (fetch.StopAfterApplying is { } most && applied >= most)
+            if (fetch.StopAfterApplying is { } most && progress.Applied >= most)
             {
-                stopped = true;
+                progress.Stopped = true;
                 return new BatchOutcome(ExchangeResult.PullerStopped, ValueList<DeliveredChange>.Empty);
+            }
+
+            if (isPurge)
+            {
+                // X-4: the purge is committed alone.
+                return Committed();
             }
         }
 
-        if (fetch.StopAfterApplying is not null)
+        if (progress.Position >= changes.Count)
         {
-            stopped = true;
+            progress.Done = true;
+        }
+
+        if (progress.Done && fetch.StopAfterApplying is not null)
+        {
+            progress.Stopped = true;
             return new BatchOutcome(ExchangeResult.PullerStopped, ValueList<DeliveredChange>.Empty);
         }
 
-        return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
+        return Committed();
     }
 
     /// <summary>A forged change: built from an original, admitted and judged like any received change, moving no cursor.</summary>

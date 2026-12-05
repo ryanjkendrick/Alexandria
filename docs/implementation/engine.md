@@ -673,6 +673,23 @@ adopted no incarnation runs no job, and a responder's reads store nothing. The t
 instance's forgeries a sequence span of their own, by instance number, so that an instance restored
 from a backup holding a forgery is never given that forgery's coordinates again.
 
+**As built in P0-17 (the fuzzer's twelfth round, decision 59).** The fence of a refusal as
+deregistered is kept on the peer row apart from the last refusal (`FencedAsDeregistered`). It is set
+where that refusal is recorded and cleared only by a pull that the peer's current incarnation
+answers. A later refusal of another kind, such as by rule version, ends the alert, which follows the
+peer's last answer, and leaves the site read-only (K-4). A restore's high-water mark falls with the
+report of the peer's current incarnation: at each handshake that incarnation answers, a mark entry
+of a retired stream falls to what the peer now reports, and an entry of the peer's own stream that
+it no longer reports falls to zero. So a restore whose peer was rebuilt from a seed since the mark
+was taken can complete (I-6, I-7, K-1). The audit event of a time accepted where the site has no
+peer targets the site (T-5). Two things the round asked about were already so: every pull, a
+restore's or an enable's replay included, takes streams in ascending order of site and then of
+incarnation; and every pass over the buffer (at a handshake, before a batch for changes held for
+skew, after a batch or a local write for changes waiting for a dependency or for a generation, and
+at an accepted skew) takes the buffered changes in ascending order of site, incarnation and
+sequence. A change waiting for a dependency is judged again at the end of the transaction that
+brings the dependency, not at the moment it arrives.
+
 ## What must exist before a test can run
 
 Building a world calls, in order: `Initialise` at A; `Write(ConfigurePeer Register)` at A, with
