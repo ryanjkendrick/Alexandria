@@ -173,6 +173,34 @@ public sealed class FuzzerRound13Tests
         Assert.Equal((deferred.ReceivedAt, deferred.ReceivedRunTime), (waiting.ReceivedAt, waiting.ReceivedRunTime));
     }
 
+    // l53 (P-6; decision 61): a project's delete record names every incarnation the site keeps a
+    // cursor for, one at zero included. A is restored from a backup, stopped, replacing, and A#2
+    // tells B of its incarnation in a handshake, B pulling nothing of it; A is restored again from
+    // the same backup, replacing. B reports A#2 at nothing, so A#3 retires A#2 and keeps a cursor
+    // for it at zero. A#3 then creates a project and deletes it: the record names A#2 at zero.
+    [Fact]
+    public async Task Finding_l53_a_delete_record_names_a_retired_incarnation_kept_at_zero()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var streamA2 = await w.CurrentStream(a2);
+        (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        var a3 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        await w.CompleteAssertOpen(a3, w.B);
+        AssertSetup((await w.Replication(a3)).Cursors.TryGetValue(streamA2, out var kept) && kept.Applied == Sequence.Zero, "A#3 to keep a cursor for A#2 at zero");
+
+        var project = (await w.ActAssertCommitted(new CreateProject(a3, w.Admin, "p2", "ops"))).Value;
+        await w.ActAssertCommitted(new Delete(a3, w.Admin, project));
+
+        var record = Assert.Single((await w.Registers(a3)).Projects[project.Id].Deletes);
+        Assert.True(record.ObservedWatermarks.TryGetValue(streamA2, out var named), "The record names A#2.");
+        Assert.Equal(Sequence.Zero, named);
+        var current = await w.CurrentStream(a3);
+        Assert.Equal((await w.Replication(a3)).Cursors.Keys.Append(current).Distinct().Order(), record.ObservedWatermarks.Keys.Order());
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 
     private sealed class SetClock(Hlc hlc) : ISiteTransaction<bool>
