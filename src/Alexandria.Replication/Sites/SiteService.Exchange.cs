@@ -484,13 +484,17 @@ public sealed partial class SiteService
         }
 
         /// <summary>
-        /// I-6, I-7, K-1 (decision 59, the fuzzer's n101): a restore's high-water mark is what the
-        /// peer's current incarnation reports, and it falls with that report, as an acknowledgement
-        /// can. Where the peer, rebuilt since, now reports less of a retired stream than the mark asks
-        /// for, the changes above that existed only at the peer's lost instance and no exchange can
-        /// bring them, so the mark becomes what the peer now reports; a stream of the peer's own that
-        /// it no longer reports at all counts as reported at nothing. The mark never rises here: it is
-        /// captured once. Called only with an answer of the peer's current incarnation, the merge done.
+        /// I-6, I-7, K-1 (decisions 59 and 61, the fuzzer's n101 and M1): the peer's part of a
+        /// restore's high-water mark is what the peer's current incarnation reports, and it falls with
+        /// that report, as an acknowledgement can. Where the peer, rebuilt since, now reports less of a
+        /// retired stream than the mark asks for, the changes above that existed only at the peer's
+        /// lost instance and no exchange can bring them, so the peer's part becomes what the peer now
+        /// reports; a stream of the peer's own that it no longer reports at all counts as reported at
+        /// nothing. The fall is of the peer's part alone: the restoring site is itself a holder, and a
+        /// mark is never below what it holds of the stream (its received cursor, which is what its
+        /// loaded rows hold and what it has received since), which is reached already. The mark never
+        /// rises here: it is captured once. Called only with an answer of the peer's current
+        /// incarnation, the merge done.
         /// </summary>
         private static async Task LowerMarkToReport(
             ISiteWriter writer, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
@@ -510,13 +514,15 @@ public sealed partial class SiteService
             var retired = (await writer.Sites(cancellationToken))
                 .SelectMany(s => s.RetiredIncarnations.Keys.Select(i => new OriginStream(s.Id, i)))
                 .ToHashSet();
+            var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
             var mark = new Dictionary<OriginStream, Sequence>();
             var fell = false;
             foreach (var (stream, asked) in state.HighWaterMark)
             {
-                Sequence? now = heads.TryGetValue(stream, out var head) && retired.Contains(stream) ? head
+                Sequence? reportedNow = heads.TryGetValue(stream, out var head) && retired.Contains(stream) ? head
                     : !heads.ContainsKey(stream) && stream.Site == peer ? Sequence.Zero
                     : null;
+                Sequence? now = reportedNow is { } report ? Max(report, held.GetValueOrDefault(stream, Sequence.Zero)) : null;
                 fell |= now < asked;
                 mark[stream] = now is { } lower && lower < asked ? lower : asked;
             }

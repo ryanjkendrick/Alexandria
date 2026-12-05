@@ -2,6 +2,8 @@ using Alexandria.Core;
 using Alexandria.Core.Storage;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
+using Alexandria.Replication.Tests.Spec.Support;
+using Alexandria.Simulation;
 
 namespace Alexandria.Replication.Tests.Product;
 
@@ -89,6 +91,59 @@ public sealed class FuzzerRound13Tests
         Assert.Equal(RestorePhase.Loaded, seen.RestorePhase);
         Assert.Empty(seen.Alerts);
         Assert.DoesNotContain((await restored.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.LogicalCounterExhausted);
+    }
+
+    // M1, e22 (I-7; decision 61): the fall of decision 59 is of the peer's part of a restore's mark
+    // alone, and a mark is never below what the restoring site holds of the stream. A writes a
+    // project, is backed up, and writes another; B has pulled none of them. A is restored from the
+    // backup, rejoining, stopped, replacing: its loaded rows hold A's old stream further than B
+    // reports it. At A#2's first exchange B, its peer's current incarnation, reports A's old stream,
+    // now retired, at less than the mark asks: the mark stays at what A#2 holds, which it has reached,
+    // and A#2 opens. Whether A holds a row for B or not (the world unregistered, as in e22).
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Finding_M1_e22_a_restores_mark_does_not_fall_below_what_its_loaded_rows_hold(bool registered)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = registered });
+        var oldA = await w.CurrentStream(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        var backup = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p5", "ops"));
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance;
+        var loaded = (await w.Replication(a2)).Cursors[oldA].Received;
+        var reported = (await w.Replication(w.B)).Cursors[oldA].Received;
+        AssertSetup(reported < loaded, "B to hold less of A's old stream than A#2's loaded rows");
+
+        (await w.Handshake(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(loaded, (await w.Replication(a2)).HighWaterMark[oldA]);
+        (await w.Pull(a2, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Equal(loaded, (await w.Replication(a2)).HighWaterMark[oldA]);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
+    }
+
+    // M1, n94 (I-7; decision 61): a stream of the site's own that the peer never received. A is
+    // restored isolated, stopped, replacing, and A#2's adoption writes its first changes; A#2 is
+    // backed up and restored, rejoining, stopped, replacing. A#3's loaded rows hold A#2's stream,
+    // which B never received. A#3's pull tells B of A#2 as retired, B's answer reports that stream at
+    // nothing, and the mark of it stays at what A#3 holds.
+    [Fact]
+    public async Task Finding_M1_n94_a_restores_mark_of_an_own_stream_the_peer_never_received_stays_at_what_it_holds()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = false, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var streamA2 = await w.CurrentStream(a2);
+        var a3 = (await w.Restore(new RestoreBackup(await w.TakeBackup(a2)) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        var held = (await w.Replication(a3)).Cursors[streamA2].Received;
+        AssertSetup(held > Sequence.Zero, "A#3's loaded rows to hold A#2's stream");
+        AssertSetup((await w.Replication(a3)).HighWaterMark[streamA2] == held, "A#3's mark of A#2's stream to be what it holds");
+
+        (await w.Pull(a3, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.False((await w.Replication(w.B)).Cursors.TryGetValue(streamA2, out var atB) && atB.Received > Sequence.Zero, "B never received A#2's stream.");
+        Assert.Equal(held, (await w.Replication(a3)).HighWaterMark[streamA2]);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a3))).Step);
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
