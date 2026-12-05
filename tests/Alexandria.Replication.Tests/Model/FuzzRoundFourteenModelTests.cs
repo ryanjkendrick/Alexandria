@@ -1,0 +1,285 @@
+using Alexandria.Core;
+using Alexandria.Replication.Tests.Spec.Support;
+using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Reference;
+using Alexandria.Testing;
+
+namespace Alexandria.Replication.Tests.Model;
+
+// The model's readings that the fourteenth round of the fuzzer of P0-17 showed wrong, one test for each, through the contract. The histories are the fuzzer's own (reduced) where
+// the contract can express them, or a shorter way to the same state; the trace each stands for is named at each test. Most run against whichever implementation the run selects.
+// The one marked "the model only" builds its world on the reference model whatever the run selects: the contract cannot reach its state, which a hook of the reference model's
+// provider sets.
+public sealed class FuzzRoundFourteenModelTests
+{
+    private static readonly TimeSpan Jump = TimeSpan.FromHours(1);
+
+    // ---- M1, q14r1-75: the contract on WriteOutcome.Hlc, X-7 ----------------------------------------------------------------
+
+    // An expunge of a project and its three pages at A races a jump of A's wall clock (T-5), which makes A refuse writes. An expunge stopped part-way is refused with the
+    // refusal that stopped it and reports the purges it committed; as any refused write, its outcome shows no HLC, though each change it committed keeps its own on its
+    // ChangeRef. The trace stopped the expunge by a fence learned in a pull (I-8); the jump stops it the same way and is shorter to set up.
+    [RuleFact("X-7", "X-4", "T-5")]
+    public async Task M1_an_expunge_that_stops_after_some_purges_shows_no_hlc()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var partial = 0;
+
+        await w.Race<WriteOutcome<ExpungeResult>, Done>(
+            "an expunge of a project and its pages at A against a jump of A's wall clock",
+            async (world, repetition) =>
+            {
+                if (repetition > 0)
+                {
+                    await world.Clock(world.A, new ClockStep.JumpWallClock(-Jump));
+                }
+
+                var project = (await world.ActAssertCommitted(new CreateProject(world.A, world.Admin, $"race{repetition}", "Race"))).Value;
+                for (var i = 0; i < 3; i++)
+                {
+                    await world.ActAssertCommitted(new CreatePage(world.A, world.Admin, project, $"Page {i}", "text"));
+                }
+
+                return new RacePair<WriteOutcome<ExpungeResult>, Done>(
+                    new Expunge(world.A, world.Admin, ExpungeTarget.Of(project), "removed"),
+                    new ChangeClock(world.A, new ClockStep.JumpWallClock(Jump)));
+            },
+            (_, run) =>
+            {
+                if (run.First.IsCommitted)
+                {
+                    Assert.NotNull(run.First.Hlc);
+                    return Task.CompletedTask;
+                }
+
+                Assert.Equal(RefusalKind.ReadOnly, run.First.Refusal!.Kind);
+                Assert.Null(run.First.Hlc);
+                if (run.First.Changes.Count > 0)
+                {
+                    partial++;
+                }
+
+                return Task.CompletedTask;
+            },
+            repetitions: 24);
+
+        Assert.True(partial > 0, "The race stopped no expunge part-way, so this run did not exercise the rule.");
+    }
+
+    // ---- M2, q14r1-77: X-7 ---------------------------------------------------------------------------------------------------------
+
+    // An expunge of one page at A races a jump of A's wall clock. The audit event is a write of its own after the purges (X-7), so the site can begin to refuse writes between
+    // the purge and it: the expunge then stops with that refusal, reports the purge it committed, and writes no audit event. The model wrote the audit event there whatever the
+    // site then accepted, so with one target it never stopped after its purge; this race shows the outcome can now be produced.
+    [RuleFact("X-7", "X-4", "T-5")]
+    public async Task M2_an_expunge_can_stop_between_its_last_purge_and_its_audit_event_and_writes_none()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var prepared = new Dictionary<int, EntityRef>();
+        var stoppedBeforeAudit = 0;
+
+        await w.Race<WriteOutcome<ExpungeResult>, Done>(
+            "an expunge of one page at A against a jump of A's wall clock",
+            async (world, repetition) =>
+            {
+                if (repetition > 0)
+                {
+                    await world.Clock(world.A, new ClockStep.JumpWallClock(-Jump));
+                }
+
+                var (_, page, _) = await world.CreateProjectWithPageAssertCommitted(world.A, $"race{repetition}");
+                prepared[repetition] = page;
+                return new RacePair<WriteOutcome<ExpungeResult>, Done>(
+                    new Expunge(world.A, world.Admin, ExpungeTarget.Of(page), "removed"),
+                    new ChangeClock(world.A, new ClockStep.JumpWallClock(Jump)));
+            },
+            async (world, run) =>
+            {
+                var page = prepared[run.Repetition];
+                var audited = (await world.Registers(world.A)).AuditEvents.Values.Any(e => e.Action == AuditActions.Expunge && e.Target == page);
+                if (run.First.IsCommitted)
+                {
+                    Assert.True(audited, "a committed expunge is audited");
+                    return;
+                }
+
+                Assert.Equal(RefusalKind.ReadOnly, run.First.Refusal!.Kind);
+                Assert.Null(run.First.Hlc);
+                Assert.False(audited, "an expunge refused, before or after its purge, writes no audit event");
+                if (run.First.Result?.Purged is { Count: 1 } purged)
+                {
+                    Assert.Equal(page, purged[0]);
+                    Assert.Single(run.First.Changes);
+                    stoppedBeforeAudit++;
+                }
+            },
+            repetitions: 24);
+
+        Assert.True(stoppedBeforeAudit > 0, "The race never stopped the expunge between its purge and its audit event, so this run did not exercise the rule.");
+    }
+
+    // ---- M3, q14r5-93: D-1 ------------------------------------------------------------------------------------------------------
+
+    // A global setting is created at A and updated at B. A, restored from a backup taken before the creation, pulls B's stream up to the update before it holds the creation
+    // (in the trace, the update was in a newer incarnation's stream, earlier in identifier order). The row an update writes is required without being listed (D-1): the update
+    // waits for the setting, named missing, and is applied when the creation arrives. The model applied it at once, and the creation was then superseded; the same gap held for
+    // a project's model policy and a profile's access row, and for no other entity type.
+    [RuleFact("D-1", "D-5", "D-7")]
+    public async Task M3_an_update_of_a_setting_received_before_its_creation_waits_for_the_row()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var first = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)))).Value;
+        var second = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 300, 500, 30)))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var created = (await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, SettingKeys.ActiveChunkingConfigurationId, first.Id.Value.ToString("D")))).Changes.Single();
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        var updated = (await w.ActAssertCommitted(new SetGlobalSetting(w.B, w.Admin, SettingKeys.ActiveChunkingConfigurationId, second.Id.Value.ToString("D")))).Changes.Single();
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        AssertSetup(!(await w.Registers(a2)).Settings.ContainsKey(SettingKeys.ActiveChunkingConfigurationId), "A#2 to hold no setting row");
+
+        (await w.PullInOrder(a2, w.B, updated)).Got(updated).AssertBuffered(BufferReason.MissingDependencies, "B's update of the setting");
+
+        var entry = (await w.Replication(a2)).AssertBufferHolds(updated, BufferReason.MissingDependencies);
+        Assert.Contains(entry.MissingDependencies, d => d.Kind == EntityKind.Setting);
+
+        var pulled = await w.Pull(a2, w.B);
+
+        Assert.Equal(DispositionKind.Applied, pulled.Got(created)?.Disposition?.Kind);
+        Assert.Equal(DispositionKind.Applied, pulled.FromBufferOf(updated)?.Disposition?.Kind);
+        Assert.Equal(second.Id.Value.ToString("D"), (await w.Registers(a2)).Settings[SettingKeys.ActiveChunkingConfigurationId].Value);
+    }
+
+    // ---- M4, F-91d: T-5, T-6 (the model only) -----------------------------------------------------------------------------------
+
+    // A runs an hour ahead; B holds A's update deferred for skew (T-4). The override of T-6 advances B's HLC to every change it passes and stamps its audit event after them. A
+    // change at the largest logical counter of its millisecond leaves no stamp above it in that millisecond: the override is refused read-only (T-5), passes nothing, and the
+    // change stays deferred. The model threw while stamping. The contract has no forgery at that counter, so the deferred change's HLC is set to it through a hook of the
+    // reference model's provider. Once B's wall clock has passed that millisecond the override commits.
+    [RuleFact("T-5", "T-6", "T-4")]
+    public async Task M4_a_skew_override_that_cannot_stamp_is_refused_read_only_and_passes_nothing()
+    {
+        var databases = new DatabaseKeepingProvider();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
+        await w.Settle();
+        await w.Skew(w.A, Jump);
+        var x = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "x" })).Changes.Last();
+        (await w.Pull(w.B, w.A)).Got(x).AssertBuffered(BufferReason.ClockSkew, "A's update at B, an hour ahead");
+        AssertSetup(databases.Databases.Sum(ReferenceDatabaseProvider.SetDeferredAtLargestCounter) == 1, "one change deferred for skew, set at the largest logical counter");
+
+        (await w.Act(new AcceptSkew(w.B, w.Admin, w.A))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.LogicalCounterExhausted);
+
+        (await w.Replication(w.B)).AssertBufferHolds(x, BufferReason.ClockSkew);
+        Assert.Null((await w.Registers(w.B)).AuditEvents.Values.FirstOrDefault(e => e.Action == AuditActions.SkewAccepted));
+
+        await w.Elapse(w.B, Jump + TimeSpan.FromSeconds(1));
+
+        Assert.NotEmpty((await w.ActAssertCommitted(new AcceptSkew(w.B, w.Admin, w.A))).Changes);
+        Assert.Null((await w.Replication(w.B)).BufferEntryOf(x));
+    }
+
+    // ---- M5, q14c-36: X-8, K-1 --------------------------------------------------------------------------------------------------
+
+    // A conversation of the administrator at B; the sites settle; at A an expunge of the administrator's conversations limited to a period from now purges nothing. Half a year
+    // later, the sites settled, A prunes its change log (K-1), the request's audit event among what it prunes; then a message is written at A in the conversation, within the
+    // period. A flag is computed from the rows and audit events the site holds (X-8): the conversation is flagged for the request. The model read the request from its log, so
+    // pruning took the flag away.
+    [RuleFact("X-8", "K-1")]
+    public async Task M5_a_flag_for_a_further_request_survives_the_pruning_of_the_requests_change()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.B, w.Admin, ConversationKind.General))).Value;
+        await w.Settle();
+        var now = (await w.Replication(w.A)).Clocks.WallClock;
+        var expunge = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, new ExpungeTarget.ConversationsOf(w.Admin) { ActiveFrom = now }, "reason 36"));
+        AssertSetup(expunge.Value.Purged.Count == 0, "the request to purge nothing");
+        var request = (await w.Registers(w.A)).AuditEvents.Values.Single(e => e.Action == AuditActions.ConversationsOfExpunged).AuditEvent;
+        for (var i = 0; i < 2; i++)
+        {
+            await w.Elapse(TimeSpan.FromDays(91));
+            await w.Settle();
+        }
+
+        var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
+        AssertSetup(expunge.Changes.All(c => pruned.Any(p => p.Id == c.Id)), "A to prune the request's change");
+
+        await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.User, "within the period"));
+
+        Assert.Contains(new FlaggedConversation(conversation, request), (await w.Report(w.A)).ConversationsFlaggedForFurtherRequest);
+    }
+
+    // ---- M6, l62 and the shapes s5 and s6: the contract on RestoreStep ----------------------------------------------------------
+
+    // A load whose adoption was refused (here as uncorroborated: two hours after the backup or the export, the peer out of reach and the operating system's flag off) shows
+    // Replaying in its state, as its report does, at the load and after a completion refused again, until an adoption succeeds; then the state shows the step the completion
+    // reports. The model showed no step.
+    [RuleTheory("T-5", "I-9", "I-6")]
+    [InlineData("restore")]
+    [InlineData("seed")]
+    public async Task M6_a_load_whose_adoption_was_refused_shows_replaying_until_an_adoption_succeeds(string load)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) });
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var export = await w.ExportSeed(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+
+        var loaded = load == "seed"
+            ? await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true })
+            : await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(loaded.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated && loaded.Step == RestoreStep.Replaying, "the adoption to be refused as uncorroborated");
+        var instance = loaded.Instance;
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Replication(instance)).RestoreStep);
+
+        var again = await w.Act(new CompleteRestore(instance));
+        AssertSetup(again.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, "the completion to be refused again");
+
+        Assert.Equal(RestoreStep.Replaying, (await w.Replication(instance)).RestoreStep);
+
+        await w.Heal(w.A, instance);
+        var adopted = await w.Act(new CompleteRestore(instance));
+
+        Assert.Null(adopted.Refusal);
+        Assert.Equal(adopted.Step, (await w.Replication(instance)).RestoreStep);
+    }
+
+    private static void AssertSetup(bool holds, string what) =>
+        Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
+
+    /// <summary>The reference model's provider, keeping every database it creates or restores, so that a test can reach a site's store (M4).</summary>
+    private sealed class DatabaseKeepingProvider : ISiteDatabaseProvider
+    {
+        private readonly ReferenceDatabaseProvider _inner = new();
+        private readonly List<SiteDatabase> _databases = [];
+
+        public IReadOnlyList<SiteDatabase> Databases => _databases;
+
+        public string Name => _inner.Name;
+
+        public bool RunsWritersConcurrently => _inner.RunsWritersConcurrently;
+
+        public async Task<SiteDatabase> Create()
+        {
+            var database = await _inner.Create();
+            _databases.Add(database);
+            return database;
+        }
+
+        public Task<DatabaseSnapshot> Snapshot(SiteDatabase database) => _inner.Snapshot(database);
+
+        public async Task<SiteDatabase> Restore(DatabaseSnapshot snapshot)
+        {
+            var database = await _inner.Restore(snapshot);
+            _databases.Add(database);
+            return database;
+        }
+    }
+}
