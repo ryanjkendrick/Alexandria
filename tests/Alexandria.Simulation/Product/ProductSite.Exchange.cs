@@ -43,7 +43,9 @@ public sealed partial class ProductSiteHost
 
     /// <summary>
     /// One batch. With <see cref="StreamFetch.StopAfterApplying"/> the instance crashes after
-    /// applying that many changes, before the batch commits, so that it rolls back whole.
+    /// applying that many changes, inside the transaction that applied the last of them, which
+    /// rolls back. Each purge is a transaction of its own (X-4), so what committed before the last
+    /// purge's boundary stays (decision 59).
     /// </summary>
     public async Task<BatchOutcome> PullChanges(IPeerChannel responder, StreamFetch fetch)
     {
@@ -168,7 +170,7 @@ public sealed partial class ProductSiteHost
             MovedClock = r.MovedClock,
         }));
 
-    /// <summary>The crash of <see cref="Pull.StopAfterApplying"/>: thrown inside the batch's transaction, which rolls it back.</summary>
+    /// <summary>The crash of <see cref="Pull.StopAfterApplying"/>: thrown inside the transaction applying the change, which rolls that transaction back.</summary>
     private sealed class Crash(int after) : IBatchObserver
     {
         public void Judged(int count, int total)

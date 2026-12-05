@@ -18,6 +18,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private readonly ISiteProduct _product;
     private readonly ISiteDatabaseProvider _databases;
     private readonly TimeSpan _raceWatchdog;
+    private readonly TimeSpan _threadedRaceWatchdog;
     private readonly SeededRandom _engineRandom;
     private readonly WorldInterleaving _interleaving = new();
     private readonly Lock _gate = new();
@@ -27,17 +28,18 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private readonly List<HeldSeed> _seeds = [];
     private readonly List<string> _trace = [];
     private SiteDirectory _directory = new([]);
-    private DateTimeOffset _worldTime;
+    private DateTimeOffset _worldTime; // under _gate: a clock step of one action of a race and a restore of the other may meet
     private EntityRef? _administrator;
     private EntityRef? _jobs;
     private int _acting;
     private bool _verifying;
 
-    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec, TimeSpan raceWatchdog)
+    internal SimulatedWorld(ISiteProduct product, ISiteDatabaseProvider databases, WorldSpec spec, TimeSpan raceWatchdog, TimeSpan threadedRaceWatchdog)
     {
         _product = product;
         _databases = databases;
         _raceWatchdog = raceWatchdog;
+        _threadedRaceWatchdog = threadedRaceWatchdog;
         Spec = spec;
         _engineRandom = new SeededRandom(SeededRandom.Derive(spec.Seed, "engine"));
         _worldTime = spec.Start;
@@ -61,6 +63,18 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     public EntityRef Jobs => _jobs ?? throw new InvalidOperationException("The world is not built.");
 
     public ISimulationObserver Observe => this;
+
+    /// <summary>World time, from which a new instance's machine is set (see <see cref="ChangeClock"/>).</summary>
+    private DateTimeOffset WorldTime
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return _worldTime;
+            }
+        }
+    }
 
     /// <summary>
     /// Every action, outcome and decision of the engine so far, formatted without regard to culture.
@@ -218,20 +232,30 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     /// <summary>
     /// Registers a new instance of a site and creates its host, not started: the procedure that
-    /// brings it into being starts it (see <see cref="Bring{T}"/>).
+    /// brings it into being starts it (see <see cref="Bring{T}"/>). The database is the instance's from
+    /// the start: if the instance cannot be registered, the database is disposed here, since the world's
+    /// disposal would not find it.
     /// </summary>
     private async Task<Instance> CreateInstance(
         string name, DateTimeOffset wall, SiteBuild build, SiteDatabase database, Instance? linksFrom)
     {
-        var siteSpec = Spec.Sites.First(s => s.Name == name);
         Instance instance;
-        lock (_gate)
+        try
         {
-            var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
-            var reference = new SiteRef(name, number);
-            var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
-            instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
-            _instances.Add(instance);
+            var siteSpec = Spec.Sites.First(s => s.Name == name);
+            lock (_gate)
+            {
+                var number = _instances.Where(i => i.Ref.Name == name).Select(i => i.Ref.Instance).DefaultIfEmpty(0).Max() + 1;
+                var reference = new SiteRef(name, number);
+                var clock = new MachineClock(wall, NewBoot(), siteSpec.OperatingSystemSynchronised);
+                instance = new Instance(reference, _directory.IdOf(reference), clock, database, build);
+                _instances.Add(instance);
+            }
+        }
+        catch
+        {
+            await database.DisposeAsync();
+            throw;
         }
 
         if (linksFrom is not null)
@@ -350,11 +374,22 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     private async Task<JobReport> RunJob(RunJob run) => await RequireRunning(run.Site, nameof(RunJob)).RequireHost.RunJob(run.Job);
 
+    /// <summary>
+    /// Sets an instance's build. When the two actions of a race run on two threads, two builds set at one
+    /// instance are set one at a time under its <see cref="Lifecycle"/>, so that the engine's record of the
+    /// build and the host's are set in the same order (the review of P0-19, part 1, note 16).
+    /// </summary>
     private async Task<Done> SetBuild(SetBuild set)
     {
         var instance = RequireRunning(set.Site, nameof(SetBuild));
-        await instance.RequireHost.SetBuild(set.Build);
-        instance.Build = set.Build;
+        using (await Lifecycle(instance))
+        {
+            await instance.RequireHost.SetBuild(set.Build);
+            instance.Build = set.Build;
+            var unknown = string.Join(", ", set.Build.UnknownChangeTypes.Select(t => t.ToString()));
+            Record($"recorded the build of {instance}: {Describe(set.Build.Rules)}, unknown [{unknown}]");
+        }
+
         return default;
     }
 
@@ -372,6 +407,23 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
 
     private async Task StopHost(Instance instance)
     {
+        using (await Lifecycle(instance))
+        {
+            await StopHeld(instance);
+        }
+    }
+
+    private async Task StartHost(Instance instance)
+    {
+        using (await Lifecycle(instance))
+        {
+            await StartHeld(instance);
+        }
+    }
+
+    /// <summary>Stops a running instance; the caller holds its <see cref="Lifecycle"/>.</summary>
+    private async Task StopHeld(Instance instance)
+    {
         if (instance.IsRunning)
         {
             await instance.RequireHost.Stop();
@@ -380,13 +432,53 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
         }
     }
 
-    private async Task StartHost(Instance instance)
+    /// <summary>Starts a stopped instance; the caller holds its <see cref="Lifecycle"/>.</summary>
+    private async Task StartHeld(Instance instance)
     {
         if (!instance.IsRunning)
         {
             await instance.RequireHost.Start();
             instance.IsRunning = true;
             Record($"started {instance}: {instance.Clock}");
+        }
+    }
+
+    /// <summary>
+    /// Makes a change of whether <paramref name="instance"/> runs, or of its build, one at a time, when the two
+    /// actions of a race run on two threads (engine.md, "Races on two threads"): otherwise both could find it
+    /// running and both stop it, or one start it while the other stops it. A host may wait for its turn inside
+    /// Stop, Start or SetBuild (before a transaction) while it holds the lock; an action that must wait for the
+    /// lock tells the scheduler so (<see cref="ThreadedParticipant.Blocking"/>), which then gives the holder its
+    /// turn. Under the cooperative scheduler one action runs at a time and nothing is taken, as before.
+    /// </summary>
+    private async Task<IDisposable?> Lifecycle(Instance instance)
+    {
+        if (!_databases.RunsWritersConcurrently)
+        {
+            return null;
+        }
+
+        if (!instance.Lifecycle.Wait(0))
+        {
+            using (ThreadedParticipant.Current?.Blocking($"the lifecycle of {instance}, which the other action holds"))
+            {
+                await instance.Lifecycle.WaitAsync();
+            }
+        }
+
+        return new Release(instance.Lifecycle);
+    }
+
+    private sealed class Release(SemaphoreSlim held) : IDisposable
+    {
+        private int _released;
+
+        public void Dispose()
+        {
+            if (Interlocked.Exchange(ref _released, 1) == 0)
+            {
+                held.Release();
+            }
         }
     }
 

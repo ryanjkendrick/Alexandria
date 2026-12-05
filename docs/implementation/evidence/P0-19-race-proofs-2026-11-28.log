@@ -1,0 +1,87 @@
+# P0-19 part 2: proof that each race test can fail (item 6), after the second review
+# Each change takes a race's mechanism away from test code, never in the product (engine.md, "Proofs that a
+# race can fail"). Runs on PostgreSQL 19 (the image CI pins, a container bound to 127.0.0.1), the race tests
+# filtered by name, with ALEXANDRIA_TEST_MUTATION set as named. "Repetition" is the index (from 0) of the
+# repetition in which the race failed, as its RaceFailedException names it; "after the race" is a failure of the
+# test outside its race. "Own assertion" says whether the failure is the test's own assertion of the property it
+# is named for; "collision" is a unique violation of a change's coordinates, which only shows that the two
+# actions met at the counter (the second review's 18).
+#
+# The changes:
+#   M1  counter-locks-nothing      interceptor (tests/Alexandria.Simulation/Product/Mutations.cs): the counter's
+#                                  statement is not sent and reports one row; no writer locks anything before its
+#                                  work, and its first lock is its store of the counter at its end.
+#   M2  script                     docs/implementation/evidence/P0-19-m2-read-before-exclusion.py over a scratch copy:
+#                                  a local write's purge check reads the purge set before the counter is taken.
+#   M3  purge-check-dropped        interceptor: a writer's read of the purge set is rewritten to find nothing.
+#   M4  script                     a scratch copy whose SimulatedWorld.Lifecycle takes no lock on any provider
+#                                  (the script is reproduced at the end of this log).
+#   M5  consistent-read-at-read-committed   interceptor: a repeatable-read transaction is begun read committed.
+#   M6  reads-before-the-exclusion interceptor: a writer's first statement copies the purge set and the
+#                                  conversations, as committed then, before it takes the counter, and its later
+#                                  reads of either read the copy; the counter still locks, so nothing collides.
+#   M7  script                     docs/implementation/evidence/P0-19-m7-sequence-outside-the-exclusion.py over a
+#                                  scratch copy: a project's creation takes its sequence outside the exclusion.
+#   G   test code                  an interceptor that sends SELECT 1 ahead of the counter's statement
+#                                  (ThreadedRaceOnPostgreSqlTests.SelectBeforeTheCounter).
+#
+# test | change | fails at | own assertion | what failed
+Spec.P0_8.CommitOrderTests.C001_writes_that_commit_against_each_other_take_gap_free_sequences_whose_order_is_the_order_of_their_hlcs | M1 | repetition 5 | yes (its property is one sequence for each write) | DbUpdateException: two writes given one sequence
+Spec.P0_8.CommitOrderTests.D5_a_pull_that_runs_against_commits_never_advances_the_received_cursor_past_a_change_not_durably_stored | M1, M3, M5 | does not fail | - | PROVES NOTHING AS A RACE: one writer at A; its companion below proves D-5 with two writers (lead's ruling)
+OnPostgreSql.NamedRaceTests.D5_a_pull_meeting_two_writers_never_leaves_the_received_cursor_past_a_change_not_stored | M7 | round 0 | yes (T-1 half) | B holds A's change 10 but not 9. Its D-5 half (the received cursor) does not fail under M7: the puller moves its cursor only over a run with no gap, so the cursor stays below the missing change even when A's sequences commit out of order
+Spec.P0_11.SelfFencingTests.C117_a_write_racing_the_moment_a_stale_instance_fences_itself_is_never_above_the_fence_it_reports_and_never_left_unserved | M1 | repetition 5 | yes | the write committed above the fence the instance reported
+Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page | M1 | repetition 20 | yes | a row of the purged page left at A
+Spec.P0_13.PurgeAtomicityTests.C095_a_local_save_raced_against_the_application_of_its_pages_purge_never_leaves_a_row_or_its_text_in_the_purged_page | M2 | repetition 20 | yes | the save not refused as purged
+Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page | M1 | repetition 7 | no (collision) | DbUpdateException
+Spec.P0_13.PurgeAtomicityTests.C098_a_replicated_revision_applied_while_its_page_is_expunged_leaves_no_row_and_no_payload_of_the_page | M6 | repetition 9 | yes | B's revision at A not a no-op after the purge (schedule F F F S S+ F S+ F S F)
+Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan | M1 | repetition 2 | no (collision) | DbUpdateException
+Spec.P0_13.PurgeAtomicityTests.C110_a_page_creation_raced_against_its_projects_expunge_is_refused_or_purged_with_the_project_and_leaves_no_orphan | M2 | repetition 49 | yes | the creation not refused as purged
+Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan | M1 | repetition 2 | no (collision) | DbUpdateException
+Spec.P0_13.PurgeAtomicityTests.C110_a_move_raced_against_the_expunge_of_its_destination_is_refused_or_purged_with_the_project_and_leaves_no_orphan | M2 | repetition 49 | yes | the move not refused as purged
+Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "replicated") | M1 | repetition 20 | yes | the answer left beside the purge
+Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "replicated") | M2 | repetition 20 | yes | the answer not refused as purged
+Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "local") | M1 | repetition 5 | no (collision) | DbUpdateException
+Spec.P0_14.ConversationPurgeTests.C082_an_answer_raced_against_the_purge_of_its_conversation_is_refused_or_removed_and_leaves_nothing_at_either_site(purge: "local") | M2 | repetition 12 | yes | the answer not refused as purged
+Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request | M1 | repetition 2 | no (collision) | DbUpdateException
+Spec.P0_14.ConversationRequestTests.C081_a_conversation_created_at_the_issuing_site_while_the_request_runs_is_purged_or_flagged_unless_created_after_the_request | M6 | does not fail | - | MET AT THE COUNTER ONLY (for the lead's ruling): each step of the request reads the owner's conversations again under the exclusion, so a conversation committed between a step's copy and its counter is caught by the next step; only the request's last step, meeting the creation in an overlapped turn, could miss one, and no repetition of 100 did. The defect the test is named for (a request that decides once) is a read before the exclusion that serial turns reach, as on SQLite; no change made fails it on PostgreSQL alone
+Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "answer") | M1 | repetition 20 | yes | X-7: the message not redacted at A
+Spec.P0_14.RedactionTests.C065_a_message_raced_against_the_expunge_of_a_page_it_drew_on_is_redacted_at_both_sites_whichever_commits_first(kind: "replicated") | M1 | repetition 7 | yes | X-7: the message not redacted at A
+Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "expunge") | M1 | repetition 20 | yes | an unredacted message left
+Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "answer", purge: "retention") | M1 | repetition 20 | yes | an unredacted message left
+Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "expunge") | M1 | repetition 7 | yes | an unredacted message left
+Spec.P0_14.RedactionTests.C105_a_message_raced_against_an_expunge_or_a_retention_purge_of_a_page_it_cites_leaves_no_unredacted_message_or_quoted_text_at_either_site(kind: "replicated", purge: "retention") | M1 | does not fail | - | PROVES NOTHING AS A RACE (lead's ruling): it has no race on PostgreSQL that the counter decides. It survives the counter's statement dropped, and still survives when every overlapped holder is held at its commit for 1.5 s, while the other three cases of C-105 fail under the same change. Whichever transaction commits first, the message ends redacted by a path that does not depend on reading what the other writes (the second review). Its M3 failure, at repetition 0, is the apply's own purge check in the order where the purge comes first, not a race
+Model.PurgeModelTests.X7_an_expunge_that_stops_after_some_purges_have_committed_reports_them_with_the_refusal_and_keeps_them | M1, M3 | does not fail | - | NO DATABASE MECHANISM (lead's ruling): the other action jumps a clock in memory
+Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges | M1 | repetition 2 | no (collision) | DbUpdateException
+Product.ConversationTests.A_request_purges_every_conversation_created_at_its_site_before_its_audit_event_even_between_its_purges | M6 | does not fail | - | MET AT THE COUNTER ONLY (for the lead's ruling): as C-081, 60 repetitions
+Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event | M1 | repetition 2 | no (collision) | DbUpdateException
+Product.ExpungeTests.An_expunge_of_a_revision_and_an_attachment_raced_against_their_pages_purge_commits_both_purges_and_its_audit_event | M6 | repetition 2 | yes | its own assertion on what the expunge purged (Assert.DoesNotContain)
+Product.ExpungeTests.An_expunge_raced_against_a_clock_jump_reports_what_it_committed_when_it_stops | M1 | does not fail | - | NO DATABASE MECHANISM (lead's ruling): the other action jumps a clock in memory
+Product.RetentionPurgeTests.A_local_restore_raced_against_retention_either_keeps_the_page_or_is_refused_as_purged | M1 | repetition 5 | no (collision) | DbUpdateException
+Product.RetentionPurgeTests.A_local_restore_raced_against_retention_either_keeps_the_page_or_is_refused_as_purged | M2 | repetition 12 | yes | the restore not refused as purged
+OnPostgreSql.ThreadedRaceOnPostgreSqlTests.Two_writers_at_one_site_run_in_both_orders_and_the_second_waits_for_the_counter_in_the_server | M1 | repetition 5 | yes (its property is one sequence for each write) | DbUpdateException: two writes given one sequence
+OnPostgreSql.ThreadedRaceOnPostgreSqlTests.A_writer_that_sends_anything_before_the_counter_fails_the_disposal_of_its_database | G | (the test is the proof) | yes | the disposal fails naming SELECT 1;
+OnPostgreSql.NamedRaceTests.The_override_of_a_skew_deferral_raced_against_a_batch_and_a_handshake_applies_each_deferred_change_once | M1 | repetition 20 | yes | the pull's batch both applied and deferred
+OnPostgreSql.NamedRaceTests.Two_applies_and_a_local_write_at_one_site_never_deadlock | M1 | a round of 30 | no (collision) | MET AT THE COUNTER ONLY (for the lead's ruling): the test rests on the guard on a writer's order, which checks on every statement of the run that each writer takes the counter first, so no two can lock in opposite orders; its M1 failure shows only that the three operations run at once. A change that makes two writers lock in opposite orders would need to tell an apply from a local write inside a statement's interceptor, which it cannot
+Engine.ThreadedRaceTests.On_threads_two_stops_of_one_instance_stop_it_once | M4 | repetition 1 | yes | the instance stopped twice
+Engine.ThreadedRaceTests.On_threads_two_builds_set_at_one_instance_leave_the_engine_and_the_host_with_the_same_build | M4 | repetition 4 | yes | the engine's recorded build differs from the host's
+#
+# The rejection-once check (Receiver.Record: a rejection is recorded only where Data.Rejection finds none): two
+# concurrent pulls cannot be handed the same change above a fence. The puller's handshake caps each stream it takes
+# at the fence it holds for that incarnation (PullerHandshake: through = min(head, the reported fence, this site's
+# fence)), every later request of the pull asks no higher, fences only rise (I-3), and the responder serves nothing
+# above what it holds, so a change a pull delivers is never above a fence at its admission. A change is rejected
+# above a fence only when it arrives unasked, as a forged delivery, and every forgery carries a new identifier, so
+# two of them never meet on the check. The read and the insert are under the exclusion in any case.
+#
+# Tests of the product branch (feature/p0-19-races-product), each run before and after its change to src/:
+Infrastructure.Tests.OnPostgreSql.WriterTransactionTests.A_writer_the_server_ends_to_break_a_deadlock_gets_the_retryable_error_and_keeps_nothing | product change reverted | fails | yes | the caller got the provider's 40P01
+Infrastructure.Tests.OnPostgreSql.WriterTransactionTests.A_writer_whose_transaction_cannot_be_serialised_gets_the_retryable_error_and_keeps_nothing | product change reverted | fails | yes | the caller got the provider's 40001
+OnPostgreSql.StartRaceTests.Two_initialisations_of_one_database_initialise_it_once_and_tell_the_other_in_the_products_own_terms(provider: "postgres") | the first mapping (any unique violation with no counter found is retryable) | fails | yes | the second caller met CounterUnavailableException where it must be told the site is initialised
+OnPostgreSql.StartRaceTests.A_seed_loaded_into_a_database_that_holds_rows_and_no_counter_gets_the_providers_error_and_is_not_told_to_retry | the first mapping | fails | yes | the caller was told to try again (CounterUnavailableException)
+OnPostgreSql.StartRaceTests.An_adoption_raced_against_a_start_adopts_once_and_fails_neither_caller | AdoptTransaction lets a second caller adopt again (a scratch copy) | fails | yes | two audit events of an adoption where one is expected
+#
+# M4, the script over a scratch copy (python m4-no-lifecycle.py <scratch-tree>):
+#   in tests/Alexandria.Simulation/Engine/SimulatedWorld.cs, Lifecycle(instance) begins
+#       if (instance.Ref.Name.Length >= 0) { return null; }
+#   in place of
+#       if (!_databases.RunsWritersConcurrently) { return null; }

@@ -195,7 +195,7 @@ public sealed partial class SiteService
     {
         foreach (var peer in (await writer.Peers(cancellationToken)).Where(p => p.IsPeer && (only is null || p.Site == only)))
         {
-            await writer.Put(peer with { LastError = PeerError.Deregistered }, cancellationToken);
+            await writer.Put(peer with { LastError = PeerError.Deregistered, FencedAsDeregistered = true }, cancellationToken);
         }
     }
 
@@ -545,9 +545,17 @@ public sealed partial class SiteService
             ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
             var state = await writer.State(cancellationToken);
-            if (counter is null || counter.Incarnation is not null || state?.RestorePhase != RestorePhase.Loaded)
+            if (counter is null)
             {
                 throw new InvalidOperationException("Adoption follows a load, once.");
+            }
+
+            // Starting the service and completing the restore each read that the site is loaded, before the
+            // exclusion, and each attempts the adoption; the one that comes second finds it adopted here, and
+            // adopts nothing: it reports where the site stands, and its caller goes on from there.
+            if (counter.Incarnation is not null || state?.RestorePhase != RestorePhase.Loaded)
+            {
+                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
             }
 
             return await AdoptUnderExclusion(site, writer, counter, state, call, fresh: false, cancellationToken, deregistered);

@@ -283,7 +283,9 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
         {
             e.ToTable("GenerationStore");
             e.HasKey(g => g.GenerationId);
-            e.HasIndex(g => g.Source);
+
+            // No index on Source: no statement reads this table by its source (P0-19, part 3), and every
+            // write of it would keep one up to date. A later query that needs it declares it with that query.
         });
         modelBuilder.Entity<EmbeddingSpaceStateRow>(e =>
         {

@@ -340,8 +340,9 @@ public sealed record SiteStateRow
 /// <see cref="WatermarksReportedBy"/> (K-1, X-3). What no decision reads, or only the dashboard and
 /// the alerts, need not be. Two reads stand apart by ruling: G-7's wait for an origin reads
 /// <see cref="LastSuccessRunTime"/> untied, which can only delay embedding; and a refusal, which
-/// names no incarnation, records <see cref="LastError"/> untied, so that an old instance's refusal
-/// can fence this site until the peer's current incarnation answers a pull (phase 1A).
+/// names no incarnation, records <see cref="LastError"/> and <see cref="FencedAsDeregistered"/>
+/// untied, so that an old instance's refusal can fence this site until the peer's current
+/// incarnation answers a pull (phase 1A).
 /// </para>
 /// </summary>
 public sealed record ReplicationPeerRow
@@ -384,6 +385,15 @@ public sealed record ReplicationPeerRow
     /// completes (K-4, P-9). A refusal names no incarnation.
     /// </summary>
     public PeerError? LastError { get; init; }
+
+    /// <summary>
+    /// Whether the peer's refusal of this site as deregistered fences it (K-4): set when that refusal
+    /// is recorded, and cleared only when a pull its current incarnation answers completes. It is
+    /// apart from <see cref="LastError"/>, which the alert follows: a later refusal of another kind
+    /// ends the alert, and completes no exchange, so the fence stands (decision 59, the fuzzer's
+    /// n134).
+    /// </summary>
+    public bool FencedAsDeregistered { get; init; }
 
     /// <summary>What the peer last acknowledged as applied, from its own pull requests (K-1, X-3).</summary>
     public ValueMap<OriginStream, Sequence> LastReportedWatermarks { get; init; } = ValueMap<OriginStream, Sequence>.Empty;

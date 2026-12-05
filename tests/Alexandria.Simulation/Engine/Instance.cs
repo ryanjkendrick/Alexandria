@@ -2,9 +2,17 @@ using Alexandria.Simulation.Hosting;
 
 namespace Alexandria.Simulation.Engine;
 
-/// <summary>One instance of a site as the engine keeps it: its host, database, machine and build.</summary>
+/// <summary>
+/// One instance of a site as the engine keeps it: its host, database, machine and build. Whether it
+/// runs and its build are read and written by both actions of a race when they run on two threads,
+/// so each is published at once to every thread; a change of whether it runs is made under
+/// <see cref="Lifecycle"/> there (SimulatedWorld.Lifecycle).
+/// </summary>
 internal sealed class Instance(SiteRef reference, SiteId site, MachineClock clock, SiteDatabase database, SiteBuild build)
 {
+    private volatile SiteBuild _build = build;
+    private volatile bool _isRunning;
+
     public SiteRef Ref { get; } = reference;
 
     public SiteId Site { get; } = site;
@@ -18,9 +26,20 @@ internal sealed class Instance(SiteRef reference, SiteId site, MachineClock cloc
 
     public ISiteHost RequireHost => Host ?? throw new InvalidOperationException($"{Ref} has no host.");
 
-    public SiteBuild Build { get; set; } = build;
+    public SiteBuild Build
+    {
+        get => _build;
+        set => _build = value;
+    }
 
-    public bool IsRunning { get; set; }
+    public bool IsRunning
+    {
+        get => _isRunning;
+        set => _isRunning = value;
+    }
+
+    /// <summary>Held while the engine stops or starts the instance, when two actions can do it at once.</summary>
+    public SemaphoreSlim Lifecycle { get; } = new(1, 1);
 
     public override string ToString() => Ref.ToString();
 }

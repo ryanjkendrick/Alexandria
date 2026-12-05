@@ -65,6 +65,32 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>K-4, decision 58 (c146): notes the peer a restore or an enable was pointed at; what it answered before is not its answer to this one.</summary>
+    public SiteLogic PointedAt(SiteId peer)
+    {
+        Store.RestorePeer = peer;
+        Store.RestorePeerHeads = null;
+        return this;
+    }
+
+    /// <summary>
+    /// K-4, decision 59 (c146): the heads of the peers whose answer a pending mark is taken from: each peer row's that has answered since, and, at a site that holds no row for
+    /// the peer its restore was pointed at, that peer's once it has answered an exchange.
+    /// </summary>
+    private List<KeyValuePair<OriginStream, Sequence>>? AnsweredHeads()
+    {
+        var peers = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList();
+        var answered = peers.SelectMany(p => p.ReportedHeads).ToList();
+        var any = peers.Count != 0;
+        if (Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed) && Store.RestorePeerHeads is { } heads)
+        {
+            answered.AddRange(heads);
+            any = true;
+        }
+
+        return any ? answered : null;
+    }
+
     /// <summary>I-7: the sequence a stream's replay drains to: the peer's head, or for a retired stream the fence (the highest sequence known for this site's own).</summary>
     private Sequence? MarkFor(OriginStream stream, Sequence head)
     {
@@ -454,11 +480,12 @@ internal sealed partial class SiteLogic
             }
         }
 
-        if (Store.HwmUnknown && Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList() is { Count: > 0 } answered)
+        if (Store.HwmUnknown && AnsweredHeads() is { } answered)
         {
             // I-6, I-7, decision 55 (131): a mark pending because the peer was out of reach is what the peer's answer said once it answers, whether or not that answer retires this
-            // instance's incarnation: the marks are shown, though the instance stays fenced and replaying.
-            CaptureHighWaterMark(answered.SelectMany(p => p.ReportedHeads));
+            // instance's incarnation: the marks are shown, though the instance stays fenced and replaying. Decision 59 (c146): a site that holds no peer row takes it from the
+            // answer of the peer its restore was pointed at.
+            CaptureHighWaterMark(answered);
             AddLoadedMarks();
             Store.HwmUnknown = false;
         }

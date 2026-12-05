@@ -7,6 +7,7 @@ using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Seeds;
 using Alexandria.Replication.Sites;
 using Alexandria.Simulation.Hosting;
+using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Simulation.Product;
 
@@ -20,10 +21,18 @@ namespace Alexandria.Simulation.Product;
 /// <summary>The product as the engine reaches it.</summary>
 public sealed class ProductSite : ISiteProduct
 {
+    /// <summary>
+    /// Interceptors added, before the harness's own, to the store of every instance this product hosts,
+    /// for the engine's own tests on PostgreSQL. The changes of the proofs of P0-19 are added to every store
+    /// by <see cref="SettingsOf"/> (<see cref="Mutations"/>). A run of the suite adds none, and the product
+    /// never sees where they come from.
+    /// </summary>
+    public Func<SiteHostContext, IReadOnlyList<IInterceptor>>? Mutation { get; init; }
+
     public ISiteHost CreateHost(SiteHostContext context)
     {
         ArgumentNullException.ThrowIfNull(context);
-        return new ProductSiteHost(context);
+        return new ProductSiteHost(context, Mutation?.Invoke(context) ?? []);
     }
 
     /// <summary>
@@ -60,7 +69,7 @@ public sealed class ProductSite : ISiteProduct
     {
         ArgumentNullException.ThrowIfNull(database);
         ArgumentException.ThrowIfNullOrEmpty(marker);
-        var store = new EfSiteStore(new SiteDatabaseSettings(ProductSiteHost.ProviderOf(database), database.ConnectionString));
+        var store = new EfSiteStore(SettingsOf(database));
         var found = await store.FindText(marker, CancellationToken.None);
         return new TextOccurrences(new ValueList<TextOccurrence>(found.Select(f => new TextOccurrence($"{f.Table}.{f.Column}")
         {
@@ -108,6 +117,40 @@ public sealed class ProductSite : ISiteProduct
     };
 
     internal static SiteHostNotImplementedException Missing(string member, string package) => new(member, package);
+
+    /// <summary>
+    /// The settings a site runs with on a harness database: the product's provider for it and its
+    /// connection string, and every other setting at the product's default (the row lock, and on
+    /// PostgreSQL the timeouts and keepalives of P0-18). The product's own tests build their stores
+    /// with it, so that they run on whichever database the run uses. Its interceptors record every
+    /// statement sent to the database (<see cref="SiteDatabase.Executed"/>), for the guard on ordering
+    /// that a run on PostgreSQL checks at disposal, and check that every writer's transaction takes the
+    /// counter before it sends anything else (<see cref="WriterOrderGuard"/>): a caller adds interceptors
+    /// of its own to them, never in place of them. <paramref name="checkWriterOrder"/> is false only for the
+    /// allocator's own tests, whose transactions write before the counter on purpose to test
+    /// <c>ISiteTransaction.Prepare</c>, which no transaction of the product uses (decision 56).
+    /// </summary>
+    public static SiteDatabaseSettings SettingsOf(SiteDatabase database, bool checkWriterOrder = true)
+    {
+        ArgumentNullException.ThrowIfNull(database);
+        var provider = ProductSiteHost.ProviderOf(database);
+        var settings = new SiteDatabaseSettings(provider, database.ConnectionString)
+        {
+            // A change a run makes from test code comes first, as a change to the product would.
+            Interceptors = checkWriterOrder && Mutations.ChecksWriterOrder
+                ? [.. Mutations.ForThisRun(), new StatementRecorder(database), .. new WriterOrderGuard(database).Interceptors, .. StatementInventory.For(provider)]
+                : [.. Mutations.ForThisRun(), new StatementRecorder(database), .. StatementInventory.For(provider)],
+        };
+        if (settings.Provider == SiteDatabaseProviders.PostgreSql)
+        {
+            // The store connects with the timeouts added to the string, one string for writers and one
+            // for readers, and pools each: the provider closes those pools before it copies or drops.
+            database.ConnectsWith(SiteDatabaseProviders.PostgreSqlConnection(settings, forWriters: true));
+            database.ConnectsWith(SiteDatabaseProviders.PostgreSqlConnection(settings, forWriters: false));
+        }
+
+        return settings;
+    }
 }
 
 /// <summary>
@@ -117,7 +160,9 @@ public sealed class ProductSite : ISiteProduct
 public sealed partial class ProductSiteHost : ISiteHost
 {
     private readonly SiteService _site;
-    private SiteBuild _build;
+    // Both may be set by the two actions of a race on two threads (engine.md, "For P0-19"); each is
+    // published to every thread at once, and each action reads one whole value.
+    private volatile SiteBuild _build;
 
     /// <summary>
     /// The link to the peer, as a service keeps its configured peer, which reaches whichever instance
@@ -128,18 +173,34 @@ public sealed partial class ProductSiteHost : ISiteHost
     /// a restore met would ask an instance its peer site has since replaced, and the pending mark
     /// would never be captured although the peer answers every exchange (the fuzzer's 132).
     /// </summary>
-    private IPeerLink? _peer;
+    private volatile IPeerLink? _peer;
 
     /// <summary>The peer's instance answered an exchange over this channel: it is where the peer site answers now.</summary>
     private void Reached(IPeerChannel responder) => _peer = new ChannelLink(responder);
 
     public ProductSiteHost(SiteHostContext context)
+        : this(context, [])
+    {
+    }
+
+    /// <summary>A host whose store also carries <paramref name="mutation"/>, before the harness's own interceptors.</summary>
+    public ProductSiteHost(SiteHostContext context, IReadOnlyList<IInterceptor> mutation)
     {
         ArgumentNullException.ThrowIfNull(context);
+        ArgumentNullException.ThrowIfNull(mutation);
         Context = context;
-        var database = new SiteDatabaseSettings(ProviderOf(context.Database), context.Database.ConnectionString)
+        var settings = ProductSite.SettingsOf(context.Database);
+        var database = settings with
         {
-            Interceptors = [new InterleavingInterceptor(context.Interleaving)],
+            // A change from test code comes first, as a change to the product would: the harness's own
+            // interceptors see the statements it sends, not the ones the product made.
+            Interceptors =
+            [
+                .. mutation,
+                .. settings.Interceptors,
+                new InterleavingInterceptor(context.Interleaving, context.Instance),
+                new ExclusionInterceptor(context.Interleaving, context.Instance),
+            ],
         };
         var sources = context.Sources;
         var environment = new SiteEnvironment(
@@ -276,6 +337,7 @@ public sealed partial class ProductSiteHost : ISiteHost
     internal static string ProviderOf(SiteDatabase database) => database.Provider switch
     {
         SiteDatabase.Sqlite => SiteDatabaseProviders.Sqlite,
+        SiteDatabase.PostgreSql => SiteDatabaseProviders.PostgreSql,
         var other => throw new NotSupportedException($"The product site host has no mapping for the database provider '{other}' yet."),
     };
 

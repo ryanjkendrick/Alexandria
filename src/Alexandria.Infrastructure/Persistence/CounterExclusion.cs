@@ -31,4 +31,15 @@ internal static class CounterExclusion
     /// <summary>The retryable error for a provider's lock timeout.</summary>
     public static CounterUnavailableException Unavailable(Exception timeout) =>
         new("The counter could not be taken within the lock timeout; the write kept nothing and took no sequence, and may be tried again.", timeout);
+
+    /// <summary>The retryable error for a transaction the server rolled back to break a deadlock or because it could not serialise it.</summary>
+    public static CounterUnavailableException RolledBack(Exception rollback) =>
+        new("The database rolled the write's transaction back, to break a deadlock or because it could not serialise it; the write kept nothing and took no sequence, and may be tried again.", rollback);
+
+    /// <summary>
+    /// A site's first write that found no counter, met another writer's rows, and finds a counter now: the
+    /// site was initialised meanwhile. Not retryable: the product's own answer, as SQLite gives it at once.
+    /// </summary>
+    public static InvalidOperationException MadeMeanwhile(Exception conflict) =>
+        new("The site is already initialised: another writer made its counter while this write ran; the write kept nothing.", conflict);
 }

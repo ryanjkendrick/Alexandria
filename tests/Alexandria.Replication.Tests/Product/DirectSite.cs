@@ -4,13 +4,15 @@ using Alexandria.Core.Storage;
 using Alexandria.Infrastructure.Persistence;
 using Alexandria.Replication.Protocol;
 using Alexandria.Replication.Sites;
-using Microsoft.Data.Sqlite;
+using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
 using Microsoft.EntityFrameworkCore.Diagnostics;
 
 namespace Alexandria.Replication.Tests.Product;
 
 /// <summary>
-/// One site on an in-memory database, driven directly through its service rather than through the
+/// One site on a database of the run's provider (<see cref="TestDatabases"/>: in-memory SQLite, or
+/// PostgreSQL in a run on it), driven directly through its service rather than through the
 /// simulation, with a clock the test moves and a hook on its transactions: for what the contract
 /// cannot express, such as a stop between two transactions of one write, or a change no correct
 /// peer writes.
@@ -21,13 +23,15 @@ internal sealed class DirectSite : IAsyncDisposable
     public static readonly SiteId SiteB = new(Guid.Parse("0b000000-0000-0000-0000-0000000000ea"));
     public static readonly DateTimeOffset Start = new(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
 
-    private readonly SqliteConnection _keepAlive;
+    private readonly ISiteDatabaseProvider _databases;
+    private readonly SiteDatabase _database;
     private readonly string _name;
     private readonly int _randomSeed;
     private readonly Func<SiteEnvironment, SiteEnvironment>? _configure;
 
     private DirectSite(
-        SqliteConnection keepAlive,
+        ISiteDatabaseProvider databases,
+        SiteDatabase database,
         EfSiteStore store,
         SiteService site,
         TestClock clock,
@@ -36,7 +40,8 @@ internal sealed class DirectSite : IAsyncDisposable
         int randomSeed,
         Func<SiteEnvironment, SiteEnvironment>? configure)
     {
-        _keepAlive = keepAlive;
+        _databases = databases;
+        _database = database;
         Store = store;
         Site = site;
         Clock = clock;
@@ -47,6 +52,9 @@ internal sealed class DirectSite : IAsyncDisposable
     }
 
     public EfSiteStore Store { get; }
+
+    /// <summary>The connection string of the site's database, as the harness's provider gives it.</summary>
+    public string ConnectionString => _database.ConnectionString;
 
     public SiteService Site { get; }
 
@@ -64,10 +72,14 @@ internal sealed class DirectSite : IAsyncDisposable
     /// on a machine of its own whose clocks the test moves together; <paramref name="configure"/>
     /// sets the bounds both are given.
     /// </summary>
-    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(Func<SiteEnvironment, SiteEnvironment>? configure = null)
+    /// <param name="configure">The bounds both sites are given.</param>
+    /// <param name="databases">Where their databases are made: the run's provider (<see cref="TestDatabases"/>) unless given.</param>
+    /// <param name="observer">An interceptor both sites' stores are given besides their own, such as one that records their SQL.</param>
+    public static async Task<(DirectSite A, DirectSite B, EntityRef Administrator)> CreatePair(
+        Func<SiteEnvironment, SiteEnvironment>? configure = null, ISiteDatabaseProvider? databases = null, IInterceptor? observer = null)
     {
-        var a = await Create(SiteA, "A", machine: 1, configure);
-        var b = await Create(SiteB, "B", machine: 2, configure);
+        var a = await Create(SiteA, "A", machine: 1, configure, databases, observer);
+        var b = await Create(SiteB, "B", machine: 2, configure, databases, observer);
         var cancel = TestContext.Current.CancellationToken;
         var bootstrap = await a.Site.Initialise(cancel);
         a.Jobs = b.Jobs = bootstrap.Jobs;
@@ -89,45 +101,50 @@ internal sealed class DirectSite : IAsyncDisposable
     /// </summary>
     public async Task<DirectSite> Backup()
     {
-        var copy = await Open(Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure);
-        _keepAlive.BackupDatabase(copy._keepAlive);
-        return copy;
+        var snapshot = await _databases.Snapshot(_database);
+        await using (snapshot)
+        {
+            return await Open(_databases, await _databases.Restore(snapshot), Site.Environment.Site, _name, Clock, _randomSeed + 1_000, _configure);
+        }
     }
 
     /// <summary>
     /// A new instance of this site on an empty database, on the same machine, to be seeded
     /// (<see cref="SiteService.LoadSeed"/>); its identifiers and incarnations are its own.
     /// </summary>
-    public Task<DirectSite> NewInstance() => Open(Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
+    public async Task<DirectSite> NewInstance() =>
+        await Open(_databases, await _databases.Create(), Site.Environment.Site, _name, Clock, _randomSeed + 2_000, _configure);
 
-    private static Task<DirectSite> Create(SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure) =>
-        Open(site, name, new TestClock(machine), 6 + machine, configure);
-
-    private static async Task<DirectSite> Open(SiteId site, string name, TestClock clock, int randomSeed, Func<SiteEnvironment, SiteEnvironment>? configure)
+    private static async Task<DirectSite> Create(
+        SiteId site, string name, int machine, Func<SiteEnvironment, SiteEnvironment>? configure, ISiteDatabaseProvider? databases = null,
+        IInterceptor? observer = null)
     {
-        var connection = new SqliteConnectionStringBuilder
-        {
-            DataSource = "direct-site-" + Path.GetRandomFileName(),
-            Mode = SqliteOpenMode.Memory,
-            Cache = SqliteCacheMode.Shared,
-            Pooling = false,
-        }.ToString();
-        var keepAlive = new SqliteConnection(connection);
-        await keepAlive.OpenAsync();
+        databases ??= TestDatabases.Provider;
+        return await Open(databases, await databases.Create(), site, name, new TestClock(machine), 6 + machine, configure, observer);
+    }
+
+    private static Task<DirectSite> Open(
+        ISiteDatabaseProvider databases, SiteDatabase database, SiteId site, string name, TestClock clock, int randomSeed,
+        Func<SiteEnvironment, SiteEnvironment>? configure, IInterceptor? observer = null)
+    {
         var hook = new TransactionHook();
-        var store = new EfSiteStore(new SiteDatabaseSettings(SiteDatabaseProviders.Sqlite, connection) { Interceptors = [hook] });
+        var settings = ProductSite.SettingsOf(database);
+        var store = new EfSiteStore(settings with
+        {
+            Interceptors = observer is null ? [.. settings.Interceptors, hook] : [.. settings.Interceptors, hook, observer],
+        });
         var random = new TestRandom(randomSeed);
         var environment = new SiteEnvironment(site, name, clock, clock, clock, new Version7IdentifierSource(clock, random), random)
         {
             PasswordIterations = 1_000,
         };
         environment = configure?.Invoke(environment) ?? environment;
-        return new DirectSite(keepAlive, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure);
+        return Task.FromResult(new DirectSite(databases, database, store, new SiteService(environment, store), clock, hook, name, randomSeed, configure));
     }
 
     public Task<T> Read<T>(Func<ISiteReader, Task<T>> read) => Store.Read(read, TestContext.Current.CancellationToken);
 
-    public ValueTask DisposeAsync() => _keepAlive.DisposeAsync();
+    public ValueTask DisposeAsync() => _database.DisposeAsync();
 }
 
 /// <summary>Runs an action as the n-th database transaction from now begins, before it takes the exclusion.</summary>

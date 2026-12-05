@@ -197,13 +197,20 @@ internal sealed class FakeSiteHost : ISiteHost
         Note($"{Me} starts in {procedure}: wall {clock.WallClock.GetUtcNow():O}, boot {clock.Monotonic.CurrentBoot}");
     }
 
-    public Task Stop()
+    public async Task Stop()
     {
         Check(nameof(Stop));
+        if (BeforeStop is { } before)
+        {
+            await before();
+        }
+
         IsRunning = false;
         Note($"{Me} stop");
-        return Task.CompletedTask;
     }
+
+    /// <summary>Awaited at the start of every <see cref="Stop"/>.</summary>
+    public Func<Task>? BeforeStop { get; set; }
 
     public Task<SiteBootstrap> Initialise()
     {
@@ -279,13 +286,19 @@ internal sealed class FakeSiteHost : ISiteHost
         return Task.FromResult(new JobReport(job));
     }
 
-    public Task SetBuild(SiteBuild build)
+    public async Task SetBuild(SiteBuild build)
     {
         Check(nameof(SetBuild));
         _build = build;
         Note($"{Me} build {build.Rules.Current}");
-        return Task.CompletedTask;
+        if (AfterSetBuild is { } after)
+        {
+            await after();
+        }
     }
+
+    /// <summary>Awaited once a <see cref="SetBuild"/> has set the build and before it returns, as a re-projection's transactions are.</summary>
+    public Func<Task>? AfterSetBuild { get; set; }
 
     public async Task<PullHandshake> OpenPull(IPeerChannel responder)
     {

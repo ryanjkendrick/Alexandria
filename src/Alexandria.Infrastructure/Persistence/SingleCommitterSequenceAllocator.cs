@@ -237,7 +237,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
                     if (database is null)
                     {
                         context = _contexts();
-                        database = await context.Database.BeginTransactionAsync(CancellationToken.None);
+                        database = await context.Database.BeginTransactionAsync(SiteDatabaseProviders.WriterIsolation, CancellationToken.None);
                         data = new SiteDataAccess(context);
 
                         // The counter is taken once, as the batch begins and outside every savepoint: a

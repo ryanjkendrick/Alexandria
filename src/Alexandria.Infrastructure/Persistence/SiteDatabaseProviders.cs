@@ -185,6 +185,47 @@ public static class SiteDatabaseProviders
     }
 
     /// <summary>
+    /// Whether an exception, or one it wraps, is the provider's report that the server rolled the
+    /// transaction back: to break a deadlock (SQLSTATE 40P01) or because it could not serialise it (40001).
+    /// The transaction kept nothing, so the row lock's allocator turns it into a
+    /// <see cref="Alexandria.Core.Storage.CounterUnavailableException"/>, wherever in the transaction it came.
+    /// </summary>
+    public static bool IsRolledBackByServer(string provider, Exception exception) =>
+        HasSqlState(provider, exception, PostgresErrorCodes.DeadlockDetected, PostgresErrorCodes.SerializationFailure);
+
+    /// <summary>Whether an exception, or one it wraps, is the provider's report of a unique violation (SQLSTATE 23505).</summary>
+    public static bool IsUniqueViolation(string provider, Exception exception) =>
+        HasSqlState(provider, exception, PostgresErrorCodes.UniqueViolation);
+
+    private static bool HasSqlState(string provider, Exception exception, params string[] states)
+    {
+        if (provider != PostgreSql)
+        {
+            return false;
+        }
+
+        for (var e = exception; e is not null; e = e.InnerException)
+        {
+            if (e is PostgresException postgres && states.Contains(postgres.SqlState, StringComparer.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// The isolation every writer's transaction asks for, stated rather than left to the driver or the
+    /// server: read committed, so that each statement sees what was committed before it began, and above
+    /// all a statement issued after the counter is granted sees what the previous holder committed (the
+    /// exclusion of T-1, and the purge set a writer reads under it). Npgsql begins a transaction of
+    /// unspecified level as read committed whatever the database's default; SQLite has no such level and
+    /// runs it serializable, as it runs every transaction, and still begins it immediate.
+    /// </summary>
+    internal const IsolationLevel WriterIsolation = IsolationLevel.ReadCommitted;
+
+    /// <summary>
     /// The isolation of a consistent read: repeatable read on PostgreSQL, which reads one snapshot for
     /// the whole transaction; SQLite's transactions are serializable whatever is asked.
     /// </summary>
