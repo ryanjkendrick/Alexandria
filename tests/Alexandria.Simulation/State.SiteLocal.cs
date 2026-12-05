@@ -40,7 +40,10 @@ public sealed record ReplicationState(
 
     public ValueList<PeerView> Peers { get; init; } = ValueList<PeerView>.Empty;
 
-    /// <summary>Where a restore or seed state machine stands, while one is in progress or after it ended.</summary>
+    /// <summary>
+    /// Where a restore or seed state machine stands, while one is in progress or after it ended. A load whose adoption was refused shows `Replaying`, as its report does,
+    /// until an adoption succeeds.
+    /// </summary>
     public RestoreStep? RestoreStep { get; init; }
 
     /// <summary>
