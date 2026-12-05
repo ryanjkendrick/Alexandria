@@ -351,10 +351,12 @@ public enum AlertKind
     GenerationOutputDiffers,
 
     /// <summary>
-    /// G-8: no site can supply chunks with the recorded hash. It is raised at a site that holds no chunks under the recorded hash,
-    /// whose own derivation of the generation gave another hash than the row records, and whose peer, asked, did not supply chunks
-    /// with the recorded hash; that no site holds them is not enough (decision 56, finding 134), and a site that holds the recorded
-    /// chunks has nothing to be supplied (decision 58, finding n2).
+    /// G-8: no site can supply chunks with the recorded hash. It stands at a site while the generation is the lexically active one
+    /// of its source (P-8), the site holds no chunks under the hash the generation's row records, the site's own derivation of the
+    /// generation gave another hash, and its peer, asked since, did not supply chunks with the recorded hash; a newer generation of
+    /// the source, which is the remedy, ends it, as it ends the alert of G-3 (decision 59, n2 and its group). That no site holds the
+    /// chunks is not enough (decision 56, finding 134), and a site that holds the recorded chunks has nothing to be supplied
+    /// (decision 58, finding n2).
     /// </summary>
     NoChunksWithRecordedHash,
 
