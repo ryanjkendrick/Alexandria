@@ -10,8 +10,8 @@ namespace Alexandria.Replication.Tests.Model;
 
 // The model's readings that the thirteenth round of the fuzzer of P0-17 showed wrong, one test for each, through the contract. The histories are the fuzzer's own (reduced), step
 // for step where the contract can express them, or the shapes it built; the seed and the set (c the current generator, l the gate's long run) are named at each test. Most run
-// against whichever implementation the run selects. Those marked "the model only" build their world on the reference model whatever the run selects: they show the model where
-// the product on this branch does not yet do what the round ruled (the product's changes of the round are on a branch of their own), or where the contract cannot reach the state.
+// against whichever implementation the run selects. The one marked "the model only" builds its world on the reference model whatever the run selects: the contract cannot
+// reach its state, which a hook of the reference model's provider sets.
 public sealed class FuzzRoundThirteenModelTests
 {
     private static readonly EntityRef NeverArrives = new(EntityKind.Page, new EntityId(Guid.Parse("0190a000-0000-7000-8000-0000000013d1")));
@@ -38,16 +38,16 @@ public sealed class FuzzRoundThirteenModelTests
         (await w.Act(new CreateProject(a2, w.Admin, "p9", "after"))).AssertCommitted("a write at A#2 once it opens");
     }
 
-    // ---- M1's sentence on the fall of a mark: I-7 (the model only) ------------------------------------------------------
+    // ---- M1's sentence on the fall of a mark: I-7 ------------------------------------------------------------------------
 
     // The fall of a mark is of the peer's part alone: a mark never falls below what the site itself has received of the stream, the loaded rows and what it has received since
     // (decision 61, and the lead's addendum on which floor). A is restored stopped while B's stream runs ahead of A's backup; a seed is exported at A#2; A#2 then receives one more
     // change of B's old stream from B's old instance; B is rebuilt from the seed, so B's current instance reports less of that stream than A#2 holds. The mark falls to what A#2
-    // holds, not to what B now reports. The product on this branch shows the peer's report (finding M1, the product's change of the round), so the world is the model's.
+    // holds, not to what B now reports.
     [RuleFact("I-7", "I-6")]
     public async Task M1_a_mark_that_falls_with_the_peers_report_never_falls_below_what_the_site_has_received()
     {
-        await using var w = await OnTheModel(WorldSpec.TwoSites);
+        await using var w = await SpecWorld.TwoSites();
         await w.Settle();
         var backup = await w.TakeBackup(w.A);
         var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p4", "at B"))).Value;
@@ -275,15 +275,15 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.NotNull(completed.Incarnation);
     }
 
-    // ---- The lead's addenda: what the model does (the model only) ----------------------------------------------------
+    // ---- The lead's addenda ------------------------------------------------------------------------------------------
 
     // l59, the restore's call: unregistered, B deregisters A; A, which holds no row for B, is restored rejoining with the operator's acknowledgement, and its read-only
     // incarnation call meets the refusal as deregistered. K-4: the load treats the peer as one it cannot reach and is fenced by the refusal from the moment it opens; the alert
-    // stands. The product on this branch is not fenced there (the product's owner changed it on the product's branch), so the world is the model's.
+    // stands.
     [RuleFact("K-4", "I-6")]
     public async Task Fl59_a_restore_with_no_peer_row_whose_call_is_refused_as_deregistered_opens_fenced()
     {
-        await using var w = await OnTheModel(WorldSpec.TwoSites with { RegisterPeers = false });
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
         await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
         var backup = await w.TakeBackup(w.A);
 
@@ -336,12 +336,11 @@ public sealed class FuzzRoundThirteenModelTests
     }
 
     // A's update reaches B while A runs an hour ahead and B's build cannot read the operation: held for skew. Two hours later it passes the skew check in an exchange and waits
-    // on as unknown. A change that passes from one of those two reasons to the other has no bound to restart: it shows its receipt (finding M4, l20). The product on this
-    // branch takes the time again there (the product's change of the round is on its own branch), so the world is the model's.
+    // on as unknown. A change that passes from one of those two reasons to the other has no bound to restart: it shows its receipt (finding M4, l20).
     [RuleFact("D-10", "T-4", "D-9")]
     public async Task A_change_that_waited_for_skew_and_then_waits_as_unknown_shows_its_receipt()
     {
-        await using var w = await OnTheModel(WorldSpec.TwoSites);
+        await using var w = await SpecWorld.TwoSites();
         var page = (await w.CreateProjectWithPageAssertCommitted(w.A)).Page;
         await w.Settle();
         await w.Skew(w.A, TimeSpan.FromHours(1));
@@ -357,10 +356,6 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal(receipt.WallClock, entry.ReceivedAt);
         Assert.Equal(receipt.RunningTime, entry.ReceivedRunTime);
     }
-
-    /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>
-    private static async Task<SpecWorld> OnTheModel(WorldSpec spec) =>
-        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
