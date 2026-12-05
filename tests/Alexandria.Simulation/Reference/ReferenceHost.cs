@@ -362,7 +362,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
     }
 
-    /// <summary>The link a restore or an enable was given, which its completion uses to ask a peer the site holds no row for (decision 58, K-4).</summary>
+    /// <summary>
+    /// The link a restore, an enable or a seed load was given, which its completion uses to ask a peer the site holds no row for (decision 58, K-4), or to ask the peer
+    /// again where the adoption was refused (decision 61).
+    /// </summary>
     private IPeerChannel? _pointedAt;
 
     /// <summary>
@@ -373,7 +376,14 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public async Task<RestoreReport> CompleteRestore()
     {
         PeerAnswer? asked = null;
-        if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
+        var askedAgain = false;
+        if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
+        {
+            // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
+            (asked, _) = await CallIncarnations(refusedLink);
+            askedAgain = true;
+        }
+        else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
         {
             (asked, _) = await CallIncarnations(link);
         }
@@ -381,6 +391,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         return await Transact(
             l =>
             {
+                if (askedAgain)
+                {
+                    return l.CompleteRestore(askedAgain: true, answer: asked);
+                }
+
                 if (asked is not null)
                 {
                     l.Store.RestorePeerHeads = asked.Entries.ToDictionary(e => e.Stream, e => e.Head);
@@ -401,6 +416,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         StartService();
         var payload = SeedPayload.FromFile(seed);
         var (answer, deregistered) = await CallIncarnations(peer);
+        _pointedAt = peer; // decision 61: a load whose adoption is refused asks its exporter again at each completion.
         return await Transact(l => l.LoadSeed(payload, answer, deregistered), storesWhen: StoresStep);
     }
 

@@ -473,10 +473,11 @@ internal sealed partial class SiteLogic
     /// learned during its replay that its incarnation is retired does not open: it stays at the replay,
     /// refused as read-only because its incarnation is retired.
     /// </summary>
-    public RestoreReport CompleteRestore()
+    public RestoreReport CompleteRestore(bool askedAgain = false, PeerAnswer? answer = null)
     {
+        // Decision 61: an instance that has adopted no incarnation, refused at the pruned-history check or at its adoption, reports none.
         RestoreReport Report(RestoreStep step, Refusal? refusal = null) =>
-            new(Context.Instance, step) { Incarnation = Store.NotAdopted ? null : Store.Incarnation, Refusal = refusal };
+            new(Context.Instance, step) { Incarnation = Store.NotAdopted || Store.AdoptionRefused ? null : Store.Incarnation, Refusal = refusal };
 
         if (Store.Mode != SiteMode.Maintenance)
         {
@@ -487,14 +488,17 @@ internal sealed partial class SiteLogic
         {
             // A load that was refused as uncorroborated and not adopted: completing it attempts the adoption again with what it was given,
             // and answers as the refused load did while the time is still not corroborated (ruled in P0-11). Decision 61 (l62): the same for an adoption
-            // that could not stamp, refused again while the counter still cannot stamp, with the refusal of this attempt.
+            // that could not stamp, refused again while the counter still cannot stamp, with the refusal of this attempt. Decision 61: each completion asks
+            // the peer again, since I-6 merges what the peer reports before adopting and an old answer may lack a later incarnation.
             if (Store.PendingAdoption is not { } pending)
             {
                 return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
             }
 
-            if (Adopt(pending.Peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
+            var peer = askedAgain ? answer : pending.Peer;
+            if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
             {
+                Store.PendingAdoption = pending with { Peer = peer };
                 return Report(RestoreStep.Replaying, again.Refusal);
             }
 

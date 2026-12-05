@@ -291,6 +291,7 @@ internal sealed partial class SiteLogic
         {
             ReadOnly = mode == SiteMode.Stopped
                 ? ReadOnlyReason.Stopped
+                : Store.AdoptionRefused ? ReadOnlyReason.Maintenance // decision 61: a load whose adoption was refused is read-only in maintenance, of either refusal.
                 : Store.Incarnation is null ? null : ReadOnlyRefusal(false)?.ReadOnlyReason,
             LastHlc = Store.LastHlc,
             Incarnations = new ValueList<KnownIncarnation>(Entries().Select(e => new KnownIncarnation(e.Site, e.Incarnation, e.IsCurrent) { AdoptionHlc = e.Hlc, Fence = e.Fence })),
@@ -306,7 +307,9 @@ internal sealed partial class SiteLogic
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
-            HighWaterMark = Store.HwmUnknown ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark), // I-6: while the mark is pending, nothing; the mark once captured.
+            // I-6: while the mark is pending, nothing; the mark once captured. Decision 61: a mark is captured at an adoption, so a load whose adoption was refused shows none
+            // (the backup's is the old instance's).
+            HighWaterMark = Store.HwmUnknown || Store.AdoptionRefused ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
         };
     }
 

@@ -170,7 +170,10 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
 /// <summary>X-6, K-3: what a site recorded when it removed a revision, version or attachment row with its page or document: the entity it belonged to and, for a revision or version, the stub fields.</summary>
 internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? Stub);
 
-/// <summary>P0-11: an adoption refused as uncorroborated (T-5) is attempted again when the restore is completed, with what it was given the first time.</summary>
+/// <summary>
+/// P0-11: an adoption refused (T-5: uncorroborated, or a logical counter that cannot stamp) is attempted again when the restore is completed, with what the load
+/// had and the peer's answer to the call made at that completion (decision 61); the answer of the last attempt is kept for a completion that has no link to ask.
+/// </summary>
 internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
 
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
@@ -302,7 +305,10 @@ internal sealed class ReferenceStore
     /// <summary>T-5: the last HLC this site itself stamped. A received change raises LastHlc and is no evidence for the guard, so the guard's first reference is this one.</summary>
     public Hlc? LastStamped { get; set; }
 
-    /// <summary>I-9, T-5: a load whose adoption was refused as uncorroborated: completing it answers as the refused load did.</summary>
+    /// <summary>
+    /// I-9, T-5: a load whose adoption was refused, as uncorroborated or because the counter cannot stamp: read-only in maintenance, no mark shown, no incarnation
+    /// reported, and completing it answers as the refused load did while the adoption is still refused (decision 61).
+    /// </summary>
     public bool AdoptionRefused { get; set; }
 
     public BootId? GuardBoot { get; set; }

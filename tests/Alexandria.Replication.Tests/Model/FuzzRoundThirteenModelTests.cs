@@ -178,11 +178,15 @@ public sealed class FuzzRoundThirteenModelTests
     // millisecond through a hook of the reference model's provider: the state the forgery leaves. The adoption cannot stamp: it is refused as a write is (decision 61), in the
     // shape of an adoption refused as uncorroborated: the replay, no incarnation, read-only LogicalCounterExhausted, nothing replicated written, no alert of the guard, writes
     // refused as not adopted. Completed again in the same millisecond it is refused again; one millisecond later it stamps at counter 0 and goes on as any restore does: with
-    // the peer in reach it takes its mark and opens; out of reach, its mark is pending and it opens degraded on the operator's acknowledgement.
+    // the peer in reach it takes its mark and opens; out of reach, its mark is pending and it opens degraded on the operator's acknowledgement. The lead's second addenda
+    // (decision 61): refused, the instance is read-only in maintenance, shows no mark and reports no incarnation, and each completion asks the peer again, so whether the
+    // peer is in reach is judged at the completion that adopts, not at the load.
     [RuleTheory("T-5", "I-9", "I-6")]
-    [InlineData(true)]
-    [InlineData(false)]
-    public async Task Fl62_an_adoption_whose_stamp_would_overflow_the_logical_counter_is_refused_and_attempted_again(bool peerInReach)
+    [InlineData(true, true)]
+    [InlineData(false, false)]
+    [InlineData(false, true)]
+    [InlineData(true, false)]
+    public async Task Fl62_an_adoption_whose_stamp_would_overflow_the_logical_counter_is_refused_and_attempted_again(bool atLoad, bool atCompletion)
     {
         var databases = new BackupKeepingProvider();
         await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
@@ -192,7 +196,7 @@ public sealed class FuzzRoundThirteenModelTests
         var backup = await w.TakeBackup(w.B);
         var wall = (await w.Replication(w.B)).Clocks.WallClock;
         ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(databases.LastBackup!, wall);
-        if (!peerInReach)
+        if (!atLoad)
         {
             await w.Cut(w.A, w.B);
         }
@@ -205,6 +209,8 @@ public sealed class FuzzRoundThirteenModelTests
         var b2 = restored.Instance;
         var replication = await w.Replication(b2);
         Assert.Equal(SiteMode.Maintenance, replication.Mode);
+        Assert.Equal(ReadOnlyReason.Maintenance, replication.ReadOnly);
+        Assert.Empty(replication.HighWaterMark);
         Assert.True(replication.LastHlc is { IsLogicalCounterExhausted: true } last && last.PhysicalMilliseconds == wall.ToUnixTimeMilliseconds(), "the last HLC is still the loaded one");
         Assert.Equal((await w.Log(w.B)).Changes.Count, (await w.Log(b2)).Changes.Count);
         (await w.Report(b2)).AssertNoActiveAlert(AlertKind.LogicalCounterExhausted);
@@ -214,14 +220,59 @@ public sealed class FuzzRoundThirteenModelTests
 
         Assert.Equal(RestoreStep.Replaying, again.Step);
         Assert.Equal(ReadOnlyReason.LogicalCounterExhausted, again.Refusal?.ReadOnlyReason);
+        Assert.Null(again.Incarnation);
+        Assert.Equal(ReadOnlyReason.Maintenance, (await w.Replication(b2)).ReadOnly);
+        Assert.Empty((await w.Replication(b2)).HighWaterMark);
+
+        if (atLoad != atCompletion)
+        {
+            await (atCompletion ? w.Heal(w.A, b2) : w.Cut(w.A, b2));
+        }
 
         await w.Elapse(b2, TimeSpan.FromMilliseconds(1));
         var adopted = await w.Act(new CompleteRestore(b2));
 
-        Assert.Equal(peerInReach ? RestoreStep.Open : RestoreStep.OpenDegraded, adopted.Step);
+        Assert.Equal(atCompletion ? RestoreStep.Open : RestoreStep.OpenDegraded, adopted.Step);
         var stamped = (await w.Log(b2)).Changes.Where(c => c.Envelope.Coordinates.Stream == new OriginStream(replication.Site, adopted.Incarnation!.Value)).Select(c => c.Envelope.Hlc).Min();
         Assert.Equal(wall.ToUnixTimeMilliseconds() + 1, stamped.PhysicalMilliseconds);
         Assert.Equal(0u, stamped.Logical);
+    }
+
+    // ---- An adoption refused after a load, as uncorroborated: T-5, I-6, I-9 (the lead's second addenda) -----------------------
+
+    // A seed loaded two hours after its export, its exporter out of reach and the operating system's flag off, is refused as uncorroborated. The instance is read-only in
+    // maintenance, shows no mark (a mark is captured at an adoption) and reports no incarnation, at the load and at a completion that is refused again. The link then
+    // comes up: each completion asks the peer again (decision 61), and the exporter's clock, which agrees, corroborates the time: it adopts and opens.
+    [RuleFact("T-5", "I-6", "I-9")]
+    public async Task An_adoption_refused_as_uncorroborated_shows_maintenance_no_mark_no_incarnation_and_asks_its_peer_again_at_each_completion()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) });
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        var export = await w.ExportSeed(w.A);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Cut(w.A, w.B);
+        var uncorroborated = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated };
+
+        var seeded = await w.Act(new SeedSite(export, w.B) { StopBeforeReplay = true });
+
+        Assert.Equal(uncorroborated, seeded.Refusal);
+        Assert.Null(seeded.Incarnation);
+        var replication = await w.Replication(seeded.Instance);
+        Assert.Equal(SiteMode.Maintenance, replication.Mode);
+        Assert.Equal(ReadOnlyReason.Maintenance, replication.ReadOnly);
+        Assert.Empty(replication.HighWaterMark);
+        var again = await w.Act(new CompleteRestore(seeded.Instance));
+        Assert.Equal(uncorroborated, again.Refusal);
+        Assert.Null(again.Incarnation);
+        Assert.Equal(ReadOnlyReason.Maintenance, (await w.Replication(seeded.Instance)).ReadOnly);
+        Assert.Empty((await w.Replication(seeded.Instance)).HighWaterMark);
+
+        await w.Heal(w.A, seeded.Instance);
+        var completed = await w.Act(new CompleteRestore(seeded.Instance));
+
+        Assert.Null(completed.Refusal);
+        Assert.Equal(RestoreStep.Open, completed.Step);
+        Assert.NotNull(completed.Incarnation);
     }
 
     // ---- The lead's addenda: what the model does (the model only) ----------------------------------------------------
