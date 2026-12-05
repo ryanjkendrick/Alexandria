@@ -79,6 +79,11 @@ public sealed class RunReport
 
     public int OrderOpenLines { get; set; }
 
+    /// <summary>Places where the pairing met an identifier already paired otherwise (R4), and the first of them.</summary>
+    public int PairingConflicts { get; set; }
+
+    public List<string> PairingConflictSamples { get; } = [];
+
     public TimeSpan Elapsed { get; set; }
 
     public bool Failed => Findings.Count > 0;
@@ -94,6 +99,11 @@ public sealed class RunReport
         else if (StepsCompared > 0)
         {
             text.Append("; compared to the end");
+        }
+
+        if (PairingConflicts > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"; {PairingConflicts} pairing conflict(s), first: {string.Join(" | ", PairingConflictSamples.Take(3))}");
         }
 
         if (OrderOpenExchanges > 0)
@@ -177,6 +187,9 @@ public static partial class Oracle
             {
                 await run.Model.DisposeAsync();
             }
+
+            report.PairingConflicts = run.Pairing.ConflictCount;
+            report.PairingConflictSamples.AddRange(run.Pairing.Conflicts);
         }
 
         report.Elapsed = clock.Elapsed;
@@ -204,6 +217,8 @@ public static partial class Oracle
 
         /// <summary>The model's world as it stands: a replay may have replaced the one the run began with.</summary>
         public WorldRun? Model => model;
+
+        public Pairing Pairing => _pairing;
 
         public async Task Start()
         {
@@ -637,8 +652,22 @@ public static partial class Oracle
         /// finding 112). The comparison that follows, once the identifiers are paired, holds the order.
         /// </summary>
         private static string RunText(RaceOutcomeRun run, Names names) =>
-            string.Join(" ; ", Canon.Lines(run.First, names, "first").Concat(Canon.Lines(run.Second, names, "second"))
-                .Select(l => Place().Replace(l, "[]")).Order(StringComparer.Ordinal));
+            string.Join(" ; ", Marked(names, () => Canon.Lines(run.First, names, "first").Concat(Canon.Lines(run.Second, names, "second")).ToList())
+                .Select(l => Place().Replace(l, "[]")).Where(l => !l.Contains(" order = ", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
+
+        /// <summary>Lines rendered with every unpaired identifier as an ordinal of this rendering (R4).</summary>
+        private static List<string> Marked(Names names, Func<List<string>> render)
+        {
+            names.MarkUnpaired = true;
+            try
+            {
+                return Canon.Ordinals(render());
+            }
+            finally
+            {
+                names.MarkUnpaired = false;
+            }
+        }
 
         [System.Text.RegularExpressions.GeneratedRegex(@"\[\d+\]")]
         private static partial System.Text.RegularExpressions.Regex Place();
@@ -1109,11 +1138,12 @@ public static partial class Oracle
         private async Task PairExpunge(Step step, StepResult p, StepResult m)
         {
             var token = "x" + step.Id.ToString(CultureInfo.InvariantCulture);
+            _pairing.Context = "a batch of purges at step " + step.Id.ToString(CultureInfo.InvariantCulture);
             switch (step)
             {
                 case ExpungeStep expunge when product.Site(expunge.Site) is { } site
                     && p.Outcome is WriteOutcome<ExpungeResult> po && m.Outcome is WriteOutcome<ExpungeResult> mo:
-                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token);
+                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token, expunge: true);
                     break;
                 case RaceStep { Second: ExpungeStep expunge } when product.Site(expunge.Site) is { } site
                     && p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr && pr.Runs.Count == mr.Runs.Count:
@@ -1123,7 +1153,7 @@ public static partial class Oracle
                     {
                         if (pr.Runs[i].Second is WriteOutcome<ExpungeResult> rpo && mr.Runs[i].Second is WriteOutcome<ExpungeResult> rmo)
                         {
-                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture));
+                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture), expunge: true);
                         }
                     }
 
@@ -1162,7 +1192,7 @@ public static partial class Oracle
         /// The changes of one batch of purges, paired across the worlds by what each concerns (a purge by its
         /// entity, an audit event by its target) and printed at one token instead of their coordinates and HLCs.
         /// </summary>
-        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token)
+        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token, bool expunge = false)
         {
             var pBatch = await EnvelopesOf(product, site, productIds);
             var mBatch = await EnvelopesOf(model!, site, modelIds);
@@ -1197,6 +1227,15 @@ public static partial class Oracle
                 {
                     names.BlurredCoordinates[change.Coordinates] = token;
                     names.BlurredHlcs[change.Hlc] = token;
+                    if (expunge)
+                    {
+                        // R4: what X-4 orders by each world's own identifiers is compared by the order of its kinds.
+                        names.OrderKinds[change.Id.Value] = change.Operation == OperationKind.Purge ? "purge " + change.EntityType : change.Type.ToString();
+                        if (change.Operation == OperationKind.Purge)
+                        {
+                            names.OrderKinds[change.EntityId.Value] = change.EntityType.ToString();
+                        }
+                    }
                 }
             }
         }
@@ -1248,8 +1287,10 @@ public static partial class Oracle
 
         private async Task PairOutcomes(StepResult p, StepResult m)
         {
+            _pairing.Context = "the outcomes of the step";
             _pairing.Walk(p.Outcome is ConvergeOutcome pc ? pc.Outcomes.Where(o => o is not (DeliveryReport or ValueList<DeliveryReport>)).ToList() : p.Outcome is DeliveryReport or ValueList<DeliveryReport> ? null : p.Outcome,
                 m.Outcome is ConvergeOutcome mc ? mc.Outcomes.Where(o => o is not (DeliveryReport or ValueList<DeliveryReport>)).ToList() : m.Outcome is DeliveryReport or ValueList<DeliveryReport> ? null : m.Outcome);
+            _pairing.Context = "the entity of a symbol";
             foreach (var symbol in product.Entities.Keys)
             {
                 if (model!.Entities.TryGetValue(symbol, out var me))
@@ -1268,6 +1309,7 @@ public static partial class Oracle
         private async Task PairObservations()
         {
             var sites = product.Sim.Sites.Intersect(model!.Sim.Sites).ToList();
+            _pairing.Context = "the current incarnations and boots";
             foreach (var site in sites)
             {
                 var pr = await product.Observe.Replication(site);
@@ -1283,11 +1325,22 @@ public static partial class Oracle
                 var byCoordinates = new Dictionary<string, StoredChange>(StringComparer.Ordinal);
                 foreach (var stored in ml.Changes)
                 {
-                    byCoordinates[Canon.Render(stored.Envelope.Coordinates, _pairing.Model)] = stored;
+                    // R4: the changes of one batch of purges print their coordinates as one token and are paired by
+                    // what each concerns (PairBatch); as keys here they would all collide.
+                    if (!_pairing.Model.BlurredCoordinates.ContainsKey(stored.Envelope.Coordinates))
+                    {
+                        byCoordinates[Canon.Render(stored.Envelope.Coordinates, _pairing.Model)] = stored;
+                    }
                 }
 
+                _pairing.Context = $"the change at the same coordinates at {site}";
                 foreach (var stored in pl.Changes)
                 {
+                    if (_pairing.Product.BlurredCoordinates.ContainsKey(stored.Envelope.Coordinates))
+                    {
+                        continue;
+                    }
+
                     if (byCoordinates.TryGetValue(Canon.Render(stored.Envelope.Coordinates, _pairing.Product), out var other)
                         && !Canon.Render(stored.Envelope.Coordinates, _pairing.Product).Contains('?', StringComparison.Ordinal))
                     {
@@ -1355,7 +1408,9 @@ public static partial class Oracle
                 CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
                 {
-                    CompareLines(step.Id, site, "Log", LogView(await product.Observe.Log(site), _pairing.Product), LogView(await model.Observe.Log(site), _pairing.Model), preRendered: true);
+                    var productLog = await product.Observe.Log(site);
+                    var modelLog = await model.Observe.Log(site);
+                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", await DerivedView(product, site), await DerivedView(model, site));
                     CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
                 }
@@ -1459,8 +1514,8 @@ public static partial class Oracle
 
         private void CompareOutcome(int step, string what, object? p, object? m)
         {
-            var po = OutcomeLines(p, _pairing.Product).Where(l => !IsBuildDetail(l));
-            var mo = OutcomeLines(m, _pairing.Model).Where(l => !IsBuildDetail(l));
+            var po = Marked(_pairing.Product, () => OutcomeLines(p, _pairing.Product)).Where(l => !IsBuildDetail(l)).ToList();
+            var mo = Marked(_pairing.Model, () => OutcomeLines(m, _pairing.Model)).Where(l => !IsBuildDetail(l)).ToList();
             var (onlyP, onlyM) = Excuse(Canon.Diff(po, mo, int.MaxValue).OnlyLeft, Canon.Diff(po, mo, int.MaxValue).OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)
             {
@@ -1593,8 +1648,8 @@ public static partial class Oracle
 
         private void CompareLines(int step, SiteRef site, string what, object p, object m, bool preRendered = false)
         {
-            var pl = (preRendered ? (List<string>)p : Canon.Lines(p, _pairing.Product, what)).Where(l => !IsBuildDetail(l));
-            var ml = (preRendered ? (List<string>)m : Canon.Lines(m, _pairing.Model, what)).Where(l => !IsBuildDetail(l));
+            var pl = (preRendered ? (List<string>)p : Marked(_pairing.Product, () => Canon.Lines(p, _pairing.Product, what))).Where(l => !IsBuildDetail(l));
+            var ml = (preRendered ? (List<string>)m : Marked(_pairing.Model, () => Canon.Lines(m, _pairing.Model, what))).Where(l => !IsBuildDetail(l));
             var diff = Canon.Diff(pl, ml, int.MaxValue);
             var (onlyP, onlyM) = Excuse(diff.OnlyLeft, diff.OnlyRight);
             if (onlyP.Count > 0 || onlyM.Count > 0)

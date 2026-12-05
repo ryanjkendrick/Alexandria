@@ -29,7 +29,30 @@ public sealed class Names
 
     public void Set(Guid id, string name) => _names[id] = name;
 
-    public string Of(Guid id) => IsIdentity ? id.ToString("D") : _names.TryGetValue(id, out var name) ? name : "?";
+    public string Of(Guid id) =>
+        IsIdentity ? id.ToString("D")
+        : _names.TryGetValue(id, out var name) ? name
+        : MarkUnpaired ? "?" + UnpairedOpen + id.ToString("N") + UnpairedClose
+        : "?";
+
+    /// <summary>
+    /// While set, an identifier nobody paired prints as a mark holding it, which <see cref="Canon.Ordinals"/> turns
+    /// into an ordinal by first appearance in the rendering, so that two different unpaired identifiers never
+    /// render alike (R4 of the review).
+    /// </summary>
+    public bool MarkUnpaired { get; set; }
+
+    public const char UnpairedOpen = '\u0001';
+
+    public const char UnpairedClose = '\u0002';
+
+    /// <summary>
+    /// The kind of each change and entity of one expunge of several entities (by identifier): X-4 fixes the order of
+    /// their kinds, pages then documents then the project, while within a kind the order follows identifiers each
+    /// world mints as its own, so an ordered list of them is compared as the sequence of kinds and the multiset of
+    /// its items (R4).
+    /// </summary>
+    public Dictionary<Guid, string> OrderKinds { get; } = [];
 
     /// <summary>
     /// The physical time at which the world was built. An HLC stamped then is printed without its
@@ -72,8 +95,13 @@ public sealed class Pairing
 
     public Names Model { get; } = new();
 
-    /// <summary>Places where the two worlds' identifiers could not be paired one to one.</summary>
+    /// <summary>Places where the two worlds' identifiers could not be paired one to one (the first 200), and how many in all.</summary>
     public List<string> Conflicts { get; } = [];
+
+    public int ConflictCount { get; private set; }
+
+    /// <summary>What the pairing is doing, for the record of a conflict.</summary>
+    public string Context { get; set; } = string.Empty;
 
     public void Pair(Guid product, Guid model, string? name = null)
     {
@@ -81,9 +109,9 @@ public sealed class Pairing
         var hasM = Model.TryGet(model, out var m);
         if (hasP && hasM)
         {
-            if (p != m && Conflicts.Count < 20)
+            if (p != m)
             {
-                Conflicts.Add($"{p} against {m}");
+                Conflict($"{p} against {m}");
             }
 
             return;
@@ -92,17 +120,22 @@ public sealed class Pairing
         if (hasP || hasM)
         {
             // One side already has a name for its identifier under another partner: keep the first pairing.
-            if (Conflicts.Count < 20)
-            {
-                Conflicts.Add($"{(hasP ? p : "unpaired")} against {(hasM ? m : "unpaired")}");
-            }
-
+            Conflict($"{(hasP ? p : "unpaired")} against {(hasM ? m : "unpaired")}");
             return;
         }
 
         var label = name ?? "#" + (++_next).ToString(CultureInfo.InvariantCulture);
         Product.Set(product, label);
         Model.Set(model, label);
+    }
+
+    private void Conflict(string what)
+    {
+        ConflictCount++;
+        if (Conflicts.Count < 200)
+        {
+            Conflicts.Add(Context.Length == 0 ? what : $"{what} ({Context})");
+        }
     }
 
     /// <summary>Pairs the identifiers found at the same places of two values of the same shape.</summary>
@@ -168,6 +201,7 @@ public static partial class Canon
     private static readonly HashSet<string> s_ordered =
     [
         "WriteOutcome`1.Changes",
+        "ExpungeResult.Purged",
         "MessageView.PromptSources",
         "MessageView.Citations",
     ];
@@ -202,11 +236,11 @@ public static partial class Canon
     public static List<string> Lines(object? value, Names names, string prefix = "")
     {
         var lines = new List<string>();
-        AddLines(value, names, prefix, lines, 0);
+        AddLines(value, names, prefix, lines, 0, ordered: false);
         return lines;
     }
 
-    private static void AddLines(object? value, Names names, string prefix, List<string> lines, int depth)
+    private static void AddLines(object? value, Names names, string prefix, List<string> lines, int depth, bool ordered)
     {
         if (value is null || depth > 3 || IsLeaf(value.GetType()))
         {
@@ -234,16 +268,27 @@ public static partial class Canon
 
         if (value is IEnumerable items)
         {
-            var any = false;
-            foreach (var item in items)
-            {
-                lines.Add($"{prefix}[] = {Render(item, names)}");
-                any = true;
-            }
-
-            if (!any)
+            var list = items.Cast<object?>().ToList();
+            if (list.Count == 0)
             {
                 lines.Add($"{prefix} = []");
+                return;
+            }
+
+            // R4 of the review: a list whose order the contract fixes is compared in order here too, by place; one
+            // whose items X-4 orders by identifiers each world mints (an expunge of several entities) by the
+            // sequence of their kinds, with its items as a multiset.
+            var kinds = list.Select(i => i is null ? null : GuidOf(i) ?? (i is ChangeRef c ? c.Id.Value : i is EntityRef e ? e.Id.Value : null))
+                .Select(g => g is { } id && names.OrderKinds.TryGetValue(id, out var kind) ? kind : null).ToList();
+            if (ordered && kinds.All(k => k is not null))
+            {
+                lines.Add($"{prefix} order = {string.Join(",", kinds)}");
+            }
+
+            for (var i = 0; i < list.Count; i++)
+            {
+                var place = ordered && kinds.Any(k => k is null) ? i.ToString(CultureInfo.InvariantCulture) : string.Empty;
+                lines.Add($"{prefix}[{place}] = {Render(list[i], names)}");
             }
 
             return;
@@ -251,7 +296,8 @@ public static partial class Canon
 
         foreach (var property in Properties(type))
         {
-            AddLines(property.GetValue(value), names, prefix.Length == 0 ? property.Name : prefix + "." + property.Name, lines, depth + 1);
+            AddLines(property.GetValue(value), names, prefix.Length == 0 ? property.Name : prefix + "." + property.Name, lines, depth + 1,
+                s_ordered.Contains(type.Name + "." + property.Name));
         }
     }
 
@@ -401,6 +447,35 @@ public static partial class Canon
 
     [GeneratedRegex("[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}")]
     private static partial Regex GuidRegex();
+
+    /// <summary>
+    /// The lines of one world's rendering, made with <see cref="Names.MarkUnpaired"/>, with each unpaired identifier
+    /// printed as an ordinal by its first appearance (R4): the lines are put in the order of their text with every
+    /// such identifier read as "?", so that two worlds rendering the same values give the same ordinals, then
+    /// numbered in that order.
+    /// </summary>
+    public static List<string> Ordinals(IEnumerable<string> lines)
+    {
+        var list = lines.ToList();
+        if (!list.Any(l => l.Contains(Names.UnpairedOpen, StringComparison.Ordinal)))
+        {
+            return list;
+        }
+
+        var ordinals = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var line in list.OrderBy(l => UnpairedMark().Replace(l, "?"), StringComparer.Ordinal))
+        {
+            foreach (Match match in UnpairedMark().Matches(line))
+            {
+                ordinals.TryAdd(match.Groups[1].Value, ordinals.Count + 1);
+            }
+        }
+
+        return [.. list.Select(l => UnpairedMark().Replace(l, m => "?" + ordinals[m.Groups[1].Value].ToString(CultureInfo.InvariantCulture)))];
+    }
+
+    [GeneratedRegex("\\?\u0001([0-9a-f]{32})\u0002")]
+    private static partial Regex UnpairedMark();
 
     /// <summary>The lines in one list and not the other, both ways, each at most <paramref name="most"/>.</summary>
     public static (List<string> OnlyLeft, List<string> OnlyRight) Diff(IEnumerable<string> left, IEnumerable<string> right, int most = 12)
