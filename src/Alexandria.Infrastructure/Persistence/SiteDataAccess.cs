@@ -516,9 +516,7 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
 
         if (context.Database.IsNpgsql())
         {
-            await context.Database.ExecuteSqlRawAsync(
-                "SELECT set_config('statement_timeout', '0', true), set_config('idle_in_transaction_session_timeout', '0', true)",
-                cancellationToken);
+            await WriterLimits.Lift(context.Database, cancellationToken);
             _limitsLifted = true;
         }
     }
@@ -538,12 +536,7 @@ internal sealed class SiteDataAccess(SiteDbContext context) : ISiteWriter
             return;
         }
 
-        await context.Database.ExecuteSqlRawAsync(
-            "SELECT set_config('statement_timeout', reset_val, true) FROM pg_settings WHERE name = 'statement_timeout'",
-            cancellationToken);
-        await context.Database.ExecuteSqlRawAsync(
-            "SELECT set_config('idle_in_transaction_session_timeout', reset_val, true) FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout'",
-            cancellationToken);
+        await WriterLimits.PutBack(context.Database, cancellationToken);
         _limitsLifted = false;
     }
 
