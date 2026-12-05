@@ -1,28 +1,40 @@
 # The seeded faults of P0-17 (deliverable 4; docs/implementation/fuzzer.md). Each line:
 #
-#   patch name | comparisons the run makes | seeds | what it breaks
+#   patch name | comparisons the run makes | seeds | the finding that catches it | what it breaks
+#
+# The finding is the start of the first finding's text, "[comparison] signature": the fault is caught
+# only when the first finding begins with it (R3 of the review).
 #
 # The patch, <name>.patch beside this file, is applied to a scratch copy of the committed tree and
 # the fuzzer built and run there; nothing in src carries a hook. A patch that no longer applies
 # fails the run. "fixed" is the fixed seeds of the suite, which find nothing without a fault; the
 # fault must be found within them, each history stopping at its first finding.
-T-receiver-clock-does-not-advance        | ProductAgainstModel           | fixed | T-3: once a site has an HLC, a received change no longer advances it
-I-fence-merged-by-minimum                | ProductAgainstModel           | fixed | I-3: retired maps merge by the lower fence
-R-higher-write-loses-a-field             | ProductAgainstModel           | fixed | R-1, R-2: a field keeps the lower HLC's value
-P-key-suffix-starts-at-3                 | ProductAgainstModel           | fixed | P-3: the first suffix of a taken key is -3
-D-waiting-change-not-judged-in-the-batch | ProductAgainstModel           | fixed | D-5: a change waiting for a dependency waits for the next exchange
-X-attachment-purge-keeps-its-row         | ProductAgainstModel           | fixed | X-5, X-6: a purged attachment's row is kept
-G-lower-extractor-ranks-higher           | ProductAgainstModel           | fixed | P-8, G-6: the lower extractor version is lexically active
-K-pruning-before-the-minimum-age         | ProductAgainstModel           | fixed | K-1, K-2: change rows pruned once acknowledged, before the minimum age
-C1-incremental-tree-only-on-creation     | IncrementalAgainstRecomputed  | fixed | comparison 1 (P-1, P-2): the incremental tree is recomputed for a new page only, not for a re-parent, a move or a change of liveness
-C3-received-page-update-not-applied      | SiteAgainstSite               | fixed | comparison 3 (R-1): a received page update is recorded applied and not applied
-T2-two-stamps-share-an-hlc               | ProductAgainstModel           | fixed | T-3: a transaction in the millisecond of the last stamp takes that stamp's HLC
-I2-fence-not-raised-to-the-received-sequence | ProductAgainstModel       | fixed | I-3, I-5: a fence is not raised to this site's received sequence for the incarnation
-R2-a-replay-counted-as-applied           | ProductAgainstModel           | fixed | D-7, R-1: a change arriving again, already seen by its identifier, is recorded applied, not replayed
-P2-keys-compared-without-normalising     | ProductAgainstModel           | fixed | P-3: a project's key is stored as requested, not in its lower-case form
-D2-an-update-before-its-row-is-not-held  | ProductAgainstModel           | fixed | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
+T-receiver-clock-does-not-advance | ProductAgainstModel | fixed | [product-model] | T-3: once a site has an HLC, a received change no longer advances it
+I-fence-merged-by-minimum | ProductAgainstModel | fixed | [product-model] | I-3: retired maps merge by the lower fence
+R-higher-write-loses-a-field | ProductAgainstModel | fixed | [exception] product threw | R-1, R-2: a field keeps the lower HLC's value
+P-key-suffix-starts-at-3 | ProductAgainstModel | fixed | [product-model] | P-3: the first suffix of a taken key is -3
+D-waiting-change-not-judged-in-the-batch | ProductAgainstModel | fixed | [product-model] | D-5: a change waiting for a dependency waits for the next exchange
+X-attachment-purge-keeps-its-row | ProductAgainstModel | fixed | [product-model] | X-5, X-6: a purged attachment's row is kept
+G-lower-extractor-ranks-higher | ProductAgainstModel | fixed | [product-model] | P-8, G-6: the lower extractor version is lexically active
+K-pruning-before-the-minimum-age | ProductAgainstModel | fixed | [product-model] | K-1, K-2: change rows pruned once acknowledged, before the minimum age
+C1-incremental-tree-only-on-creation | IncrementalAgainstRecomputed | fixed | [incremental] Product projections differ | comparison 1 (P-1, P-2): the incremental tree is recomputed for a new page only, not for a re-parent, a move or a change of liveness
+C3-received-page-update-not-applied | SiteAgainstSite | fixed | [site-site] Product sites differ | comparison 3 (R-1): a received page update is recorded applied and not applied
+T2-two-stamps-share-an-hlc | ProductAgainstModel | fixed | [product-model] | T-3: a transaction in the millisecond of the last stamp takes that stamp's HLC
+I2-fence-not-raised-to-the-received-sequence | ProductAgainstModel | fixed | [product-model] | I-3, I-5: a fence is not raised to this site's received sequence for the incarnation
+R2-a-replay-counted-as-applied | ProductAgainstModel | fixed | [product-model] | D-7, R-1: a change arriving again, already seen by its identifier, is recorded applied, not replayed
+P2-keys-compared-without-normalising | ProductAgainstModel | fixed | [product-model] | P-3: a project's key is stored as requested, not in its lower-case form
+D2-an-update-before-its-row-is-not-held | ProductAgainstModel | fixed | [exception] product threw | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
 # X2-quoted-text-kept-when-the-root-is-purged: withdrawn (decision 54). It changed how a message is stored when it arrives after its cited source's page was purged, but such a message has that page in its purge scope and is stored as a stub, and a local write citing a purged page is refused as purged, so no history can reach the line it changed. X and X3 stand for the family.
-X3-a-received-stub-moves-the-clock       | ProductAgainstModel           | fixed | X-2, T-3: a stub received is not a no-op for the clock: it moves the receiver's HLC
-G2-the-inactive-configuration-ranks-higher | ProductAgainstModel         | fixed | P-8: a generation of another configuration ranks above the active one's
-G3-the-lower-chunker-ranks-higher        | ProductAgainstModel           | fixed | P-8: between two generations of one source with one extractor version, the lower chunker version is lexically active
-K2-pruning-without-acknowledgement       | ProductAgainstModel           | fixed | K-1: change rows pruned past the age without every peer's acknowledgement
+X3-a-received-stub-moves-the-clock | ProductAgainstModel | fixed | [product-model] | X-2, T-3: a stub received is not a no-op for the clock: it moves the receiver's HLC
+G2-the-inactive-configuration-ranks-higher | ProductAgainstModel | fixed | [product-model] | P-8: a generation of another configuration ranks above the active one's
+G3-the-lower-chunker-ranks-higher | ProductAgainstModel | fixed | [product-model] | P-8: between two generations of one source with one extractor version, the lower chunker version is lexically active
+K2-pruning-without-acknowledgement | ProductAgainstModel | fixed | [product-model] | K-1: change rows pruned past the age without every peer's acknowledgement
+OF1-X8-period-start-ignored | ProductAgainstModel | fixed | [product-model] | X-8: an expunge of a principal's conversations for a period takes messages before the period's first day
+OF2-X3-retention-purges-a-delete-conflicted-page | ProductAgainstModel | fixed | [product-model] | X-3, P-5: retention purges a delete-conflicted page
+OF3-I6-restore-opens-before-its-mark | ProductAgainstModel | fixed | [product-model] | I-6: a restore opens before its high-water mark is reached
+OF4-T4-skew-bound-doubled | ProductAgainstModel | fixed | [product-model] | T-4: a change is deferred for skew only beyond twice the bound
+OF5-D7-superseded-recorded-applied | ProductAgainstModel | fixed | [product-model] | D-7: a superseded change is recorded applied
+OF6-D9-buffered-unknown-alert-drops-a-change | ProductAgainstModel | fixed | [product-model] | D-9: the alert of changes buffered as unknown leaves one out
+OF7-X7-stopped-expunge-writes-no-audit-event | ProductAgainstModel | fixed | [product-model] | X-7: an expunge writes no audit event after its purges
+OF8-X3-retention-ignores-the-minimum-age | ProductAgainstModel | fixed | [product-model] | X-3, K-2: retention purges before the minimum age
+OF9-T4-skew-exactly-at-the-bound-deferred | ProductAgainstModel | fixed | [product-model] | T-4: a change exactly at the skew bound is deferred

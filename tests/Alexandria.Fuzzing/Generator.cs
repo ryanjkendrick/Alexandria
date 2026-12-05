@@ -607,8 +607,11 @@ public sealed class Generator
                 }
 
                 _conversationRequests.Add(id);
+                // R3 of the review: the period's first day is drawn across the range a history spans, so that a
+                // period can begin after some of the principal's messages.
+                int? from = Chance(3) ? null : N(400);
                 return new ExpungeConversationsOfStep(id, site, principal, Chance(3) ? ConversationKind.General : null,
-                    Chance(3) ? 0 : null, Chance(3) ? 400 : null);
+                    from, Chance(3) ? (from ?? 0) + 1 + N(400) : null);
             case 5 when _conversationRequests.Count > 0 && _conversations.Count > 0:
                 return new DismissFlagStep(id, site, Pick(_conversations).Conversation, Pick(_conversationRequests));
             default:
@@ -1243,6 +1246,89 @@ public sealed class Generator
 
     // ---- More shapes: the macros of round nine ------------------------------------------------------
 
+    /// <summary>
+    /// R3 of the review, T-4: one site's wall clock jumps ahead by about the skew bound or twice it (59, 60, 61,
+    /// 119 or 120 seconds with the default bound of 60), it writes, and the other site pulls the write, so that
+    /// the receipt is judged on either side of the bound; then the clock is set back.
+    /// </summary>
+    private void SkewNearTheBoundReachingAReceipt()
+    {
+        var site = Site();
+        var seconds = Pick(new long[] { 59, 60, 61, 119, 120 });
+        Settle();
+        Add(new ClockChangeStep(_next, site, "Jump", seconds, false, 0));
+        var label = new CreateLabelStep(_next, site, Sym("l"), "skew " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(label);
+        Add(new PullStep(_next, Other(site), site, "Everything", [], 0, 0L, null, false, null));
+        Add(new ClockChangeStep(_next, site, "Jump", -seconds, false, 0));
+        Settle();
+    }
+
+    /// <summary>
+    /// R3 of the review, X-3: retention runs once the minimum age has passed for one deleted page, while a second
+    /// page is delete-conflicted (deleted at one site while the other wrote a revision) and a third was deleted
+    /// just before the run, so is young.
+    /// </summary>
+    private void RetentionMeetingYoungAndConflictedDeletes()
+    {
+        var site = Site();
+        var aged = ShapePage(site);
+        var conflicted = ShapePage(site);
+        var young = ShapePage(site);
+        Settle();
+        Add(new DeleteStep(_next, site, aged.Sym));
+        Link(false);
+        Add(new DeleteStep(_next, site, conflicted.Sym));
+        var revision = new AddRevisionStep(_next, Other(site), Sym("r"), conflicted.Sym, conflicted.RevisionSym, [], false, "kept " + _next.ToString(CultureInfo.InvariantCulture));
+        Add(revision);
+        _revisions[conflicted.Sym].Add(revision.Sym);
+        Link(true);
+        Settle();
+        Add(new ClockChangeStep(_next, null, "Elapse", 91 * 86400, false, 0));
+        Settle();
+        Add(new DeleteStep(_next, Chance(2) ? site : Other(site), young.Sym));
+        Settle();
+        Add(new RunJobStep(_next, site, SiteJob.Retention));
+        Add(new RunJobStep(_next, Other(site), SiteJob.Retention));
+        Settle();
+    }
+
+    /// <summary>
+    /// R3 of the review, X-8: a user's conversations with messages a month apart, and the user's conversations
+    /// expunged for a period whose first day is drawn across the range a history spans.
+    /// </summary>
+    private void ConversationsExpungedByPeriod()
+    {
+        var site = Site();
+        if (_users.Count == 0)
+        {
+            var created = new CreatePrincipalStep(_next, site, Sym("u"), "LocalUser", "Pat", null);
+            Add(created);
+            _users.Add(created.Sym);
+        }
+
+        var user = Pick(_users);
+        for (var i = 0; i < 2; i++)
+        {
+            var conversation = new CreateConversationStep(_next, site, Sym("c"), ConversationKind.General, user);
+            Add(conversation);
+            _conversations.Add((conversation.Sym, user));
+            var message = new AddMessageStep(_next, site, Sym("x"), conversation.Sym, MessageRole.User, "dated " + _next.ToString(CultureInfo.InvariantCulture), [], [], null, user);
+            Add(message);
+            _messages.Add(message.Sym);
+            if (i == 0)
+            {
+                Add(new ClockChangeStep(_next, null, "Elapse", 30 * 86400, false, 0));
+            }
+        }
+
+        Settle();
+        var request = new ExpungeConversationsOfStep(_next, Other(site), user, null, N(400), null);
+        Add(request);
+        _conversationRequests.Add(request.Id);
+        Settle();
+    }
+
     private Step? DrawMoreShape()
     {
         if (!_derivedSetUp)
@@ -1251,8 +1337,17 @@ public sealed class Generator
             return null;
         }
 
-        switch (N(9))
+        switch (N(12))
         {
+            case 11:
+                SkewNearTheBoundReachingAReceipt();
+                break;
+            case 10:
+                RetentionMeetingYoungAndConflictedDeletes();
+                break;
+            case 9:
+                ConversationsExpungedByPeriod();
+                break;
             case 8:
                 CounterAtItsLargest();
                 break;

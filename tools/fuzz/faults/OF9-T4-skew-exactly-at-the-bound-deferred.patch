@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Storage/SiteLocalRows.cs b/src/Alexandria.Core/Storage/SiteLocalRows.cs
+index e9dab8d..0aa835a 100644
+--- a/src/Alexandria.Core/Storage/SiteLocalRows.cs
++++ b/src/Alexandria.Core/Storage/SiteLocalRows.cs
+@@ -214,7 +214,7 @@ public sealed record SiteCounter
+     /// exactly the bound ahead is accepted.
+     /// </summary>
+     public bool IsBeyondSkewBound(Hlc received, DateTimeOffset wallClock, TimeSpan skewBound) =>
+-        received.PhysicalMilliseconds - SkewReference(wallClock) > (long)skewBound.TotalMilliseconds;
++        received.PhysicalMilliseconds - SkewReference(wallClock) >= (long)skewBound.TotalMilliseconds;
+ }
+ 
+ /// <summary>What an instance is doing, as its own procedures set it.</summary>

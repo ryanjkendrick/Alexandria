@@ -7,17 +7,28 @@
 # first run in the copy without any fault, and must find nothing, so that what a fault run finds is
 # the fault's. Run from the repository root:
 #
-#   pwsh tools/fuzz/run-seeded-faults.ps1 [-Only <name>[,<name>...]] [-Out <dir>]
+#   pwsh tools/fuzz/run-seeded-faults.ps1 [-Only <name>[,<name>...]] [-Out <dir>] [-Limit <seconds>]
 #
-# It prints, per fault, whether it was found, the seed that found it and the time it took.
+# It prints, per fault, whether it was found, by what, the seed that found it and the time it took. A
+# fault counts as caught only when the first finding is the one its line names: the comparison and the
+# start of the signature (R3 of the review). Every run of the fuzzer is stopped after -Limit seconds.
 [CmdletBinding()]
 param(
     [string] $Only = '',
-    [string] $Out = (Join-Path ([IO.Path]::GetTempPath()) 'alexandria-faults')
+    [string] $Out = (Join-Path ([IO.Path]::GetTempPath()) 'alexandria-faults'),
+    [int] $Limit = 1800
 )
 
 Set-StrictMode -Version Latest
 $ErrorActionPreference = 'Stop'
+
+# A run must not replay a saved history, trace or excuse anything: each would change what a fault run finds.
+foreach ($name in 'ALEXANDRIA_FUZZ_EXCUSES', 'ALEXANDRIA_FUZZ_HISTORY', 'ALEXANDRIA_FUZZ_TRACE') {
+    if ([Environment]::GetEnvironmentVariable($name)) {
+        Write-Host "$name was set; it is cleared for this run."
+        [Environment]::SetEnvironmentVariable($name, $null)
+    }
+}
 
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../..')).Path
 $faults = Join-Path $PSScriptRoot 'faults'
@@ -42,8 +53,18 @@ function Invoke-Fuzzer([string] $name, [string] $comparisons, [string] $seeds) {
     $env:ALEXANDRIA_FUZZ_WEIGHTS = ''
     $env:ALEXANDRIA_FUZZ_REDUCE = ''
     $clock = [Diagnostics.Stopwatch]::StartNew()
-    dotnet test tests/Alexandria.Fuzzing --no-build --filter 'FullyQualifiedName~Alexandria.Fuzzing.EntryPoints.Long_run' | Out-Null
-    $code = $LASTEXITCODE
+    $process = Start-Process dotnet -ArgumentList 'test', 'tests/Alexandria.Fuzzing', '--no-build', '--filter', 'FullyQualifiedName~Alexandria.Fuzzing.EntryPoints.Long_run' `
+        -WorkingDirectory (Get-Location).Path -NoNewWindow -PassThru -RedirectStandardOutput (Join-Path $Out "$name.out.txt")
+    $code = $null
+    if (-not $process.WaitForExit($Limit * 1000)) {
+        # Stopped at the limit: the whole tree, the test host with it.
+        if ($IsWindows) { taskkill /T /F /PID $process.Id | Out-Null } else { pkill -KILL -P $process.Id; $process.Kill() }
+        $code = -1
+        Write-Host "::error::The run $name was stopped after $Limit s."
+    }
+    else {
+        $code = $process.ExitCode
+    }
     $seconds = [Math]::Round($clock.Elapsed.TotalSeconds)
     $report = Join-Path $dir 'fuzz-fault.txt'
     $text = if (Test-Path $report) { Get-Content $report -Raw } else { '' }
@@ -73,7 +94,7 @@ try {
         $text = $line.Trim()
         if ($text -eq '' -or $text.StartsWith('#')) { continue }
         $parts = $text.Split('|') | ForEach-Object { $_.Trim() }
-        $name, $comparisons, $seeds, $what = $parts
+        $name, $comparisons, $seeds, $expected, $what = $parts
         if ($Only -ne '' -and ($Only.Split(',') -notcontains $name)) { continue }
         $patch = Join-Path $faults "$name.patch"
 
@@ -87,6 +108,7 @@ try {
         }
 
         git apply $patch
+        if ($LASTEXITCODE -ne 0) { throw "The fault $name did not apply." }
         try {
             dotnet build tests/Alexandria.Fuzzing --no-restore | Out-Null
             if ($LASTEXITCODE -ne 0) {
@@ -96,21 +118,23 @@ try {
             }
 
             $run = Invoke-Fuzzer $name $comparisons $seeds
-            $found = $run.Code -ne 0 -and $run.Seed -ne ''
-            if (-not $found) { $failed++ }
+            $found = $run.Code -gt 0 -and $run.Seed -ne ''
+            $named = $found -and $run.Finding.StartsWith($expected, [StringComparison]::Ordinal)
+            if (-not $named) { $failed++ }
             $results += [pscustomobject]@{
-                Fault = $name; Breaks = $what; Comparisons = $comparisons; Found = $found
+                Fault = $name; Breaks = $what; Comparisons = $comparisons; Found = $found; ByWhatItNames = $named
                 Seed = $run.Seed; Histories = $run.Histories; Seconds = $run.Seconds; Finding = $run.Finding
             }
         }
         finally {
             git apply -R $patch
+            if ($LASTEXITCODE -ne 0) { throw "The fault $name could not be taken out of the tree; the copy is no longer the committed tree." }
         }
     }
 
-    $results | Format-Table -AutoSize -Wrap Fault, Found, Seed, Histories, Seconds, Comparisons, Finding | Out-String -Width 220 | Write-Host
+    $results | Format-Table -AutoSize -Wrap Fault, Found, ByWhatItNames, Seed, Histories, Seconds, Comparisons, Finding | Out-String -Width 220 | Write-Host
     if ($failed -gt 0) {
-        Write-Host "::error::$failed seeded fault(s) not found or not applied."
+        Write-Host "::error::$failed seeded fault(s) not found, found by another comparison than the one named, or not applied."
         exit 1
     }
     Write-Host 'Every seeded fault was found within its budget.'

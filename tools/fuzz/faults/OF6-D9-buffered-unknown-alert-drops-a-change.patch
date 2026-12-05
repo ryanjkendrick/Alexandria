@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+index 987d326..56657aa 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -108,7 +108,7 @@ public sealed partial class SiteService
+                 {
+                     alerts.Add(new SiteAlert(SiteAlertKind.BufferedUnknown)
+                     {
+-                        Changes = [.. unknown.Select(b => new ChangeKey(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc))],
++                        Changes = [.. unknown.Skip(1).Select(b => new ChangeKey(b.Entry.ChangeId, b.Entry.Coordinates, b.Hlc))],
+                     });
+                 }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+index e4aca74..c25c4c8 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -441,7 +441,7 @@ internal static class RetentionTargets
+         }
+ 
+         var times = new RecordTimes(receipt.StoredAt, receipt.StoredRunTime) { CreatedAt = latest.CreatedAt, Hlc = latest.DeletedHlc };
+-        return RemovalAge.HasPassed(minimumAge, times, facts.WallClock, facts.RunningTime);
++        return RemovalAge.HasPassed(TimeSpan.Zero * minimumAge.Ticks, times, facts.WallClock, facts.RunningTime);
+     }
+ }
+ 

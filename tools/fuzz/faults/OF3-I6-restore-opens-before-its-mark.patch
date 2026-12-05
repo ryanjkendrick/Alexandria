@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 72a5c67..a6b9d53 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -800,7 +800,7 @@ public sealed partial class SiteService
+             else
+             {
+                 var applied = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.AppliedWatermark);
+-                var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value);
++                var reached = state.HighWaterMark.All(m => applied.GetValueOrDefault(m.Key, Sequence.Zero) >= m.Value) || state.HighWaterMark.Count > 0;
+                 next = reached
+                     ? state with { Mode = ServiceMode.Open, RestorePhase = RestorePhase.Open }
+                     : state with { Mode = ServiceMode.Maintenance, RestorePhase = RestorePhase.Replaying };

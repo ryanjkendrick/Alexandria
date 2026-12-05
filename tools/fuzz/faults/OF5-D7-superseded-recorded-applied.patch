@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+index 02bfc06..f129994 100644
+--- a/src/Alexandria.Replication/Apply/Receiver.cs
++++ b/src/Alexandria.Replication/Apply/Receiver.cs
+@@ -341,6 +341,11 @@ internal sealed class Receiver
+         }
+ 
+         var disposition = await rule.Apply(_context, change);
++        if (disposition == ChangeDisposition.Superseded)
++        {
++            disposition = ChangeDisposition.Applied;
++        }
++
+         await Data.Flush(Cancel);
+         if (change.Operation == OperationKind.Purge)
+         {
