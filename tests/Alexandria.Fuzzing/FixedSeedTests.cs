@@ -68,9 +68,12 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         var report = runs.Reports[seed];
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary() + Environment.NewLine + "The history, to replay or reduce:" + Environment.NewLine + report.History.ToJson());
+
+        // R1 of the review: every fixed seed compares product and model to its end.
+        Assert.True(report.CrossStopped is null, $"seed {seed} compared product and model only until {report.CrossStopped}");
     }
 
-    /// <summary>Deliverable 5: every counter is at or above its floor over the fixed seeds.</summary>
+    /// <summary>Deliverable 5: every counter is at or above its floor over the fixed seeds, counting only steps at which product and model were compared (R1).</summary>
     [Fact]
     public void Every_counter_reaches_its_floor_over_the_fixed_seeds()
     {
@@ -91,8 +94,7 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         }
 
         Assert.All(runs.Reports.Values, r => Assert.True(r.StepsPerformed > 10, $"seed {r.History.Seed} performed only {r.StepsPerformed} steps"));
-        Assert.True(runs.Reports.Values.Count(r => r.CrossStopped is null) >= FixedSeedRuns.Seeds.Length / 2,
-            "Most fixed seeds compare product and model to their end.");
+        Assert.All(runs.Reports.Values, r => Assert.True(r.CrossStopped is null, $"seed {r.History.Seed} compared product and model only until {r.CrossStopped}"));
         foreach (var step in new[]
         {
             "CreatePage", "AddRevision", "Expunge", "PublishGeneration", "PublishEmbeddings", "AddMessage", "TakeBackup", "RestoreBackup",

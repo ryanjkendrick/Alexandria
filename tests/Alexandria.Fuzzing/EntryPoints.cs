@@ -55,6 +55,9 @@ public sealed class EntryPoints
         var coverage = new Coverage();
         RunReport? failed = null;
         var ran = 0;
+        var clean = 0;
+        var toTheEnd = 0;
+        var stopped = new List<string>();
         foreach (var seed in seeds)
         {
             if (clock.Elapsed.TotalSeconds >= seconds)
@@ -71,6 +74,16 @@ public sealed class EntryPoints
             }
 
             ran++;
+            clean += report.Failed ? 0 : 1;
+            if (report.CrossStopped is null)
+            {
+                toTheEnd++;
+            }
+            else
+            {
+                stopped.Add($"seed {history.Seed} at {report.CrossStopped}");
+            }
+
             coverage.Add(report.Coverage);
             log.AppendLine(report.Summary());
             if (mode == "survey")
@@ -97,7 +110,13 @@ public sealed class EntryPoints
             }
         }
 
-        log.AppendLine(CultureInfo.InvariantCulture, $"{ran} histories in {clock.Elapsed.TotalSeconds:0} s");
+        // R1 of the review: how many histories stopped comparing product and model, and where; the clean share beside the share compared to the end.
+        log.AppendLine(CultureInfo.InvariantCulture, $"{ran} histories in {clock.Elapsed.TotalSeconds:0} s; {clean} clean, {toTheEnd} compared to the end");
+        foreach (var where in stopped)
+        {
+            log.AppendLine("  stopped comparing: " + where);
+        }
+
         log.AppendLine(coverage.Describe());
         if (failed is not null)
         {

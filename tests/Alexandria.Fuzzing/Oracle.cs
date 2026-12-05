@@ -48,9 +48,21 @@ public sealed class RunReport
     /// <summary>With <see cref="OracleOptions.Trace"/>: what each world's instances report after every step.</summary>
     public StringBuilder Trace { get; } = new();
 
+    /// <summary>What the product reached at steps where product and model were compared (or, in a run of the product alone, at every step): the floors count this only.</summary>
     public Coverage Coverage { get; } = new();
 
     public Coverage ModelCoverage { get; } = new();
+
+    /// <summary>What the product reached at steps after the comparison of product and model stopped: kept as a second figure, it meets no floor (R1).</summary>
+    public Coverage UncomparedCoverage { get; } = new();
+
+    /// <summary>The steps at which product and model were compared.</summary>
+    public int StepsCompared { get; set; }
+
+    /// <summary>Races whose model outcome at the step's seed differed from the product's, so that the model's world was replayed (R1).</summary>
+    public int RacesReplayed { get; set; }
+
+    public int RaceSchedulesTried { get; set; }
 
     /// <summary>Findings excluded by a named known disagreement, by its name.</summary>
     public Dictionary<string, int> Excused { get; } = [];
@@ -75,6 +87,15 @@ public sealed class RunReport
         if (CrossStopped is not null)
         {
             text.Append("; product and model compared until ").Append(CrossStopped);
+        }
+        else if (StepsCompared > 0)
+        {
+            text.Append("; compared to the end");
+        }
+
+        if (RacesReplayed > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"; {RacesReplayed} race(s) replayed for the model ({RaceSchedulesTried} schedules)");
         }
 
         foreach (var (name, count) in Excused)
@@ -129,10 +150,9 @@ public static class Oracle
         var clock = Stopwatch.StartNew();
         var cross = options.Comparisons.HasFlag(Comparisons.ProductAgainstModel);
         await using var product = await WorldRun.Create(Implementation.Product, history);
-        WorldRun? model = cross ? await WorldRun.Create(Implementation.Model, history) : null;
+        var run = new Lockstep(product, cross ? await WorldRun.Create(Implementation.Model, history) : null, options, report);
         try
         {
-            var run = new Lockstep(product, model, options, report);
             await run.Start();
             foreach (var step in history.Steps)
             {
@@ -144,9 +164,10 @@ public static class Oracle
         }
         finally
         {
-            if (model is not null)
+            // The model's world may have been replaced by a replay that reached the product's outcome of a race (R1).
+            if (run.Model is not null)
             {
-                await model.DisposeAsync();
+                await run.Model.DisposeAsync();
             }
         }
 
@@ -165,7 +186,16 @@ public static class Oracle
         private TransactionJournal? _journalP;
         private TransactionJournal? _journalM;
 
+        /// <summary>The steps run so far in both worlds, for a replay of the model's world (R1).</summary>
+        private readonly List<Step> _done = [];
+
+        /// <summary>Per race step whose model outcome came from a replay, the seed of each repetition that reached the product's.</summary>
+        private readonly Dictionary<int, ulong[]> _modelRaceSeeds = [];
+
         private bool Compare(Comparisons comparison) => options.Comparisons.HasFlag(comparison);
+
+        /// <summary>The model's world as it stands: a replay may have replaced the one the run began with.</summary>
+        public WorldRun? Model => model;
 
         public async Task Start()
         {
@@ -212,17 +242,53 @@ public static class Oracle
             }
         }
 
-        /// <summary>One step in every world, then every comparison it allows. False stops the run.</summary>
+        /// <summary>
+        /// One step in every world, then every comparison it allows. False stops the run. What the step reached
+        /// counts towards the floors only where product and model were compared at it (R1 of the review); what it
+        /// reached after the comparison stopped is kept apart.
+        /// </summary>
         public async Task<bool> Step(Step step)
+        {
+            var coverage = new Coverage();
+            var modelCoverage = new Coverage();
+            _stepCompared = model is null || _cross;
+            try
+            {
+                return await StepCore(step, coverage, modelCoverage);
+            }
+            finally
+            {
+                if (_stepCompared)
+                {
+                    report.Coverage.Add(coverage);
+                    report.ModelCoverage.Add(modelCoverage);
+                    report.StepsCompared++;
+                }
+                else
+                {
+                    report.UncomparedCoverage.Add(coverage);
+                }
+
+                if (_done.Count == 0 || !ReferenceEquals(_done[^1], step))
+                {
+                    _done.Add(step);
+                }
+            }
+        }
+
+        private bool _stepCompared;
+
+        private async Task<bool> StepCore(Step step, Coverage coverage, Coverage modelCoverage)
         {
             var beforeP = Compare(Comparisons.Invariants) ? await BeforeRetention(product, step) : null;
             var beforeM = Compare(Comparisons.Invariants) && model is not null ? await BeforeRetention(model, step) : null;
             _logBefore = step is RunJobStep { Job: SiteJob.Retention } run && model is not null && _cross && product.Site(run.Site) is { } ran
                 ? (await LastOwnSequence(product, ran), await LastOwnSequence(model, ran))
                 : null;
-            var p = await Perform(product, step, report.Coverage);
+            _modelBeforeRace = step is RaceStep && _cross && model is not null ? await WorldText(model) : null;
+            var p = await Perform(product, step, coverage);
             await (_journalP?.Settle() ?? Task.CompletedTask);
-            var m = model is null ? null : await Perform(model, step, report.ModelCoverage);
+            var m = model is null ? null : await Perform(model, step, modelCoverage);
             await (_journalM?.Settle() ?? Task.CompletedTask);
             if (p.Skipped is null)
             {
@@ -232,6 +298,53 @@ public static class Oracle
             {
                 report.StepsSkipped++;
             }
+
+            if (Compare(Comparisons.Invariants))
+            {
+                // R1.6 of the review: a refused write shows no HLC, a stopped expunge included (Outcomes.cs). Each world alone, compared or not.
+                CheckRefusedWithoutHlc(product, step.Id, p.Outcome);
+                if (m is not null)
+                {
+                    CheckRefusedWithoutHlc(model!, step.Id, m.Outcome);
+                }
+            }
+
+            // R1 of the review: the product's outcome of a race must be one the model can produce. Where the two
+            // differ at the step's seed, the model's world is replayed to this step and the race run again under
+            // other seeds until one gives the product's outcome; then both worlds are in the same state and the
+            // history goes on compared. Where none does, that is a finding of its own kind and the history ends.
+            if (_cross && model is not null && step is RaceStep race && p.Error is null && m!.Error is null
+                && p.Outcome is RaceOutcome productRace && m.Outcome is RaceOutcome modelRace
+                && RaceText(productRace, _pairing.Product) != RaceText(modelRace, _pairing.Model))
+            {
+                var (found, tries) = await SearchModelRace(race, productRace);
+                report.RacesReplayed++;
+                report.RaceSchedulesTried += tries;
+                if (found is null)
+                {
+                    Add(new Finding("race", $"a race outcome the model did not produce in {tries} schedules", step.Id,
+                        $"product: {RaceText(productRace, _pairing.Product)}{Environment.NewLine}model at the step's seed: {RaceText(modelRace, _pairing.Model)}"));
+                    _cross = false;
+                    _stepCompared = false;
+                    report.CrossStopped ??= $"step {step.Id} (a race outcome the model did not produce)";
+                    return false;
+                }
+
+                m = new StepResult(found);
+                if (Compare(Comparisons.Invariants))
+                {
+                    CheckRefusedWithoutHlc(model, step.Id, found);
+                }
+                modelCoverage.Clear();
+                modelCoverage.Count("Step Race");
+                CountOutcome(modelCoverage, found);
+                if (options.Trace)
+                {
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: the model's world replayed; its race run with seeds {string.Join(", ", _modelRaceSeeds[step.Id])} after {tries} schedule(s)");
+                }
+            }
+
+            _done.Add(step);
 
             if (p.Error is { } pe)
             {
@@ -270,10 +383,10 @@ public static class Oracle
                 }
             }
 
-            await CountBuffers(product, report.Coverage);
+            await CountBuffers(product, coverage);
             if (model is not null)
             {
-                await CountBuffers(model, report.ModelCoverage);
+                await CountBuffers(model, modelCoverage);
             }
 
             if (_cross && model is not null)
@@ -482,16 +595,204 @@ public static class Oracle
                 }
             }
 
-            coverage.Outcome(result.Outcome);
-            if (result.Outcome is RaceOutcome or ConvergeOutcome)
+            CountOutcome(coverage, result.Outcome);
+            return result;
+        }
+
+        private static void CountOutcome(Coverage coverage, object? outcome)
+        {
+            coverage.Outcome(outcome);
+            if (outcome is RaceOutcome or ConvergeOutcome)
             {
-                foreach (var inner in Inner(result.Outcome))
+                foreach (var inner in Inner(outcome))
                 {
                     coverage.Outcome(inner);
                 }
             }
+        }
 
-            return result;
+        private static RaceOutcome WithoutSchedules(RaceOutcome race) =>
+            new(new ValueList<RaceOutcomeRun>(race.Runs.Select(r => r with { Schedule = "-" })));
+
+        /// <summary>A race's outcomes as one text, for the search of R1: identifiers the step minted print as unpaired.</summary>
+        private static string RaceText(RaceOutcome race, Names names) =>
+            string.Join(" | ", race.Runs.Select(r => RunText(r, names)));
+
+        private static string RunText(RaceOutcomeRun run, Names names) =>
+            string.Join(" ; ", Canon.Lines(run.First, names, "first").Concat(Canon.Lines(run.Second, names, "second")));
+
+        /// <summary>The most schedules tried for the model's race of one step (R1).</summary>
+        public const int MaxRaceSchedules = 24;
+
+        /// <summary>
+        /// R1 of the review: the model's world replayed from the start to this race step (every earlier race with the
+        /// seeds it ran with), then each repetition of the race run alone under a seed, the step's own first and then
+        /// others derived from it, until its outcome is the product's for that repetition. On success the replayed
+        /// world replaces the model's and the outcome is returned; otherwise null. The second value is the number of
+        /// schedules tried.
+        /// </summary>
+        private async Task<(RaceOutcome? Outcome, int Tries)> SearchModelRace(RaceStep race, RaceOutcome productRace)
+        {
+            var chosen = new List<ulong>();
+            var runs = new List<RaceOutcomeRun>();
+            WorldRun? world = null;
+            var tries = 0;
+            try
+            {
+                for (var repetition = 0; repetition < productRace.Runs.Count; repetition++)
+                {
+                    var wanted = RunText(productRace.Runs[repetition], _pairing.Product);
+                    var found = false;
+                    foreach (var candidate in RaceSeeds(race, repetition))
+                    {
+                        if (tries >= MaxRaceSchedules)
+                        {
+                            break;
+                        }
+
+                        tries++;
+                        if (world is null)
+                        {
+                            world = await ReplayModel();
+                            if (chosen.Count > 0)
+                            {
+                                await Race(world, race, chosen, record: false);
+                            }
+                        }
+
+                        var outcome = await Race(world, race, [candidate], record: false);
+                        if (outcome.Outcome is RaceOutcome { Runs.Count: 1 } one && one.Runs[0] is var run && RunText(run, _pairing.Model) == wanted)
+                        {
+                            chosen.Add(candidate);
+                            runs.Add(run);
+                            found = true;
+                            break;
+                        }
+
+                        await world.DisposeAsync();
+                        world = null;
+                    }
+
+                    if (!found)
+                    {
+                        return (null, tries);
+                    }
+                }
+
+                world!.Record(race.First, runs[^1].First);
+                world.Record(race.Second, runs[^1].Second);
+                _modelRaceSeeds[race.Id] = [.. chosen];
+                var replaced = model!;
+                model = world;
+                world = null;
+                await replaced.DisposeAsync();
+                if (options.Trace)
+                {
+                    _journalM = TransactionJournal.Attach(model);
+                    await (_journalM?.Settle() ?? Task.CompletedTask);
+                }
+
+                return (new RaceOutcome(new ValueList<RaceOutcomeRun>(runs)), tries);
+            }
+            finally
+            {
+                if (world is not null)
+                {
+                    await world.DisposeAsync();
+                }
+            }
+        }
+
+        private string? _modelBeforeRace;
+
+        /// <summary>Every instance's log and replication state with raw identifiers: what a replay must reproduce.</summary>
+        private static async Task<string> WorldText(WorldRun world)
+        {
+            var text = new StringBuilder();
+            foreach (var site in world.Sim.Sites.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Instance))
+            {
+                text.Append(site).Append(' ').Append(Canon.Render(await world.Observe.Replication(site), Names.Identity));
+                if (await world.IsRunning(site))
+                {
+                    text.Append(Canon.Render(await world.Observe.Log(site), Names.Identity));
+                }
+
+                text.AppendLine();
+            }
+
+            return text.ToString();
+        }
+
+        /// <summary>The seeds tried for one repetition of a race: the one the step gives it, then others derived from the step's.</summary>
+        private static IEnumerable<ulong> RaceSeeds(RaceStep race, int repetition)
+        {
+            var own = (ulong)race.Seed;
+            for (var i = 0; i < repetition; i++)
+            {
+                own = Alexandria.Simulation.Engine.SeededRandom.Following(own);
+            }
+
+            yield return own;
+            for (var n = 1L; ; n++)
+            {
+                yield return Alexandria.Simulation.Engine.SeededRandom.Derive(own, "fuzz race replay", n);
+            }
+        }
+
+        /// <summary>
+        /// The model's world built afresh and taken through every step run so far, each race with the seeds its
+        /// repetitions ran with. Both implementations are deterministic for a history (the review found it so);
+        /// the replay is checked against the world it replaces, and a replay that differs fails the run.
+        /// </summary>
+        private async Task<WorldRun> ReplayModel()
+        {
+            var world = await WorldRun.Create(Implementation.Model, report.History);
+            try
+            {
+                foreach (var step in _done)
+                {
+                    var result = step switch
+                    {
+                        RaceStep race => await Race(world, race, _modelRaceSeeds.GetValueOrDefault(race.Id)),
+                        ConvergeStep => await Converge(world),
+                        _ => await world.Execute(step),
+                    };
+                    if (result.Error is { } error)
+                    {
+                        throw new InvalidOperationException($"The model's world threw at step {step.Id} of its replay.", error);
+                    }
+                }
+
+                if (await WorldText(world) != _modelBeforeRace)
+                {
+                    throw new InvalidOperationException($"The model's world replayed to step {(_done.Count == 0 ? 0 : _done[^1].Id)} differs from the one it would replace, as it stood before the race.");
+                }
+
+                return world;
+            }
+            catch
+            {
+                await world.DisposeAsync();
+                throw;
+            }
+        }
+
+        /// <summary>
+        /// R1.6 of the review, from the contract (Outcomes.cs): a write's HLC is "the HLC of the write's last transaction;
+        /// null when refused", and an expunge stopped after some transactions "is refused with the refusal that stopped
+        /// it"; each change keeps its own HLC on its reference. Checked in each world alone, at every step.
+        /// </summary>
+        private void CheckRefusedWithoutHlc(WorldRun world, int step, object? outcome)
+        {
+            foreach (var each in Inner(outcome).Prepend(outcome))
+            {
+                if (each?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>)
+                    && type.GetProperty("Refusal")!.GetValue(each) is Refusal refusal && type.GetProperty("Hlc")!.GetValue(each) is Hlc hlc)
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} a refused write shows an HLC", step,
+                        $"refused {refusal.Kind}{(refusal.ReadOnlyReason is { } why ? "/" + why : string.Empty)} with Hlc {Canon.Render(hlc, Names.Identity)} and {((System.Collections.ICollection)type.GetProperty("Changes")!.GetValue(each)!).Count} change(s)"));
+                }
+            }
         }
 
         private static IEnumerable<object?> Inner(object? outcome) => outcome switch
@@ -501,7 +802,11 @@ public static class Oracle
             _ => [],
         };
 
-        private static async Task<StepResult> Race(WorldRun world, RaceStep race)
+        /// <summary>
+        /// The race of a step: its repetitions from the step's seed, or, where <paramref name="seeds"/> is given (a
+        /// model's world replayed to reach the product's outcome, R1), each repetition alone from its own seed.
+        /// </summary>
+        private static async Task<StepResult> Race(WorldRun world, RaceStep race, IReadOnlyList<ulong>? seeds = null, bool record = true)
         {
             var first = await world.BuildAction(race.First);
             var second = await world.BuildAction(race.Second);
@@ -512,21 +817,32 @@ public static class Oracle
 
             var method = typeof(Lockstep).GetMethod(nameof(RaceTyped), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Static)!
                 .MakeGenericMethod(WorldRun.ResultType(first.Action!.GetType()), WorldRun.ResultType(second.Action!.GetType()));
-            var outcome = await (Task<RaceOutcome>)method.Invoke(null, [world, first.Action, second.Action, race])!;
-            var last = outcome.Runs[^1];
-            world.Record(race.First, last.First);
-            world.Record(race.Second, last.Second);
-            return new StepResult(outcome);
+            var runs = new List<RaceOutcomeRun>();
+            IEnumerable<(int Repetitions, ulong Seed)> schedule = seeds is null ? [(race.Repetitions, (ulong)race.Seed)] : seeds.Select(s => (1, s));
+            foreach (var (repetitions, seed) in schedule)
+            {
+                var outcome = await (Task<RaceOutcome>)method.Invoke(null, [world, first.Action, second.Action, race, repetitions, seed])!;
+                runs.AddRange(outcome.Runs);
+            }
+
+            var all = new RaceOutcome(new ValueList<RaceOutcomeRun>(runs));
+            if (record)
+            {
+                world.Record(race.First, runs[^1].First);
+                world.Record(race.Second, runs[^1].Second);
+            }
+
+            return new StepResult(all);
         }
 
-        private static async Task<RaceOutcome> RaceTyped<T1, T2>(WorldRun world, SimulationAction<T1> first, SimulationAction<T2> second, RaceStep race)
+        private static async Task<RaceOutcome> RaceTyped<T1, T2>(WorldRun world, SimulationAction<T1> first, SimulationAction<T2> second, RaceStep race, int repetitions, ulong seed)
         {
             var spec = new RaceSpec<T1, T2>(
                 "fuzz " + race.Id.ToString(CultureInfo.InvariantCulture),
                 (_, _) => Task.FromResult(new RacePair<T1, T2>(first, second)))
             {
-                Repetitions = race.Repetitions,
-                Seed = (ulong)race.Seed,
+                Repetitions = repetitions,
+                Seed = seed,
             };
             var report = await world.Sim.Race(spec);
             return new RaceOutcome(new ValueList<RaceOutcomeRun>(report.Runs.Select(r => new RaceOutcomeRun(r.First, r.Second, r.Schedule))));
@@ -973,16 +1289,10 @@ public static class Oracle
 
             if (p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr)
             {
-                var po = string.Join(" | ", pr.Runs.Select(r => Canon.Render(r.First, _pairing.Product) + " / " + Canon.Render(r.Second, _pairing.Product)));
-                var mo = string.Join(" | ", mr.Runs.Select(r => Canon.Render(r.First, _pairing.Model) + " / " + Canon.Render(r.Second, _pairing.Model)));
-                if (po != mo)
-                {
-                    // Each implementation yields at its own transactions, so the seeded schedule interleaves
-                    // them differently: the contract fixes no outcome across implementations here.
-                    _cross = false;
-                    report.CrossStopped ??= $"step {step.Id} (a race scheduled differently)";
-                    return;
-                }
+                // Each implementation yields at its own transactions, so one seed schedules the two differently; the
+                // model's race was run again until it gave the product's outcome (R1), and is compared as one, but
+                // for the schedules, which are each implementation's.
+                CompareOutcome(step.Id, "outcome", WithoutSchedules(pr), WithoutSchedules(mr));
             }
             else
             {

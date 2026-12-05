@@ -20,6 +20,8 @@ public sealed class Coverage
 
     public int this[string counter] => _counts.GetValueOrDefault(counter);
 
+    public void Clear() => _counts.Clear();
+
     public void Add(Coverage other)
     {
         foreach (var (key, value) in other._counts)
