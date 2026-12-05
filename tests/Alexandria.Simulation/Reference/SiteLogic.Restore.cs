@@ -74,15 +74,16 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// K-4, decision 59 (c146): the heads of the peers whose answer a pending mark is taken from: each peer row's that has answered since, and, at a site that holds no row for
-    /// the peer its restore was pointed at, that peer's once it has answered an exchange.
+    /// K-4, decision 59 (c146): the heads of the peers whose answer a pending mark is taken from: each peer row's that has answered since, and the answer of the peer the
+    /// restore was pointed at, once it has answered an exchange (at a site that holds no row for it) or the call of a completion (decision 61: whether or not the site
+    /// holds a row for it, I-6).
     /// </summary>
     private List<KeyValuePair<OriginStream, Sequence>>? AnsweredHeads()
     {
         var peers = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList();
         var answered = peers.SelectMany(p => p.ReportedHeads).ToList();
         var any = peers.Count != 0;
-        if (Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed) && Store.RestorePeerHeads is { } heads)
+        if (Store.RestorePeer is { } pointed && !(Store.Peers.TryGetValue(pointed, out var row) && row.Status == PeerStatus.Deregistered) && Store.RestorePeerHeads is { } heads)
         {
             answered.AddRange(heads);
             any = true;

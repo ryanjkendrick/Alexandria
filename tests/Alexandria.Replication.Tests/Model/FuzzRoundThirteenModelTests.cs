@@ -85,6 +85,37 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Null(change.Envelope.ActorId);
     }
 
+    // ---- The shapes link-reg and link-reg-stopstart: I-6, K-4 ------------------------------------------------------------
+
+    // The fuzzer's shapes "link-reg" and "link-reg-stopstart", registered: A is restored rejoining, replacing, while the link is down, so its mark is pending; in the second, A#2
+    // is stopped and started. The link comes up. The peer answers at a completion or in an exchange, whichever comes first, whether or not the restore holds a row for it
+    // (decision 61): the first completion after the link comes up takes the mark, and A#2, which holds everything B reports, opens there.
+    [RuleTheory("I-6", "K-4", "I-7")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Fshape_link_reg_a_registered_restore_takes_its_mark_at_the_first_completion_after_its_peer_answers(bool stopAndStart)
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true });
+        AssertSetup(restored.Step == RestoreStep.Replaying && (await w.Replication(restored.Instance)).HighWaterMark.Count == 0, "the mark to be pending with the link down");
+        if (stopAndStart)
+        {
+            await w.StopInstance(restored.Instance);
+            await w.StartInstance(restored.Instance);
+        }
+
+        await w.Heal(restored.Instance, w.B);
+        var completed = await w.Act(new CompleteRestore(restored.Instance));
+
+        Assert.Equal(RestoreStep.Open, completed.Step);
+        Assert.NotEmpty((await w.Replication(restored.Instance)).HighWaterMark);
+    }
+
     // ---- l39: X-8 ------------------------------------------------------------------------------------------------------
 
     // Seed l39: a conversation at A with no message; the sites settle; at B an expunge of that principal's conversations limited to a period that holds the conversation's

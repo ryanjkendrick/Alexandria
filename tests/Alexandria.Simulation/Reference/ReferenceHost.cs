@@ -367,12 +367,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     /// <summary>
     /// Step 5. K-4, decisions 58 and 59 (c146): a restoring site that holds no row for the peer its restore was pointed at asks that peer, over the link the restore was
-    /// given, while its mark is pending, and takes its mark from the answer. A site with a peer row takes it from what that peer answered in an exchange.
+    /// given, while its mark is pending, and takes its mark from the answer. I-6, decision 61 (the shapes link-reg): the peer answers at a completion or in an exchange,
+    /// whichever comes first, whether or not the restore holds a row for it, so a site that holds a row for that peer asks it at a completion too.
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
         PeerAnswer? asked = null;
-        if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.RestorePeer is { } pointed && !l.Store.Peers.ContainsKey(pointed)))
+        if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
         {
             (asked, _) = await CallIncarnations(link);
         }
