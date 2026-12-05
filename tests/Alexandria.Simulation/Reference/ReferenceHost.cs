@@ -377,10 +377,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     {
         PeerAnswer? asked = null;
         var askedAgain = false;
+        var deregistered = false;
         if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
             // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
-            (asked, _) = await CallIncarnations(refusedLink);
+            (asked, deregistered) = await CallIncarnations(refusedLink);
             askedAgain = true;
         }
         else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
@@ -393,7 +394,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             {
                 if (askedAgain)
                 {
-                    return l.CompleteRestore(askedAgain: true, answer: asked);
+                    return l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered);
                 }
 
                 if (asked is not null)

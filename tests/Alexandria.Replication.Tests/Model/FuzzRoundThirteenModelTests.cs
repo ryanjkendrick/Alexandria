@@ -275,6 +275,60 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.NotNull(completed.Incarnation);
     }
 
+    // ---- A refused adoption whose call met the refusal as deregistered: K-4, T-5, I-6 -----------------------------------------
+
+    // A deregisters B; two hours later B, whose operating system's flag is off, is restored rejoining with the operator's acknowledgement. Its incarnation call meets the
+    // refusal as deregistered, and with no answer to corroborate it the adoption is refused as uncorroborated. Then the flag comes on and the restore is completed: its call
+    // is refused again ("refused"), or the link is down ("unreachable"); the completion adopts, and K-4 fences the instance by the refusal from the moment it opens, the load's
+    // refusal included, with the alert. Or A registers B again ("answered"): the completion's call is answered, A's clock corroborates the time and it adopts; an answer of
+    // another kind ends the alert, and the instance replays what A wrote since. "unreachable" runs on the model only: the product on this branch drops the load's refusal
+    // when a later attempt adopts with its peer out of reach, opens degraded unfenced and commits the write (the modeller's report of round thirteen).
+    [RuleTheory("K-4", "T-5", "I-6")]
+    [InlineData("refused")]
+    [InlineData("unreachable")]
+    [InlineData("answered")]
+    public async Task A_load_whose_call_was_refused_as_deregistered_is_fenced_when_a_later_attempt_adopts(string atCompletion)
+    {
+        var spec = WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) };
+        await using var w = atCompletion == "unreachable" ? await OnTheModel(spec) : await SpecWorld.TwoSites(_ => spec);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        await w.Elapse(TimeSpan.FromHours(2));
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, "the adoption to be refused as uncorroborated");
+        var b2 = restored.Instance;
+        if (atCompletion == "answered")
+        {
+            await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        }
+        else
+        {
+            await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(true));
+            if (atCompletion == "unreachable")
+            {
+                await w.Cut(w.A, b2);
+            }
+        }
+
+        var completed = await w.Act(new CompleteRestore(b2));
+
+        Assert.Null(completed.Refusal);
+        Assert.NotNull(completed.Incarnation);
+        if (atCompletion == "answered")
+        {
+            Assert.Equal(RestoreStep.Replaying, completed.Step);
+            (await w.Report(b2)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        }
+        else
+        {
+            Assert.Equal(RestoreStep.OpenDegraded, completed.Step);
+            (await w.Act(new CreateProject(b2, w.Admin, "p9", "web"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+            (await w.Report(b2)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        }
+    }
+
     // ---- The lead's addenda ------------------------------------------------------------------------------------------
 
     // l59, the restore's call: unregistered, B deregisters A; A, which holds no row for B, is restored rejoining with the operator's acknowledgement, and its read-only
@@ -356,6 +410,10 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal(receipt.WallClock, entry.ReceivedAt);
         Assert.Equal(receipt.RunningTime, entry.ReceivedRunTime);
     }
+
+    /// <summary>A world on the reference model, whatever the run selects (decision 7's variable), as the PostgreSQL-only tests build theirs on PostgreSQL.</summary>
+    private static async Task<SpecWorld> OnTheModel(WorldSpec spec) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec, TestContext.Current.CancellationToken));
 
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
