@@ -1005,7 +1005,7 @@ have them; and on the load's own connection, read the moment its commit returns,
 transaction and before the pool's reset could restore anything, the limits are the writer's again (a
 lift that lasted the session fails there). Under the single committer, which no site uses yet, the
 limits are put back as the part that asked commits, before its savepoint is released, so the parts
-after it in the same database transaction keep the writer's (`LiftedLimitsTests`).
+after it in the same database transaction keep the writer's (`LiftedLimitsOnPostgreSqlTests`).
 
 At the volume (an 811.5 MB seed) the load completes with the lift, and also without it. With it: 223
 and 237 s from the counter's statement to the commit in two runs, 1,159 statements, the longest gap
