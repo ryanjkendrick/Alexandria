@@ -275,43 +275,6 @@ public static partial class KnownDisagreements
     /// </summary>
     public static IReadOnlyList<KnownDisagreement> All { get; } = [];
 
-    /// <summary>
-    /// Round thirteen, diagnostic only, never in <see cref="All"/>: the high-water mark of a restore. After
-    /// decision 59 the product's mark of the restored site's own retired stream is what the peer reports of
-    /// it (nothing where the peer reports none), the model's what the loaded rows hold where that is more;
-    /// it is the first difference of nearly every differing history of the round's surveys. Named in
-    /// <c>ALEXANDRIA_FUZZ_EXCUSES</c> it covers every mark line, any stream, so that a survey can see what
-    /// lies behind it. Too wide to stand as an excuse of the suite.
-    /// </summary>
-    public static KnownDisagreement HighWaterMarks { get; } = new(
-        "R13-high-water-marks",
-        HighWaterMarkLine,
-        HighWaterMarkLine)
-    {
-        ProductAlone = line => line.StartsWith("Replication.HighWaterMark[", StringComparison.Ordinal),
-        ModelAlone = line => line.StartsWith("Replication.HighWaterMark[", StringComparison.Ordinal),
-    };
-
-    /// <summary><see cref="All"/>, and the diagnostic excuses named in <c>ALEXANDRIA_FUZZ_EXCUSES</c> (comma separated).</summary>
-    public static IReadOnlyList<KnownDisagreement> FromEnvironment()
-    {
-        var named = EntryPoints.Text("ALEXANDRIA_FUZZ_EXCUSES");
-        if (named is null)
-        {
-            return All;
-        }
-
-        var diagnostic = new[] { HighWaterMarks };
-        return [.. All, .. named.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-            .Select(n => diagnostic.FirstOrDefault(d => d.Name == n) ?? throw new ArgumentException($"ALEXANDRIA_FUZZ_EXCUSES names no diagnostic excuse {n}."))];
-    }
-
-    private static string? HighWaterMarkLine(string line) =>
-        line.StartsWith("Replication.HighWaterMark[", StringComparison.Ordinal) ? MarkValue().Replace(line, "= *") : null;
-
-    [GeneratedRegex(@"= \d+$")]
-    private static partial Regex MarkValue();
-
     private static string? LoadedPeerView(string line) =>
         line.StartsWith("Replication.Peers[] = PeerView{", StringComparison.Ordinal) && line.Contains("LastSuccessAt=null,", StringComparison.Ordinal)
             ? Acknowledged().Replace(line, "AcknowledgedWatermarks=*") : null;

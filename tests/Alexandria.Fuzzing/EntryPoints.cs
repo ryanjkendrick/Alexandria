@@ -15,7 +15,6 @@ namespace Alexandria.Fuzzing;
 /// <item><c>ALEXANDRIA_FUZZ_OUT</c>: a directory for the report, the failing history and the reduced test.</item>
 /// <item><c>ALEXANDRIA_FUZZ_WEIGHTS</c>: see <see cref="Weights.FromEnvironment"/>.</item>
 /// <item><c>ALEXANDRIA_FUZZ_HISTORY</c>: a saved history (JSON) to replay instead of drawing.</item>
-/// <item><c>ALEXANDRIA_FUZZ_EXCUSES</c>: diagnostic excuses to add, by name (<see cref="KnownDisagreements.FromEnvironment"/>).</item>
 /// </list>
 /// </summary>
 public sealed class EntryPoints
@@ -64,7 +63,7 @@ public sealed class EntryPoints
             }
 
             var history = replay is not null ? History.FromJson(await File.ReadAllTextAsync(replay, TestContext.Current.CancellationToken)) : Generator.Draw(seed, weights);
-            var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault", Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1", Excuses = KnownDisagreements.FromEnvironment() });
+            var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault", Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1", Excuses = KnownDisagreements.All });
             if (report.Trace.Length > 0 && output is not null)
             {
                 Directory.CreateDirectory(output);
@@ -115,7 +114,7 @@ public sealed class EntryPoints
                 await File.WriteAllTextAsync(Path.Combine(output, "failing-history.json"), failed.History.ToJson(), TestContext.Current.CancellationToken);
                 if (Environment.GetEnvironmentVariable("ALEXANDRIA_FUZZ_REDUCE") == "1")
                 {
-                    var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.FromEnvironment() }, TimeSpan.FromMinutes(20));
+                    var reduced = await Reducer.Reduce(failed, new OracleOptions { Comparisons = comparisons, StopAtFirst = true, Excuses = KnownDisagreements.All }, TimeSpan.FromMinutes(20));
                     await File.WriteAllTextAsync(Path.Combine(output, "reduced-history.json"), reduced.History.ToJson(), TestContext.Current.CancellationToken);
                     await File.WriteAllTextAsync(Path.Combine(output, "reduced-test.cs"), Reducer.AsTest(reduced), TestContext.Current.CancellationToken);
                 }

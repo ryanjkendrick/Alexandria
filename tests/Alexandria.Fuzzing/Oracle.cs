@@ -1387,7 +1387,12 @@ public static class Oracle
                 // An instance fenced as retired runs no override (it writes nothing, I-8), so what it holds for
                 // skew it holds for good; it is left out.
                 var fenced = state.ReadOnly is ReadOnlyReason.IncarnationRetired;
-                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced) || b.Reason is BufferReason.UnknownOperation))
+
+                // Round fourteen (n126, ruling R9 of the review): an instance left replaying under decision 57's
+                // limit never completes an exchange, and so never judges its buffer again; what it holds as
+                // unknown it holds at rest. No wider than that limit.
+                var waitingUnderLimit = await WaitingOnEachOther(world, site, state);
+                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced) || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
@@ -1414,13 +1419,34 @@ public static class Oracle
                     // Round thirteen: a restore whose peer was rebuilt from a seed it exported (round eleven, n101) is
                     // no longer counted apart. Decision 59 (I-6, I-7) lets its mark fall with what the peer's current
                     // incarnation reports, so it completes like any other.
-                    if (!retired && !pruned && !waitingOnEachOther && world.Site(site.Name) == site)
+                    // Round fourteen (l62, decision 61, T-5): an instance loaded with its adoption refused because the
+                    // logical counter cannot stamp is attempted again at each completion and adopts once its clock
+                    // has moved; where no step has moved its clock since that refusal, it is not a failure at rest.
+                    var counterRefused = world.AdoptionRefusedForCounterAt(site) is { } refusedAt && state.Clocks.WallClock == refusedAt;
+                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Decision 57's limit (finding 137), as narrow as the rule: two instances, the newest of their sites,
+        /// both in maintenance replaying, neither an isolated restore, each the other's peer and so its only
+        /// holder in reach: a restore completes on its peer's answer (I-6) and a replaying instance answers nobody.
+        /// </summary>
+        private static async Task<bool> WaitingOnEachOther(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site || world.IsIsolatedRestore(site))
+            {
+                return false;
+            }
+
+            var peer = world.Site(site.Name == "A" ? "B" : "A");
+            return peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
+                && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
         }
 
         private async Task CountBuffers(WorldRun world, Coverage coverage)

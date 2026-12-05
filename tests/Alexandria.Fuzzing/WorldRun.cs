@@ -165,6 +165,18 @@ public sealed class WorldRun : IAsyncDisposable
         {
             // Whether the instance has adopted an incarnation: ExportSeed is defined only then (decision 49).
             _adopted[report.Instance] = report.Incarnation is not null;
+
+            // Decision 61 (T-5, l62): an adoption the logical counter cannot stamp is refused, and attempted
+            // again at each completion; it can succeed only once the instance's clock has moved.
+            if (report.Incarnation is null && report.Refusal is { ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted })
+            {
+                _counterRefusedAt[report.Instance] = (await Observe.Replication(report.Instance)).Clocks.WallClock;
+            }
+            else
+            {
+                _counterRefusedAt.Remove(report.Instance);
+            }
+
             if (action is RestoreBackup restore)
             {
                 _isolated[report.Instance] = !restore.Rejoin;
@@ -181,6 +193,13 @@ public sealed class WorldRun : IAsyncDisposable
     private readonly Dictionary<SiteRef, bool> _adopted = [];
     private readonly Dictionary<SiteRef, bool> _isolated = [];
     private readonly Dictionary<SiteRef, SiteRef> _seededFrom = [];
+    private readonly Dictionary<SiteRef, DateTimeOffset> _counterRefusedAt = [];
+
+    /// <summary>
+    /// The wall clock at which this instance's adoption was last refused because the logical counter could
+    /// not stamp (decision 61, T-5), while no later completion has adopted; null otherwise.
+    /// </summary>
+    public DateTimeOffset? AdoptionRefusedForCounterAt(SiteRef site) => _counterRefusedAt.TryGetValue(site, out var at) ? at : null;
 
     /// <summary>The instance whose seed rebuilt this one, if a seed did.</summary>
     public SiteRef? SeededFrom(SiteRef site) => _seededFrom.TryGetValue(site, out var exporter) ? exporter : null;
