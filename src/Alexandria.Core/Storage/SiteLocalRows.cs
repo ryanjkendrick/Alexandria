@@ -479,9 +479,9 @@ public enum PeerError
 /// <c>BufferedChange</c>: a received change held until it can be judged again (D-1, D-5, D-9, T-4),
 /// its row in the log beside it with no disposition. <see cref="ReceivedAt"/> and
 /// <see cref="BufferedRunTime"/> are when it was first buffered, and stay while its reason changes,
-/// except when it leaves a deferral for skew or unknown buffering to wait for another reason: they
-/// are then taken again, so that time buffered for skew or as unknown never counts towards lost
-/// history (D-10).
+/// except when it leaves a deferral for skew or unknown buffering to wait for a missing dependency:
+/// they are then taken again, so that time buffered for skew or as unknown never counts towards lost
+/// history (D-10). A passage from skew to unknown, or back, keeps them.
 /// </summary>
 public sealed record BufferedChangeRow
 {

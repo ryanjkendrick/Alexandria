@@ -146,6 +146,33 @@ public sealed class FuzzerRound13Tests
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a3))).Step);
     }
 
+    // M4, l20 (D-10; decision 61): the time a buffered change carries is taken again only where a
+    // change that waited as unknown or for skew begins to wait for a missing dependency; a change
+    // that passes from one of those two reasons to the other has no bound to restart. B's clock runs
+    // an hour ahead; A's build does not know a revision; B's revision reaches A and is deferred for
+    // skew. Thirty-one days later it passes the skew check at A and waits on as unknown, with the
+    // time of its receipt, on the wall clock and in running time.
+    [Fact]
+    public async Task Finding_M4_l20_a_change_that_waited_for_skew_and_waits_on_as_unknown_keeps_the_time_of_its_receipt()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        await w.Elapse(w.B, TimeSpan.FromHours(1));
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.PageRevision, OperationKind.AddRevision));
+        await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, d.Page, d.Revision, "edit 61"));
+        await w.Pull(w.A, w.B);
+        var deferred = Assert.Single((await w.Replication(w.A)).Buffer);
+        AssertSetup(deferred.Reason == BufferReason.ClockSkew, "B's revision to be deferred for skew at A");
+
+        await w.Elapse(TimeSpan.FromDays(31));
+        await w.Settle();
+
+        var waiting = Assert.Single((await w.Replication(w.A)).Buffer);
+        Assert.Equal(BufferReason.UnknownOperation, waiting.Reason);
+        Assert.Equal((deferred.ReceivedAt, deferred.ReceivedRunTime), (waiting.ReceivedAt, waiting.ReceivedRunTime));
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 
     private sealed class SetClock(Hlc hlc) : ISiteTransaction<bool>
