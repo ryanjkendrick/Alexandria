@@ -15,20 +15,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 {
     /// <summary>
     /// The core seeds of the suite, with the weights below (every family, both families of macros and the
-    /// world whose sites are not registered included), chosen again in round twelve from the histories of 1
-    /// to 150 that run clean against both implementations with nothing excused: the fewest, cheapest first,
+    /// world whose sites are not registered included). Fixed seeds are regression seeds: chosen clean and
+    /// replaced when the code under them changes; the evidence not chosen is the surveys and the long run.
+    /// Chosen again in round fourteen, after the generator's widening, from the histories of 1 to 150 that
+    /// run clean and compared to their end against both implementations with nothing excused: the fewest, cheapest first,
     /// that reach between them every counter a clean history reaches (every step of D-4, every case of D-7,
     /// every reason for buffering, every branch of X-2, every alert of the gate but one), every mode of
     /// restore, seeds, backups of every age and the jobs after them. docs/implementation/fuzzer.md says
     /// which holds what.
     /// </summary>
-    public static readonly ulong[] Seeds = [143, 77, 148, 91, 95, 89, 31, 135, 33, 108, 75, 13, 72, 63, 12, 73, 30, 37, 47, 32, 56];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 72, 124, 132, 107, 63, 16, 21, 125];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
     /// the suite: histories that find a seeded fault the core does not, kept out of the suite's time budget.
     /// </summary>
-    public static readonly ulong[] ExtendedSeeds = [3, 93];
+    public static readonly ulong[] ExtendedSeeds = [3];
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
