@@ -30,4 +30,29 @@ public sealed class FuzzRoundThirteenModelTests
         Assert.Equal<EntityRef?>(new EntityRef(EntityKind.Site, new EntityId(siteA.Value)), audit.Target);
         Assert.Null(change.Envelope.ActorId);
     }
+
+    // ---- l39: X-8 ------------------------------------------------------------------------------------------------------
+
+    // Seed l39: a conversation at A with no message; the sites settle; at B an expunge of that principal's conversations limited to a period that holds the conversation's
+    // creation. A conversation falls within a period when one of its messages was written in it; one with no message falls within no period, so the request purges nothing and
+    // flags nothing; a request with no period purges it (decision 61).
+    [RuleFact("X-8", "X-7")]
+    public async Task Fl39_a_conversation_with_no_message_falls_within_no_period()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.General))).Value;
+        await w.Settle();
+        var now = (await w.Replication(w.B)).Clocks.WallClock;
+        var period = new ExpungeTarget.ConversationsOf(w.Admin) { ActiveFrom = now - TimeSpan.FromDays(1), ActiveTo = now + TimeSpan.FromDays(400) };
+
+        var limited = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, period, "reason 99"))).Value;
+
+        Assert.Empty(limited.Purged);
+        Assert.True((await w.Registers(w.B)).Conversations.ContainsKey(conversation.Id));
+        Assert.DoesNotContain((await w.Report(w.B)).ConversationsFlaggedForFurtherRequest, f => f.Conversation == conversation);
+
+        var whole = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, new ExpungeTarget.ConversationsOf(w.Admin), "reason 100"))).Value;
+
+        Assert.Equal(conversation, Assert.Single(whole.Purged));
+    }
 }
