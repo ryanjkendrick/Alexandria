@@ -262,13 +262,14 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// T-5, I-9: an adoption refused: the instance stays loaded and not adopted, in maintenance, having merged and written nothing; the restore reports the replay with the
-    /// refusal and no incarnation (ruled in P0-11 for a time uncorroborated; decision 61, l62, for a logical counter that cannot stamp).
+    /// refusal and no incarnation (ruled in P0-11 for a time uncorroborated; decision 61, l62, for a logical counter that cannot stamp). Its state shows the step its report
+    /// shows, <see cref="RestoreStep.Replaying"/>, until an adoption succeeds (the contract on the state's RestoreStep; round fourteen, l62 and the shapes s5 and s6).
     /// </summary>
     private RestoreReport RefuseAdoption(ReadOnlyReason reason)
     {
         Store.AdoptionRefused = true;
         Store.Mode = SiteMode.Maintenance;
-        Store.RestoreStep = null;
+        Store.RestoreStep = RestoreStep.Replaying;
         return new RestoreReport(Context.Instance, RestoreStep.Replaying)
         {
             Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = reason },
