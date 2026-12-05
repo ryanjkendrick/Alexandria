@@ -135,9 +135,10 @@ internal sealed partial class SiteLogic
         }
     }
 
+    /// <summary>T-5, decision 61 (c19): the audit event names the site and carries no actor: the site accepts by rule, and no principal acts (R-7).</summary>
     private void WriteClockAcceptedWithoutPeer()
     {
-        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, new EntityId(Site.Value)));
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
         AddAudit(tx, AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, new EntityRef(EntityKind.Site, new EntityId(Site.Value)));
     }
 
