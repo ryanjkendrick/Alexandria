@@ -1370,7 +1370,9 @@ public static partial class Oracle
                 {
                     // R4: the changes of one batch of purges print their coordinates as one token and are paired by
                     // what each concerns (PairBatch); as keys here they would all collide.
-                    if (!_pairing.Model.BlurredCoordinates.ContainsKey(stored.Envelope.Coordinates))
+                    // R4, benign by construction: forged coordinates are each implementation's choice and print
+                    // alike (E4), so two forgeries from one origin collide as keys; a forgery is paired by its outcome.
+                    if (!_pairing.Model.BlurredCoordinates.ContainsKey(stored.Envelope.Coordinates) && !IsForged(stored.Envelope.Coordinates.Sequence.Value))
                     {
                         byCoordinates[Canon.Render(stored.Envelope.Coordinates, _pairing.Model)] = stored;
                     }
@@ -1379,7 +1381,7 @@ public static partial class Oracle
                 _pairing.Context = $"the change at the same coordinates at {site}";
                 foreach (var stored in pl.Changes)
                 {
-                    if (_pairing.Product.BlurredCoordinates.ContainsKey(stored.Envelope.Coordinates))
+                    if (_pairing.Product.BlurredCoordinates.ContainsKey(stored.Envelope.Coordinates) || IsForged(stored.Envelope.Coordinates.Sequence.Value))
                     {
                         continue;
                     }
