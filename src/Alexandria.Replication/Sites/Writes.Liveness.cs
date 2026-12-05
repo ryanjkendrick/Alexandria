@@ -86,8 +86,9 @@ public sealed class DeleteWrite(SiteEnvironment environment, Func<RunningTime> r
     /// What a project's delete records (P-6): the applied watermark of every stream this site keeps
     /// a cursor for, its own retired incarnations among them (I-7), and for its own stream the
     /// sequence the delete's change is about to take; then the membership coordinates of the
-    /// project's live content, as this site sees it, that no watermark covers. A watermark of zero
-    /// is none, and is left out.
+    /// project's live content, as this site sees it, that no watermark covers. A record names every
+    /// incarnation the site keeps a cursor for, one at zero included: a record is one thing and has
+    /// one form, though a watermark it does not name is zero (decision 61, the fuzzer's l53).
     /// </summary>
     private async Task<ProjectDeletePayload> ProjectRecord(StampedWriter writer, CancellationToken cancellationToken)
     {
@@ -95,7 +96,7 @@ public sealed class DeleteWrite(SiteEnvironment environment, Func<RunningTime> r
         var watermarks = new Dictionary<OriginStream, Sequence> { [own.Stream] = own.Sequence };
         foreach (var cursor in await writer.Data.Cursors(cancellationToken))
         {
-            if (cursor.Stream != own.Stream && cursor.AppliedWatermark > Sequence.Zero)
+            if (cursor.Stream != own.Stream)
             {
                 watermarks[cursor.Stream] = cursor.AppliedWatermark;
             }
