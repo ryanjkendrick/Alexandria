@@ -291,6 +291,7 @@ internal sealed partial class SiteLogic
         {
             ReadOnly = mode == SiteMode.Stopped
                 ? ReadOnlyReason.Stopped
+                : Store.AdoptionRefused ? ReadOnlyReason.Maintenance // decision 61: a load whose adoption was refused is read-only in maintenance, of either refusal.
                 : Store.Incarnation is null ? null : ReadOnlyRefusal(false)?.ReadOnlyReason,
             LastHlc = Store.LastHlc,
             Incarnations = new ValueList<KnownIncarnation>(Entries().Select(e => new KnownIncarnation(e.Site, e.Incarnation, e.IsCurrent) { AdoptionHlc = e.Hlc, Fence = e.Fence })),
@@ -299,14 +300,16 @@ internal sealed partial class SiteLogic
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,
                 r.Awaiting ? BufferReason.AwaitingGeneration : r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
-                r.StoredAt,
-                r.StoredRunTime)
+                r.WaitingSinceAt ?? r.StoredAt, // D-10: the time the bound runs from, the receipt or the start of a wait for a missing dependency.
+                r.WaitingSince ?? r.StoredRunTime)
             {
                 MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
-            HighWaterMark = Store.HwmUnknown ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark), // I-6: while the mark is pending, nothing; the mark once captured.
+            // I-6: while the mark is pending, nothing; the mark once captured. Decision 61: a mark is captured at an adoption, so a load whose adoption was refused shows none
+            // (the backup's is the old instance's).
+            HighWaterMark = Store.HwmUnknown || Store.AdoptionRefused ? ValueMap<OriginStream, Sequence>.Empty : new ValueMap<OriginStream, Sequence>(Store.HighWaterMark),
         };
     }
 

@@ -70,6 +70,9 @@ internal sealed class DirectSite : IAsyncDisposable
 
     public static async Task<DirectSite> Create() => await Create(SiteA, "A", machine: 1, configure: null);
 
+    /// <summary>One site on a machine of its own, not initialised, registering no one: with <see cref="Create()"/>, two sites that never met.</summary>
+    public static async Task<DirectSite> Create(SiteId site, string name, int machine) => await Create(site, name, machine, configure: null);
+
     /// <summary>
     /// Two sites as a world starts: A initialised and registering B, B seeded from A and open, each
     /// on a machine of its own whose clocks the test moves together; <paramref name="configure"/>

@@ -46,6 +46,21 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             : throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
     }
 
+    /// <summary>
+    /// For the model's own tests only, never the fuzzer's or the specification's: sets the last HLC that a backup of the reference model holds to the largest logical counter
+    /// of the millisecond <paramref name="at"/>, as a change forged at that counter leaves it, so that the adoption of a restore from it cannot stamp (T-5; P0-17, round
+    /// thirteen, l62). No step of the contract can stamp so many times in one millisecond, and the contract's forgery kinds hold none at that counter.
+    /// </summary>
+    public static void SetLastHlcAtLargestCounter(DatabaseSnapshot backup, DateTimeOffset at)
+    {
+        ArgumentNullException.ThrowIfNull(backup);
+        var store = backup is ReferenceSnapshot reference
+            ? StoreOf(reference.Copy)
+            : throw new ArgumentException("The snapshot was not taken by this provider.", nameof(backup));
+        var last = store.LastHlc ?? throw new InvalidOperationException("The backup holds no HLC.");
+        store.LastHlc = new Hlc(at.ToUnixTimeMilliseconds(), uint.MaxValue, last.Site, last.Incarnation);
+    }
+
     private static ReferenceDatabase Open(ReferenceStore store)
     {
         var key = "reference-" + Interlocked.Increment(ref s_last).ToString(CultureInfo.InvariantCulture);
@@ -133,6 +148,9 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
     public RunningTime? WaitingSince { get; set; }
 
+    /// <summary>D-10: the wall-clock time at <see cref="WaitingSince"/>; a buffered change shows the two as the time its bound runs from.</summary>
+    public DateTimeOffset? WaitingSinceAt { get; set; }
+
     /// <summary>K-2, D-10, decision 56 (144): when, in running time, a received change was applied: what a decision ages from its application ages from this.</summary>
     public RunningTime? AppliedRunTime { get; set; }
 
@@ -144,6 +162,7 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,
+        WaitingSinceAt = WaitingSinceAt,
         AppliedRunTime = AppliedRunTime,
     };
 }
@@ -151,8 +170,12 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
 /// <summary>X-6, K-3: what a site recorded when it removed a revision, version or attachment row with its page or document: the entity it belonged to and, for a revision or version, the stub fields.</summary>
 internal sealed record RemovedRow(EntityId Id, EntityRef Owner, RevisionStub? Stub);
 
-/// <summary>P0-11: an adoption refused as uncorroborated (T-5) is attempted again when the restore is completed, with what it was given the first time.</summary>
-internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore);
+/// <summary>
+/// P0-11: an adoption refused (T-5: uncorroborated, or a logical counter that cannot stamp) is attempted again when the restore is completed, with what the load
+/// had and the peer's answer to the call made at that completion (decision 61); the answer of the last attempt is kept for a completion that has no link to ask.
+/// <paramref name="Deregistered"/>: a call of the load or of a refused attempt met the refusal as deregistered; K-4 fences the instance by it from the moment it opens.
+/// </summary>
+internal sealed record PendingAdoption(PeerAnswer? Peer, Hlc? LastLoaded, bool Seeded, SiteId? Exporter, RestoreBackup? Restore, bool Deregistered = false);
 
 /// <summary>D-5: a change turned away at admission as above a fence, with the entity it concerned.</summary>
 internal sealed record AdmissionRejection(ChangeRef Change, EntityRef Entity);
@@ -283,7 +306,10 @@ internal sealed class ReferenceStore
     /// <summary>T-5: the last HLC this site itself stamped. A received change raises LastHlc and is no evidence for the guard, so the guard's first reference is this one.</summary>
     public Hlc? LastStamped { get; set; }
 
-    /// <summary>I-9, T-5: a load whose adoption was refused as uncorroborated: completing it answers as the refused load did.</summary>
+    /// <summary>
+    /// I-9, T-5: a load whose adoption was refused, as uncorroborated or because the counter cannot stamp: read-only in maintenance, no mark shown, no incarnation
+    /// reported, and completing it answers as the refused load did while the adoption is still refused (decision 61).
+    /// </summary>
     public bool AdoptionRefused { get; set; }
 
     public BootId? GuardBoot { get; set; }

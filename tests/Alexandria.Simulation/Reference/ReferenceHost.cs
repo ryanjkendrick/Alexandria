@@ -362,17 +362,29 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).EnableReplication(answer), storesWhen: StoresStep);
     }
 
-    /// <summary>The link a restore or an enable was given, which its completion uses to ask a peer the site holds no row for (decision 58, K-4).</summary>
+    /// <summary>
+    /// The link a restore, an enable or a seed load was given, which its completion uses to ask a peer the site holds no row for (decision 58, K-4), or to ask the peer
+    /// again where the adoption was refused (decision 61).
+    /// </summary>
     private IPeerChannel? _pointedAt;
 
     /// <summary>
     /// Step 5. K-4, decisions 58 and 59 (c146): a restoring site that holds no row for the peer its restore was pointed at asks that peer, over the link the restore was
-    /// given, while its mark is pending, and takes its mark from the answer. A site with a peer row takes it from what that peer answered in an exchange.
+    /// given, while its mark is pending, and takes its mark from the answer. I-6, decision 61 (the shapes link-reg): the peer answers at a completion or in an exchange,
+    /// whichever comes first, whether or not the restore holds a row for it, so a site that holds a row for that peer asks it at a completion too.
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
         PeerAnswer? asked = null;
-        if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.RestorePeer is { } pointed && !l.Store.Peers.ContainsKey(pointed)))
+        var askedAgain = false;
+        var deregistered = false;
+        if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
+        {
+            // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
+            (asked, deregistered) = await CallIncarnations(refusedLink);
+            askedAgain = true;
+        }
+        else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
         {
             (asked, _) = await CallIncarnations(link);
         }
@@ -380,6 +392,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         return await Transact(
             l =>
             {
+                if (askedAgain)
+                {
+                    return l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered);
+                }
+
                 if (asked is not null)
                 {
                     l.Store.RestorePeerHeads = asked.Entries.ToDictionary(e => e.Stream, e => e.Head);
@@ -400,6 +417,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         StartService();
         var payload = SeedPayload.FromFile(seed);
         var (answer, deregistered) = await CallIncarnations(peer);
+        _pointedAt = peer; // decision 61: a load whose adoption is refused asks its exporter again at each completion.
         return await Transact(l => l.LoadSeed(payload, answer, deregistered), storesWhen: StoresStep);
     }
 

@@ -74,15 +74,16 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// K-4, decision 59 (c146): the heads of the peers whose answer a pending mark is taken from: each peer row's that has answered since, and, at a site that holds no row for
-    /// the peer its restore was pointed at, that peer's once it has answered an exchange.
+    /// K-4, decision 59 (c146): the heads of the peers whose answer a pending mark is taken from: each peer row's that has answered since, and the answer of the peer the
+    /// restore was pointed at, once it has answered an exchange (at a site that holds no row for it) or the call of a completion (decision 61: whether or not the site
+    /// holds a row for it, I-6).
     /// </summary>
     private List<KeyValuePair<OriginStream, Sequence>>? AnsweredHeads()
     {
         var peers = Store.Peers.Values.Where(p => p.Status != PeerStatus.Deregistered && p.LastReachedRun is not null).ToList();
         var answered = peers.SelectMany(p => p.ReportedHeads).ToList();
         var any = peers.Count != 0;
-        if (Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed) && Store.RestorePeerHeads is { } heads)
+        if (Store.RestorePeer is { } pointed && !(Store.Peers.TryGetValue(pointed, out var row) && row.Status == PeerStatus.Deregistered) && Store.RestorePeerHeads is { } heads)
         {
             answered.AddRange(heads);
             any = true;
@@ -143,13 +144,18 @@ internal sealed partial class SiteLogic
         var withoutPeer = !accepted && !seeded && LeftWithNoPeer();
         if (!accepted && !withoutPeer)
         {
-            Store.AdoptionRefused = true;
-            Store.Mode = SiteMode.Maintenance;
-            Store.RestoreStep = null;
-            return new RestoreReport(Context.Instance, RestoreStep.Replaying)
-            {
-                Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated },
-            };
+            return RefuseAdoption(ReadOnlyReason.ClockUncorroborated);
+        }
+
+        // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
+        // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
+        // of an adoption refused as uncorroborated; it is attempted again at each completion.
+        var stampAbove = new[] { Store.LastHlc, lastLoaded }
+            .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
+            .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
+        if (stampAbove.IsLogicalCounterExhausted && stampAbove.PhysicalMilliseconds >= WallMilliseconds)
+        {
+            return RefuseAdoption(ReadOnlyReason.LogicalCounterExhausted);
         }
 
         Store.AdoptionRefused = false;
@@ -255,6 +261,21 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// T-5, I-9: an adoption refused: the instance stays loaded and not adopted, in maintenance, having merged and written nothing; the restore reports the replay with the
+    /// refusal and no incarnation (ruled in P0-11 for a time uncorroborated; decision 61, l62, for a logical counter that cannot stamp).
+    /// </summary>
+    private RestoreReport RefuseAdoption(ReadOnlyReason reason)
+    {
+        Store.AdoptionRefused = true;
+        Store.Mode = SiteMode.Maintenance;
+        Store.RestoreStep = null;
+        return new RestoreReport(Context.Instance, RestoreStep.Replaying)
+        {
+            Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = reason },
+        };
+    }
+
+    /// <summary>
     /// Loads a seed on an empty store and adopts (I-1, I-6, I-9). The exporter is registered as an enabled peer,
     /// in the adoption, with the audit event any registration writes. A seed whose exporter is out of reach
     /// still adopts and opens: it lacks only what replication brings.
@@ -311,7 +332,7 @@ internal sealed partial class SiteLogic
         var refused = Adopt(peer, NewestOf(seed), true, seed.Exporter);
         if (refused is not null)
         {
-            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null);
+            Store.PendingAdoption = new PendingAdoption(peer, NewestOf(seed), true, seed.Exporter, null, refusedAsDeregistered); // K-4: kept for the attempt that adopts.
         }
 
         Store.DeregisteredByPeer |= refused is null && refusedAsDeregistered; // K-4: fenced by the refusal from the moment it opens.
@@ -345,7 +366,7 @@ internal sealed partial class SiteLogic
         var refused = Adopt(peer, lastLoaded, false, null);
         if (refused is not null)
         {
-            Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore);
+            Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore, refusedAsDeregistered); // K-4: kept for the attempt that adopts.
             return refused;
         }
 
@@ -355,7 +376,7 @@ internal sealed partial class SiteLogic
 
         if (!restore.Rejoin)
         {
-            // I-6, I-7: an isolated restore asks no peer and captures no high-water mark; it opens isolated, also when completed.
+            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; it opens isolated, also when completed.
             Store.HighWaterMark.Clear();
             Store.HwmUnknown = false;
             Store.IsolatedRestore = true;
@@ -452,10 +473,11 @@ internal sealed partial class SiteLogic
     /// learned during its replay that its incarnation is retired does not open: it stays at the replay,
     /// refused as read-only because its incarnation is retired.
     /// </summary>
-    public RestoreReport CompleteRestore()
+    public RestoreReport CompleteRestore(bool askedAgain = false, PeerAnswer? answer = null, bool refusedAsDeregistered = false)
     {
+        // Decision 61: an instance that has adopted no incarnation, refused at the pruned-history check or at its adoption, reports none.
         RestoreReport Report(RestoreStep step, Refusal? refusal = null) =>
-            new(Context.Instance, step) { Incarnation = Store.NotAdopted ? null : Store.Incarnation, Refusal = refusal };
+            new(Context.Instance, step) { Incarnation = Store.NotAdopted || Store.AdoptionRefused ? null : Store.Incarnation, Refusal = refusal };
 
         if (Store.Mode != SiteMode.Maintenance)
         {
@@ -465,12 +487,26 @@ internal sealed partial class SiteLogic
         if (Store.AdoptionRefused)
         {
             // A load that was refused as uncorroborated and not adopted: completing it attempts the adoption again with what it was given,
-            // and answers as the refused load did while the time is still not corroborated (ruled in P0-11).
-            if (Store.PendingAdoption is not { } pending || Adopt(pending.Peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is not null)
+            // and answers as the refused load did while the time is still not corroborated (ruled in P0-11). Decision 61 (l62): the same for an adoption
+            // that could not stamp, refused again while the counter still cannot stamp, with the refusal of this attempt. Decision 61: each completion asks
+            // the peer again, since I-6 merges what the peer reports before adopting and an old answer may lack a later incarnation.
+            if (Store.PendingAdoption is not { } pending)
             {
                 return Report(RestoreStep.Replaying, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.ClockUncorroborated });
             }
 
+            var peer = askedAgain ? answer : pending.Peer;
+            var deregistered = pending.Deregistered || (askedAgain && refusedAsDeregistered);
+            if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
+            {
+                Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
+                return Report(RestoreStep.Replaying, again.Refusal);
+            }
+
+            // K-4: a load whose incarnation call met the refusal as deregistered, at the load or at a refused attempt, is fenced by it from the moment it opens; an
+            // answer of another kind at the attempt that adopts ends the alert and lifts nothing.
+            Store.DeregisteredByPeer |= deregistered;
+            Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || deregistered;
             Store.PendingAdoption = null;
             if (pending.Restore is { Rejoin: false })
             {

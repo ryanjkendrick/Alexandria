@@ -420,12 +420,15 @@ internal sealed class Receiver
             var missing = verdict.MissingDependencies;
             if (reason != entry.Reason || !missing.Equals(entry.MissingDependencies))
             {
-                // A change released from skew deferral or from unknown buffering that waits on for
-                // another reason has waited for that reason only from now: time buffered for skew or
-                // as unknown never counts towards lost history (D-10). Otherwise the time it was
-                // first buffered stays.
+                // A change released from skew deferral or from unknown buffering that begins to wait
+                // for a missing dependency has waited for that only from now: the bound of lost
+                // history runs from when it began to wait for that, and time buffered for skew or as
+                // unknown never counts towards it (D-10). A change that passes from one of those two
+                // reasons to the other, or to any other, has no bound to restart: the time it was
+                // first buffered stays, as it does for every other change of reason (decision 61,
+                // the fuzzer's l20).
                 var updated = entry with { Reason = reason, MissingDependencies = missing };
-                if (entry.Reason is BufferReason.ClockSkew or BufferReason.UnknownOperation)
+                if (reason == BufferReason.MissingDependencies && entry.Reason is BufferReason.ClockSkew or BufferReason.UnknownOperation)
                 {
                     updated = updated with { ReceivedAt = _now, BufferedRunTime = _runTime };
                 }
