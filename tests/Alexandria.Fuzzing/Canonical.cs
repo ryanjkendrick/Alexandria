@@ -148,14 +148,34 @@ public sealed class Pairing
     }
 
     /// <summary>Pairs the identifiers found at the same places of two values of the same shape.</summary>
-    /// <summary>The identifier an item of a list stands for: itself, or the entity or change it refers to.</summary>
-    private static Guid? Identifier(object? item) => item switch
+    /// <summary>Whether an item holds identifiers and every one is named already in this world (to a depth of three).</summary>
+    private static bool AllNamed(object? item, Names names)
     {
-        null => null,
-        EntityRef e => e.Id.Value,
-        ChangeRef c => c.Id.Value,
-        _ => Canon.GuidOf(item),
-    };
+        var any = false;
+        bool Visit(object? value, int depth)
+        {
+            if (value is null || depth > 3)
+            {
+                return true;
+            }
+
+            if (Canon.GuidOf(value) is { } id)
+            {
+                any = true;
+                return names.TryGet(id, out _);
+            }
+
+            var type = value.GetType();
+            if (value is string || type.IsPrimitive || type.IsEnum || value is System.Collections.IEnumerable)
+            {
+                return true;
+            }
+
+            return Canon.Properties(type).All(p => Visit(p.GetValue(value), depth + 1));
+        }
+
+        return Visit(item, 0) && any;
+    }
 
     public void Walk(object? product, object? model, int depth = 0)
     {
@@ -193,7 +213,7 @@ public sealed class Pairing
                     // already teaches the pairing nothing, and a list whose order the contract leaves open (the
                     // generations a collection run removed, seed 60) holds them in each world's own order. The
                     // order, where the contract fixes it, is compared in the canonical form.
-                    if (Identifier(pl[i]) is { } pi && Identifier(ml[i]) is { } mi && Product.TryGet(pi, out _) && Model.TryGet(mi, out _))
+                    if (AllNamed(pl[i], Product) && AllNamed(ml[i], Model))
                     {
                         continue;
                     }
