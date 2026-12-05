@@ -434,17 +434,18 @@ public static partial class Oracle
                 await PairExpunge(step, p, m!);
                 await PairOutcomes(p, m!);
                 await PairObservations();
+                await CompareWorlds(step, p, m!);
 
                 // R4 of the review: once what is benign by construction is left out, a conflict of the pairing is a
-                // finding: the first pairing wins and a wrong one renames every later line.
+                // finding: the first pairing wins and a wrong one renames every later line. It is reported after the
+                // step's comparisons, so that where the worlds differ at the step the difference comes first and the
+                // conflict, which a difference of what each world wrote brings with it, after it.
                 if (_pairing.ConflictCount > _conflictsSeen)
                 {
                     Add(new Finding("pairing", "an identifier met where it was paired otherwise", step.Id,
                         string.Join(Environment.NewLine, _pairing.Conflicts.Skip(_conflictsSeen).Take(12))));
                     _conflictsSeen = _pairing.ConflictCount;
                 }
-
-                await CompareWorlds(step, p, m!);
             }
 
             if (options.Trace)

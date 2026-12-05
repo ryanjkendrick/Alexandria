@@ -23,7 +23,7 @@ T2-two-stamps-share-an-hlc | ProductAgainstModel | fixed | [product-model] | T-3
 I2-fence-not-raised-to-the-received-sequence | ProductAgainstModel | fixed | [product-model] | I-3, I-5: a fence is not raised to this site's received sequence for the incarnation
 R2-a-replay-counted-as-applied | ProductAgainstModel | fixed | [product-model] | D-7, R-1: a change arriving again, already seen by its identifier, is recorded applied, not replayed
 P2-keys-compared-without-normalising | ProductAgainstModel | fixed | [product-model] | P-3: a project's key is stored as requested, not in its lower-case form
-D2-an-update-before-its-row-is-not-held | ProductAgainstModel | fixed | [exception] product threw | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
+D2-an-update-before-its-row-is-not-held | ProductAgainstModel | fixed | [product-model] | D-1 (decision 47): a change to a row the receiver does not hold is not held for the row
 # X2-quoted-text-kept-when-the-root-is-purged: withdrawn (decision 54). It changed how a message is stored when it arrives after its cited source's page was purged, but such a message has that page in its purge scope and is stored as a stub, and a local write citing a purged page is refused as purged, so no history can reach the line it changed. X and X3 stand for the family.
 X3-a-received-stub-moves-the-clock | ProductAgainstModel | fixed | [product-model] | X-2, T-3: a stub received is not a no-op for the clock: it moves the receiver's HLC
 G2-the-inactive-configuration-ranks-higher | ProductAgainstModel | fixed | [product-model] | P-8: a generation of another configuration ranks above the active one's
