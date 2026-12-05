@@ -74,7 +74,10 @@ public sealed class RunReport
     /// <summary>The step after which product and model were no longer compared, and why (a race whose schedules differ, or a first disagreement).</summary>
     public string? CrossStopped { get; set; }
 
+    /// <summary>Exchanges whose stream order differs between the worlds by construction (R5's one exception), and the lines that hides.</summary>
     public int OrderOpenExchanges { get; set; }
+
+    public int OrderOpenLines { get; set; }
 
     public TimeSpan Elapsed { get; set; }
 
@@ -91,6 +94,11 @@ public sealed class RunReport
         else if (StepsCompared > 0)
         {
             text.Append("; compared to the end");
+        }
+
+        if (OrderOpenExchanges > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"; {OrderOpenExchanges} exchange(s) of an order open by construction hid {OrderOpenLines} line(s)");
         }
 
         if (RacesReplayed > 0)
@@ -179,7 +187,7 @@ public static partial class Oracle
     private sealed partial class Lockstep(WorldRun product, WorldRun? model, OracleOptions options, RunReport report)
     {
         private readonly Pairing _pairing = new();
-        private readonly HashSet<string> _orderOpen = new(StringComparer.Ordinal);
+        private readonly HashSet<Guid> _orderOpen = [];
         private readonly Dictionary<(string World, SiteRef Site), ValueList<BufferEntry>> _buffers = [];
         private bool _cross = model is not null;
         private Coordinates? _initialisedAt;
@@ -1306,6 +1314,7 @@ public static partial class Oracle
                 return;
             }
 
+            FindOpenExchanges(p.Outcome, m.Outcome);
             if (p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr)
             {
                 // Each implementation yields at its own transactions, so one seed schedules the two differently; the
@@ -1317,6 +1326,8 @@ public static partial class Oracle
             {
                 CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
             }
+
+            _openExchanges.Clear();
 
             // What every instance holds and says.
             foreach (var site in product.Sim.Sites.Union(model!.Sim.Sites))
@@ -1424,7 +1435,13 @@ public static partial class Oracle
             [.. log.Changes.Select(c =>
             {
                 var id = Canon.Render(c.Envelope.Id, names);
-                var disposition = _orderOpen.Contains(id) ? "(order open)" : Canon.Render(c.Disposition, names);
+                var open = _orderOpen.Contains(c.Envelope.Id.Value);
+                if (open && names == _pairing.Product)
+                {
+                    report.OrderOpenLines++;
+                }
+
+                var disposition = open ? "(order open)" : Canon.Render(c.Disposition, names);
                 var e = c.Envelope;
                 if (e.Hlc.PhysicalMilliseconds == names.BuildMilliseconds)
                 {
@@ -1457,11 +1474,13 @@ public static partial class Oracle
         }
 
         /// <summary>
-        /// An outcome as compared. An exchange that delivered more than one stream is compared on its
-        /// result, its fences, the chunk sets and which changes it brought, not on what became of each:
-        /// the puller chooses the order across streams (Semantics.cs), and with it whether a register's
-        /// writes arrive as applied or superseded, or a change waits in the buffer for a moment. The trace
-        /// (<paramref name="full"/>) shows every change with what became of it, in the order of application.
+        /// An outcome as compared. An exchange is compared on what became of every change it brought, whatever
+        /// the streams it delivered (R5 of the review): since decision 58 a puller takes the streams in ascending
+        /// order of site identifier, then of incarnation identifier (I-7), so the order is fixed, and where the
+        /// test chooses it, both worlds are given the same. The one exception is an exchange in which the two
+        /// worlds' orders differ by construction (<see cref="FindOpenExchanges"/>); it is compared on its result,
+        /// its fences, the chunk sets and which changes it brought. The trace (<paramref name="full"/>) shows
+        /// every change with what became of it, in the order of application.
         /// </summary>
         private List<string> OutcomeLines(object? outcome, Names names, bool full = false)
         {
@@ -1478,9 +1497,8 @@ public static partial class Oracle
                         .Concat(OutcomeLines(r.First, names, full).Select(l => "first " + l))
                         .Concat(OutcomeLines(r.Second, names, full).Select(l => "second " + l)))];
                 case DeliveryReport report:
-                    var streams = report.Delivered.Concat(report.FromBuffer).Select(d => d.Change.Coordinates.Stream).Distinct().Count();
                     var head = $"exchange {report.Puller}<-{report.Responder} {report.Result} fenced {report.ResponderFenced}/{report.PullerFenced} chunks {Canon.Render(report.ChunkSetsObtained, names)}";
-                    if (streams <= 1 || full)
+                    if (full || !_openExchanges.Contains(report))
                     {
                         return [head, .. report.Delivered.Select(d => "delivered " + Canon.Render(d, names)), .. report.FromBuffer.Select(d => "released " + Canon.Render(d, names))];
                     }
@@ -1492,16 +1510,84 @@ public static partial class Oracle
             }
         }
 
+        /// <summary>The exchanges of the step being compared whose stream order differs between the worlds by construction.</summary>
+        private readonly HashSet<DeliveryReport> _openExchanges = new(ReferenceEqualityComparer.Instance);
+
+        private static IEnumerable<DeliveryReport> Deliveries(object? outcome) => outcome switch
+        {
+            DeliveryReport report => [report],
+            ValueList<DeliveryReport> reports => reports,
+            ConvergeOutcome converge => converge.Outcomes.SelectMany(Deliveries),
+            RaceOutcome race => race.Runs.SelectMany(r => Deliveries(r.First).Concat(Deliveries(r.Second))),
+            _ => [],
+        };
+
+        /// <summary>
+        /// R5's exception, as narrow as the case: an exchange that delivered two or more incarnations of one site
+        /// whose order, by each world's own identifiers, differs between the worlds once paired. Each world mints
+        /// its own incarnation identifiers as UUID v7 from its own seeded source, so two incarnations of one site
+        /// minted in the same millisecond are ordered by random bits, each world's own: only then, and only where
+        /// the two identifiers of one world share their millisecond, is the order not the same by construction.
+        /// </summary>
+        private void FindOpenExchanges(object? productOutcome, object? modelOutcome)
+        {
+            _openExchanges.Clear();
+            var p = Deliveries(productOutcome).ToList();
+            var m = Deliveries(modelOutcome).ToList();
+            if (p.Count != m.Count)
+            {
+                return;
+            }
+
+            for (var i = 0; i < p.Count; i++)
+            {
+                if (OrderDiffersByConstruction(p[i], m[i]))
+                {
+                    _openExchanges.Add(p[i]);
+                    _openExchanges.Add(m[i]);
+                }
+            }
+        }
+
+        private bool OrderDiffersByConstruction(DeliveryReport product, DeliveryReport model)
+        {
+            static List<(Guid Site, Guid Incarnation)> Streams(DeliveryReport report) =>
+                [.. report.Delivered.Concat(report.FromBuffer).Select(d => (d.Change.Coordinates.Origin.Value, d.Change.Coordinates.Incarnation.Value)).Distinct()];
+            static string Millisecond(Guid id) => id.ToString("N")[..12];
+            var ps = Streams(product);
+            var ms = Streams(model);
+            foreach (var site in ps.Select(s => s.Site).Distinct())
+            {
+                var pi = ps.Where(s => s.Site == site).Select(s => s.Incarnation).OrderBy(g => g.ToString("D"), StringComparer.Ordinal).ToList();
+                var mi = ms.Where(s => s.Site == site).Select(s => s.Incarnation).OrderBy(g => g.ToString("D"), StringComparer.Ordinal).ToList();
+                if (pi.Count < 2 || pi.Count != mi.Count)
+                {
+                    continue;
+                }
+
+                var pn = pi.Select(_pairing.Product.Of).ToList();
+                var mn = mi.Select(_pairing.Model.Of).ToList();
+                var sameMillisecond = pi.Select(Millisecond).Distinct().Count() < pi.Count || mi.Select(Millisecond).Distinct().Count() < mi.Count;
+                if (!pn.SequenceEqual(mn) && sameMillisecond)
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         private void report_OrderOpen(DeliveryReport delivery, Names names)
         {
             if (names == _pairing.Product)
             {
                 report.OrderOpenExchanges++;
+                report.OrderOpenLines += delivery.Delivered.Count + delivery.FromBuffer.Count;
             }
 
             foreach (var change in delivery.Delivered.Concat(delivery.FromBuffer))
             {
-                _orderOpen.Add(Canon.Render(change.Change.Id, names));
+                _orderOpen.Add(change.Change.Id.Value);
             }
         }
 
