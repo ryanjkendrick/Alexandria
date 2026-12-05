@@ -565,7 +565,10 @@ public sealed partial class SiteService
 
             if (fell)
             {
+                // Flushed, so that the pruned-history check later in the handshake, which reads the
+                // state and may put it back whole, keeps the lowered mark.
                 await writer.Put(state with { HighWaterMark = new ValueMap<OriginStream, Sequence>(mark) }, cancellationToken);
+                await writer.Flush(cancellationToken);
             }
         }
 
