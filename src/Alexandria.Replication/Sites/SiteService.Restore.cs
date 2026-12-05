@@ -330,6 +330,16 @@ public sealed partial class SiteService
                 return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = refusal });
             }
 
+            // K-4: a call refused as deregistered is kept as a refusal in an exchange is, so that the
+            // attempt that adopts opens fenced by it, the peer in reach or not, until an answer of
+            // another kind ends the alert and a completed exchange lifts the fence. Loaded and not
+            // adopted, the site shows neither yet. A seed holds no row for its exporter before it
+            // adopts, and keeps the refusal on its state meanwhile.
+            if (deregistered && !await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
+            {
+                state = WithoutPeerRowDeregistered(state);
+            }
+
             // Nothing replicated is written; the refusal is kept, so the open check can answer it.
             await writer.Put(state with { AdoptionRefusal = decision.Refusal }, cancellationToken);
             return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Loaded) { Refusal = refusal }, null);
@@ -425,10 +435,20 @@ public sealed partial class SiteService
         // K-4: a call refused as deregistered reached a peer that refuses this site; the load went on
         // as with a peer out of reach, and the site is fenced by the refusal from the moment it
         // opens, until the peer registers it again and an exchange with it completes. A site that holds
-        // no row for that peer keeps the refusal on its state, written with the state below.
-        if (deregistered && !await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
+        // no row for that peer keeps the refusal on its state, written with the state below. A refusal
+        // a seed's refused attempt kept on its state (its load's state holds none) moves to the
+        // exporter's row, registered above; a restore's is on its rows or state already.
+        var kept = isSeed && state.FencedAsDeregisteredWithoutPeerRow;
+        if (deregistered || kept)
         {
-            state = WithoutPeerRowDeregistered(state);
+            if (!await MarkDeregistered(writer, isSeed ? state.Exporter : null, cancellationToken))
+            {
+                state = WithoutPeerRowDeregistered(state);
+            }
+            else if (kept)
+            {
+                state = state with { FencedAsDeregisteredWithoutPeerRow = false, LastAnsweredDeregisteredWithoutPeerRow = false };
+            }
         }
 
         // What the peer says of the incarnations of every other site whose row the loaded rows hold

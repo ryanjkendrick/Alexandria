@@ -443,6 +443,95 @@ public sealed class FuzzerRound13Tests
         }
     }
 
+    // K-4 (the lead's ruling after the Model test of a refused adoption): a load whose incarnation
+    // call is refused as deregistered is fenced by the refusal from the moment it opens, until it is
+    // registered again and an exchange completes. An adoption refused after that call, as
+    // uncorroborated, does not undo it: a later attempt that adopts with the peer out of reach has
+    // had no answer of another kind, and opens fenced, with the alert. A deregisters B, two hours
+    // pass, and B, its operating system's flag off, is restored rejoining (with the operator's
+    // acknowledgement) or seeded from A, stopped; the adoption is refused. Where the refusal is met
+    // at a completion's own call instead of the load's (A out of reach at the load, in reach at that
+    // completion), it is kept the same way. Then, the flag on and A cut off, the completion adopts.
+    [Theory]
+    [InlineData("restore", "load")]
+    [InlineData("seed", "load")]
+    [InlineData("restore", "completion")]
+    [InlineData("seed", "completion")]
+    public async Task A_load_whose_call_was_refused_as_deregistered_is_fenced_when_a_later_attempt_adopts_with_the_peer_out_of_reach(string load, string refusedAt)
+    {
+        var spec = WorldSpec.TwoSites with { Sites = new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B") { OperatingSystemSynchronised = false }]) };
+        await using var w = await SpecWorld.TwoSites(_ => spec);
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        await w.Elapse(TimeSpan.FromHours(2));
+        var seed = load == "seed" ? await w.ExportSeed(w.A) : null;
+        if (refusedAt == "completion")
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var loaded = seed is null
+            ? await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true })
+            : await w.SeedFrom(seed, w.B, stop: true);
+        AssertSetup(loaded.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, "the adoption to be refused as uncorroborated");
+        var b2 = loaded.Instance;
+        if (refusedAt == "completion")
+        {
+            await w.Heal(w.A, b2);
+            var again = await w.Act(new CompleteRestore(b2));
+            AssertSetup(again.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, "the completion's adoption to be refused as uncorroborated");
+        }
+
+        await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(true));
+        await w.Cut(w.A, b2);
+
+        var completed = await w.Act(new CompleteRestore(b2));
+
+        Assert.Null(completed.Refusal);
+        Assert.NotNull(completed.Incarnation);
+        (await w.Act(new CreateProject(b2, w.Admin, "p9", "web"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(b2)).ReadOnly);
+        (await w.Report(b2)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+    }
+
+    // The same for a site that holds no row for the peer (decision 61, l59), which keeps the refusal
+    // on its state. A site with no peer adopts without corroboration, so its adoption is refused here
+    // as l62's is: B's last HLC takes the largest logical counter at the wall clock's millisecond. B,
+    // initialised apart from A, is backed up and restored rejoining, stopped, with the operator's
+    // acknowledgement; its call is refused as deregistered (at the load, or at a completion whose
+    // adoption is refused again, the load's call unanswered). Once the wall clock has passed that
+    // millisecond, a completion with the peer out of reach adopts: B opens fenced, with the alert.
+    [Theory]
+    [InlineData("load")]
+    [InlineData("completion")]
+    public async Task A_load_with_no_peer_row_whose_call_was_refused_as_deregistered_is_fenced_when_a_later_attempt_adopts(string refusedAt)
+    {
+        await using var b = await DirectSite.Create(DirectSite.SiteB, "B", machine: 2);
+        var admin = (await b.Site.Initialise(Cancel)).Administrator;
+        var incarnation = (await b.Read(r => r.Counter(default)))!.Incarnation!.Value;
+        await b.Store.Transactions.Run(new SetClock(new Hlc(DirectSite.Start.ToUnixTimeMilliseconds(), uint.MaxValue, DirectSite.SiteB, incarnation)), Cancel);
+        await using var restored = await b.Backup();
+        AssertSetup((await restored.Read(r => r.Peers(default))).Count == 0, "B to hold no peer row");
+        IPeerLink refusing = new Refusing(b.Clock, RefusalReason.Deregistered);
+
+        var progress = await restored.Site.RestoreBackup(
+            new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: true, StopBeforeReplay: true), refusedAt == "load" ? refusing : new NoAnswer(), Cancel);
+        AssertSetup(progress.Refusal == WriteRefusal.ReadOnlyBecause(ReadOnlyCause.LogicalCounterExhausted), "the adoption to be refused, its counter exhausted");
+        if (refusedAt == "completion")
+        {
+            var again = await restored.Site.CompleteRestore(refusing, Cancel);
+            AssertSetup(again.Refusal == WriteRefusal.ReadOnlyBecause(ReadOnlyCause.LogicalCounterExhausted), "the completion's adoption to be refused");
+        }
+
+        b.Clock.Advance(TimeSpan.FromMilliseconds(1));
+        var completed = await restored.Site.CompleteRestore(new NoAnswer(), Cancel);
+
+        Assert.Null(completed.Refusal);
+        Assert.Equal(ServiceMode.OpenDegraded, completed.Mode);
+        Assert.Equal(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.DeregisteredByPeer), (await restored.Site.CreateProject(admin, "p2", "ops", Cancel)).Refusal);
+        Assert.Contains((await restored.Site.ObserveReport(Cancel)).Alerts, x => x.Kind == SiteAlertKind.DeregisteredByPeer);
+    }
+
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
 
     private sealed class SetClock(Hlc hlc) : ISiteTransaction<bool>
@@ -456,6 +545,12 @@ public sealed class FuzzerRound13Tests
     private sealed class NoAnswer : IPeerLink
     {
         public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+    }
+
+    private sealed class Refusing(TimeProvider clock, RefusalReason reason) : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
+            Task.FromResult<byte[]?>(new RefusedAnswer(clock.GetUtcNow(), reason).ToBytes());
     }
 }
 
