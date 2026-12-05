@@ -123,6 +123,29 @@ public sealed class FuzzerRound13Tests
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
     }
 
+    // M1, c38 (I-7; decision 61): the mark an enable captures falls no lower either. B writes two
+    // projects that A does not pull, and is backed up; B is restored isolated, replacing, and opens
+    // isolated. Enabled, it takes its mark of B's old stream from what its loaded rows hold, above
+    // what A reports; at its next exchange with A the mark stays there, and B#2 opens.
+    [Fact]
+    public async Task Finding_M1_c38_an_enabled_restores_mark_does_not_fall_below_what_its_loaded_rows_hold()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var oldB = await w.CurrentStream(w.B);
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p2", "ops"));
+        await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p3", "web"));
+        var b2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = true })).Instance;
+        AssertSetup((await w.Act(new EnableReplication(b2) { StopBeforeReplay = true })).Step == RestoreStep.Adopted, "B#2 to be enabled");
+        var loaded = (await w.Replication(b2)).Cursors[oldB].Received;
+        AssertSetup((await w.Replication(w.A)).Cursors[oldB].Received < loaded, "A to hold less of B's old stream than B#2's loaded rows");
+
+        (await w.Handshake(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+
+        Assert.Equal(loaded, (await w.Replication(b2)).HighWaterMark[oldB]);
+        await w.CompleteAssertOpen(b2, w.A);
+    }
+
     // M1, n94 (I-7; decision 61): a stream of the site's own that the peer never received. A is
     // restored isolated, stopped, replacing, and A#2's adoption writes its first changes; A#2 is
     // backed up and restored, rejoining, stopped, replacing. A#3's loaded rows hold A#2's stream,
