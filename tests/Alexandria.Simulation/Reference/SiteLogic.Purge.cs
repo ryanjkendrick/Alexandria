@@ -527,9 +527,13 @@ internal sealed partial class SiteLogic
             return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
         }
 
-        if (!state.AuditDone && state.Stopped is not null && ReadOnlyRefusal() is not null)
+        if (!state.AuditDone && ReadOnlyRefusal() is { } refusing)
         {
-            state.AuditDone = true; // X-7: the site does not accept that write either; the purge rows record who expunged and why, and the expunge issued again is audited.
+            // X-7: the audit event is a write of its own, after the purges, so the site can begin to refuse writes between the last purge and it (round fourteen, F-R1b).
+            // Where the site does not accept that write, the expunge stops with the refusal that stopped it (the first one met) and writes no audit event: the purge rows
+            // record who expunged and why, and the expunge issued again is audited.
+            state.Stopped ??= refusing;
+            state.AuditDone = true;
         }
 
         if (!state.AuditDone)
@@ -577,7 +581,11 @@ internal sealed partial class SiteLogic
             state.AuditDone = true;
         }
 
-        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), state.Stopped, new ValueList<ChangeRef>(state.Changes)) { Hlc = state.Last };
+        // The contract (WriteOutcome.Hlc, round fourteen, F-R1a): a refused write shows no HLC, a stopped expunge included; each change it committed keeps its own on its ChangeRef.
+        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), state.Stopped, new ValueList<ChangeRef>(state.Changes))
+        {
+            Hlc = state.Stopped is null ? state.Last : null,
+        };
     }
 
     // ---- Conversations (X-8) -----------------------------------------------------------------------------------------
