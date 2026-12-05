@@ -21,7 +21,7 @@ public sealed partial class SiteService
     /// </summary>
     public async Task<SeedExport> ExportSeed(CancellationToken cancellationToken = default)
     {
-        var document = await _store.ReadConsistent(
+        var read = await _store.ReadConsistent(
             async reader =>
             {
                 var counter = await reader.Counter(cancellationToken);
@@ -38,29 +38,53 @@ public sealed partial class SiteService
                 cursors.AddRange((await reader.Cursors(cancellationToken))
                     .Where(c => c.Stream != own)
                     .Select(c => new StartingCursor(c.Stream, c.AppliedWatermark, c.AppliedCreatedAt)));
-                return (SeedDocument?)new SeedDocument
-                {
-                    Exporter = own.Site,
-                    ExporterIncarnation = own.Incarnation,
-                    ExportedAt = _environment.WallClock.GetUtcNow(),
-                    Clock = counter.LastHlc,
-                    StartingCursors = cursors,
-                    Rows = SeedRows.Of(await CarriedRows(reader, cancellationToken)),
-                };
+                var exportedAt = _environment.WallClock.GetUtcNow();
+                var rows = await reader.ReplicatedRows(cancellationToken);
+                return new SeedRead(own, exportedAt, counter.LastHlc, cursors, rows, await CarriedGenerations(reader, rows, cancellationToken));
             },
             cancellationToken);
-        return document is null ? new SeedExport(null, WriteRefusal.NotAdopted) : new SeedExport(document.ToBytes(), null);
+        if (read is null)
+        {
+            return new SeedExport(null, WriteRefusal.NotAdopted);
+        }
+
+        // The document is built once the read has ended (P0-19, part 3): sorting a million rows into their
+        // tables and checking that each has one is work in memory, and inside the read it held the
+        // snapshot open and left the connection idle in its transaction for most of the idle limit.
+        var document = new SeedDocument
+        {
+            Exporter = read.Own.Site,
+            ExporterIncarnation = read.Own.Incarnation,
+            ExportedAt = read.ExportedAt,
+            Clock = read.Clock,
+            StartingCursors = read.Cursors,
+            Rows = SeedRows.Of(read.Rows.Where(r => r switch
+            {
+                ChunkRow chunk => read.Carried.Contains(chunk.GenerationId),
+                EmbeddingRow vector => read.Carried.Contains(vector.GenerationId),
+                _ => true,
+            })),
+        };
+        return new SeedExport(document.ToBytes(), null);
     }
 
+    /// <summary>What a seed export reads in its one read transaction, from which the document is built after it.</summary>
+    private sealed record SeedRead(
+        OriginStream Own,
+        DateTimeOffset ExportedAt,
+        Hlc? Clock,
+        IReadOnlyList<StartingCursor> Cursors,
+        IReadOnlyList<ReplicatedRow> Rows,
+        IReadOnlySet<EntityId> Carried);
+
     /// <summary>
-    /// The replicated rows a seed carries: every one, but of derived rows only the chunks of the
-    /// lexically active generation of each current source that this site holds, and the vectors it
-    /// holds on them (G-6; the data model). Every generation row travels, kept until its source is
-    /// purged.
+    /// The generations whose derived rows a seed carries, of the rows read: of derived rows only the
+    /// chunks of the lexically active generation of each current source that this site holds, and the
+    /// vectors it holds on them, travel (G-6; the data model). Every generation row travels, kept until
+    /// its source is purged.
     /// </summary>
-    private static async Task<IReadOnlyList<ReplicatedRow>> CarriedRows(ISiteReader reader, CancellationToken cancellationToken)
+    private static async Task<IReadOnlySet<EntityId>> CarriedGenerations(ISiteReader reader, IReadOnlyList<ReplicatedRow> rows, CancellationToken cancellationToken)
     {
-        var rows = await reader.ReplicatedRows(cancellationToken);
         var reads = new ReaderReads(reader, cancellationToken);
         var configuration = await DerivedFacts.ActiveConfiguration(reads);
         var carried = new HashSet<EntityId>();
@@ -74,12 +98,7 @@ public sealed partial class SiteService
             }
         }
 
-        return [.. rows.Where(r => r switch
-        {
-            ChunkRow chunk => carried.Contains(chunk.GenerationId),
-            EmbeddingRow vector => carried.Contains(vector.GenerationId),
-            _ => true,
-        })];
+        return carried;
     }
 
     /// <summary>
@@ -115,6 +134,12 @@ public sealed partial class SiteService
                 throw new InvalidOperationException("A seed is loaded only into an empty database.");
             }
 
+            // The one transaction that asks for limits of its own (P0-19, part 3): a site being seeded
+            // holds no counter and no incarnation, so no other writer of it gets past its own checks
+            // (on PostgreSQL there is no counter row to lock yet, and the load takes no exclusion), and a
+            // seed of a large site takes minutes, with long gaps while the rows are taken in. The load
+            // stays all or nothing; the wait for a lock keeps its limit.
+            await writer.LiftStatementAndIdleLimits(cancellationToken);
             foreach (var row in seed.Rows.All())
             {
                 writer.Add(row);
@@ -150,11 +175,11 @@ public sealed partial class SiteService
             // K-2: the delete records and audit events the seed carried count as stored at the
             // import, on both clocks, whatever their own times say; and so do the messages it
             // carried redacted, which D-10 measures from their storing and which came with no
-            // change row.
-            foreach (var (kind, key) in SeedReceipts(seed))
-            {
-                await writer.Receive(new ReceiptRow { Kind = kind, Key = key, StoredAt = now, StoredRunTime = runTime }, cancellationToken);
-            }
+            // change row. The database was empty, so none is held already: each is inserted with no read
+            // before it, once (a receipt is kept once whatever asks for it again).
+            writer.AddReceipts(SeedReceipts(seed)
+                .Distinct()
+                .Select(r => new ReceiptRow { Kind = r.Kind, Key = r.Key, StoredAt = now, StoredRunTime = runTime }));
 
             foreach (var cursor in seed.StartingCursors)
             {

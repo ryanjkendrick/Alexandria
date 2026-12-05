@@ -6,5 +6,6 @@
 # The member is as the test prints it, for example
 #   Microsoft.EntityFrameworkCore.RelationalQueryableExtensions::ExecuteDeleteAsync<?>
 #   Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions::ExecuteSqlRaw
-# Nothing is excepted today: the site counter and the two buffer tables are site-local, which the
-# model itself says.
+# Bulk writes against the site counter and the two buffer tables need no line: those are site-local,
+# which the model itself says.
+Alexandria.Infrastructure | Alexandria.Infrastructure.Persistence.WriterLimits | Microsoft.EntityFrameworkCore.RelationalDatabaseFacadeExtensions::ExecuteSqlRawAsync | Three statements, sent by Lift and PutBack, that set the PostgreSQL session parameters statement_timeout and idle_in_transaction_session_timeout with set_config for the rest of the transaction (PutBack reads only the server's pg_settings view); they name no table of the site's model, so they change no replicated row.

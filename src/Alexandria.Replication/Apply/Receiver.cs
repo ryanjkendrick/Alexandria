@@ -162,13 +162,8 @@ internal sealed class Receiver
     public async Task<IReadOnlyList<ReceivedChange>> JudgeSkewAgain(OriginStream stream)
     {
         var left = new List<ReceivedChange>();
-        foreach (var entry in await Data.Buffer(Cancel))
+        foreach (var entry in await Data.BufferedOf(stream, BufferReason.ClockSkew, Cancel))
         {
-            if (entry.Stream != stream || entry.Reason != BufferReason.ClockSkew)
-            {
-                continue;
-            }
-
             if (await JudgeAgain(entry) is { } outcome)
             {
                 left.Add(outcome);
@@ -191,13 +186,8 @@ internal sealed class Receiver
     {
         var left = new List<ReceivedChange>();
         var passed = 0;
-        foreach (var entry in await Data.Buffer(Cancel))
+        foreach (var entry in await Data.BufferedOf(origin, BufferReason.ClockSkew, Cancel))
         {
-            if (entry.OriginSite != origin || entry.Reason != BufferReason.ClockSkew)
-            {
-                continue;
-            }
-
             passed++;
             if (await JudgeAgain(entry, skewAccepted: true) is { } outcome)
             {
@@ -235,7 +225,7 @@ internal sealed class Receiver
                 continue;
             }
 
-            foreach (var entry in (await Data.Buffer(Cancel)).Where(e => waiting.Contains(e.ChangeId)))
+            foreach (var entry in await Data.BufferedEntries(waiting, Cancel))
             {
                 if (await JudgeAgain(entry) is { } outcome)
                 {
