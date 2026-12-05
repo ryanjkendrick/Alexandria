@@ -1411,21 +1411,10 @@ public static class Oracle
                     var peer = world.Site(site.Name == "A" ? "B" : "A");
                     var waitingOnEachOther = peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
                         && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
-                    // Reported apart, not failed (round eleven, n101; not ruled yet): the mark asks for more of a
-                    // stream than the peer's current instance holds, and that instance was rebuilt from a seed this
-                    // site exported, so no exchange can ever bring the missing changes.
-                    var rebuiltFromOwnSeed = false;
-                    if (peer is not null && world.SeededFrom(peer) is { } exporter && exporter.Name == site.Name && await world.IsRunning(peer))
-                    {
-                        var held = (await world.Observe.Replication(peer)).Cursors;
-                        rebuiltFromOwnSeed = state.HighWaterMark.Any(m => !held.TryGetValue(m.Key, out var cursor) || cursor.Applied.Value < m.Value.Value);
-                    }
-
-                    if (!retired && !pruned && !waitingOnEachOther && rebuiltFromOwnSeed && world.Site(site.Name) == site)
-                    {
-                        (world == product ? report.Coverage : report.ModelCoverage).Count("Apart: a restore whose peer was rebuilt from its own seed");
-                    }
-                    else if (!retired && !pruned && !waitingOnEachOther && world.Site(site.Name) == site)
+                    // Round thirteen: a restore whose peer was rebuilt from a seed it exported (round eleven, n101) is
+                    // no longer counted apart. Decision 59 (I-6, I-7) lets its mark fall with what the peer's current
+                    // incarnation reports, so it completes like any other.
+                    if (!retired && !pruned && !waitingOnEachOther && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
