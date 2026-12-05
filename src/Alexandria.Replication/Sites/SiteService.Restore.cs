@@ -218,6 +218,40 @@ public sealed partial class SiteService
     private static SiteStateRow WithoutPeerRowDeregistered(SiteStateRow state) =>
         state with { FencedAsDeregisteredWithoutPeerRow = true, LastAnsweredDeregisteredWithoutPeerRow = true };
 
+    /// <summary>
+    /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
+    /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
+    /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
+    /// no fence, which only a completed exchange lifts. As in an exchange, it counts only as the
+    /// answer of the peer's current incarnation, here the one the answer reports current for the
+    /// peer, judged once the answer is merged. Returns the state to write.
+    /// </summary>
+    private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
+    {
+        if (call.Responder is not { } responder)
+        {
+            return state;
+        }
+
+        var reporter = call.Incarnations.FirstOrDefault(i => i.Site == responder && i.IsCurrent)?.Incarnation;
+        if (!await CreditedToCurrent(writer, responder, reporter, cancellationToken))
+        {
+            return state;
+        }
+
+        if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == responder) is { } row)
+        {
+            if (row.LastError == PeerError.Deregistered)
+            {
+                await writer.Put(row with { LastError = null }, cancellationToken);
+            }
+
+            return state;
+        }
+
+        return state with { LastAnsweredDeregisteredWithoutPeerRow = false };
+    }
+
     /// <summary>What the incarnation call brought: the peer's incarnations, and its wall clock beside this site's when it arrived.</summary>
     private sealed record IncarnationCall(IReadOnlyList<ReportedIncarnation> Incarnations, DateTimeOffset PeerWallClock, DateTimeOffset OwnWallClock)
     {
@@ -404,6 +438,7 @@ public sealed partial class SiteService
         if (call is not null)
         {
             await IncarnationMerge.Merge(new ApplyContext(writer, candidate, cancellationToken), self, reported.Where(i => i.Site != self));
+            state = await EndDeregisteredAlert(writer, call, state, cancellationToken);
         }
 
         // The high-water mark the replay drains to, captured now (step 4). A restore that rejoins

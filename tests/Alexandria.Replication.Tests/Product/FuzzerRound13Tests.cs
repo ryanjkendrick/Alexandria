@@ -276,8 +276,8 @@ public sealed class FuzzerRound13Tests
 
     // l59 (K-4; decision 61), where the fence of a site with no peer row is kept: on its state,
     // which a backup carries. A, with no row for B, is backed up; B deregisters it, and A, fenced by
-    // B's refusal, is backed up again. Restored isolated from the second backup, it asks B nothing
-    // and keeps the fence and the alert its loaded rows hold. Restored rejoining from the first,
+    // B's refusal, is backed up again. Restored isolated from the second backup, its incarnation call
+    // meets B's refusal still, and it keeps the fence and the alert its loaded rows hold. Restored rejoining from the first,
     // which holds no fence, while B still refuses it, its incarnation call meets the refusal: it
     // opens degraded, fenced. Once B registers A again, the rejoining instance's pull completes and
     // the fence lifts.
@@ -389,6 +389,58 @@ public sealed class FuzzerRound13Tests
         Assert.Equal(Sequence.Zero, (await w.Replication(a2)).HighWaterMark[oldB]);
         Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(a2))).Step);
         await w.ActAssertCommitted(new CreateProject(a2, w.Admin, "p2", "ops"));
+    }
+
+    // The fuzzer's shape fence-isolated (K-4; the lead's second addenda, contract step 1): a fence
+    // carried in a backup and restored isolated. A deregisters B, and B's pull is refused; B, fenced,
+    // is backed up. A registers B again, B's pull completes and lifts the fence, and B writes. B is
+    // restored from the fenced backup, isolated, replacing. The isolated restore makes the
+    // incarnation call too; with A in reach, A, which has registered B again, answers it: an answer
+    // of another kind, which ends the alert and lifts nothing, so the instance opens isolated fenced,
+    // with no alert. With A out of reach the restore takes no answer and keeps both. The same holds
+    // for a site that holds no row for its peer, the fence and the alert kept on its state (decision
+    // 61, l59): in a world whose sites did not register each other that site is A, and the roles swap.
+    [Theory]
+    [InlineData(true, true)]
+    [InlineData(true, false)]
+    [InlineData(false, true)]
+    [InlineData(false, false)]
+    public async Task Shape_fence_isolated_an_answered_isolated_restore_ends_the_alert_and_keeps_the_fence(bool registered, bool peerInReach)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = registered });
+        var (site, peer) = registered ? (w.B, w.A) : (w.A, w.B);
+        if (registered)
+        {
+            await w.Settle();
+        }
+
+        await w.ActAssertCommitted(new ConfigurePeer(peer, w.Admin, site, PeerAction.Deregister));
+        (await w.Pull(site, peer)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        AssertSetup((await w.Replication(site)).Peers.Count == (registered ? 1 : 0), "the fenced site's peer rows to be as the world was set up");
+        (await w.Report(site)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        var fenced = await w.TakeBackup(site);
+        await w.ActAssertCommitted(new ConfigurePeer(peer, w.Admin, site, PeerAction.Register));
+        (await w.Pull(site, peer)).AssertExchange(ExchangeResult.Completed);
+        await w.ActAssertCommitted(new CreateProject(site, w.Admin, "p9", "web"));
+        if (!peerInReach)
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(fenced) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = true });
+
+        Assert.Equal(RestoreStep.OpenIsolated, restored.Step);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(restored.Instance)).ReadOnly);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Act(new CreateProject(restored.Instance, w.Admin, "p11", "docs"))).Refusal?.ReadOnlyReason);
+        var report = await w.Report(restored.Instance);
+        if (peerInReach)
+        {
+            report.AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        }
+        else
+        {
+            report.AssertAlertActive(AlertKind.DeregisteredByPeer);
+        }
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
