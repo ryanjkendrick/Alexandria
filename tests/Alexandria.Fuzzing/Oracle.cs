@@ -1192,7 +1192,8 @@ public static partial class Oracle
                     && p.Outcome is WriteOutcome<ExpungeResult> po && m.Outcome is WriteOutcome<ExpungeResult> mo:
                     // Round fourteen: a principal's conversations are purged one by one too, in an order the
                     // contract does not fix.
-                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token, expunge: true, byKind: OfProjects(step));
+                    await PairBatch(site, po.Changes.Select(c => c.Id), mo.Changes.Select(c => c.Id), token, expunge: true,
+                        named: step is ExpungeStep named ? (NamedPlaces(product, named), NamedPlaces(model!, named)) : null);
                     break;
                 case RaceStep { Second: ExpungeStep expunge } when product.Site(expunge.Site) is { } site
                     && p.Outcome is RaceOutcome pr && m.Outcome is RaceOutcome mr && pr.Runs.Count == mr.Runs.Count:
@@ -1202,7 +1203,8 @@ public static partial class Oracle
                     {
                         if (pr.Runs[i].Second is WriteOutcome<ExpungeResult> rpo && mr.Runs[i].Second is WriteOutcome<ExpungeResult> rmo)
                         {
-                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture), expunge: true, byKind: OfProjects(expunge));
+                            await PairBatch(site, rpo.Changes.Select(c => c.Id), rmo.Changes.Select(c => c.Id), token + "." + i.ToString(CultureInfo.InvariantCulture), expunge: true,
+                                named: (NamedPlaces(product, expunge), NamedPlaces(model!, expunge)));
                         }
                     }
 
@@ -1242,14 +1244,30 @@ public static partial class Oracle
         /// entity, an audit event by its target) and printed at one token instead of their coordinates and HLCs.
         /// </summary>
         /// <summary>
-        /// Whether X-4 fixes the order of an expunge's purges by kind: an expunge of projects purges each one's pages,
-        /// then its documents, then the project. Among entities named together (a page and its revision, two
-        /// pages) and a principal's conversations the contract fixes no order (round fourteen, seed 102).
+        /// Round fifteen (M9, decision 62): X-7 fixes the order of an expunge's purges in full. They are issued in
+        /// three classes, first every named entity that is not a page, a document or a project, then the pages and
+        /// documents, then the projects, each class in the order named, an entity named twice purged once; a project's
+        /// own content is purged before it, its pages then its documents, each kind by identifier (X-4). So every
+        /// named entity's purge has one place, the same in both worlds: it is labelled by its first place among the
+        /// targets, and only a project's content, ordered by identifiers each world mints as its own, is labelled by
+        /// its kind alone. A principal's conversations are purged in an order the contract does not fix (none given).
         /// </summary>
-        private bool OfProjects(Step step) =>
-            step is ExpungeStep e && e.Targets.Length > 0 && e.Targets.All(t => product.Entities.TryGetValue(t, out var x) && x.Kind == EntityKind.Project);
+        private static Dictionary<Guid, string> NamedPlaces(WorldRun world, ExpungeStep expunge)
+        {
+            var places = new Dictionary<Guid, string>();
+            for (var i = 0; i < expunge.Targets.Length; i++)
+            {
+                if (world.Entities.TryGetValue(expunge.Targets[i], out var entity))
+                {
+                    places.TryAdd(entity.Id.Value, "named " + i.ToString(CultureInfo.InvariantCulture));
+                }
+            }
 
-        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token, bool expunge = false, bool byKind = false)
+            return places;
+        }
+
+        private async Task PairBatch(SiteRef site, IEnumerable<ChangeId> productIds, IEnumerable<ChangeId> modelIds, string token, bool expunge = false,
+            (Dictionary<Guid, string> Product, Dictionary<Guid, string> Model)? named = null)
         {
             var pBatch = await EnvelopesOf(product, site, productIds);
             var mBatch = await EnvelopesOf(model!, site, modelIds);
@@ -1278,7 +1296,7 @@ public static partial class Oracle
                 }
             }
 
-            foreach (var (batch, names) in new[] { (pBatch, _pairing.Product), (mBatch, _pairing.Model) })
+            foreach (var (batch, names, places) in new[] { (pBatch, _pairing.Product, named?.Product), (mBatch, _pairing.Model, named?.Model) })
             {
                 foreach (var change in batch)
                 {
@@ -1286,11 +1304,13 @@ public static partial class Oracle
                     names.BlurredHlcs[change.Hlc] = token;
                     if (expunge)
                     {
-                        // R4: what X-4 orders by each world's own identifiers is compared by the order of its kinds.
-                        names.OrderKinds[change.Id.Value] = change.Operation == OperationKind.Purge ? (byKind ? "purge " + change.EntityType : "purge") : change.Type.ToString();
+                        // R4 and M9: an expunge's purges are compared in full order, each named entity by its place among the
+                        // targets and a project's content by its kind (NamedPlaces); a principal's conversations as a multiset.
+                        var label = places is null ? "purged" : places.TryGetValue(change.EntityId.Value, out var place) ? place : change.EntityType.ToString();
+                        names.OrderKinds[change.Id.Value] = change.Operation == OperationKind.Purge ? "purge " + label : change.Type.ToString();
                         if (change.Operation == OperationKind.Purge)
                         {
-                            names.OrderKinds[change.EntityId.Value] = byKind ? change.EntityType.ToString() : "purged";
+                            names.OrderKinds[change.EntityId.Value] = label;
                         }
                     }
                 }
@@ -1314,33 +1334,63 @@ public static partial class Oracle
         /// <summary>
         /// Invariant X-4 (decision 50, finding 75): an expunge of a project purges the pages it holds, then the
         /// documents, each kind in ascending order of identifier (as RFC 9562 byte strings, which is the
-        /// order of the canonical text), then the project. R9 of the review: not checked beyond an expunge that
-        /// names a project, since neither X-4 nor the contract fixes an order among entities named together, nor
-        /// among what retention purges (X-3).
+        /// order of the canonical text), then the project. Since round fifteen (M9, decision 62) the whole order
+        /// of an expunge of named entities too: X-7's three classes, each in the order named. Not checked: the
+        /// order of a principal's conversations, and of what retention purges (X-3), which no rule fixes.
         /// </summary>
         private async Task CheckExpungeOrder(WorldRun world, Step step, StepResult result)
         {
             if (step is not ExpungeStep expunge
                 || result.Outcome is not WriteOutcome<ExpungeResult> { IsCommitted: true } outcome
-                || world.Site(expunge.Site) is not { } site
-                || !expunge.Targets.Any(t => world.Entities.TryGetValue(t, out var e) && e.Kind == EntityKind.Project))
+                || world.Site(expunge.Site) is not { } site)
             {
                 return;
             }
 
+            // Round fifteen (M9): X-7's three classes, each in the order named, an entity named twice purged once; before
+            // each project its content not named, pages then documents, each kind in ascending order of identifier (X-4).
+            var named = expunge.Targets.Where(world.Entities.ContainsKey).Select(t => world.Entities[t]).Distinct().ToList();
+            static int Class(EntityRef e) => e.Kind == EntityKind.Project ? 2 : e.Kind == EntityKind.Page || e.Kind == EntityKind.Document ? 1 : 0;
+            var ids = named.Select(e => e.Id.Value).ToHashSet();
             var purges = await PurgesOf(world, site, outcome);
-            static int Rank(EntityKind kind) => kind == EntityKind.Page ? 0 : kind == EntityKind.Document ? 1 : 2;
-            for (var i = 1; i < purges.Count; i++)
+            var at = 0;
+            void Wrong(string what) =>
+                Add(new Finding("invariant", $"{world.Implementation} X-4 an expunge purged out of order", step.Id, $"{site} {what}"));
+            string Seen() => at < purges.Count ? $"{purges[at].EntityType}:{purges[at].EntityId.Value:D}" : "nothing";
+            foreach (var target in named.Where(e => Class(e) == 0).Concat(named.Where(e => Class(e) == 1)).Concat(named.Where(e => Class(e) == 2)))
             {
-                var (a, b) = (purges[i - 1], purges[i]);
-                var (ra, rb) = (Rank(a.EntityType), Rank(b.EntityType));
-                var wrong = ra > rb || (ra == rb && ra < 2 && string.CompareOrdinal(a.EntityId.Value.ToString("D"), b.EntityId.Value.ToString("D")) > 0);
-                if (wrong)
+                if (target.Kind == EntityKind.Project)
                 {
-                    Add(new Finding("invariant", $"{world.Implementation} X-4 an expunge purged out of order", step.Id,
-                        $"{site} purged {a.EntityType}:{a.EntityId.Value:D} before {b.EntityType}:{b.EntityId.Value:D}"));
+                    static int Rank(EntityKind kind) => kind == EntityKind.Page ? 0 : kind == EntityKind.Document ? 1 : 2;
+                    ChangeEnvelope? last = null;
+                    while (at < purges.Count && !ids.Contains(purges[at].EntityId.Value))
+                    {
+                        var b = purges[at];
+                        if (Rank(b.EntityType) == 2
+                            || (last is { } a && (Rank(a.EntityType) > Rank(b.EntityType)
+                                || (Rank(a.EntityType) == Rank(b.EntityType) && string.CompareOrdinal(a.EntityId.Value.ToString("D"), b.EntityId.Value.ToString("D")) > 0))))
+                        {
+                            Wrong($"purged {b.EntityType}:{b.EntityId.Value:D} out of the order of {target}'s content" + (last is { } l ? $", after {l.EntityType}:{l.EntityId.Value:D}" : string.Empty));
+                            return;
+                        }
+
+                        last = b;
+                        at++;
+                    }
+                }
+
+                if (at >= purges.Count || purges[at].EntityId.Value != target.Id.Value)
+                {
+                    Wrong($"purged {Seen()} where the named {target.Kind}:{target.Id.Value:D} comes");
                     return;
                 }
+
+                at++;
+            }
+
+            if (at < purges.Count)
+            {
+                Wrong($"purged {Seen()} after every named entity");
             }
         }
 

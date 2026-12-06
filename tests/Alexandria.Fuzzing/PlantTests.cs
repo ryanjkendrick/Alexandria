@@ -204,6 +204,56 @@ public sealed class PlantTests(ITestOutputHelper output)
         },
             "invariant", "Model X-3 retention purged what was not due");
 
+    /// <summary>
+    /// Round fifteen (M9, decision 62): X-7 fixes the order of an expunge's purges in full, each class in the order
+    /// named. The model's outcome of an expunge naming two pages reports its two purges swapped, its log untouched;
+    /// compared by the kinds of the purges alone, as before, the two would read alike.
+    /// </summary>
+    [Fact]
+    public Task An_expunge_of_named_entities_planted_in_another_order_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["g2", "g3"])), new Plant
+        {
+            Outcome = (action, result) =>
+            {
+                if (action is not Expunge || result is not WriteOutcome<ExpungeResult> { Result: { } purged } outcome || outcome.Changes.Count < 2 || purged.Purged.Count < 2)
+                {
+                    return result;
+                }
+
+                static ValueList<T> Swapped<T>(ValueList<T> list) => new([list[1], list[0], .. list.Skip(2)]);
+                return outcome with { Result = new ExpungeResult(Swapped(purged.Purged)), Changes = Swapped(outcome.Changes) };
+            },
+            Armed = true,
+        },
+            "product-model", "outcome differs at");
+
+    /// <summary>Round fifteen (M9): the invariant holds the order of named entities too; here two named pages swapped in the log.</summary>
+    [Fact]
+    public Task An_expunge_of_named_entities_planted_out_of_order_is_reported_by_the_invariant() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["g2", "g3"])), new Plant
+        {
+            Log = (site, log) =>
+            {
+                var pages = log.Changes.Where(c => c.Envelope.Operation == OperationKind.Purge && c.Envelope.EntityType == EntityKind.Page)
+                    .OrderBy(c => c.Envelope.Coordinates.Sequence.Value).ToList();
+                if (site.Name != "A" || pages.Count != 2)
+                {
+                    return log;
+                }
+
+                var (first, second) = (pages[0], pages[1]);
+                return log with
+                {
+                    Changes = new ValueList<StoredChange>([.. log.Changes.Select(c =>
+                        c == first ? c with { Envelope = Naming(c.Envelope, second.Envelope.EntityId) }
+                        : c == second ? c with { Envelope = Naming(c.Envelope, first.Envelope.EntityId) }
+                        : c)]),
+                };
+            },
+            Armed = true,
+        },
+            "invariant", "Model X-4 an expunge purged out of order");
+
     [Fact]
     public Task An_expunge_planted_out_of_order_is_reported_by_the_invariant() =>
         AssertReported(Plain(new ExpungeStep(5, "A", ["p1"])), new Plant
