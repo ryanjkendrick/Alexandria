@@ -443,8 +443,18 @@ internal sealed partial class SiteLogic
 
             peer.LastRules = ReadRules(answer["Rules"]!);
         }
-        else if (peerSite == Store.RestorePeer
-            && (answer["By"] is not { } by || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)by!))))
+        else
+        {
+            // K-4 (round fourteen, M7: l59, c101): a site that holds no row for the peer that refused it as deregistered fences itself as any site does, and the fence lifts
+            // by the same sentence: when an exchange answered by the peer's current incarnation completes, as this site knows it once it has merged the answer.
+            if (answer["By"] is { } byNoRow && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var currentNoRow) || currentNoRow.Incarnation == new IncarnationId(Guid.Parse((string)byNoRow!))))
+            {
+                Store.DeregisteredByPeer = false;
+            }
+        }
+
+        if (peer is null && peerSite == Store.RestorePeer
+            && (answer["By"] is not { } byPointed || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)byPointed!))))
         {
             // K-4, decision 59 (c146): a restoring site that holds no row for the peer its restore was pointed at keeps that peer's answer, and the restore takes its pending mark
             // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row. Decision 59 (n101), round thirteen (c49, c101): a mark
