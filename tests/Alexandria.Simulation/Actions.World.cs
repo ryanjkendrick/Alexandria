@@ -357,7 +357,9 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
 /// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
 /// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
-/// why (dispute 3; ruling of P0-17, finding 69).
+/// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
+/// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
+/// keeps.
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {

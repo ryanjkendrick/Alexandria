@@ -137,18 +137,35 @@ internal sealed partial class SiteLogic
     /// the loaded rows hold (T-5); the peer's HLCs are merged first; every other incarnation of this site is
     /// retired at the highest sequence known (the site's own, the peer's head, the peer's fence), its cursor
     /// starting at what the site holds; and the adoption is the first write of the new incarnation. Returns a
-    /// refusal when the time is uncorroborated, and then nothing replicated is written.
+    /// refusal when the time is uncorroborated, and then nothing replicated is written. With <paramref name="running"/>, the fresh adoption of an instance opened isolated
+    /// when its replication is enabled: it has not restarted since its time was accepted, and is judged by the guard as a write of a running site is, not as after a reboot
+    /// (T-5, decision 64; round fifteen, M20).
     /// </summary>
-    private RestoreReport? Adopt(PeerAnswer? peer, Hlc? lastLoaded, bool seeded, SiteId? exporter)
+    private RestoreReport? Adopt(PeerAnswer? peer, Hlc? lastLoaded, bool seeded, SiteId? exporter, bool running = false)
     {
-        var bound = BoundMilliseconds;
-        var withinBound = lastLoaded is not { } last || WallMilliseconds - last.PhysicalMilliseconds <= bound;
-        var agrees = peer is not null && Math.Abs((peer.Wall - Now).TotalMilliseconds) <= bound;
-        var accepted = withinBound || Context.Sources.Synchronisation.IsSynchronised || agrees;
-        var withoutPeer = !accepted && !seeded && LeftWithNoPeer();
-        if (!accepted && !withoutPeer)
+        var withoutPeer = false;
+        if (running)
         {
-            return RefuseAdoption(ReadOnlyReason.ClockUncorroborated);
+            LookAgainAtTheTime(); // T-5: while a time awaits corroboration, the site looks again at every write.
+            switch (Guard())
+            {
+                case GuardState.Jumped:
+                    return RefuseAdoption(ReadOnlyReason.ClockJumped);
+                case GuardState.Uncorroborated:
+                    return RefuseAdoption(ReadOnlyReason.ClockUncorroborated);
+            }
+        }
+        else
+        {
+            var bound = BoundMilliseconds;
+            var withinBound = lastLoaded is not { } last || WallMilliseconds - last.PhysicalMilliseconds <= bound;
+            var agrees = peer is not null && Math.Abs((peer.Wall - Now).TotalMilliseconds) <= bound;
+            var accepted = withinBound || Context.Sources.Synchronisation.IsSynchronised || agrees;
+            withoutPeer = !accepted && !seeded && LeftWithNoPeer();
+            if (!accepted && !withoutPeer)
+            {
+                return RefuseAdoption(ReadOnlyReason.ClockUncorroborated);
+            }
         }
 
         // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
@@ -471,18 +488,21 @@ internal sealed partial class SiteLogic
         var mineHlc = Store.CurrentIncarnations.TryGetValue(Site, out var current) ? current.Hlc : default;
         if (peer.Entries.Any(e => e.Site == Site && e.IsCurrent && e.Incarnation != Store.Incarnation && e.Hlc is { } hlc && hlc > mineHlc))
         {
-            var refused = Adopt(peer, Store.LastHlc, false, null);
+            // T-5, decision 64 (round fifteen, M20): the instance has not restarted since its time was accepted, and its fresh adoption is judged by the guard as a write of
+            // a running site is.
+            var refused = Adopt(peer, Store.LastHlc, false, null, running: true);
             if (refused is not null)
             {
                 // The contract on EnableReplication (round fifteen, M19): a refused enable changes nothing. A re-adoption refused here (T-5) leaves the instance opened
                 // isolated under the incarnation it adopted at its restore, writing as before, with nothing pending: a completion finds it opened isolated, and the
-                // operator enables again. Adopt refuses before it merges or writes anything, so only what this enable set is taken back. The report is the refusal's.
+                // operator enables again. Adopt refuses before it merges or writes anything, so only what this enable set is taken back. The report names the step the
+                // instance stays at, the refusal and the incarnation it keeps (the contract; round fifteen, the report of an enable).
                 Store.AdoptionRefused = false;
                 Store.EnableRefusedAsPruned = wasRefusedAsPruned;
                 Store.Mode = SiteMode.OpenIsolated;
                 Store.IsolatedRestore = wasIsolated;
                 Store.RestoreStep = wasStep;
-                return refused;
+                return new RestoreReport(Context.Instance, RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation, Refusal = refused.Refusal };
             }
         }
         else
