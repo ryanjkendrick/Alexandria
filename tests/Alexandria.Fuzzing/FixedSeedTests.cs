@@ -46,6 +46,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>x7</c> (the counter <c>X-7 expunge stopped part-way kept its purges</c>): round fourteen's F-R1a, reduced
     /// (seed 75 of round thirteen's core): three pages of a project at A; backup A; A restored rejoining, degraded, beside;
     /// a race of a pull by the retired A#1 against an expunge of the project at A#1.</item>
+    /// <item><c>x7b</c> (OF7, X-7): round fourteen's F-R1b, reduced (seed 77 of round thirteen's core): the same at B, where
+    /// the expunge at the retired B#1 purges the three pages and the project and is stopped before its audit event.</item>
     /// <item><c>e31</c> (the counter <c>D-4 Superseded</c>): seed 31 drawn with the core's weights and no macros, as
     /// the survey "e" draws it; no core seed reaches the counter.</item>
     /// <item><c>n61</c> (the counter <c>D-7 Merged (from the buffer)</c>): round fourteen's n61 reduced (seed 61 of round
@@ -74,6 +76,17 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new TakeBackupStep(42, "A", "b42"),
             new RestoreBackupStep(43, "b42", true, false, false, true, null),
             new RaceStep(47, new PullStep(45, "A#1", "B", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(46, "A#1", ["p37"]), 2, 154L),
+        ])),
+        ("x7b", new History(77UL, true,
+        [
+            new CreateProjectStep(34, "B", "p34", "ops-2"),
+            new CreatePageStep(35, "B", "g35", "r35", "p34", null, "shape 35"),
+            new CreatePageStep(36, "B", "g36", "r36", "p34", null, "shape 36"),
+            new CreatePageStep(37, "B", "g37", "r37", "p34", null, "shape 37"),
+            new TakeBackupStep(39, "B", "b39"),
+            new RestoreBackupStep(40, "b39", true, false, false, true, null),
+            new PullStep(41, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RaceStep(44, new PullStep(42, "B#1", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(43, "B#1", ["p34"]), 1, 457L),
         ])),
         ("e31", Generator.Draw(31, Weights with { Shapes = 0, MoreShapes = 0 })),
         ("n61", new History(61UL, false,
