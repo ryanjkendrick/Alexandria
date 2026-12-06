@@ -348,4 +348,34 @@ public sealed class PlantTests(ITestOutputHelper output)
             Armed = true,
         },
             "product-model", "outcome differs at");
+
+    /// <summary>
+    /// Round fifteen (ruling F5): R5's exception is gone. A pull that brings two incarnations of one site, B#1's page from
+    /// the backup B#2 was restored from and B#2's own, is compared on what became of every change, as any exchange is;
+    /// here the model's outcome records the last change it delivered as superseded. The exception compared such an
+    /// exchange only on which changes it brought where the two worlds ordered the incarnations differently by their own
+    /// identifiers, which a plant on what a world reports cannot make; that they no longer do is held by the instrument
+    /// test of ordered incarnations.
+    /// </summary>
+    [Fact]
+    public Task A_pull_of_two_incarnations_planted_with_another_disposition_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(
+            new CreatePageStep(5, "B", "g5", "r5", "p1", null, "text 5"),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, false, false, null),
+            new CompleteRestoreStep(8, "B"),
+            new CreatePageStep(9, "B", "g9", "r9", "p1", null, "text 9"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null)), new Plant
+        {
+            Outcome = (action, result) => action is Pull { Puller.Name: "A" } && result is DeliveryReport report
+                && report.Delivered.Select(d => d.Change.Coordinates.Incarnation).Distinct().Count() > 1
+                    ? report with
+                    {
+                        Delivered = new ValueList<DeliveredChange>([.. report.Delivered.SkipLast(1),
+                            report.Delivered[^1] with { Disposition = new ChangeDisposition(DispositionKind.Superseded) }]),
+                    }
+                    : result,
+            Armed = true,
+        },
+            "product-model", "outcome differs at");
 }
