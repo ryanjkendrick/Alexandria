@@ -332,6 +332,139 @@ public sealed class FuzzRoundFourteenModelTests
         await w.ActAssertCommitted(new CreateProject(a, w.Admin, "p7", "After"));
     }
 
+    // ---- M8, c37: N-2, N-3, D-7 -----------------------------------------------------------------------------------------------------
+
+    // A has the lower identifier. A and then B, a second later and before either has received the other's, create one row that is one row wherever it is created: a
+    // profile's access row with the same value, or a principal's credential. At B, A's creation alters no field the view shows (B's later HLCs hold every register), but
+    // it moves the origin the row records to A's coordinates (N-3), which is part of the row (D-7): it has altered the row and is applied. The model recorded it
+    // superseded: the views of these rows carry no origin.
+    [RuleTheory("N-3", "D-7", "N-2")]
+    [InlineData("profile access")]
+    [InlineData("credential")]
+    public async Task M8_a_received_creation_that_moves_the_origin_of_a_row_whose_view_shows_none_is_applied(string row)
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        var profile = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+        var principal = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("User")))).Value;
+        await w.Settle();
+        SiteWrite<Done> Create(SiteRef site) => row == "profile access"
+            ? new SetPolicy(site, w.Admin, new Policy.ModelProfileAccess(profile, true))
+            : new SetCredential(site, w.Admin, principal) { Password = $"secret at {site}" };
+
+        var kind = row == "profile access" ? EntityKind.ModelProfileAccess : EntityKind.LocalCredential;
+        async Task<ChangeRef> CreatedAt(SiteRef site)
+        {
+            await w.ActAssertCommitted(Create(site));
+            return (await w.Log(site)).Changes.Last(c => c.Envelope.EntityType == kind && c.Envelope.Operation == OperationKind.Create).Ref;
+        }
+
+        var atA = await CreatedAt(w.A);
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var atB = await CreatedAt(w.B);
+        AssertSetup(atA.Hlc < atB.Hlc, "A's creation to be the earlier");
+
+        var pulled = await w.Pull(w.B, w.A);
+
+        pulled.Got(atA).AssertDisposition(ChangeDisposition.Applied, "A's creation, which moves the row's origin at B");
+    }
+
+    // The site's own row: A exports a seed before it has received B's row, then pulls it from B. B, seeded from that export, writes its row again in its new incarnation's
+    // stream, and then receives the creation its old incarnation wrote, of the same site and with the lower HLC: that creation moves the origin the row records (N-3) and is
+    // applied (D-7). The model read the row's origin from what the view shows, which carries none.
+    [RuleFact("N-3", "D-7", "I-1")]
+    public async Task M8_a_sites_own_row_created_in_an_older_incarnation_received_after_a_seed_moves_the_origin_and_is_applied()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var first = await w.CurrentStream(w.B);
+        var export = await w.ExportSeed(w.A);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        var created = (await w.Log(w.A)).Changes.Single(c => c.Envelope.EntityType == EntityKind.Site && c.Envelope.Operation == OperationKind.Create && c.Envelope.Coordinates.Stream == first).Ref;
+        var b2 = (await w.SeedFrom(export, w.B, stop: true)).Instance;
+        var second = await w.CurrentStream(b2);
+        AssertSetup((await w.Log(b2)).Changes.Any(c => c.Envelope.EntityType == EntityKind.Site && c.Envelope.Operation == OperationKind.Create && c.Envelope.Coordinates.Stream == second), "B#2 to write its row's creation");
+
+        var pulled = await w.Pull(b2, w.A);
+
+        pulled.Got(created).AssertDisposition(ChangeDisposition.Applied, "B#1's creation of its own row, at B#2");
+    }
+
+    // ---- M12 (addenda of round fourteen): N-4, D-7, N-3 ------------------------------------------------------------------------------
+
+    private static readonly TimeSpan NinetyOneDays = TimeSpan.FromSeconds(7862400);
+
+    // B archives a project; a second later A archives it too, before it has received B's. B receives A's; ninety-one days pass and A prunes its own. A then receives B's,
+    // with the lower HLC: A's row holds the archived register at A's HLC, which B's does not win, and it is superseded. The model read the register from A's change log,
+    // which the pruning had emptied, and recorded it applied.
+    [RuleFact("N-4", "D-7", "R-1", "K-1")]
+    public async Task M12_a_projects_archived_register_is_read_from_the_row_after_pruning()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        var atB = (await w.ActAssertCommitted(new UpdateProject(w.B, w.Admin, project) { IsArchived = true })).Changes.Single();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var atA = (await w.ActAssertCommitted(new UpdateProject(w.A, w.Admin, project) { IsArchived = true })).Changes.Single();
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.Elapse(NinetyOneDays);
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == atA.Id), "A to prune its own archive");
+
+        var pulled = await w.Pull(w.A, w.B);
+
+        pulled.Got(atB).AssertDisposition(ChangeDisposition.Superseded, "B's earlier archive, at A after A pruned its own");
+    }
+
+    // A has the lower identifier. A creates a global setting; a second later B creates it too, before it has received A's. A receives B's; ninety-one days pass and B
+    // prunes its own creation. B then receives A's, which comes first (N-3): it moves the origin B's row records and is applied. The model read the creations from B's
+    // change log, found none, and recorded it superseded.
+    [RuleFact("N-4", "N-3", "D-7", "K-1")]
+    public async Task M12_a_settings_origin_is_read_from_the_row_after_pruning()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        var first = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)))).Value;
+        var second = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 300, 500, 30)))).Value;
+        await w.Settle();
+        var atA = (await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, SettingKeys.ActiveChunkingConfigurationId, first.Id.Value.ToString("D")))).Changes.Single();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var atB = (await w.ActAssertCommitted(new SetGlobalSetting(w.B, w.Admin, SettingKeys.ActiveChunkingConfigurationId, second.Id.Value.ToString("D")))).Changes.Single();
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.Elapse(NinetyOneDays);
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == atB.Id), "B to prune its own creation");
+
+        var pulled = await w.Pull(w.B, w.A);
+
+        pulled.Got(atA).AssertDisposition(ChangeDisposition.Applied, "A's creation, which comes first, at B after B pruned its own");
+        Assert.Equal(second.Id.Value.ToString("D"), (await w.Registers(w.B)).Settings[SettingKeys.ActiveChunkingConfigurationId].Value);
+    }
+
+    // A creates a model profile and B receives it. Then B prunes it, or a new instance of B is seeded from A. A forged copy of the creation at other coordinates is a
+    // fault (D-7): the row records the creation's coordinates. The model read them from the change log, found none, and took the forged copy for a replay.
+    [RuleTheory("N-4", "D-7", "K-1")]
+    [InlineData("pruned")]
+    [InlineData("seeded")]
+    public async Task M12_a_model_profiles_origin_is_read_from_the_row_after_pruning_and_in_a_seed(string variant)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var creation = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Changes.Single();
+        await w.Settle();
+        var site = w.B;
+        if (variant == "pruned")
+        {
+            await w.Elapse(NinetyOneDays);
+            await w.Settle();
+            AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == creation.Id), "B to prune the creation");
+        }
+        else
+        {
+            site = (await w.SeedFrom(await w.ExportSeed(w.A), w.B)).Instance;
+        }
+
+        var forged = Assert.Single((await w.DeliverForged(site, creation, new Forgery.OtherCoordinates())).Delivered);
+
+        Assert.Equal(ChangeDisposition.Rejected(RejectionReason.Fault), forged.Disposition);
+    }
+
     // ---- M9, l20: X-7, X-4, the contract on Expunge ------------------------------------------------------------------------------------
 
     // An expunge names a project, one of its pages twice and that page's revision. Its purges are issued in three classes (X-7): the revision, then the page, then the

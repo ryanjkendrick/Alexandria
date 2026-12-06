@@ -73,6 +73,9 @@ internal sealed record SeedPayload(
     public IReadOnlyDictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; init; } =
         new Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)>();
 
+    /// <summary>N-3, D-7, N-4 (round fourteen, M12): what the rules read of the rows the seed carries that the rows of the contract do not show.</summary>
+    public HiddenRows Hidden { get; init; } = HiddenRows.Empty;
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -582,6 +585,7 @@ internal sealed partial class SiteLogic
             CreatedAt = created,
             AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
             MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
+            Hidden = Hidden(counted.Where(r => r.Own || r.Disposition is not null), Store.BaseHidden),
         };
     }
 

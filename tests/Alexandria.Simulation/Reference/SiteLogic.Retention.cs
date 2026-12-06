@@ -271,6 +271,7 @@ internal sealed partial class SiteLogic
             Recomputation.Registers(Counted(), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
+            Store.BaseHidden = Hidden(Counted().Where(r => r.Own || r.Disposition is not null), Store.BaseHidden); // N-4 (round fourteen, M12): what the views do not show is kept as the rows are.
             Store.BaseRows = Rows();
             foreach (var record in pruned)
             {

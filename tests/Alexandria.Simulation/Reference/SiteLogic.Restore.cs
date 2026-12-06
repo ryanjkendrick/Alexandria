@@ -288,6 +288,7 @@ internal sealed partial class SiteLogic
     public RestoreReport LoadSeed(SeedPayload seed, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.BaseRows = seed.Rows;
+        Store.BaseHidden = seed.Hidden;
         foreach (var (stream, sequence) in seed.Cursors)
         {
             Store.Cursors[stream] = new CursorRecord(sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null); // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries.

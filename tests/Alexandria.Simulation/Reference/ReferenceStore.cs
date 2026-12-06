@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
@@ -317,6 +318,17 @@ internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCr
 /// <summary>The chunks a site holds of one generation, with the output hash they were stored under (G-6, G-8).</summary>
 internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<string> Texts);
 
+/// <summary>
+/// N-3, D-7, R-1 (round fourteen, M8, M12): what the rules read of a row that the contract's views do not show. The origin a keyed row records where its view has no
+/// origin field (a setting, a profile's access row, a credential, a site's own row) and a model profile's, each the creation that comes first, the lowest site and
+/// then the lowest HLC; and a project's archived register. They are part of the row: kept where the log is pruned and carried by a seed, as the rows are (N-4: no
+/// rule needs the change log to be evaluated).
+/// </summary>
+internal sealed record HiddenRows(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)> Origins, ImmutableDictionary<EntityId, Register<bool>> Archived)
+{
+    public static HiddenRows Empty { get; } = new(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)>.Empty, ImmutableDictionary<EntityId, Register<bool>>.Empty);
+}
+
 /// <summary>Everything one instance keeps. A restore or a backup copies exactly this and nothing derived.</summary>
 internal sealed class ReferenceStore
 {
@@ -326,6 +338,9 @@ internal sealed class ReferenceStore
 
     /// <summary>The rows a seed delivered. A seeded site has no log of what came before, so its rows enter the recomputation as they are.</summary>
     public RegisterState? BaseRows { get; set; }
+
+    /// <summary>What the rules read of the rows that the contract's views do not show, folded with <see cref="BaseRows"/> where the log is pruned and carried by a seed.</summary>
+    public HiddenRows? BaseHidden { get; set; }
 
     public Dictionary<OriginStream, CursorRecord> Cursors { get; private set; } = [];
 
@@ -510,6 +525,7 @@ internal sealed class ReferenceStore
         Records = [.. Records.Select(r => r.Copy())],
         NextArrival = NextArrival,
         BaseRows = BaseRows,
+        BaseHidden = BaseHidden,
         Cursors = new(Cursors),
         CurrentIncarnations = new(CurrentIncarnations),
         Retired = new(Retired),
@@ -580,6 +596,7 @@ internal sealed class ReferenceStore
         Records = other.Records;
         NextArrival = other.NextArrival;
         BaseRows = other.BaseRows;
+        BaseHidden = other.BaseHidden;
         Cursors = other.Cursors;
         CurrentIncarnations = other.CurrentIncarnations;
         Retired = other.Retired;
