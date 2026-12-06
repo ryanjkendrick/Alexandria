@@ -382,16 +382,24 @@ internal sealed partial class SiteLogic
     {
         var result = (string)answer["Result"]!;
         Store.Peers.TryGetValue(peerSite, out var peer);
-        Store.LastAnswerDeregistered = result == "Deregistered"; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
         if (result == "NotRegistered")
         {
-            if (peer is not null)
+            // K-4 (round fourteen, M13): an instance whose restore or seed load is not yet open treats "not registered" as a peer it cannot reach (I-6): it is no answer.
+            // The instance raises no alert, and what its loaded rows hold of the peer's last answer stands, the fence and the alert alike. Once open it is a running site:
+            // the refusal raises the alert, and, an answer of another kind, ends the alert of a refusal as deregistered and lifts no fence.
+            if (Store.Mode != SiteMode.Maintenance)
             {
-                peer.RefusedAsNotRegistered = true;
+                Store.LastAnswerDeregistered = false;
+                if (peer is not null)
+                {
+                    peer.RefusedAsNotRegistered = true;
+                }
             }
 
             return new PullHandshake(ExchangeResult.NotRegistered);
         }
+
+        Store.LastAnswerDeregistered = result == "Deregistered"; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
 
         if (result == "Deregistered")
         {
