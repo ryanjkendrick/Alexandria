@@ -54,6 +54,16 @@ internal sealed class Receiver
     private readonly List<ReceivedChange> _releasedByPurges = [];
 
     /// <summary>
+    /// The buffered changes that passed the skew check in this transaction, on leaving skew deferral,
+    /// and so moved the clock in it (T-3): one that then waits for a dependency, a generation or an
+    /// unknown type reports no entry, and its one entry, when it leaves the buffer later in the same
+    /// transaction, by its own judging or stubbed by a purge, says that it moved the clock (the
+    /// fuzzer's e53 and n61). The flag is of the transaction its entry comes from: one that passed
+    /// the check in an earlier transaction leaves the buffer with it false.
+    /// </summary>
+    private readonly HashSet<ChangeId> _passedSkew = [];
+
+    /// <summary>
     /// The streams a change of which entered the buffer, left it or changed its reason there in this
     /// transaction, for their applied watermarks (D-5), which every caller recomputes before it ends.
     /// </summary>
@@ -346,7 +356,10 @@ internal sealed class Receiver
         {
             foreach (var left in await PurgeLog.Apply(Data, change, _build, Cancel))
             {
-                _releasedByPurges.Add(left);
+                // A change stubbed here that left skew deferral earlier in this transaction moved the
+                // clock in it, and this is the one entry the transaction gives it (T-3; the lead's
+                // addenda to round fourteen). Any other stubbed change moved nothing here.
+                _releasedByPurges.Add(left with { MovedClock = _passedSkew.Contains(left.Id) });
                 _touched.Add(left.Coordinates.Stream);
             }
         }
@@ -407,11 +420,19 @@ internal sealed class Receiver
         }
 
         var verdict = await Judge(change, skewAccepted);
-        if (entry.Reason != BufferReason.ClockSkew)
+        if (entry.Reason == BufferReason.ClockSkew)
         {
-            // It passed the skew check, and moved the clock, when it was admitted: a change moves the
-            // receiver's clock once (T-3; decision 50, the fuzzer's 74). Only one deferred for skew
-            // moves it on leaving the buffer.
+            if (verdict.MovedClock)
+            {
+                _passedSkew.Add(entry.ChangeId);
+            }
+        }
+        else if (!_passedSkew.Contains(entry.ChangeId))
+        {
+            // It passed the skew check, and moved the clock, when it was admitted, or when it left
+            // skew deferral in an earlier transaction: a change moves the receiver's clock once (T-3;
+            // decision 50, the fuzzer's 74). Only one that left skew deferral in this transaction, and
+            // waited for something else before it left the buffer, moved it here.
             verdict = verdict with { MovedClock = false };
         }
 
