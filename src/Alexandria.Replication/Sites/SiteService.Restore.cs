@@ -821,7 +821,8 @@ public sealed partial class SiteService
     /// incarnation made after the backup (a space served that this instance does not serve) must not
     /// stand as the site's own fact. The row is written as this instance is, its name and the spaces
     /// its site-local roles serve, under its incarnation; nothing is written where the row says so
-    /// already, or where the clock guard would refuse a write now. Returns the counter to store.
+    /// already, or where a write would be refused now, the site fenced or the clock guard refusing.
+    /// Returns the counter to store.
     /// </summary>
     private static async Task<SiteCounter?> OwnRowAgain(SiteService site, ISiteWriter writer, SiteCounter counter, CancellationToken cancellationToken)
     {
@@ -837,6 +838,16 @@ public sealed partial class SiteService
             .Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming)
             .Select(r => r.SpaceId));
         if (own.Name == environment.Name && own.ServedEmbeddingSpaces.Equals(served))
+        {
+            return null;
+        }
+
+        // A site that may not write now writes nothing: the site's own refusals first, a fence of
+        // I-8 or K-4 among them, as for any write, then the guard (the lead's P7). The state the
+        // opening put is flushed first, so that the check reads the site opened and not in
+        // maintenance.
+        await writer.Flush(cancellationToken);
+        if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken) is not null)
         {
             return null;
         }
