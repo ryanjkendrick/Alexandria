@@ -398,6 +398,20 @@ public static partial class Oracle
 
             if (p.Error is not null || m?.Error is not null)
             {
+                if (options.Trace)
+                {
+                    // The step that threw is traced too, so that what the other side did there can be read; a world
+                    // left part-way by its exception may not be observable, and then the trace says so.
+                    try
+                    {
+                        await TraceStep(step, p.Outcome, m?.Outcome);
+                    }
+                    catch (Exception e) when (e is not OperationCanceledException)
+                    {
+                        report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  (the step's trace stopped: {e.GetType().Name}: {e.Message})");
+                    }
+                }
+
                 return false;
             }
 
