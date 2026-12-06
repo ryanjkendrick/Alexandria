@@ -230,7 +230,7 @@ internal sealed partial class SiteLogic
     /// row with the quoted text blank in its change, and one that drew on an expunged entity is stored redacted.
     /// A purge itself is never changed. The rows a seed delivered follow the set too.
     /// </summary>
-    public List<DeliveredChange> Scrub()
+    public List<DeliveredChange> Scrub(HashSet<ChangeRecord>? movedClock = null)
     {
         var left = new List<DeliveredChange>();
         // A change that arrived already in its redacted or blanked form is stored as such (X-7).
@@ -282,7 +282,9 @@ internal sealed partial class SiteLogic
                 {
                     record.Disposition = ChangeDisposition.NoOpPurged;
                     record.Deferred = false; // X-2, decision 51 (95), decision 52 (111): the purge check comes first, so a change it makes a no-op is no longer deferred for skew.
-                    left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition });
+                    // The contract (DeliveredChange, round fourteen, M14): the flag is of the transaction the entry comes from; a change that passed the skew check in this
+                    // transaction, released from the skew buffer, and then waited says so in the entry its stubbing gives it.
+                    left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition, MovedClock = movedClock?.Contains(record) ?? false });
                 }
 
                 continue;

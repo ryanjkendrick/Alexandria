@@ -147,7 +147,11 @@ public sealed record DeliveryReport(
 /// the skew check does, whatever became of it afterwards (applied, merged, superseded, discarded,
 /// rejected by its own rule, or buffered for an unknown type, a dependency or a generation); a
 /// change turned away at admission, a no-op of X-2, a stub and a change buffered for skew do not
-/// (T-3, T-4, D-7).
+/// (T-3, T-4, D-7). The flag is of the transaction the entry comes from. A change that passes the
+/// skew check in a transaction says so in the one entry that transaction gives it, whatever became
+/// of it there, a change stubbed by a purge later in the same transaction included. A change that
+/// passed the skew check in an earlier transaction, and was given no entry there because it went on
+/// waiting, leaves the buffer with the flag false.
 /// </summary>
 public sealed record DeliveredChange(ChangeRef Change, ChangeType Type)
 {

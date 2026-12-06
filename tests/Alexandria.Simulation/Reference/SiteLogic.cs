@@ -404,7 +404,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             RetryAwaiting(fromBuffer); // D-5, decision 59: inside a pulled batch, sets waiting for a generation are judged again at the end of the transaction.
         }
 
-        fromBuffer.AddRange(Scrub()); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
+        fromBuffer.AddRange(Scrub(movedOnRelease)); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
         if (subject is not null && result is null)
         {
             var env = subject.Envelope;

@@ -318,6 +318,11 @@ internal sealed partial class SiteLogic
         {
             foreach (var record in Store.Records.Where(r => r.Deferred && r.Stream == stream).OrderBy(r => r.Envelope.Coordinates.Sequence).ToList())
             {
+                if (!record.Deferred)
+                {
+                    continue; // X-2: a purge released before it in this judging made it a no-op, which leaves the skew buffer without passing the check.
+                }
+
                 if (BeyondSkew(record.Envelope.Hlc))
                 {
                     break;
