@@ -167,7 +167,7 @@ internal sealed partial class SiteLogic
     /// <summary>The refusal of a write that the clock, a fence or an unfinished restore forbids, or null.</summary>
     public Refusal? ReadOnlyRefusal(bool lookAgain = true, bool replayingMayWrite = false)
     {
-        if (Store.Incarnation is null || Store.NotAdopted || Store.AdoptionRefused)
+        if (AdoptedNone)
         {
             return new Refusal(RefusalKind.NotAdopted); // I-9: an instance that has adopted no incarnation refuses every write as not adopted, before any other refusal.
         }
@@ -200,6 +200,12 @@ internal sealed partial class SiteLogic
             _ => null,
         };
     }
+
+    /// <summary>
+    /// I-9: the instance has adopted no incarnation: none was ever adopted (a seed not yet loaded), the restore stopped at the pruned-history check, or the adoption of a
+    /// load was refused (T-5), in which case the incarnation it holds is the one its loaded rows hold, the old instance's, and not one this instance adopted.
+    /// </summary>
+    public bool AdoptedNone => Store.Incarnation is null || Store.NotAdopted || Store.AdoptionRefused;
 
     /// <summary>I-8: an instance whose incarnation is in the retired map is fenced for good.</summary>
     public bool IsFenced => Store.Incarnation is { } incarnation && Store.Retired.ContainsKey(incarnation);
@@ -421,8 +427,7 @@ internal sealed partial class SiteLogic
     {
         // T-5, decision 61 (l62): the guard's alert is shown only at an instance that has an incarnation; an instance loaded and not adopted shows none, as for an adoption
         // refused as uncorroborated.
-        var adopted = Store.Incarnation is not null && !Store.AdoptionRefused && !Store.NotAdopted;
-        switch (adopted ? Guard() : GuardState.Ok)
+        switch (AdoptedNone ? GuardState.Ok : Guard())
         {
             case GuardState.Jumped:
                 yield return new Alert(AlertKind.ClockJumped, true);

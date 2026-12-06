@@ -139,6 +139,14 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     public async Task<JobReport> RunJob(SiteJob job)
     {
+        if (Observe(l => l.AdoptedNone))
+        {
+            // I-9, K-2, the contract on RunJob (round fifteen, M15: l62): an instance that has adopted no incarnation runs no job, whatever the job: nothing is done, no
+            // transaction runs and nothing is stored, and the report is that of a job that found nothing.
+            await context.Interleaving.Yield();
+            return new JobReport(job);
+        }
+
         switch (job)
         {
             case SiteJob.Retention:
