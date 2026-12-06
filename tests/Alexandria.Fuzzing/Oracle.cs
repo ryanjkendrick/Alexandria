@@ -1144,6 +1144,30 @@ public static partial class Oracle
                     await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Enable));
                 }
             }
+
+            // Round fifteen (seed 183): a site fenced as deregistered that holds no row for its peer cannot register it
+            // (it is read-only) and is never a puller in a settle (it has no enabled peer), so nothing lifts the fence.
+            // An explicit pull does, once the peer has registered it again (decision 62, K-4); then it registers the peer.
+            foreach (var site in world.Sim.Sites)
+            {
+                var other = world.Site(site.Name == "A" ? "B" : "A")!;
+                if (!await world.IsRunning(site) || !await world.IsRunning(other))
+                {
+                    continue;
+                }
+
+                var state = await world.Observe.Replication(site);
+                var otherId = (await world.Observe.Replication(other)).Site;
+                if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded && state.ReadOnly is ReadOnlyReason.DeregisteredByPeer
+                    && !state.Peers.Any(p => p.Peer == otherId))
+                {
+                    await perform(Pull.Everything(site, other));
+                    if ((await world.Observe.Replication(site)).ReadOnly is null)
+                    {
+                        await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register));
+                    }
+                }
+            }
         }
 
         // ---- Comparison 1: incremental against recomputed ----------------------------------------
