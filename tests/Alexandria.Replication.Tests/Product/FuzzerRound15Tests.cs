@@ -250,6 +250,80 @@ public sealed class FuzzerRound15Tests
         Assert.Null(completed.Refusal);
     }
 
+    // P6 (I-9, I-7; the lead's addenda): a restore stopped by the pruned-history check after its
+    // adoption takes part in no exchange. A writes x after its backup; both sites prune it past the
+    // minimum age. A#2, restored rejoining and stopped, adopts while B still holds x; B then prunes
+    // x, and A#2's replay pull meets the gap: the restore stops there. B writes y. A#2's pull from
+    // B, B's pull from A#2 and y forged and delivered to A#2 each find it out of reach, and A#2's
+    // log is as it was. A write there is refused as read-only, maintenance: the instance has
+    // adopted, so the refusal of I-9 as not adopted is not the one it meets. Written against the
+    // contract only.
+    [Theory]
+    [InlineData("pull")]
+    [InlineData("pulled from")]
+    [InlineData("forged delivery")]
+    public async Task Finding_P6_a_restore_stopped_by_the_pruned_history_check_after_its_adoption_takes_part_in_no_exchange(string direction)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var x = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "x", "X"))).Last();
+        await w.Settle();
+        await w.Elapse(TimeSpan.FromDays(91));
+        await w.Settle();
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted && restored.Incarnation is not null, $"A#2 to adopt ({restored.Step})");
+        var a2 = restored.Instance;
+        AssertSetup((await w.RunJob(w.B, SiteJob.ChangeLogPruning)).ChangesPruned.Any(c => c.Id == x.Id), "B to prune x");
+        await w.Pull(a2, w.B);
+        AssertSetup((await w.Act(new CompleteRestore(a2))).Step == RestoreStep.PrunedHistory, "A#2 to stop at the pruned-history check");
+        var y = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "y", "Y"))).Last();
+        var log = (await w.Log(a2)).Changes;
+
+        var exchange = direction switch
+        {
+            "pull" => await w.Pull(a2, w.B),
+            "pulled from" => await w.Pull(w.B, a2),
+            _ => await w.DeliverForged(a2, y, new Forgery.OtherCoordinates()),
+        };
+
+        exchange.AssertExchange(ExchangeResult.Unreachable);
+        Assert.Equal(log, (await w.Log(a2)).Changes);
+        (await w.Act(new CreateProject(a2, w.Admin, "z", "Z"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.Maintenance);
+    }
+
+    // P7 (R-7, I-9, K-4; the contract: "Where the site may not write at that moment (its clock is
+    // uncorroborated, it is fenced), it writes nothing then"): a restore that opens degraded while
+    // fenced as deregistered does not write its own row again, stale as it is. B's backup is
+    // restored rejoining, stopped, with the operator's acknowledgement; A refuses its call as
+    // deregistered, so it adopts with A out of reach and is fenced from the moment it opens. Its
+    // own row is then made stale as a replay could make it (a space served that this instance does
+    // not serve), and the restore is completed with A out of reach: it opens degraded, writes
+    // nothing, and its row stays as it was. Driven directly, since the contract cannot make the
+    // row stale without a replay, which the refusal prevents.
+    [Fact]
+    public async Task Finding_P7_a_restore_that_opens_degraded_fenced_as_deregistered_does_not_write_its_own_row_again()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await b.PullFrom(a);
+        await using var restored = await b.Backup();
+        var progress = await restored.Site.RestoreBackup(
+            new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: true, StopBeforeReplay: true), new Refusing(b.Clock, RefusalReason.Deregistered), Cancel);
+        AssertSetup(progress is { Phase: RestorePhase.Adopted, Refusal: null }, $"the restore to adopt ({progress.Phase}, {progress.Refusal})");
+        var stale = new EntityId(Guid.Parse("5ace0000-0000-7000-8000-0000000000ea"));
+        await restored.Store.Transactions.Run(new MakeOwnRowStale(DirectSite.SiteB, stale), Cancel);
+        var log = await restored.Read(r => r.Changes(default));
+
+        var completed = await restored.Site.CompleteRestore(new NoAnswer(), Cancel);
+
+        AssertSetup(completed is { Phase: RestorePhase.Open, Mode: ServiceMode.OpenDegraded }, $"the restore to open degraded ({completed.Phase}, {completed.Mode})");
+        Assert.Equal(WriteRefusal.ReadOnlyBecause(ReadOnlyCause.DeregisteredByPeer), (await restored.Site.CreateProject(admin, "p2", "ops", Cancel)).Refusal);
+        Assert.Equal(log, await restored.Read(r => r.Changes(default)));
+        Assert.Contains(stale, (await restored.Read(r => r.Find<SiteRow>(new EntityId(DirectSite.SiteB.Value), default)))!.ServedEmbeddingSpaces);
+    }
+
     // B#2 restored isolated from B's backup, B#3 restored from it rejoining beside it, which has made
     // itself known to A; then two hours pass. Returns B#2 and the incarnation it adopted.
     private static async Task<(SiteRef B2, IncarnationId Isolated)> IsolatedBesideARejoinedRestore(SpecWorld w)
@@ -304,5 +378,30 @@ public sealed class FuzzerRound15Tests
 
         public Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken) =>
             Task.FromResult(TransactionEnd<bool>.Committed(true, counter! with { LastHlc = hlc }));
+    }
+
+    // The site's own row made to say it serves a space this instance does not serve, as a write of an
+    // earlier incarnation replayed into it would.
+    private sealed class MakeOwnRowStale(SiteId site, EntityId space) : ISiteTransaction<bool>
+    {
+        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
+
+        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+        {
+            var own = (await writer.Find<SiteRow>(new EntityId(site.Value), cancellationToken))!;
+            writer.Replace(own with { ServedEmbeddingSpaces = new ValueSet<EntityId>([.. own.ServedEmbeddingSpaces, space]) });
+            return TransactionEnd<bool>.Committed(true, null);
+        }
+    }
+
+    private sealed class NoAnswer : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
+    }
+
+    private sealed class Refusing(TimeProvider clock, RefusalReason reason) : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) =>
+            Task.FromResult<byte[]?>(new RefusedAnswer(clock.GetUtcNow(), reason).ToBytes());
     }
 }
