@@ -663,8 +663,7 @@ internal sealed partial class SiteLogic
             return;
         }
 
-        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
-        PayAcceptanceOwed(tx); // T-5, decision 65.
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = true }; // T-5, decisions 65 and 66.
         tx.Add(
             EntityKind.Site,
             new EntityId(Site.Value),
