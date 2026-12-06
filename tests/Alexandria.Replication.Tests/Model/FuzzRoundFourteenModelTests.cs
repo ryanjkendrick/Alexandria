@@ -549,6 +549,118 @@ public sealed class FuzzRoundFourteenModelTests
         Assert.Equal(new Register<string>("from A", atA.Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
     }
 
+    // ---- M13 (addenda of the second set): K-4, I-6 --------------------------------------------------------------------------------------
+
+    // In a world where A holds no row for B, A registers B, B pulls and is refused as deregistered, and B is backed up holding that refusal. A is then restored from a
+    // backup taken before it registered B: A#2 never registered B and refuses it as not registered (K-4). B#2 is loaded and stopped before its replay: restored from B's
+    // backup, whose incarnation call A#2 refuses as not registered, or seeded from A#2, whose answer to the load is the same refusal. B#2's pull is refused the same way.
+    // At an instance whose load is not yet open that refusal is no answer (K-4, I-6): no alert, and what the loaded rows hold of the peer's last answer stands (the
+    // restore's rows hold the refusal as deregistered; a seed carries none). Opened with no other answer, the restored B#2 shows the fence and the alert of the loaded
+    // refusal as deregistered. Open, it is a running site: its next pull so refused raises the alert of "not registered" and, an answer of another kind, ends the alert of
+    // the refusal as deregistered; it lifts no fence. The model took the refusal at the loading instance as an answer: it ended the loaded alert and recorded the refusal,
+    // whose alert then stood from the moment the instance opened.
+    [RuleTheory("K-4", "I-6")]
+    [InlineData("restore")]
+    [InlineData("seed")]
+    public async Task M13_a_refusal_as_not_registered_is_no_answer_at_an_instance_whose_load_is_not_yet_open(string load)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var beforeRegistration = await w.TakeBackup(w.A);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        var refused = await w.TakeBackup(w.B);
+        var a2 = (await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = true })).Instance;
+        AssertSetup((await w.Act(new EnableReplication(a2))).Step == RestoreStep.Open, "A#2 to enable replication and open");
+        var loading = load == "restore"
+            ? (await w.Restore(new RestoreBackup(refused) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance
+            : (await w.SeedFrom(await w.ExportSeed(a2), w.B, stop: true)).Instance;
+        AssertSetup((await w.Replication(loading)).Mode == SiteMode.Maintenance, "B#2's load not to be open");
+        var fenced = load == "restore";
+
+        (await w.Pull(loading, a2)).AssertExchange(ExchangeResult.NotRegistered);
+
+        Assert.DoesNotContain((await w.Report(loading)).Alerts, a => a.Kind == AlertKind.PeerNotRegistered && a.IsActive);
+        var opened = await w.Act(new CompleteRestore(loading));
+        AssertSetup(opened.Step is RestoreStep.Open or RestoreStep.OpenDegraded, "B#2 to open with no answer from A");
+        var atOpening = await w.Report(loading);
+        Assert.DoesNotContain(atOpening.Alerts, a => a.Kind == AlertKind.PeerNotRegistered && a.IsActive);
+        Assert.Equal(fenced, atOpening.Alerts.Any(a => a.Kind == AlertKind.DeregisteredByPeer && a.IsActive));
+        Assert.Equal(fenced ? ReadOnlyReason.DeregisteredByPeer : null, (await w.Replication(loading)).ReadOnly);
+
+        (await w.Pull(loading, a2)).AssertExchange(ExchangeResult.NotRegistered);
+
+        var running = await w.Report(loading);
+        running.AssertAlertActive(AlertKind.PeerNotRegistered);
+        Assert.DoesNotContain(running.Alerts, a => a.Kind == AlertKind.DeregisteredByPeer && a.IsActive);
+        Assert.Equal(fenced ? ReadOnlyReason.DeregisteredByPeer : null, (await w.Replication(loading)).ReadOnly);
+    }
+
+    // ---- M14 (addenda of the second set): the contract on DeliveredChange.MovedClock, T-4, D-5 ---------------------------------------
+
+    // B has the lower identifier. B is restored keeping its old instance; B#2 runs an hour ahead and retitles a page A created. The old instance B receives B#2's title
+    // alone and defers it for skew; once its clock catches up, a handshake releases it and it waits for the page, which A's stream brings: in a batch of the same
+    // exchange (a), or of a later exchange (b). Its entry comes from the batch's transaction, in which it did not pass the skew check: MovedClock is false (the contract).
+    [RuleTheory("T-4", "D-5", "T-3")]
+    [InlineData("same exchange")]
+    [InlineData("later exchange")]
+    public async Task M14_a_change_released_from_skew_in_an_earlier_transaction_leaves_the_buffer_with_moved_clock_false(string when)
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        await w.Skew(b2, TimeSpan.FromHours(1));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g", "text g"))).Value.Page;
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+        var retitled = (await w.ActAssertCommitted(new UpdatePage(b2, w.Admin, page) { Title = "from B#2" })).Last();
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        (await w.PullInOrder(w.B, w.A, retitled)).Got(retitled).AssertBuffered(BufferReason.ClockSkew, "B#2's title, an hour ahead, at the old instance");
+        await w.Elapse(w.B, TimeSpan.FromSeconds(3700));
+        if (when == "later exchange")
+        {
+            var released = await w.Handshake(w.B, w.A);
+            AssertSetup(released.FromBufferOf(retitled) is null, "the handshake to release B#2's title and give it no entry: it waits for the page");
+        }
+
+        var pulled = await w.Pull(w.B, w.A);
+
+        var entry = pulled.FromBufferOf(retitled);
+        Assert.Equal(DispositionKind.Applied, entry?.Disposition?.Kind);
+        Assert.False(entry!.MovedClock, "the entry of a change that passed the skew check in an earlier transaction");
+    }
+
+    // (c) The same old instance B receives B#2's title of A's page, and then A's expunge of the page, all deferred for skew. One handshake releases them: B#2's title,
+    // B's stream first, waits for the page; A's creation of the page is applied and A's purge then stubs the title, which leaves the buffer as a no-op. All of that is
+    // one transaction, in which the title passed the skew check: its one entry says so (the contract). The model's entry said false.
+    [RuleFact("T-4", "X-5", "D-5", "T-3")]
+    public async Task M14_a_change_released_from_skew_and_stubbed_by_a_purge_in_the_same_transaction_says_it_moved_the_clock()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        await w.Skew(w.A, TimeSpan.FromHours(1));
+        await w.Skew(b2, TimeSpan.FromHours(1));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g", "text g"))).Value.Page;
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+        var retitled = (await w.ActAssertCommitted(new UpdatePage(b2, w.Admin, page) { Title = "from B#2" })).Last();
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        (await w.Pull(w.B, w.A)).Got(retitled).AssertBuffered(BufferReason.ClockSkew, "B#2's title, an hour ahead, at the old instance");
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "reason 14"));
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.Elapse(w.B, TimeSpan.FromSeconds(3700));
+
+        var released = await w.Handshake(w.B, w.A);
+
+        var entry = released.FromBufferOf(retitled);
+        Assert.Equal(ChangeDisposition.NoOpPurged, entry?.Disposition);
+        Assert.True(entry!.MovedClock, "the entry of a change that passed the skew check in this transaction and was stubbed in it");
+    }
+
     // ---- M10, l46: I-7, the contract on HighWaterMark ---------------------------------------------------------------------------------
 
     // B is restored (B#2) and opens; A learns B#2's incarnation in a handshake and receives nothing of its stream. B is then seeded from A with A out of reach, stopped
