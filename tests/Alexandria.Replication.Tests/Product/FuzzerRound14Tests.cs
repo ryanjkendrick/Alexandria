@@ -120,6 +120,9 @@ public sealed class FuzzerRound14Tests
     // The replay's pull, an exchange of the restoring instance, is refused as not registered too,
     // and that refusal is recorded on the peer row as at a running site: the alert of not registered
     // is raised, and the record of the refusal as deregistered the backup held is replaced by it.
+    // Opened degraded, B#2 is fenced by the loaded refusal and shows the alert of not registered
+    // instead of the deregistered one; with no such pull (A#2 only out of reach) it would show the
+    // deregistered alert its loaded rows hold.
     [Fact]
     public async Task Shape_s3_a_restores_call_refused_as_not_registered_records_nothing_and_its_replays_pull_records_the_refusal()
     {
@@ -133,17 +136,21 @@ public sealed class FuzzerRound14Tests
         var a2 = (await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
         AssertSetup((await w.Act(new EnableReplication(a2))).Refusal is null, "A#2 to be enabled");
 
-        var b2 = await w.Restore(new RestoreBackup(refusedB) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false });
+        var b2 = await w.Restore(new RestoreBackup(refusedB) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
 
         Assert.Equal(RestoreStep.Adopted, b2.Step);
         Assert.Empty((await w.Replication(b2.Instance)).HighWaterMark);
-        var loaded = await w.Report(b2.Instance);
-        loaded.AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+        (await w.Report(b2.Instance)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
 
         (await w.Pull(b2.Instance, a2)).AssertExchange(ExchangeResult.NotRegistered);
 
         Assert.Equal(ReadOnlyReason.Maintenance, (await w.Replication(b2.Instance)).ReadOnly);
         (await w.Report(b2.Instance)).AssertAlertActive(AlertKind.PeerNotRegistered);
+        Assert.Equal(RestoreStep.OpenDegraded, (await w.Act(new CompleteRestore(b2.Instance))).Step);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(b2.Instance)).ReadOnly);
+        var opened = await w.Report(b2.Instance);
+        opened.AssertAlertActive(AlertKind.PeerNotRegistered);
+        opened.AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
