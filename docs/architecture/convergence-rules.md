@@ -149,7 +149,11 @@ last HLC than the skew bound is accepted without corroboration. One further ahea
 corroboration by an independent source: the operating system reports its clock synchronised, or
 the peer's clock agrees within the bound, the bound included; a site with no peer accepts it with
 an audit event, which names the site and carries no actor: the site accepts by rule, and no
-principal acts (R-7). While a time awaits corroboration the site looks at the operating system's
+principal acts (R-7). That acceptance is a write: where its audit event cannot be stamped, the
+logical counter of the last HLC's millisecond being exhausted and the wall clock not yet past it,
+the site refuses writes for the exhausted counter, not as uncorroborated, and accepts the time,
+with that event first, in the first write it can stamp.
+While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
 Once a time is accepted, the flag is not read again until the next reboot. A received change
@@ -163,7 +167,10 @@ its loaded rows hold. A time no further ahead than the bound is accepted. One fu
 accepted when the operating system reports its clock synchronised, or when the peer's clock in its
 answer to the read-only incarnation call (I-6) agrees within the bound; a seeded site's peer is its
 exporter (K-4). A site with no peer accepts it with an audit event. Otherwise the adoption is
-refused as uncorroborated, and the site makes no replicated write (I-9).
+refused as uncorroborated, and the site makes no replicated write (I-9). An instance opened isolated
+that adopts afresh when its replication is enabled (I-6) has not restarted since its time was
+accepted: that adoption is judged by the guard as a write of a running site is, and not as after a
+reboot.
 
 Corroboration is an event, not a standing state: it happens when a site first starts, when a time
 is accepted after a reboot or at an adoption, and whenever an exchange shows the peer's clock
@@ -190,7 +197,9 @@ origin has none, whatever else of that origin is buffered. It may run on an inst
 adopted its incarnation and is still replaying, since a catch-up that meets a change beyond the
 bound could otherwise not open until time passes; and it may name the site itself where the deferred
 changes belong to an incarnation of the site that is retired, whose stream is an ordinary stream
-(I-7). Its audit event is stamped after everything it accepted. The alert that the override was run
+(I-7). That permission lifts the refusal of maintenance and no other: an instance that would refuse
+a write for another cause were it open, a fence (I-8, K-4) among them, refuses the override for
+that cause while it replays. Its audit event is stamped after everything it accepted. The alert that the override was run
 names the origin and stands until the site's wall clock has passed the HLC of that audit event,
 since until then the site's clock runs ahead because of it; it is worked out from the audit event,
 which is kept, and not from the change log, which is pruned. The site's own next stamps then follow

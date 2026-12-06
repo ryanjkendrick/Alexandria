@@ -34,7 +34,9 @@ public sealed record AcceptSkew(SiteRef Site, EntityRef Actor, SiteRef Origin) :
 
 /// <summary>
 /// Runs one pass of a site's background job now, to completion, through the product's job code.
-/// Jobs never run on their own in the simulation.
+/// Jobs never run on their own in the simulation. An instance that has adopted no incarnation runs
+/// no job: the action does nothing there, whatever the job, and its outcome is that of a job that
+/// found nothing.
 /// Logs, for retention: per purge issued, the purge and an administrative audit event
 /// (<see cref="AuditActions.RetentionPurge"/>), each purge in a transaction of its own (X-4).
 /// The other jobs log nothing replicated.
@@ -362,7 +364,9 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// adoption if the peer holds a higher incarnation of this site (I-6), the pruned-history check, then
 /// the replay and opening as <see cref="RestoreBackup"/> does, or a stop before the replay. A refused
 /// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
-/// why (dispute 3; ruling of P0-17, finding 69).
+/// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
+/// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
+/// keeps.
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {

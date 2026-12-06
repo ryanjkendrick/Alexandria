@@ -137,9 +137,10 @@ public sealed partial class SiteService
     /// (T-4); and the selection of every stream the responder holds beyond what this site holds,
     /// each to its head, and none beyond the fence this site now holds for it (I-7), so that no
     /// batch of the pull meets a fence the handshake could have known. An instance that has adopted
-    /// no incarnation yet takes part in no exchange (I-9), and nor does one opened isolated, whose
-    /// replication stays off until it is enabled; and no site pulls from a peer it deregistered
-    /// (K-4), which is to it a peer out of reach.
+    /// no incarnation yet takes part in no exchange (I-9), nor does a restore the pruned-history
+    /// check stopped, at its adoption or at a later handshake (I-9, I-7; the lead's P6), and nor
+    /// does one opened isolated, whose replication stays off until it is enabled; and no site
+    /// pulls from a peer it deregistered (K-4), which is to it a peer out of reach.
     /// </summary>
     public async Task<HandshakeResult> OpenPull(SiteId peer, IPeerLink link, CancellationToken cancellationToken = default)
     {
@@ -147,7 +148,7 @@ public sealed partial class SiteService
         // K-4: unlike a peer under I-8, a peer this site deregistered is pulled from no more.
         var request = await _store.Read(
             async reader => await reader.Counter(cancellationToken) is not { Incarnation: { } writesUnder }
-                || (await reader.State(cancellationToken))?.Mode == ServiceMode.OpenIsolated
+                || TakesNoPart(await reader.State(cancellationToken))
                 || (await reader.Peers(cancellationToken)).Any(p => p.Site == peer && !p.IsPeer)
                 ? null
                 : new PullRequest(
@@ -299,15 +300,16 @@ public sealed partial class SiteService
     /// <summary>
     /// A change that came from no stream, as a faulty or hostile peer would send one: admitted and
     /// judged like any received change, in a transaction of its own, moving no cursor (D-7). An
-    /// instance that has adopted no incarnation takes part in no exchange (I-9; decision 52), and nor
-    /// does one opened isolated: nothing is delivered to it, and the delivery is unreachable, as a
-    /// pull into it is (<see cref="OpenPull"/>; the fuzzer's 121).
+    /// instance that has adopted no incarnation takes part in no exchange (I-9; decision 52), nor
+    /// does a restore the pruned-history check stopped (the lead's P6), and nor does one opened
+    /// isolated: nothing is delivered to it, and the delivery is unreachable, as a pull into it is
+    /// (<see cref="OpenPull"/>; the fuzzer's 121).
     /// </summary>
     public async Task<OutOfStreamResult> ReceiveOutOfStream(ChangeEnvelope change, CancellationToken cancellationToken = default)
     {
         var takesPart = await _store.Read(
             async reader => await reader.Counter(cancellationToken) is { Incarnation: not null }
-                && (await reader.State(cancellationToken))?.Mode != ServiceMode.OpenIsolated,
+                && !TakesNoPart(await reader.State(cancellationToken)),
             cancellationToken);
         if (!takesPart)
         {
@@ -319,6 +321,16 @@ public sealed partial class SiteService
             cancellationToken);
         return new OutOfStreamResult(ExchangeOutcome.Completed, batch.Received, batch.FromBuffer);
     }
+
+    /// <summary>
+    /// Whether an instance that has adopted takes part in no exchange as a puller or a receiver: one
+    /// opened isolated, until it is enabled; and a restore stopped by the pruned-history check,
+    /// which can only be seeded or restored again (I-9, I-7; the lead's P6). As a responder, either
+    /// serves no one already (<see cref="RefusalOf"/>). An isolated site whose enable was refused
+    /// for pruned history is opened isolated, and so out of reach either way.
+    /// </summary>
+    private static bool TakesNoPart(SiteStateRow? state) =>
+        state?.Mode == ServiceMode.OpenIsolated || state is { Mode: ServiceMode.Maintenance, PrunedHistory: true };
 
     /// <summary>Sends a request; null when no answer came or the answer cannot be read, as a transport's failure.</summary>
     private static async Task<ReplicationMessage?> Ask(IPeerLink link, ReplicationMessage request, CancellationToken cancellationToken)
@@ -408,7 +420,7 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<HandshakeResult>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
-            if (counter?.Incarnation is null)
+            if (counter?.Incarnation is null || TakesNoPart(await writer.State(cancellationToken)))
             {
                 return TransactionEnd<HandshakeResult>.RolledBack(new HandshakeResult(ExchangeOutcome.Unreachable));
             }

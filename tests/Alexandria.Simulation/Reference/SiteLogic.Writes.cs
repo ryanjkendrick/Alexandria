@@ -107,7 +107,12 @@ internal sealed partial class SiteLogic
         return (WriteOutcome<T>)outcome;
     }
 
-    private Transaction Begin(EntityRef actor) => new(this, Stamp(), actor);
+    private Transaction Begin(EntityRef actor)
+    {
+        var tx = new Transaction(this, Stamp(), actor);
+        PayAcceptanceOwed(tx); // T-5, decision 65: the acceptance owed comes first in the first write that can stamp.
+        return tx;
+    }
 
     private static bool ValidKey(string key) => key.Length != 0 && s_projectKey.IsMatch(key);
 
@@ -723,7 +728,7 @@ internal sealed partial class SiteLogic
         return tx.Done(rowRef);
     }
 
-    private void AddAudit(Transaction tx, AuditClass auditClass, string action, EntityRef? target, JsonObject? extra = null)
+    private void AddAudit(Transaction tx, AuditClass auditClass, string action, EntityRef? target, JsonObject? extra = null, bool noActor = false)
     {
         var body = new JsonObject
         {
@@ -737,7 +742,7 @@ internal sealed partial class SiteLogic
             body[name] = value?.DeepClone();
         }
 
-        tx.Add(EntityKind.AuditEvent, NewId(), OperationKind.Create, body);
+        tx.Add(EntityKind.AuditEvent, NewId(), OperationKind.Create, body, noActor: noActor);
     }
 
     private WriteOutcome<EntityRef> WriteAudit(WriteAuditEvent write)
