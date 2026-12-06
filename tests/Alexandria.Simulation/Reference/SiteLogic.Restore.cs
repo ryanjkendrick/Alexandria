@@ -143,10 +143,16 @@ internal sealed partial class SiteLogic
     /// </summary>
     private RestoreReport? Adopt(PeerAnswer? peer, Hlc? lastLoaded, bool seeded, SiteId? exporter, bool running = false)
     {
+        // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
+        // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
+        // of an adoption refused as uncorroborated; it is attempted again at each completion.
+        var stampAbove = new[] { Store.LastHlc, lastLoaded }
+            .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
+            .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
         var withoutPeer = false;
         if (running)
         {
-            LookAgainAtTheTime(); // T-5: while a time awaits corroboration, the site looks again at every write.
+            LookAgainAtTheTime(stampAbove); // T-5: while a time awaits corroboration, the site looks again at every write; decision 66: not at one refused for the counter.
             switch (Guard())
             {
                 case GuardState.Jumped:
@@ -168,12 +174,6 @@ internal sealed partial class SiteLogic
             }
         }
 
-        // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
-        // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
-        // of an adoption refused as uncorroborated; it is attempted again at each completion.
-        var stampAbove = new[] { Store.LastHlc, lastLoaded }
-            .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
-            .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
         if (!CanStampAbove(stampAbove))
         {
             return RefuseAdoption(ReadOnlyReason.LogicalCounterExhausted);

@@ -189,10 +189,16 @@ internal sealed partial class SiteLogic
         }
     }
 
-    /// <summary>T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag.</summary>
-    private void LookAgainAtTheTime()
+    /// <summary>
+    /// T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag. Decision 66 (round sixteen, M26): "A
+    /// write refused for the exhausted counter accepts no time, at a site with a peer as at one without, whatever the flag reported when it was judged: a refused write
+    /// changes nothing." A time accepted at a write is the guard's newest reference, so the write would then be refused only where it cannot stamp above
+    /// <paramref name="stampAbove"/> (the last HLC, or for an adoption every HLC it must be stamped above): there the look accepts nothing, neither the time nor a
+    /// corroboration reading, and the time goes on awaiting, to be judged afresh at the next write. The judgement of a start and an exchange's corroboration are not writes.
+    /// </summary>
+    private void LookAgainAtTheTime(Hlc? stampAbove = null)
     {
-        if (Store.Awaiting && WouldAcceptTheTimeNow())
+        if (Store.Awaiting && WouldAcceptTheTimeNow() && CanStampAbove(stampAbove ?? Store.LastHlc))
         {
             Accept();
         }
