@@ -76,6 +76,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
     private T Observe<T>(Func<SiteLogic, T> read) => read(new SiteLogic(context, _store));
 
+    /// <summary>
+    /// I-9, I-7, Semantics.cs (round fifteen, M18, M21): an instance that takes part in no exchange: one that has adopted no incarnation, and one refused by the
+    /// pruned-history check, whether before its adoption or at a handshake of its replay after it ("An instance refused by the pruned-history check ... refuses every
+    /// write and takes part in no exchange"). It can only be seeded or restored again.
+    /// </summary>
+    private static bool OutOfExchange(SiteLogic logic) => logic.AdoptedNone || logic.Store.RestoreStep == RestoreStep.PrunedHistory;
+
     private SiteId PeerSite(SiteRef peer) => context.Directory.IdOf(peer);
 
     // ---- Lifecycle -------------------------------------------------------------------------------------------
@@ -188,10 +195,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
         }
 
-        if (Observe(l => l.AdoptedNone))
+        if (Observe(OutOfExchange))
         {
-            // Decision 51 (86), I-9 (round fifteen, M18): an instance that has adopted no incarnation, refused by the pruned-history check or at its adoption, takes part in
-            // no exchange. As a responder it is in maintenance, which the engine keeps out of reach.
+            // Decision 51 (86), I-9 (round fifteen, M18, M21): an instance that has adopted no incarnation, refused by the pruned-history check or at its adoption, takes
+            // part in no exchange, nor does a restore the check stopped during its replay. As a responder it is in maintenance, which the engine keeps out of reach.
             return new PullHandshake(ExchangeResult.Unreachable);
         }
 
@@ -329,7 +336,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
-        Observe(l => l.AdoptedNone)
+        Observe(OutOfExchange)
             ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118), M18: an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
             : Transact(l => l.ReceiveForged(original, forgery));
 
