@@ -80,7 +80,7 @@ public sealed class WorldRun : IAsyncDisposable
         var high = new SiteId(Guid.Parse("ffffffff-0000-0000-0000-000000000001"));
         var a = new SiteSpec("A") { Id = history.LowerSiteIsA ? low : high };
         var b = new SiteSpec("B") { Id = history.LowerSiteIsA ? high : low };
-        return new WorldSpec(new ValueList<SiteSpec>([a, b])) { Seed = history.Seed, RegisterPeers = !history.Unregistered };
+        return new WorldSpec(new ValueList<SiteSpec>([a, b])) { Seed = history.Seed, RegisterPeers = !history.Unregistered, OrderedIdentifiers = true };
     }
 
     public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null)

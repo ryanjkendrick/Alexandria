@@ -27,6 +27,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private readonly List<Backup> _backups = [];
     private readonly List<HeldSeed> _seeds = [];
     private readonly List<string> _trace = [];
+    private readonly WorldIdentifierCounter _identifierCounter = new();
     private SiteDirectory _directory = new([]);
     private DateTimeOffset _worldTime; // under _gate: a clock step of one action of a race and a restore of the other may meet
     private EntityRef? _administrator;
@@ -282,7 +283,9 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             instance.Clock.WallClock,
             instance.Clock,
             instance.Clock,
-            new Version7IdentifierSource(instance.Clock.WallClock, random),
+            Spec.OrderedIdentifiers
+                ? new WorldOrderedIdentifierSource(instance.Clock.WallClock, random, _identifierCounter)
+                : new Version7IdentifierSource(instance.Clock.WallClock, random),
             random);
         var context = new SiteHostContext(
             instance.Ref, instance.Site, _directory, database, sources, build, Spec.Settings, _interleaving);

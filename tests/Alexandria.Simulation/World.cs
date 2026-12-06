@@ -85,6 +85,16 @@ public sealed record WorldSpec(ValueList<SiteSpec> Sites)
 
     public ReplicationSettings Settings { get; init; } = new();
 
+    /// <summary>
+    /// Off by default. On, every instance of the world draws its version 7 identifiers from one source that orders
+    /// them across the whole world as they were minted: the instance's wall clock as before, then a counter that
+    /// every instance shares and that only rises, then random bits (<see cref="Engine.WorldOrderedIdentifierSource"/>).
+    /// Two identifiers of one millisecond then order as minted, in both implementations alike, where the default
+    /// orders them by each instance's random bits. The fuzzer turns it on (round fifteen, ruling F1). It does not
+    /// touch incarnation identifiers, which are random (I-1), nor any other draw of chance.
+    /// </summary>
+    public bool OrderedIdentifiers { get; init; }
+
     /// <summary>Two sites named A and B, peers of each other, connected.</summary>
     public static WorldSpec TwoSites { get; } = new(new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B")]));
 }

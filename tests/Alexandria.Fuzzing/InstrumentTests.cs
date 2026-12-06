@@ -61,6 +61,30 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Round fifteen (ruling F1): with the world's ordered identifiers, identifiers minted in one millisecond by two
+    /// instances, each with its own random source, order as they were minted, and each is a valid version 7.
+    /// </summary>
+    [Fact]
+    public void Identifiers_of_one_millisecond_order_across_the_world_as_minted()
+    {
+        var clock = new FixedClock(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var counter = new Simulation.Engine.WorldIdentifierCounter();
+        var a = new Simulation.Engine.WorldOrderedIdentifierSource(clock, new Simulation.Engine.SeededRandom(1), counter);
+        var b = new Simulation.Engine.WorldOrderedIdentifierSource(clock, new Simulation.Engine.SeededRandom(2), counter);
+        var minted = Enumerable.Range(0, 64).Select(i => (i % 3 == 0 ? b : a).NewVersion7()).ToList();
+        Assert.Equal(minted, minted.Order(Comparer<Guid>.Create((x, y) => string.CompareOrdinal(x.ToString("D"), y.ToString("D")))));
+        Assert.All(minted, g => Assert.Equal(7, g.Version));
+        Assert.All(minted, g => Assert.Equal(0b10, g.Variant >> 2));
+        Assert.All(minted, g => Assert.StartsWith("019b76da-a800-", g.ToString("D"), StringComparison.Ordinal));
+        output.WriteLine(minted[0].ToString("D") + " .. " + minted[^1].ToString("D"));
+    }
+
+    private sealed class FixedClock(DateTimeOffset now) : TimeProvider
+    {
+        public override DateTimeOffset GetUtcNow() => now;
+    }
+
     [GeneratedRegex(@"^  (?<side>product|model) tx (?<tx>\d+) at A#2: .*released [^|]*PageRevision AddRevision[^|]*?(?:brought by [^;|]* in tx (?<brought>\d+)[^|]*?)+$", RegexOptions.Multiline)]
     private static partial Regex Release();
 
