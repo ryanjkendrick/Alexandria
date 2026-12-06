@@ -206,6 +206,38 @@ public static partial class Oracle
         return report;
     }
 
+    /// <summary>
+    /// Round fifteen (ruling F2, seed 151): the sources whose lexically active generation P-8 decides by its last element,
+    /// <c>ConfigId</c>: two published generations tie on the first three (active configuration, extractor, chunker) at the
+    /// top. A configuration's identifier is derived (N-2), and each implementation derives it with its own tag and inputs,
+    /// so the two worlds may order the same two configurations differently: the choice is not compared across them, and
+    /// each world is held to its own identifiers instead (the lockstep's <c>CheckConfigurationTies</c>).
+    /// </summary>
+    internal static Dictionary<EntityId, EntityRef> ConfigurationTies(ReplicatedState state)
+    {
+        var active = state.Registers.Settings.TryGetValue(SettingKeys.ActiveChunkingConfigurationId, out var setting)
+            && Guid.TryParse(setting.Value, out var id) && id != Guid.Empty ? id : (Guid?)null;
+        var ties = new Dictionary<EntityId, EntityRef>();
+        foreach (var bySource in state.Registers.Generations.Values.GroupBy(g => g.Source.Id))
+        {
+            var ranked = bySource
+                .OrderByDescending(g => g.Configuration.Id.Value == active ? 1 : 0)
+                .ThenByDescending(g => g.ExtractorVersion)
+                .ThenByDescending(g => g.ChunkerVersion)
+                .ThenByDescending(g => g.Configuration.Id.Value.ToString("D"), StringComparer.Ordinal)
+                .ToList();
+            if (ranked.Count > 1
+                && ranked[1].ExtractorVersion == ranked[0].ExtractorVersion
+                && ranked[1].ChunkerVersion == ranked[0].ChunkerVersion
+                && (ranked[1].Configuration.Id.Value == active) == (ranked[0].Configuration.Id.Value == active))
+            {
+                ties[bySource.Key] = ranked[0].Generation;
+            }
+        }
+
+        return ties;
+    }
+
     /// <summary>The two worlds stepping together.</summary>
     private sealed partial class Lockstep(WorldRun product, WorldRun? model, OracleOptions options, RunReport report)
     {
@@ -1546,7 +1578,18 @@ public static partial class Oracle
                     continue;
                 }
 
-                CompareLines(step.Id, site, "State", WithoutProbes(await product.Observe.State(site)), WithoutProbes(await model.Observe.State(site)));
+                var productState = await product.Observe.State(site);
+                var modelState = await model.Observe.State(site);
+                var productTies = ConfigurationTies(productState);
+                var modelTies = ConfigurationTies(modelState);
+                CheckConfigurationTies(product, step.Id, site, productState, productTies);
+                CheckConfigurationTies(model, step.Id, site, modelState, modelTies);
+                if (productTies.Count + modelTies.Count > 0)
+                {
+                    report.Coverage.Count("Excluded: P-8 decided by configuration identifiers each implementation derives its own way");
+                }
+
+                CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
                 CompareLines(step.Id, site, "Report", await product.Observe.Report(site), await model.Observe.Report(site));
                 CompareLines(step.Id, site, "Replication", productReplication, modelReplication);
                 if (step is ConvergeStep || step.Id == report.History.Steps[^1].Id)
@@ -1554,10 +1597,55 @@ public static partial class Oracle
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
-                    CompareLines(step.Id, site, "Derived", await DerivedView(product, site), await DerivedView(model, site));
+                    CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies), WithoutTies(await DerivedView(model, site), modelState, modelTies));
                     CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
                 }
             }
+        }
+
+        /// <summary>F2: where P-8 falls to <c>ConfigId</c>, the generation a world chose is the one P-8 names by that world's identifiers.</summary>
+        private void CheckConfigurationTies(WorldRun world, int step, SiteRef site, ReplicatedState state, Dictionary<EntityId, EntityRef> ties)
+        {
+            foreach (var (source, named) in ties)
+            {
+                if (state.Projections.Sources.TryGetValue(source, out var projection) && projection.LexicallyActiveGeneration is { } chosen && chosen != named)
+                {
+                    Add(new Finding("invariant", $"{world.Implementation} P-8 chose against its own configuration identifiers", step,
+                        $"at {site} the source {Canon.Render(projection.Source, Names.Identity)} has {Canon.Render(chosen, Names.Identity)} lexically active where P-8 names {Canon.Render(named, Names.Identity)}"));
+                }
+            }
+        }
+
+        /// <summary>F2: the state as compared where P-8 falls to <c>ConfigId</c>: those sources' lexically active generation, and G-5's reading of it, left out.</summary>
+        private static ReplicatedState WithoutTies(ReplicatedState state, Dictionary<EntityId, EntityRef> ties) =>
+            ties.Count == 0 ? state : state with
+            {
+                Projections = state.Projections with
+                {
+                    Sources = new ValueMap<EntityId, SourceProjection>(state.Projections.Sources.Select(s =>
+                        KeyValuePair.Create(s.Key, ties.ContainsKey(s.Key) ? s.Value with { LexicallyActiveGeneration = null, EmbeddableIn = ValueSet<EntityRef>.Empty } : s.Value))),
+                },
+            };
+
+        /// <summary>
+        /// F2: derived rows as compared where P-8 falls to <c>ConfigId</c>: what follows from the choice left out for those
+        /// sources (which generation is full-text indexed, semantically active or due for local embedding).
+        /// </summary>
+        private static DerivedDataState WithoutTies(DerivedDataState derived, ReplicatedState state, Dictionary<EntityId, EntityRef> ties)
+        {
+            if (ties.Count == 0)
+            {
+                return derived;
+            }
+
+            var tied = state.Registers.Generations.Values.Where(g => ties.ContainsKey(g.Source.Id)).Select(g => g.Generation.Id).ToHashSet();
+            return derived with
+            {
+                Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Select(g =>
+                    KeyValuePair.Create(g.Key, tied.Contains(g.Key) ? g.Value with { FullTextIndexed = false } : g.Value))),
+                SemanticallyActive = new ValueMap<SourceInSpace, EntityRef>(derived.SemanticallyActive.Where(s => !ties.ContainsKey(s.Key.Source.Id))),
+                DueForLocalEmbedding = new ValueSet<SourceInSpace>(derived.DueForLocalEmbedding.Where(s => !ties.ContainsKey(s.Source.Id))),
+            };
         }
 
         /// <summary>

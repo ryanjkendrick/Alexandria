@@ -280,4 +280,46 @@ public sealed class PlantTests(ITestOutputHelper output)
             Armed = true,
         },
             "invariant", "Model X-4 an expunge purged out of order");
+
+    /// <summary>
+    /// Round fifteen (ruling F2, seed 151 reduced): two configurations, no active one, and a generation of one revision under
+    /// each with the same versions, so P-8 falls to <c>ConfigId</c>. The lexically active generation is not compared across the
+    /// worlds there (each derives its configurations' identifiers its own way, N-2), so the history runs clean; a model that
+    /// chooses the other generation of the tie is reported by the invariant that holds each world to its own identifiers.
+    /// </summary>
+    [Fact]
+    public Task A_tie_of_P8_decided_against_the_worlds_own_identifiers_is_reported_by_the_invariant() =>
+        AssertReported(new History(151UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreateChunkingConfigurationStep(22, "A", "k22", 0),
+            new CreateEmbeddingSpaceStep(24, "A", "s24", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(25, "A", "f25", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s24"),
+            new CreatePageStep(45, "B", "g45", "r45", "p2", null, "shape 45"),
+            new SettleStep(46, 20),
+            new PublishGenerationStep(47, "B", "n47", "r45", "g45", 1, 1, "k22", ["chunk one", "chunk two"]),
+            new CreateChunkingConfigurationStep(48, "A", "k48", 2),
+            new PublishGenerationStep(50, "A", "n50", "r45", "g45", 1, 1, "k48", ["chunk one", "chunk four"]),
+            new SettleStep(74, 20),
+            new ConvergeStep(75),
+        ]), new Plant
+        {
+            State = (site, state) =>
+            {
+                var ties = Oracle.ConfigurationTies(state);
+                return state with
+                {
+                    Projections = state.Projections with
+                    {
+                        Sources = new ValueMap<EntityId, SourceProjection>(state.Projections.Sources.Select(s =>
+                            KeyValuePair.Create(s.Key, ties.TryGetValue(s.Key, out var named)
+                                ? s.Value with { LexicallyActiveGeneration = state.Registers.Generations.Values.First(g => g.Source.Id == s.Key && g.Generation != named).Generation }
+                                : s.Value))),
+                    },
+                };
+            },
+            Armed = true,
+        },
+            "invariant", "Model P-8 chose against its own configuration identifiers");
 }
