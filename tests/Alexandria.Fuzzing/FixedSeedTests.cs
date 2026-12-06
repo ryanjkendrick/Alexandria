@@ -52,6 +52,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// the survey "e" draws it; no core seed reaches the counter.</item>
     /// <item><c>n61</c> (the counter <c>D-7 Merged (from the buffer)</c>): round fourteen's n61 reduced (seed 61 of round
     /// nine's generator), which no longer differs.</item>
+    /// <item><c>t5-unstampable</c> (T-5, decision 65): a world not registered, so A has no peer; A stamps a label; five
+    /// minutes; B's clock 50 s ahead; B's page reaches A, then its forgery at the largest logical counter, which moves A's
+    /// clock; A reboots with its clock right, beyond the bound of its own last stamp and short of the forged one. A refuses
+    /// writes for the exhausted counter, and once its clock has passed the forged stamp accepts the time, the audit event
+    /// of the acceptance first, in the first write it can stamp. Built in round fifteen; the product did so before the
+    /// ruling and the model since.</item>
     /// </list>
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
@@ -88,6 +94,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PullStep(41, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new RaceStep(44, new PullStep(42, "B#1", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(43, "B#1", ["p34"]), 1, 457L),
         ])),
+        ("t5-unstampable", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(13, "A", "l13", "once the clock passes the forged stamp"),
+        ]) { Unregistered = true }),
         ("e31", Generator.Draw(31, Weights with { Shapes = 0, MoreShapes = 0 })),
         ("n61", new History(61UL, false,
         [
