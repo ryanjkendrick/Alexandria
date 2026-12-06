@@ -178,10 +178,15 @@ internal sealed partial class SiteLogic
             : null;
     }
 
-    /// <summary>X-9: an attachment's scope is the attachment and its page.</summary>
+    /// <summary>
+    /// X-9: an attachment's scope is the attachment and its page. Round fourteen (found under F-36): the page is read from what the site holds of the attachment, its row, a
+    /// change that wrote it, or the record of its removal (X-6), and not from its creation's change alone, which pruning (K-1) takes once the page's purge has stubbed it.
+    /// </summary>
     private IEnumerable<EntityRef> ScopeOfTarget(EntityRef target) =>
         target.Kind == EntityKind.Attachment
-            ? Store.Records.FirstOrDefault(r => r.Envelope.EntityId == target.Id && r.Envelope.EntityType == EntityKind.Attachment && r.Envelope.PurgeScope.Entities.Count != 0)?.Envelope.PurgeScope.Entities.AsEnumerable() ?? [target]
+            && HeldFacts(target, Rows(), Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows)) is { } held
+            && held.Root != target
+            ? [target, held.Root]
             : [target];
 
     // ---- What the log stores for a purge (X-2, X-5, X-7) -------------------------------------------------------
