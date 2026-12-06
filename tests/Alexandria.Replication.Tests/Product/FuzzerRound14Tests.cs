@@ -110,21 +110,57 @@ public sealed class FuzzerRound14Tests
         Assert.False(Assert.Single(pulled.FromBuffer, d => d.Change.Id == r23.Id).MovedClock);
     }
 
-    // P2, shape s3 (K-4, I-6), what the product does; the ruling's change is not made (see the
-    // round's record). In a world whose sites did not register each other, A is backed up, registers
-    // B, and then deregisters it; B's pull is refused as deregistered, and B is backed up holding
-    // that refusal. A is restored from its first backup, isolated, and enabled: A#2 holds no row for
-    // B and refuses it as not registered. B is restored from its backup beside, rejoining, stopped.
-    // The restore's read-only incarnation call is refused as not registered and records nothing: no
-    // alert, the loaded refusal as deregistered kept, the mark pending, as for a peer out of reach.
-    // The replay's pull, an exchange of the restoring instance, is refused as not registered too,
-    // and that refusal is recorded on the peer row as at a running site: the alert of not registered
-    // is raised, and the record of the refusal as deregistered the backup held is replaced by it.
-    // Opened degraded, B#2 is fenced by the loaded refusal and shows the alert of not registered
-    // instead of the deregistered one; with no such pull (A#2 only out of reach) it would show the
-    // deregistered alert its loaded rows hold.
+    // P1, from the lead's addenda (T-3, the contract's DeliveredChange): the flag is of the
+    // transaction its entry comes from, a change stubbed by a purge later in the same transaction
+    // included. A's build does not know the creation of a page. B's clock runs two minutes ahead; B
+    // creates a project with a page (r21) and r23 on r21, which A defers for skew; B then expunges
+    // the page, and A defers the purge too. Once A's clock has caught up, one judging of A's buffer
+    // passes them all through the skew check: the page's creation waits as unknown, r21 and r23 for
+    // the page, and the purge then stubs all three, which leave the buffer in that same transaction
+    // and say that they moved the clock. Where the purge arrives in a later transaction than the one
+    // in which they passed the check (here a batch after the handshake), their entries say false.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task Finding_P1_a_change_stubbed_by_a_purge_says_it_moved_the_clock_only_if_it_passed_the_skew_check_in_that_transaction(bool sameTransaction)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.Page, OperationKind.Create));
+        await w.Skew(w.B, TimeSpan.FromMinutes(2));
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "ops", "Ops"))).Value;
+        var created = await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page", "r21"));
+        var r23 = (await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, created.Value.Page, created.Value.Revision, "second"))).Last();
+        AssertSetup((await w.Pull(w.A, w.B)).Got(r23)?.Buffered == BufferReason.ClockSkew, "r23 to be deferred for skew at A");
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(created.Value.Page), "removed"));
+        if (sameTransaction)
+        {
+            AssertSetup((await w.Pull(w.A, w.B)).Delivered.All(d => d.Buffered == BufferReason.ClockSkew), "the purge to be deferred for skew at A");
+        }
+
+        await w.Elapse(w.A, TimeSpan.FromMinutes(2));
+        var exchange = sameTransaction ? await w.Handshake(w.A, w.B) : await w.Pull(w.A, w.B);
+
+        var stubbed = Assert.Single(exchange.FromBuffer, d => d.Change.Id == r23.Id);
+        Assert.Equal(ChangeDisposition.NoOpPurged, stubbed.Disposition);
+        Assert.Equal(sameTransaction, stubbed.MovedClock);
+        var page = created.Changes.First();
+        Assert.Equal(sameTransaction, Assert.Single(exchange.FromBuffer, d => d.Change.Id == page.Id).MovedClock);
+        Assert.Empty((await w.Replication(w.A)).Buffer);
+    }
+
+    // P2, shape s3 (K-4, I-6; the lead's addenda to round fourteen): at an instance whose restore
+    // is not yet open a refusal as not registered is no answer, whichever request met it. In a world
+    // whose sites did not register each other, A is backed up, registers B, and then deregisters it;
+    // B's pull is refused as deregistered, and B is backed up holding that refusal. A is restored
+    // from its first backup, isolated, and enabled: A#2 holds no row for B and refuses it as not
+    // registered. B is restored from its backup beside, rejoining, stopped: its incarnation call and
+    // then its replay's pull are refused as not registered, the pull's outcome says so, and neither
+    // records anything: no alert. Opened degraded, B#2 shows the fence and the alert its loaded rows
+    // hold. It is then a running site: its own exchange so refused raises the alert of not
+    // registered, ends the deregistered one, and lifts nothing.
     [Fact]
-    public async Task Shape_s3_a_restores_call_refused_as_not_registered_records_nothing_and_its_replays_pull_records_the_refusal()
+    public async Task Shape_s3_a_restoring_instance_refused_as_not_registered_records_nothing_until_it_runs()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
         var beforeRegistration = await w.TakeBackup(w.A);
@@ -135,22 +171,47 @@ public sealed class FuzzerRound14Tests
         var refusedB = await w.TakeBackup(w.B);
         var a2 = (await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
         AssertSetup((await w.Act(new EnableReplication(a2))).Refusal is null, "A#2 to be enabled");
-
         var b2 = await w.Restore(new RestoreBackup(refusedB) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
-
-        Assert.Equal(RestoreStep.Adopted, b2.Step);
-        Assert.Empty((await w.Replication(b2.Instance)).HighWaterMark);
-        (await w.Report(b2.Instance)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+        AssertSetup(b2.Step == RestoreStep.Adopted && (await w.Replication(b2.Instance)).HighWaterMark.Count == 0, "B#2 adopted, its mark pending");
 
         (await w.Pull(b2.Instance, a2)).AssertExchange(ExchangeResult.NotRegistered);
 
         Assert.Equal(ReadOnlyReason.Maintenance, (await w.Replication(b2.Instance)).ReadOnly);
-        (await w.Report(b2.Instance)).AssertAlertActive(AlertKind.PeerNotRegistered);
+        (await w.Report(b2.Instance)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
         Assert.Equal(RestoreStep.OpenDegraded, (await w.Act(new CompleteRestore(b2.Instance))).Step);
         Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(b2.Instance)).ReadOnly);
         var opened = await w.Report(b2.Instance);
-        opened.AssertAlertActive(AlertKind.PeerNotRegistered);
-        opened.AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        opened.AssertAlertActive(AlertKind.DeregisteredByPeer);
+        opened.AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+
+        (await w.Pull(b2.Instance, a2)).AssertExchange(ExchangeResult.NotRegistered);
+
+        var running = await w.Report(b2.Instance);
+        running.AssertAlertActive(AlertKind.PeerNotRegistered);
+        running.AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(b2.Instance)).ReadOnly);
+    }
+
+    // P2 for a seed load (K-4, I-6; the lead's addenda): in a world whose sites did not register
+    // each other, B is seeded from A, stopped before its replay. A has not registered B, so the
+    // replay's pull is refused as not registered, the outcome says so, and B#2 records nothing. Once
+    // open (a seed whose exporter refuses it opens, and not degraded), its own exchange so refused
+    // raises the alert.
+    [Fact]
+    public async Task A_seeded_instance_refused_as_not_registered_records_nothing_until_it_runs()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var b2 = (await w.SeedFrom(w.A, w.B, stop: true)).Instance;
+
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.NotRegistered);
+
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+        Assert.Equal(RestoreStep.Open, (await w.Act(new CompleteRestore(b2))).Step);
+        (await w.Report(b2)).AssertNoActiveAlert(AlertKind.PeerNotRegistered);
+
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.NotRegistered);
+
+        (await w.Report(b2)).AssertAlertActive(AlertKind.PeerNotRegistered);
     }
 
     private static void AssertSetup(bool holds, string what) => Assert.True(holds, $"Setup: expected {what}.");
