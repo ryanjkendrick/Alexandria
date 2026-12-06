@@ -149,7 +149,11 @@ last HLC than the skew bound is accepted without corroboration. One further ahea
 corroboration by an independent source: the operating system reports its clock synchronised, or
 the peer's clock agrees within the bound, the bound included; a site with no peer accepts it with
 an audit event, which names the site and carries no actor: the site accepts by rule, and no
-principal acts (R-7). While a time awaits corroboration the site looks at the operating system's
+principal acts (R-7). That acceptance is a write: where its audit event cannot be stamped, the
+logical counter of the last HLC's millisecond being exhausted and the wall clock not yet past it,
+the site refuses writes for the exhausted counter, not as uncorroborated, and accepts the time,
+with that event first, in the first write it can stamp.
+While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
 Once a time is accepted, the flag is not read again until the next reboot. A received change
