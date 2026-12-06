@@ -1,3 +1,5 @@
+using System.Buffers.Binary;
+
 namespace Alexandria.Simulation.Engine;
 
 /// <summary>
@@ -68,5 +70,43 @@ public sealed class WorldOrderedIdentifierSource : IIdentifierSource
         bytes[10] = (byte)(low >> 8);
         bytes[11] = (byte)low;
         return new Guid(bytes, bigEndian: true);
+    }
+}
+
+/// <summary>
+/// The random source an instance is given when <see cref="WorldSpec.OrderedIdentifiers"/> is on (round fifteen of the
+/// fuzzer, ruling F5). A fill of exactly 16 bytes, which is how both implementations draw an incarnation identifier
+/// (<c>IncarnationId.NewRandom</c>, I-1), is answered with the world's counter in its first 8 bytes, big-endian, then 8
+/// bytes of the instance's own source, so such values order across the whole world as they were drawn: rising, or
+/// falling where <see cref="WorldSpec.OrderedIncarnationsFall"/> is set (the counter's complement). Never all zero.
+/// Fills of any other size pass through. The product also draws a password salt of 16 bytes, which takes such a value
+/// too; nothing reads its order.
+/// </summary>
+public sealed class WorldOrderedRandomSource : IRandomSource
+{
+    private readonly IRandomSource _inner;
+    private readonly WorldIdentifierCounter _counter;
+    private readonly bool _falling;
+
+    public WorldOrderedRandomSource(IRandomSource inner, WorldIdentifierCounter counter, bool falling)
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        ArgumentNullException.ThrowIfNull(counter);
+        _inner = inner;
+        _counter = counter;
+        _falling = falling;
+    }
+
+    public void Fill(Span<byte> destination)
+    {
+        if (destination.Length != 16)
+        {
+            _inner.Fill(destination);
+            return;
+        }
+
+        var count = _counter.Next();
+        BinaryPrimitives.WriteUInt64BigEndian(destination, _falling ? ~count : count);
+        _inner.Fill(destination[8..]);
     }
 }

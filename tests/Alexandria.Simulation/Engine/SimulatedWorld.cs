@@ -278,7 +278,12 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             CopyLinks(linksFrom.Ref, instance.Ref);
         }
 
-        var random = new SeededRandom(SeededRandom.Derive(Spec.Seed, "instance " + name, instance.Ref.Instance));
+        IRandomSource random = new SeededRandom(SeededRandom.Derive(Spec.Seed, "instance " + name, instance.Ref.Instance));
+        if (Spec.OrderedIdentifiers)
+        {
+            random = new WorldOrderedRandomSource(random, _identifierCounter, Spec.OrderedIncarnationsFall);
+        }
+
         var sources = new SiteSources(
             instance.Clock.WallClock,
             instance.Clock,

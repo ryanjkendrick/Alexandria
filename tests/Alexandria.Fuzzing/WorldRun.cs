@@ -80,8 +80,15 @@ public sealed class WorldRun : IAsyncDisposable
         var high = new SiteId(Guid.Parse("ffffffff-0000-0000-0000-000000000001"));
         var a = new SiteSpec("A") { Id = history.LowerSiteIsA ? low : high };
         var b = new SiteSpec("B") { Id = history.LowerSiteIsA ? high : low };
-        return new WorldSpec(new ValueList<SiteSpec>([a, b])) { Seed = history.Seed, RegisterPeers = !history.Unregistered, OrderedIdentifiers = true };
+        return new WorldSpec(new ValueList<SiteSpec>([a, b])) { Seed = history.Seed, RegisterPeers = !history.Unregistered, OrderedIdentifiers = true,
+            OrderedIncarnationsFall = IncarnationsFall(history.Seed) };
     }
+
+    /// <summary>
+    /// Ruling F5: whether a history's incarnations sort falling as they are adopted, drawn from its seed, the same in
+    /// both worlds, so that over the seeds both orders are run.
+    /// </summary>
+    public static bool IncarnationsFall(ulong seed) => (new SeededRandom(SeededRandom.Derive(seed, "incarnation order")).NextUInt64() & 1) == 1;
 
     public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null)
     {

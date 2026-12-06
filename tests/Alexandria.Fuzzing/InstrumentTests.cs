@@ -80,6 +80,47 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
         output.WriteLine(minted[0].ToString("D") + " .. " + minted[^1].ToString("D"));
     }
 
+    /// <summary>
+    /// Round fifteen (ruling F5): the assumption the ordered incarnations rest on, held for both hosts. Each world's
+    /// sites initialise, then B is backed up and restored isolated beside, so B#2 adopts an incarnation after B#1's: the
+    /// two order as the seed's option says, rising or falling, in the product's world and in the model's, and each
+    /// carries the world's counter in its leading bytes. It fails if either implementation stops drawing an incarnation
+    /// identifier as one random fill of 16 bytes. Seeds of both options are run.
+    /// </summary>
+    [Theory]
+    [InlineData(Implementation.Product)]
+    [InlineData(Implementation.Model)]
+    public async Task Incarnations_adopted_in_turn_order_as_the_worlds_option_says(Implementation implementation)
+    {
+        var seeds = Enumerable.Range(1, 64).Select(s => (ulong)s).ToList();
+        var chosen = seeds.Where(WorldRun.IncarnationsFall).Take(2).Concat(seeds.Where(s => !WorldRun.IncarnationsFall(s)).Take(2)).ToList();
+        Assert.Equal(4, chosen.Count);
+        foreach (var seed in chosen)
+        {
+            var falling = WorldRun.IncarnationsFall(seed);
+            await using var world = await WorldRun.Create(implementation, new History(seed, false,
+            [
+                new TakeBackupStep(1, "B", "b1"),
+                new RestoreBackupStep(2, "b1", false, false, false, false, null),
+                new CompleteRestoreStep(3, "B"),
+            ]));
+            var first = (await world.Observe.Replication(world.Site("B")!)).CurrentIncarnation;
+            foreach (var step in new Step[] { new TakeBackupStep(1, "B", "b1"), new RestoreBackupStep(2, "b1", false, false, false, false, null), new CompleteRestoreStep(3, "B") })
+            {
+                var result = await world.Execute(step);
+                Assert.True(result.Error is null && (result.Skipped is null || step is CompleteRestoreStep), $"step {step.Id}: {result.Skipped} {result.Error}");
+            }
+
+            var site = world.Site("B")!;
+            Assert.Equal(2, site.Instance);
+            var second = (await world.Observe.Replication(site)).CurrentIncarnation;
+            var (a, b) = (first.Value.ToString("D"), second.Value.ToString("D"));
+            output.WriteLine($"{implementation} seed {seed} falling {falling}: B#1 {a}, B#2 {b}");
+            Assert.Equal(falling ? 1 : -1, Math.Sign(string.CompareOrdinal(a, b)));
+            Assert.All(new[] { a, b }, id => Assert.StartsWith(falling ? "ffffffff-" : "00000000-", id, StringComparison.Ordinal));
+        }
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
