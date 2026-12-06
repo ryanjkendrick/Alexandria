@@ -15,10 +15,10 @@ public sealed partial class SiteService
     /// site deferred for skew passes the skew check as it is and its judgement continues (D-7); the
     /// clock advances to each (T-3); the applied watermarks move over what it applied (D-5); and an
     /// administrative audit event records it, stamped after the changes it passed. Refused as a write
-    /// is refused (fenced, not adopted, the clock guard), but not in maintenance once the instance
-    /// has adopted and is replaying; and refused as invalid for an origin of which nothing is
-    /// deferred for skew. The origin may be this site, for the stream of an incarnation of its own
-    /// that it has retired (T-6, I-7).
+    /// is refused (fenced, not adopted, deregistered, the clock guard), but not in maintenance once
+    /// the instance has adopted and is replaying, which lifts that refusal and no other; and refused
+    /// as invalid for an origin of which nothing is deferred for skew. The origin may be this site,
+    /// for the stream of an incarnation of its own that it has retired (T-6, I-7).
     /// </summary>
     public Task<LocalWriteOutcome<SkewAccepted>> AcceptSkew(EntityRef actor, SiteId origin, CancellationToken cancellationToken = default) =>
         _transactions.Run(new AcceptSkewWrite(this, actor.Id, origin), cancellationToken);
@@ -39,13 +39,16 @@ public sealed partial class SiteService
         {
             var environment = site._environment;
 
-            // The override is refused as a write is (fenced, not adopted), and in maintenance only
-            // before the adoption: an instance that has adopted and is replaying may run it, since a
-            // catch-up that meets a change beyond the bound could otherwise not open until time
-            // passes (T-6, the lead's ruling on choice c of P0-10).
-            if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken) is { } before
-                && !(before.ReadOnly == ReadOnlyCause.Maintenance
-                    && (await writer.State(cancellationToken))?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying))
+            // The override is refused as a write is (fenced, not adopted, deregistered), and in
+            // maintenance only before the adoption: an instance that has adopted and is replaying may
+            // run it, since a catch-up that meets a change beyond the bound could otherwise not open
+            // until time passes (T-6, the lead's ruling on choice c of P0-10). That lifts the refusal
+            // of maintenance and no other: whatever would refuse a write were the instance open, a
+            // fence of I-8 or K-4 among them, refuses the override for that cause (decision 63, the
+            // fuzzer's 268). The check judges each cause as it would at an open instance, so a cause
+            // that ranks below maintenance is not passed over with it.
+            var replaying = (await writer.State(cancellationToken))?.RestorePhase is RestorePhase.Adopted or RestorePhase.Replaying;
+            if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken, liftMaintenance: replaying) is { } before)
             {
                 return Refuse(before);
             }
