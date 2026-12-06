@@ -374,7 +374,8 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Round fifteen** merged the fixes of decision 62, compared an expunge's purges in full order and
   added fixed histories; nothing is excused. After the lead's rulings the worlds mint identifiers of
   one millisecond in the order the history gives, a tie of P-8 decided by `ConfigId` is held per world,
-  OF7 gave way to OF7b, and the shape for T-5 reached its point. Its record is "Round fifteen" below.
+  OF7 gave way to OF7b, the shape for T-5 reached its point, and incarnations order as adopted, the same
+  in both worlds, so R5's exception is gone. Its record is "Round fifteen" below.
 
 ## Round six: what still differs
 
@@ -525,8 +526,8 @@ passes. Their floors stay at one.
 - **Decision 52's allowance removed.** A project's pages and documents in an expunge were compared by
   kind alone (finding 112); now each is labelled by its name, so X-4's order is compared across the
   worlds in full as well as held in each world. A planted test swaps two pages in the model's outcome;
-  it fails with the allowance and passes without it. **R5's exception stays**: it concerns the order of
-  incarnations, which F1 does not reach. Its guard reads the first 48 bits of two incarnations as a
+  it fails with the allowance and passes without it. R5's exception stayed then (it is gone since F5,
+  below): it concerns the order of incarnations, which F1 does not reach. Its guard reads the first 48 bits of two incarnations as a
   millisecond, which random identifiers almost never share, so it has hidden no exchange in any survey.
 - **P-8 decided by `ConfigId` (F2).** Where two published generations of a source tie on the active
   configuration and both versions, the lexically active generation (and what follows from it: G-5's
@@ -550,9 +551,8 @@ passes. Their floors stay at one.
 | 221 | the full seed differs (step 103, `LastHlc` of a tie); the reduced history runs clean by chance, its draws having moved | the tie falls to incarnation identifiers |
 | 151 (full and reduced) | clean, the tie counted | F2 |
 
-For 197, 242 and 221 the ruling's reading of the cause does not hold, and nothing changed for them:
-they need incarnation identifiers ordered as minted, which both implementations draw from their random
-source in `src` and in the model.
+For 197, 242 and 221 the ruling's reading of the cause did not hold, and nothing changed for them
+under F1: they needed incarnation identifiers ordered as drawn. F5, below, gives that.
 
 **T-5's point (F4)**, the shape `t5-unstampable`: a world not registered; A stamps a label; five
 minutes; B's clock 50 s ahead; B's page reaches A and its forgery at the largest counter follows
@@ -574,6 +574,39 @@ the commit before it in a scratch copy); none is below its floor, and `D-4 Super
 histories alone (1, 1, 2), so their floors stay at one.
 **Faults:** 28 of 28 found by what their line names, OF7b by the race comparison of the fixed history
 `x7`; the fixed seeds and histories find nothing without a fault (28 histories).
+
+**Incarnations ordered across the world (F5).** I-1 gives an incarnation a fresh random identifier,
+and both implementations draw it as one fill of 16 bytes from the random source the world gives the
+instance (`IncarnationId.NewRandom`). Where `OrderedIdentifiers` is on, that source
+(`Engine.WorldOrderedRandomSource`) answers a fill of exactly 16 bytes with the world's counter in its
+first 8 bytes, then 8 bytes of the instance's own source; every other fill passes through. A second
+option, `WorldSpec.OrderedIncarnationsFall`, takes the counter's complement, so the later incarnation
+sorts lower; the fuzzer draws it from the seed (`WorldRun.IncarnationsFall`), the same in both worlds,
+so both orders are run (197 rises, 221 and 242 fall). The product's password salt of 16 bytes takes
+such a value too; nothing reads its order. An instrument test holds the assumption for both hosts: in
+the product's world and in the model's, B#2's incarnation, adopted after B#1's, orders as the option
+says and carries the counter in its leading bytes, over two seeds of each option; it fails if either
+side stops drawing an incarnation as one 16-byte fill.
+
+- **197, 242, 221:** the full seeds and the reduced 197 and 221 run clean, compared to the end. Run
+  again with the option inverted (a build not committed), they are clean as well.
+- **Floors** against the figures before F5: `D-7 Applied` 1,240 to 1,237, `D-7 Applied (from the
+  buffer)` 52 to 53, `D-7 Superseded` 16 to 18, `D-7 buffered MissingDependencies` 15 to 16, `T-3 moved
+  the clock` 1,339 to 1,338; none is below its floor. The fixed histories `of2b`, `x7`, `x7b`, `e31` and
+  `n61` run clean and still reach what they were built for (`D-4 Superseded` 1, `D-7 Merged (from the
+  buffer)` 1, `X-7 expunge stopped part-way kept its purges` 2, `X-3 retention purged` unchanged): none
+  pins the order.
+- **R5's exception removed.** Its case, an exchange of two incarnations of one site whose order by each
+  world's own identifiers differed once paired, cannot arise now that both worlds order incarnations as
+  they were adopted; and with the counter in the leading bytes its guard (two incarnations sharing their
+  first 48 bits) would hold for every pair, so had it stayed it would hide any such difference. Every
+  exchange's deliveries, releases and log dispositions are compared as for any other. A planted test
+  records the last change of a pull of two incarnations of B as superseded in the model's outcome, and
+  the comparison of outcomes reports it. Unlike decision 52's, this test cannot be made to fail with the
+  exception in place: the exception's condition is the order of each world's own identifiers, which a
+  plant on what a world reports cannot change. What it rested on is held by the instrument test above.
+- **Checked:** the build with warnings as errors; the fuzzing suite (64). No survey and no fault run was
+  made after F5.
 
 ## Round fourteen
 
