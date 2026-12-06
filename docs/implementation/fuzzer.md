@@ -608,6 +608,57 @@ side stops drawing an incarnation as one 16-byte fill.
 - **Checked:** the build with warnings as errors; the fuzzing suite (64). No survey and no fault run was
   made after F5.
 
+### Round fifteen, against the model's and the product's fixes
+
+The fixes of round fifteen (decision 65 among them) merged without conflict; every fault's patch still
+applies. Timings were taken on a machine possibly in use.
+
+**Checked first:** the build with warnings as errors (no warning); the core tests (182); the fuzzing
+suite (64); the whole replication suite with no provider set (1,836: 1,811 pass, the 25 on PostgreSQL
+skip, none fails).
+
+**Replayed:** seed 268 (as drawn and as saved in full), the shapes `enable-not-adopted` and
+`t5-unstampable`: clean, compared to the end. **l62's full history** no longer differs between the
+worlds: both now leave B#4 replaying at the convergence point (step 169), and the invariant on a restore
+left replaying fires in each. B#4 is a rejoining restore whose adoption was refused for the exhausted
+logical counter (steps 107 and 110, alike in both). The clock moves at step 163 and no completion
+follows. The convergence point completes only an instance that has adopted an incarnation, so the
+adoption decision 61 attempts again at each completion is never attempted; the invariant excuses such
+an instance only while its clock has not moved. That is the instrument's own: its convergence point and
+its invariant disagree. **Left as it is, to rule.** A completion added before the convergence point
+(a probe, `l62` plus one step) makes the worlds differ: the product runs the pruned-history check
+at the adoption, stops at `PrunedHistory` with no incarnation and the alert, A having pruned what the
+replay needs; the model adopts and reports `Replaying`, no alert. Reduced to 42 steps (a forgery at
+the largest counter at B, B's backup, its restore refused for the counter, 91 days, A's pruning, the
+completion). **To rule.**
+
+**`t5-unstampable` is a fixed history of the suite**, so what the product does at T-5's point is held
+where the model's own test of decision 65 cannot reach.
+
+**The shapes owed by the findings of round fifteen:**
+
+| Shape | What it does | Both worlds |
+|-------|--------------|-------------|
+| `pruned-after-adoption` | A restored rejoining, stopped, adopts; B prunes; A#2's pull meets pruned history; a pull by it, a pull from it, a forgery delivered to it, a write | agree: `PrunedHistory` with its alert; both pulls unreachable; the forgery delivers nothing; the write refused for maintenance |
+| `fenced-degraded-own-row` | B restored rejoining, stopped, degraded; its replay brings B#1's later change of its own row; A deregisters it; the refused pull fences it; link down; completion | agree: it opens `Open`, not degraded (the replay had completed), writes nothing at the opening, and refuses the write as `DeregisteredByPeer` |
+| `enable-refused-fresh-adoption` | B#2 isolated, the flag off; B#3 rejoins beside; B#2's clock jumps 300 s; enable; completion; write; jump back; completion; write | agree: the enable refused `ClockJumped`, the incarnation kept; the completion `OpenIsolated`; the write refused `ClockJumped`; with the clock put right the write commits |
+| `t5-unstampable-osflag` | T-5's point; after the reboot the flag reports the clock synchronised; the clock passes the forged stamp; a write | **differ**, below |
+| `t5-unstampable-peer` | the same with a peer registered in place of the flag | agree, but the registration is itself a write and is refused for the counter, so no peer is registered meanwhile |
+
+For the fenced site's own row the contract gives no route to a stale row at a degraded opening: to open
+degraded, a restore must not have heard from its peer since it began, and only a replay from the peer
+(or a write to the database) brings a later change of its own row. The shape above is the nearest with a
+replay; `s2c`, run again, is the nearest degraded opening while fenced (it opens `OpenDegraded`, writes
+nothing at the opening; both agree). For the peer, the nearest is `t5-unstampable-peer-after`: the
+registration made once the clock has passed the forged stamp, as the first write that can be stamped.
+Both worlds commit it with two audit events, the acceptance's first (by each side's code), and agree.
+
+**`t5-unstampable-osflag`, the two worlds:** both refuse the write after the reboot as read-only for the
+exhausted counter, and again once the flag is set (the clock still short of the forged stamp), with the
+alert `LogicalCounterExhausted`; once the clock passes it both lift the read-only state. At the write
+then, the product commits the label alone and never writes `ClockAcceptedWithoutPeer`; the model writes
+that event first, then the label, in the same write. **To rule.**
+
 ## Round fourteen
 
 `origin/develop` merged. The round answers the adversarial review of the fuzzer (`reviews` keeps the
