@@ -103,12 +103,16 @@ internal sealed partial class SiteLogic
         return head; // I-7: the mark is what a holder in reach has received, never a fence.
     }
 
-    /// <summary>I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it.</summary>
+    /// <summary>
+    /// I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it. The contract (HighWaterMark,
+    /// round fourteen, M10: l46): a captured mark names every stream the site then keeps a cursor for, and a stream of which nothing was received is named at zero, as a
+    /// holder in reach has received it. Every capture (an adoption, an enable, a completion that takes a pending mark) ends here; the fall of a mark keeps its streams.
+    /// </summary>
     private void AddLoadedMarks()
     {
         foreach (var stream in Store.Cursors.Keys.Where(s => s != CurrentStream).ToList())
         {
-            if (Received(stream) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream)))
+            if (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream))
             {
                 Store.HighWaterMark[stream] = Received(stream);
             }

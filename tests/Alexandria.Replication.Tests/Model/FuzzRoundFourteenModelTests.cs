@@ -332,6 +332,35 @@ public sealed class FuzzRoundFourteenModelTests
         await w.ActAssertCommitted(new CreateProject(a, w.Admin, "p7", "After"));
     }
 
+    // ---- M10, l46: I-7, the contract on HighWaterMark ---------------------------------------------------------------------------------
+
+    // B is restored (B#2) and opens; A learns B#2's incarnation in a handshake and receives nothing of its stream. B is then seeded from A with A out of reach, stopped
+    // before its replay: B#3 keeps a cursor for B#2's retired stream at the sequence the seed holds of it, zero (I-7). A captured mark names every stream the site then
+    // keeps a cursor for, a stream of which nothing was received at zero (the contract): a stream left out reads as one nobody knew of. The model left out the streams of
+    // which the loaded rows held nothing.
+    [RuleFact("I-7", "I-6")]
+    public async Task M10_a_captured_mark_names_a_stream_of_which_nothing_was_received_at_zero()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        await w.CompleteAssertOpen(b2, w.A);
+        var second = await w.CurrentStream(b2);
+        (await w.Handshake(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        var atA = await w.Replication(w.A);
+        AssertSetup(atA.Incarnations.Any(i => i.Incarnation == second.Incarnation && i.IsCurrent) && !atA.Cursors.ContainsKey(second), "A to know B#2's incarnation and to hold nothing of it");
+        var export = await w.ExportSeed(w.A);
+        await w.Cut(w.A, w.B);
+
+        var b3 = (await w.SeedFrom(export, w.B, stop: true)).Instance;
+
+        var seeded = await w.Replication(b3);
+        AssertSetup(seeded.Cursors.TryGetValue(second, out var cursor) && cursor.Received == Sequence.Zero, "B#3 to keep a cursor for B#2's stream at zero");
+        Assert.True(seeded.HighWaterMark.TryGetValue(second, out var mark), "the mark names B#2's stream");
+        Assert.Equal(Sequence.Zero, mark);
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 
