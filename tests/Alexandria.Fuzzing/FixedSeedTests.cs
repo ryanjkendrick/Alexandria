@@ -29,8 +29,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
     /// the suite: histories that find a seeded fault the core does not, kept out of the suite's time budget.
+    /// 3 finds D2, 22 finds C1 and 198 (from a search of 151 to 300) finds G3.
     /// </summary>
-    public static readonly ulong[] ExtendedSeeds = [3, 22];
+    public static readonly ulong[] ExtendedSeeds = [3, 22, 198];
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
