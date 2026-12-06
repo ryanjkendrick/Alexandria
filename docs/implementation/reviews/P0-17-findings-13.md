@@ -1,6 +1,6 @@
 # P0-17, fourteenth part: the fuzzer's thirteenth round
 
-**State: open (pull request 86).** A new engineer for the fuzzer (Opus, high) merged round
+**State: merged (pull request 86).** A new engineer for the fuzzer (Opus, high) merged round
 twelve's fixes and surveyed again. Every difference of round twelve was gone at its seed. Of
 the three surveys, 116, 121 and 99 of 150 histories ran clean (134, 147 and 127 before): one
 new difference, the value shown for a restore's high-water mark, was the first in 113

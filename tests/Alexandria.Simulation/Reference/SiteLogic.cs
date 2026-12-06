@@ -404,7 +404,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             RetryAwaiting(fromBuffer); // D-5, decision 59: inside a pulled batch, sets waiting for a generation are judged again at the end of the transaction.
         }
 
-        fromBuffer.AddRange(Scrub()); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
+        fromBuffer.AddRange(Scrub(movedOnRelease)); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
         if (subject is not null && result is null)
         {
             var env = subject.Envelope;
@@ -449,9 +449,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         // D-7: the creation of a row that is present: a replay when the coordinates are the same; a fault for a random identifier.
         if (isCreation || operation == "SetMember" || operation == "PublishGeneration")
         {
+            // N-4 (round fourteen, M12): a model profile's origin is read from its row, which the view does not show, and not from the change log, which a pruning empties.
             var held = RowOrigin(before, change.Entity)
                 ?? (kind == "ModelProfile" && before.ModelProfiles.ContainsKey(change.EntityId)
-                    ? prefix.FirstOrDefault(r => r.Envelope.EntityType == EntityKind.ModelProfile && r.Envelope.EntityId == change.EntityId && r.Envelope.Operation == OperationKind.Create)?.Envelope.Coordinates ?? change.Coordinates
+                    ? Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var profileOrigin) ? profileOrigin.Origin : change.Coordinates
                     : null);
             var derived = IsDerived(change, record.Body);
             // D-7: the replay of a message's creation received redacted onto a row held whole redacts the row and is applied.
@@ -488,28 +489,29 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             return (ChangeDisposition.Applied, after);
         }
 
-        // D-7: the archived flag of a project is a register of the row that the contract's view does not show: an update that wins it alters the row.
+        // D-7: the archived flag of a project is a register of the row that the contract's view does not show: an update that wins it alters the row. N-4 (round
+        // fourteen, M12): the register is read from the row, not from the change log: an update whose HLC it holds is replayed (R-1).
         if (change.EntityType == EntityKind.Project && change.Operation == OperationKind.Update && Payload.Has(record.Body, "IsArchived"))
         {
-            var held = prefix.Where(r => r.Envelope.EntityType == EntityKind.Project && r.Envelope.EntityId == change.EntityId && r.Envelope.Operation == OperationKind.Update && Payload.Has(r.Body, "IsArchived"))
-                .Select(r => r.Envelope.Hlc).ToList();
-            if (held.Contains(change.Hlc))
+            var hasArchived = Hidden(prefix, Store.BaseHidden).Archived.TryGetValue(change.EntityId, out var archived);
+            if (hasArchived && archived.Hlc == change.Hlc)
             {
                 return (ChangeDisposition.Replayed, after);
             }
 
-            if (!held.Any(h => h > change.Hlc))
+            if (!hasArchived || change.Hlc > archived.Hlc)
             {
                 return (ChangeDisposition.Applied, after);
             }
         }
 
-        // N-3, decision 58 (e26): a setting's row records as its origin the creation that comes first, the lowest site and then the lowest HLC. The settings map shows no
-        // origin, but a creation that moves the recorded origin has changed the row and is applied, though the value the higher HLC wrote stands.
-        if (change.EntityType == EntityKind.Setting && change.Operation == OperationKind.Create)
+        // N-3, D-7, decision 58 (e26), round fourteen (M8: c37): a keyed row whose view shows no origin (a setting, a profile's access row, a credential, a site's own
+        // row) records as its origin the creation that comes first, the lowest site and then the lowest HLC. A received creation that moves the recorded origin has
+        // changed the row and is applied, though the values the higher HLCs wrote stand. N-4 (M12): the origin is read from the row, not from the change log.
+        if (change.Operation == OperationKind.Create && kind is "Setting" or "ModelProfileAccess" or "LocalCredential" or "Site")
         {
-            var creations = prefix.Where(r => r.Envelope.EntityType == EntityKind.Setting && r.Envelope.Operation == OperationKind.Create && r.Envelope.EntityId == change.EntityId).ToList();
-            if (creations.Count != 0 && creations.All(r => ComesFirst(change, r.Envelope)))
+            var originBefore = Hidden(prefix, Store.BaseHidden).Origins.TryGetValue(change.Entity, out var heldOrigin) ? heldOrigin.Origin : (Coordinates?)null;
+            if (originBefore is { } moved && moved != change.Coordinates && ComesFirst(change.Coordinates, change.Hlc, heldOrigin.Origin, heldOrigin.Hlc))
             {
                 return (ChangeDisposition.Applied, after);
             }
@@ -519,8 +521,38 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     }
 
     /// <summary>N-3: of two creations of one row, the one that comes first: the lowest site, then the lowest HLC.</summary>
-    private static bool ComesFirst(ChangeEnvelope change, ChangeEnvelope other) =>
-        IdentifierOrder.Sites.Compare(change.Coordinates.Origin, other.Coordinates.Origin) is var bySite && (bySite != 0 ? bySite < 0 : change.Hlc < other.Hlc);
+    private static bool ComesFirst(Coordinates change, Hlc changeHlc, Coordinates other, Hlc otherHlc) =>
+        IdentifierOrder.Sites.Compare(change.Origin, other.Origin) is var bySite && (bySite != 0 ? bySite < 0 : changeHlc < otherHlc);
+
+    /// <summary>
+    /// N-3, D-7, R-1 (round fourteen, M8, M12): what the rules read of the rows that the contract's views do not show (<see cref="HiddenRows"/>), from the rows a seed
+    /// delivered or a pruning kept and the changes joined since, as the registers are.
+    /// </summary>
+    internal static HiddenRows Hidden(IEnumerable<ChangeRecord> joined, HiddenRows? baseHidden)
+    {
+        var origins = (baseHidden ?? HiddenRows.Empty).Origins.ToBuilder();
+        var archived = (baseHidden ?? HiddenRows.Empty).Archived.ToBuilder();
+        foreach (var record in joined.Where(r => !r.Excluded).OrderBy(r => r.Envelope.Hlc).ThenBy(r => r.Envelope.Coordinates))
+        {
+            var change = record.Envelope;
+            if (change.Operation == OperationKind.Create && change.EntityType.Name is "Setting" or "ModelProfileAccess" or "LocalCredential" or "Site" or "ModelProfile")
+            {
+                if (!origins.TryGetValue(change.Entity, out var held) || ComesFirst(change.Coordinates, change.Hlc, held.Origin, held.Hlc))
+                {
+                    origins[change.Entity] = (change.Coordinates, change.Hlc);
+                }
+            }
+            else if (change.EntityType == EntityKind.Project && change.Operation == OperationKind.Update && Payload.Has(record.Body, "IsArchived"))
+            {
+                if (!archived.TryGetValue(change.EntityId, out var held) || change.Hlc > held.Hlc)
+                {
+                    archived[change.EntityId] = new Register<bool>(Payload.Flag(record.Body, "IsArchived"), change.Hlc);
+                }
+            }
+        }
+
+        return new HiddenRows(origins.ToImmutable(), archived.ToImmutable());
+    }
 
     /// <summary>N-2: whether the row of this change has a derived identifier.</summary>
     private static bool IsDerived(ChangeEnvelope change, JsonObject body) => change.EntityType.Name switch

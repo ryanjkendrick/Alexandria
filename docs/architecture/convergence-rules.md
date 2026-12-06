@@ -634,7 +634,10 @@ for: after every change of the batch, or of the part of a batch that a purge bou
 in the middle, so that what waited does not go ahead of changes that arrived in the same batch. An
 embedding set that waits for a generation is judged then too. A site that judges its buffer again
 takes the buffered changes in the order a pull takes them, by site, then incarnation, then sequence,
-and never one before a change it depends on.
+and never one before a change it depends on. A change that passes the skew check there and then
+waits for a change still in the buffer is judged again as any change that waits for a dependency
+is: at the end of that transaction, after every change the judging released, and not as soon as
+what it waits for has left the buffer.
 
 The applied watermark of a stream is recomputed in the transaction in which a change of it enters
 the buffer, leaves it or changes its reason there, since the reason decides whether the change holds
@@ -938,14 +941,18 @@ purge merges (X-1).
 
 An expunge of several entities, or of a project, is a series of transactions (X-4): it is checked as
 a whole before anything is written, so that an expunge naming something it cannot purge is refused
-with nothing kept, and then each purge commits on its own and is final. Its audit event is written
-after its purges and names them. It targets the entity the administrator named, where the expunge
-named one; an expunge that named several has no single target, and its details list them with the
-purges. An expunge that stops after some of its purges have committed, because the site began to
-refuse writes meanwhile, keeps those purges; it reports them with the refusal that stopped it, and
-still writes its audit event, naming the purges it issued, where the site accepts that write. Where
-it does not, the purge rows themselves record who expunged and why (X-1), and the expunge issued
-again purges the rest and is audited.
+with nothing kept, and then each purge commits on its own and is final. Its purges are issued in
+three classes: first every named entity that is not a page, a document or a project (a single
+revision, version or attachment, a conversation), then the pages and documents, then the projects,
+each class in the order named; an entity named twice is purged once. So every named entity has a
+purge of its own, and a page named with its project is purged as named and not again as the
+project's content. Its audit event is written after its purges and names them. It targets the entity
+the administrator named, where the expunge named one; an expunge that named several has no single
+target, and its details list them with the purges. An expunge that stops after some of its purges
+have committed, because the site began to refuse writes meanwhile, keeps those purges; it reports
+them with the refusal that stopped it, and still writes its audit event, naming the purges it
+issued, where the site accepts that write. Where it does not, the purge rows themselves record who
+expunged and why (X-1), and the expunge issued again purges the rest and is audited.
 
 An expunge sets `Expunged` on the entity's purge row (X-1). The following hold at every site
 **whenever that flag is set, whichever purge of the entity arrived first**:

@@ -185,7 +185,11 @@ public enum MessageOutcome
 /// conversations (X-8); or of every conversation of a principal that this site holds (X-8, X-4).
 /// A project's expunge issues one expunge per page and document it holds, then the project's own
 /// (X-4): the pages it holds, then the documents, each kind in ascending order of identifier, then the
-/// project (ruling of P0-17, finding 75). The result lists every purge issued, in order. Retention purges are issued by
+/// project (ruling of P0-17, finding 75). An expunge of several entities issues its purges in three
+/// classes (X-7): first every named entity that is not a page, a document or a project, then the
+/// pages and documents, then the projects, each class in the order named; an entity named twice is
+/// purged once. Every named entity has a purge of its own: a page named with its project is purged
+/// as named and not again as the project's content. The result lists every purge issued, in order. Retention purges are issued by
 /// <see cref="RunJob"/> with <see cref="SiteJob.Retention"/>.
 /// Logs, each in a transaction of its own (X-4): for named entities, one purge per entity, a
 /// project's pages and documents before the project, then an administrative audit event

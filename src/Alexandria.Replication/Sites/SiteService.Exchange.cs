@@ -655,6 +655,15 @@ public sealed partial class SiteService
 
         public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
         {
+            // An instance whose restore or seed load is not yet open treats "not registered" as a
+            // peer it cannot reach, whichever request met it, its replay's pull included: it is no
+            // answer, so it records nothing, and what the loaded rows hold of the peer's last answer
+            // stands, the fence and the alert alike (K-4, I-6; the lead's ruling on shape s3).
+            if (error == PeerError.NotRegistered && await writer.State(cancellationToken) is { RestorePhase: RestorePhase.Loaded or RestorePhase.Adopted or RestorePhase.Replaying })
+            {
+                return TransactionEnd<bool>.Committed(false, null);
+            }
+
             var deregistered = error == PeerError.Deregistered;
             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
             {

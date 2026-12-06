@@ -103,12 +103,16 @@ internal sealed partial class SiteLogic
         return head; // I-7: the mark is what a holder in reach has received, never a fence.
     }
 
-    /// <summary>I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it.</summary>
+    /// <summary>
+    /// I-7: what the loaded rows hold of any stream is its mark and is reached at once; a peer the rows hold deregistered adds nothing to it. The contract (HighWaterMark,
+    /// round fourteen, M10: l46): a captured mark names every stream the site then keeps a cursor for, and a stream of which nothing was received is named at zero, as a
+    /// holder in reach has received it. Every capture (an adoption, an enable, a completion that takes a pending mark) ends here; the fall of a mark keeps its streams.
+    /// </summary>
     private void AddLoadedMarks()
     {
         foreach (var stream in Store.Cursors.Keys.Where(s => s != CurrentStream).ToList())
         {
-            if (Received(stream) > Sequence.Zero && (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream)))
+            if (!Store.HighWaterMark.TryGetValue(stream, out var held) || held < Received(stream))
             {
                 Store.HighWaterMark[stream] = Received(stream);
             }
@@ -153,7 +157,7 @@ internal sealed partial class SiteLogic
         var stampAbove = new[] { Store.LastHlc, lastLoaded }
             .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
             .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
-        if (stampAbove.IsLogicalCounterExhausted && stampAbove.PhysicalMilliseconds >= WallMilliseconds)
+        if (!CanStampAbove(stampAbove))
         {
             return RefuseAdoption(ReadOnlyReason.LogicalCounterExhausted);
         }
@@ -262,13 +266,14 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// T-5, I-9: an adoption refused: the instance stays loaded and not adopted, in maintenance, having merged and written nothing; the restore reports the replay with the
-    /// refusal and no incarnation (ruled in P0-11 for a time uncorroborated; decision 61, l62, for a logical counter that cannot stamp).
+    /// refusal and no incarnation (ruled in P0-11 for a time uncorroborated; decision 61, l62, for a logical counter that cannot stamp). Its state shows the step its report
+    /// shows, <see cref="RestoreStep.Replaying"/>, until an adoption succeeds (the contract on the state's RestoreStep; round fourteen, l62 and the shapes s5 and s6).
     /// </summary>
     private RestoreReport RefuseAdoption(ReadOnlyReason reason)
     {
         Store.AdoptionRefused = true;
         Store.Mode = SiteMode.Maintenance;
-        Store.RestoreStep = null;
+        Store.RestoreStep = RestoreStep.Replaying;
         return new RestoreReport(Context.Instance, RestoreStep.Replaying)
         {
             Refusal = new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = reason },
@@ -283,6 +288,7 @@ internal sealed partial class SiteLogic
     public RestoreReport LoadSeed(SeedPayload seed, PeerAnswer? peer, bool refusedAsDeregistered = false)
     {
         Store.BaseRows = seed.Rows;
+        Store.BaseHidden = seed.Hidden;
         foreach (var (stream, sequence) in seed.Cursors)
         {
             Store.Cursors[stream] = new CursorRecord(sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null); // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries.
@@ -326,6 +332,17 @@ internal sealed partial class SiteLogic
         foreach (var audit in seed.Rows.AuditEvents.Values)
         {
             Store.AuditStored[audit.Origin] = (DateTimeOffset.FromUnixTimeMilliseconds(audit.Hlc.PhysicalMilliseconds), Now, RunTime); // K-2: rows that arrived in a seed count as stored at the import.
+        }
+
+        // X-8 (round fourteen, F-36): what a flag reads of the rows the seed carries.
+        foreach (var (id, details) in seed.AuditDetails)
+        {
+            Store.AuditDetails[id] = details;
+        }
+
+        foreach (var (id, written) in seed.MessagesWritten)
+        {
+            Store.MessagesWritten[id] = written;
         }
 
         Store.Mode = SiteMode.Maintenance;
