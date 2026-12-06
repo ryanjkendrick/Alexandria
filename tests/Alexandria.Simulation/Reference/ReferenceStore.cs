@@ -1,4 +1,5 @@
 using System.Collections.Concurrent;
+using System.Collections.Immutable;
 using System.Globalization;
 using System.Text.Json.Nodes;
 using Alexandria.Simulation.Hosting;
@@ -59,6 +60,44 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
             : throw new ArgumentException("The snapshot was not taken by this provider.", nameof(backup));
         var last = store.LastHlc ?? throw new InvalidOperationException("The backup holds no HLC.");
         store.LastHlc = new Hlc(at.ToUnixTimeMilliseconds(), uint.MaxValue, last.Site, last.Incarnation);
+    }
+
+    /// <summary>
+    /// For the model's own tests only, never the fuzzer's or the specification's: sets the HLC of every change that <paramref name="database"/> holds deferred for skew to the
+    /// largest logical counter of its millisecond, as a change forged at that counter would arrive, so that the override of T-6, which advances the site's HLC to each, cannot
+    /// stamp its audit event after them (T-5; P0-17, round fourteen, F-91d). No step of the contract can stamp so many times in one millisecond, and the contract's forgery
+    /// kinds hold none at that counter. Returns how many changes it set; a database closed since holds none.
+    /// </summary>
+    public static int SetDeferredAtLargestCounter(SiteDatabase database)
+    {
+        if (database is not ReferenceDatabase reference || !s_stores.TryGetValue(reference.Key, out var store))
+        {
+            return 0;
+        }
+
+        var set = 0;
+        foreach (var record in store.Records.Where(r => r.Deferred))
+        {
+            var change = record.Envelope;
+            record.Envelope = new ChangeEnvelope(
+                change.Id,
+                change.Coordinates,
+                new Hlc(change.Hlc.PhysicalMilliseconds, uint.MaxValue, change.Hlc.Site, change.Hlc.Incarnation),
+                change.CreatedAt,
+                change.EntityType,
+                change.EntityId,
+                change.PurgeScope,
+                change.Operation,
+                change.Payload,
+                change.Dependencies,
+                change.ActorId,
+                change.BlobHashes,
+                change.IsStub,
+                change.RevisionGraph);
+            set++;
+        }
+
+        return set;
     }
 
     private static ReferenceDatabase Open(ReferenceStore store)
@@ -279,6 +318,17 @@ internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCr
 /// <summary>The chunks a site holds of one generation, with the output hash they were stored under (G-6, G-8).</summary>
 internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<string> Texts);
 
+/// <summary>
+/// N-3, D-7, R-1 (round fourteen, M8, M12): what the rules read of a row that the contract's views do not show. The origin a keyed row records where its view has no
+/// origin field (a setting, a profile's access row, a credential, a site's own row) and a model profile's, each the creation that comes first, the lowest site and
+/// then the lowest HLC; and a project's archived register. They are part of the row: kept where the log is pruned and carried by a seed, as the rows are (N-4: no
+/// rule needs the change log to be evaluated).
+/// </summary>
+internal sealed record HiddenRows(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)> Origins, ImmutableDictionary<EntityId, Register<bool>> Archived)
+{
+    public static HiddenRows Empty { get; } = new(ImmutableDictionary<EntityRef, (Coordinates Origin, Hlc Hlc)>.Empty, ImmutableDictionary<EntityId, Register<bool>>.Empty);
+}
+
 /// <summary>Everything one instance keeps. A restore or a backup copies exactly this and nothing derived.</summary>
 internal sealed class ReferenceStore
 {
@@ -288,6 +338,9 @@ internal sealed class ReferenceStore
 
     /// <summary>The rows a seed delivered. A seeded site has no log of what came before, so its rows enter the recomputation as they are.</summary>
     public RegisterState? BaseRows { get; set; }
+
+    /// <summary>What the rules read of the rows that the contract's views do not show, folded with <see cref="BaseRows"/> where the log is pruned and carried by a seed.</summary>
+    public HiddenRows? BaseHidden { get; set; }
 
     public Dictionary<OriginStream, CursorRecord> Cursors { get; private set; } = [];
 
@@ -386,6 +439,18 @@ internal sealed class ReferenceStore
     /// <summary>N-2: the identifiers of the directory principals this site has held a creation of, kept apart from the change rows pruning folds away.</summary>
     public HashSet<EntityId> DirectoryPrincipals { get; private set; } = [];
 
+    /// <summary>
+    /// X-8, K-1 (round fourteen, F-36): the details of each audit event row whose change pruning has folded away, or which a seed delivered: a request's principal and
+    /// limits, a dismissal's conversation and request. The contract's view of an audit event does not show them, and a flag is computed from them (X-8).
+    /// </summary>
+    public Dictionary<EntityId, string> AuditDetails { get; private set; } = [];
+
+    /// <summary>
+    /// X-8, K-1 (round fourteen, F-36): for each message row whose change pruning has folded away, or which a seed delivered, its conversation and when it was written (the
+    /// origin's CreatedAt): whether a conversation falls within a request's period is read from its messages (X-8, decision 61).
+    /// </summary>
+    public Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; private set; } = [];
+
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
@@ -460,6 +525,7 @@ internal sealed class ReferenceStore
         Records = [.. Records.Select(r => r.Copy())],
         NextArrival = NextArrival,
         BaseRows = BaseRows,
+        BaseHidden = BaseHidden,
         Cursors = new(Cursors),
         CurrentIncarnations = new(CurrentIncarnations),
         Retired = new(Retired),
@@ -499,6 +565,8 @@ internal sealed class ReferenceStore
         AcknowledgedDegraded = AcknowledgedDegraded,
         PendingIncarnations = [.. PendingIncarnations],
         DirectoryPrincipals = new(DirectoryPrincipals),
+        AuditDetails = new(AuditDetails),
+        MessagesWritten = new(MessagesWritten),
         AuditStored = new(AuditStored),
         RemovedAudit = new(RemovedAudit),
         RemovedRows = new(RemovedRows),
@@ -528,6 +596,7 @@ internal sealed class ReferenceStore
         Records = other.Records;
         NextArrival = other.NextArrival;
         BaseRows = other.BaseRows;
+        BaseHidden = other.BaseHidden;
         Cursors = other.Cursors;
         CurrentIncarnations = other.CurrentIncarnations;
         Retired = other.Retired;
@@ -567,6 +636,8 @@ internal sealed class ReferenceStore
         AcknowledgedDegraded = other.AcknowledgedDegraded;
         PendingIncarnations = other.PendingIncarnations;
         DirectoryPrincipals = other.DirectoryPrincipals;
+        AuditDetails = other.AuditDetails;
+        MessagesWritten = other.MessagesWritten;
         AuditStored = other.AuditStored;
         RemovedAudit = other.RemovedAudit;
         RemovedRows = other.RemovedRows;

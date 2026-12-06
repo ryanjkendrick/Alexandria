@@ -66,6 +66,16 @@ internal sealed record SeedPayload(
     /// <summary>T-7: the creation time of the change at each cursor's watermark, which a seed's cursors carry.</summary>
     public IReadOnlyDictionary<OriginStream, DateTimeOffset> CreatedAt { get; init; } = new Dictionary<OriginStream, DateTimeOffset>();
 
+    /// <summary>X-8 (round fourteen, F-36): what a flag reads of the audit event rows the seed carries (their details), which the rows of the contract do not show.</summary>
+    public IReadOnlyDictionary<EntityId, string> AuditDetails { get; init; } = new Dictionary<EntityId, string>();
+
+    /// <summary>X-8 (round fourteen, F-36): what a flag reads of the message rows the seed carries (their conversation and when each was written).</summary>
+    public IReadOnlyDictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> MessagesWritten { get; init; } =
+        new Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)>();
+
+    /// <summary>N-3, D-7, N-4 (round fourteen, M12): what the rules read of the rows the seed carries that the rows of the contract do not show.</summary>
+    public HiddenRows Hidden { get; init; } = HiddenRows.Empty;
+
     private static readonly ConcurrentDictionary<string, SeedPayload> s_vault = new();
     private static long s_last;
 
@@ -372,16 +382,24 @@ internal sealed partial class SiteLogic
     {
         var result = (string)answer["Result"]!;
         Store.Peers.TryGetValue(peerSite, out var peer);
-        Store.LastAnswerDeregistered = result == "Deregistered"; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
         if (result == "NotRegistered")
         {
-            if (peer is not null)
+            // K-4 (round fourteen, M13): an instance whose restore or seed load is not yet open treats "not registered" as a peer it cannot reach (I-6): it is no answer.
+            // The instance raises no alert, and what its loaded rows hold of the peer's last answer stands, the fence and the alert alike. Once open it is a running site:
+            // the refusal raises the alert, and, an answer of another kind, ends the alert of a refusal as deregistered and lifts no fence.
+            if (Store.Mode != SiteMode.Maintenance)
             {
-                peer.RefusedAsNotRegistered = true;
+                Store.LastAnswerDeregistered = false;
+                if (peer is not null)
+                {
+                    peer.RefusedAsNotRegistered = true;
+                }
             }
 
             return new PullHandshake(ExchangeResult.NotRegistered);
         }
+
+        Store.LastAnswerDeregistered = result == "Deregistered"; // decision 58 (n134): any other answer, a refusal included, ends the alert of the refusal as deregistered.
 
         if (result == "Deregistered")
         {
@@ -436,8 +454,18 @@ internal sealed partial class SiteLogic
 
             peer.LastRules = ReadRules(answer["Rules"]!);
         }
-        else if (peerSite == Store.RestorePeer
-            && (answer["By"] is not { } by || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)by!))))
+        else
+        {
+            // K-4 (round fourteen, M7: l59, c101): a site that holds no row for the peer that refused it as deregistered fences itself as any site does, and the fence lifts
+            // by the same sentence: when an exchange answered by the peer's current incarnation completes, as this site knows it once it has merged the answer.
+            if (answer["By"] is { } byNoRow && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var currentNoRow) || currentNoRow.Incarnation == new IncarnationId(Guid.Parse((string)byNoRow!))))
+            {
+                Store.DeregisteredByPeer = false;
+            }
+        }
+
+        if (peer is null && peerSite == Store.RestorePeer
+            && (answer["By"] is not { } byPointed || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)byPointed!))))
         {
             // K-4, decision 59 (c146): a restoring site that holds no row for the peer its restore was pointed at keeps that peer's answer, and the restore takes its pending mark
             // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row. Decision 59 (n101), round thirteen (c49, c101): a mark
@@ -488,7 +516,7 @@ internal sealed partial class SiteLogic
         // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
         // the mark is pending; what was pruned above a mark already reached is not needed.
         if (peer is not null && peer.Pruned.Keys.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
-            && Store.Mode == SiteMode.Maintenance && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
+            && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;
             Store.PrunedFrom ??= peerSite;
@@ -512,7 +540,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     private void LowerMarkTo(SiteId peerSite, IReadOnlyList<IncarnationEntry> entries)
     {
-        if (Store.Mode != SiteMode.Maintenance || Store.RestoreStep is not (RestoreStep.Adopted or RestoreStep.Replaying) || Store.HighWaterMark.Count == 0)
+        // A load whose adoption was refused shows Replaying (round fourteen) but has captured no mark of its own: what it holds is the backup's, which nothing lowers.
+        if (Store.Mode != SiteMode.Maintenance || Store.AdoptionRefused || Store.RestoreStep is not (RestoreStep.Adopted or RestoreStep.Replaying) || Store.HighWaterMark.Count == 0)
         {
             return;
         }
@@ -549,9 +578,11 @@ internal sealed partial class SiteLogic
             }
         }
 
+        var counted = Counted();
+        var rows = Rows();
         return new SeedPayload(
             Site,
-            Rows(),
+            rows,
             new ValueMap<OriginStream, Sequence>(cursors),
             [.. Store.CurrentIncarnations.Select(e => (e.Key, e.Value.Incarnation, e.Value.Hlc))],
             [.. Store.Retired.Select(e => (e.Key, e.Value.Site, e.Value.Fence))],
@@ -560,6 +591,9 @@ internal sealed partial class SiteLogic
         {
             Last = Store.LastHlc,
             CreatedAt = created,
+            AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
+            MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
+            Hidden = Hidden(counted.Where(r => r.Own || r.Disposition is not null), Store.BaseHidden),
         };
     }
 

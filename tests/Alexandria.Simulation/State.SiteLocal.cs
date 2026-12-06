@@ -40,7 +40,11 @@ public sealed record ReplicationState(
 
     public ValueList<PeerView> Peers { get; init; } = ValueList<PeerView>.Empty;
 
-    /// <summary>Where a restore or seed state machine stands, while one is in progress or after it ended.</summary>
+    /// <summary>
+    /// Where a restore or seed state machine stands, while one is in progress or after it ended. A
+    /// load whose adoption was refused shows `Replaying`, as its report does, until an adoption
+    /// succeeds.
+    /// </summary>
     public RestoreStep? RestoreStep { get; init; }
 
     /// <summary>
@@ -49,6 +53,8 @@ public sealed record ReplicationState(
     /// captured. An isolated restore captures none (ruling of P0-17, findings 60 and 66). Once the peer
     /// answers, the marks are what its answer said, whether or not the same answer retires the instance's
     /// incarnation: the instance then ends fenced and replaying with the marks shown (decision 55, finding 131).
+    /// A captured mark names every stream the site then keeps a cursor for; a stream of which nothing
+    /// was received is named at zero.
     /// </summary>
     public ValueMap<OriginStream, Sequence> HighWaterMark { get; init; } = ValueMap<OriginStream, Sequence>.Empty;
 }

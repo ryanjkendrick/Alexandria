@@ -136,10 +136,12 @@ internal static class Recomputation
         return new(required.Where(d => !existing.Contains(d)).Distinct());
     }
 
+    // D-1, round fourteen (F-93): every entity type with an operation that is not a creation, the three rows keyed by what they belong to or by their name included: a
+    // global setting, a project's model policy and a profile's access row. Until then an update of one of those three applied at a site that did not hold the row.
     private static readonly HashSet<string> s_requiredWhenWritten =
     [
         "Project", "Page", "Document", "PageRevision", "DocumentVersion", "Attachment", "Label", "Principal", "Conversation", "Message",
-        "AuditEvent", "ModelProfile", "ChunkingConfiguration", "EmbeddingSpace", "LocalCredential", "Site",
+        "AuditEvent", "ModelProfile", "ChunkingConfiguration", "EmbeddingSpace", "LocalCredential", "Site", "Setting", "ProjectModelPolicy", "ModelProfileAccess",
     ];
 
     /// <summary>What a change brings into existence: the row a creation, a revision or a relation write names.</summary>
@@ -174,6 +176,9 @@ internal static class Recomputation
         existing.UnionWith(rows.EmbeddingSpaces.Values.Select(v => v.Space));
         existing.UnionWith(rows.Credentials.Keys.Select(k => new EntityRef(EntityKind.LocalCredential, k)));
         existing.UnionWith(rows.SiteRows.Keys.Select(k => new EntityRef(EntityKind.Site, new EntityId(k.Value))));
+        existing.UnionWith(rows.Settings.Keys.Select(k => new EntityRef(EntityKind.Setting, RowIds.Derived("Setting", k))));
+        existing.UnionWith(rows.ProjectModelPolicies.Keys.Select(k => new EntityRef(EntityKind.ProjectModelPolicy, k)));
+        existing.UnionWith(rows.ModelProfileAccess.Keys.Select(k => new EntityRef(EntityKind.ModelProfileAccess, k)));
         return existing;
     }
 

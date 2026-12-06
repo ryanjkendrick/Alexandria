@@ -259,7 +259,10 @@
 //   origin (N-3), as `ProjectModelPolicyView.Origin` does. A received creation that changes those
 //   coordinates and nothing else has altered the row, and is recorded as applied, not superseded
 //   (D-7; finding 70). The views of such rows that carry no origin field today are `CredentialView`,
-//   `SiteRowView` and `ModelProfileAccessView`: for them the question is open. N-3 holds for a setting's
+//   `SiteRowView` and `ModelProfileAccessView`. For the disposition the question is closed: D-7's
+//   sentence is of every row N-3 covers, these three among them, so a received creation that moves the
+//   origin one of them records is recorded as applied (round fourteen, M8: c37). The views still carry
+//   no origin, so the state does not show it. N-3 holds for a setting's
 //   row as for any row: its recorded origin is the creation that comes first (the lowest site, then the
 //   lowest HLC), and a creation that moves it has changed the row and is recorded as applied, though the
 //   value the higher HLC wrote stands; the settings map does not show that origin (decision 58, finding e26).

@@ -178,10 +178,15 @@ internal sealed partial class SiteLogic
             : null;
     }
 
-    /// <summary>X-9: an attachment's scope is the attachment and its page.</summary>
+    /// <summary>
+    /// X-9: an attachment's scope is the attachment and its page. Round fourteen (found under F-36): the page is read from what the site holds of the attachment, its row, a
+    /// change that wrote it, or the record of its removal (X-6), and not from its creation's change alone, which pruning (K-1) takes once the page's purge has stubbed it.
+    /// </summary>
     private IEnumerable<EntityRef> ScopeOfTarget(EntityRef target) =>
         target.Kind == EntityKind.Attachment
-            ? Store.Records.FirstOrDefault(r => r.Envelope.EntityId == target.Id && r.Envelope.EntityType == EntityKind.Attachment && r.Envelope.PurgeScope.Entities.Count != 0)?.Envelope.PurgeScope.Entities.AsEnumerable() ?? [target]
+            && HeldFacts(target, Rows(), Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows)) is { } held
+            && held.Root != target
+            ? [target, held.Root]
             : [target];
 
     // ---- What the log stores for a purge (X-2, X-5, X-7) -------------------------------------------------------
@@ -225,7 +230,7 @@ internal sealed partial class SiteLogic
     /// row with the quoted text blank in its change, and one that drew on an expunged entity is stored redacted.
     /// A purge itself is never changed. The rows a seed delivered follow the set too.
     /// </summary>
-    public List<DeliveredChange> Scrub()
+    public List<DeliveredChange> Scrub(HashSet<ChangeRecord>? movedClock = null)
     {
         var left = new List<DeliveredChange>();
         // A change that arrived already in its redacted or blanked form is stored as such (X-7).
@@ -277,7 +282,9 @@ internal sealed partial class SiteLogic
                 {
                     record.Disposition = ChangeDisposition.NoOpPurged;
                     record.Deferred = false; // X-2, decision 51 (95), decision 52 (111): the purge check comes first, so a change it makes a no-op is no longer deferred for skew.
-                    left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition });
+                    // The contract (DeliveredChange, round fourteen, M14): the flag is of the transaction the entry comes from; a change that passed the skew check in this
+                    // transaction, released from the skew buffer, and then waited says so in the entry its stubbing gives it.
+                    left.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = record.Disposition, MovedClock = movedClock?.Contains(record) ?? false });
                 }
 
                 continue;
@@ -466,7 +473,12 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
                 }
 
-                state.Targets = new Queue<EntityRef>(entities.Targets);
+                // X-7 (round fourteen, M9: l20): the purges are issued in three classes, first every named entity that is not a page, a document or a project, then
+                // the pages and documents, then the projects, each class in the order named; an entity named twice is purged once. Every named entity has a purge of
+                // its own: a page named with its project is purged as named, not again as the project's content.
+                static int Class(EntityRef e) => e.Kind == EntityKind.Project ? 2 : e.Kind == EntityKind.Page || e.Kind == EntityKind.Document ? 1 : 0;
+                var named = entities.Targets.Distinct().ToList();
+                state.Targets = new Queue<EntityRef>(named.Where(e => Class(e) == 0).Concat(named.Where(e => Class(e) == 1)).Concat(named.Where(e => Class(e) == 2)));
             }
             else if (write.Target is ExpungeTarget.ConversationsOf of)
             {
@@ -475,7 +487,7 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty); // D-1: it names an entity the site does not hold.
                 }
 
-                var times = ConversationTimes(Counted());
+                var times = ConversationTimes(Counted(), rows);
                 state.Targets = new Queue<EntityRef>(rows.Conversations.Values
                     .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
                     .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
@@ -527,9 +539,13 @@ internal sealed partial class SiteLogic
             return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
         }
 
-        if (!state.AuditDone && state.Stopped is not null && ReadOnlyRefusal() is not null)
+        if (!state.AuditDone && ReadOnlyRefusal() is { } refusing)
         {
-            state.AuditDone = true; // X-7: the site does not accept that write either; the purge rows record who expunged and why, and the expunge issued again is audited.
+            // X-7: the audit event is a write of its own, after the purges, so the site can begin to refuse writes between the last purge and it (round fourteen, F-R1b).
+            // Where the site does not accept that write, the expunge stops with the refusal that stopped it (the first one met) and writes no audit event: the purge rows
+            // record who expunged and why, and the expunge issued again is audited.
+            state.Stopped ??= refusing;
+            state.AuditDone = true;
         }
 
         if (!state.AuditDone)
@@ -577,7 +593,11 @@ internal sealed partial class SiteLogic
             state.AuditDone = true;
         }
 
-        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), state.Stopped, new ValueList<ChangeRef>(state.Changes)) { Hlc = state.Last };
+        // The contract (WriteOutcome.Hlc, round fourteen, F-R1a): a refused write shows no HLC, a stopped expunge included; each change it committed keeps its own on its ChangeRef.
+        return new WriteOutcome<ExpungeResult>(new ExpungeResult(new ValueList<EntityRef>(state.Purged)), state.Stopped, new ValueList<ChangeRef>(state.Changes))
+        {
+            Hlc = state.Stopped is null ? state.Last : null,
+        };
     }
 
     // ---- Conversations (X-8) -----------------------------------------------------------------------------------------
@@ -617,27 +637,71 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// X-8, decision 61 (l39): the times a conversation falls within: when each of its messages was written (the origin's CreatedAt). Its creation is not one: a
-    /// conversation with no message falls within no period, and only a request without a period purges or flags it.
+    /// conversation with no message falls within no period, and only a request without a period purges or flags it. Round fourteen (F-36): read from the message rows
+    /// the site holds, whether or not their changes are still in the log (K-1) or ever were (a seed).
     /// </summary>
-    private static Dictionary<EntityId, List<DateTimeOffset>> ConversationTimes(IEnumerable<ChangeRecord> counted)
+    private Dictionary<EntityId, List<DateTimeOffset>> ConversationTimes(IEnumerable<ChangeRecord> counted, RegisterState rows)
     {
+        var written = HeldMessageTimes(counted);
         var times = new Dictionary<EntityId, List<DateTimeOffset>>();
-        foreach (var record in counted)
+        foreach (var message in rows.Messages.Values)
         {
-            var change = record.Envelope;
-            EntityId? conversation = change.EntityType == EntityKind.Message && !change.IsStub ? Payload.Reference(record.Body, "Conversation").Id : null;
-            if (conversation is { } id)
+            if (written.TryGetValue(message.Message.Id, out var at))
             {
-                if (!times.TryGetValue(id, out var list))
+                if (!times.TryGetValue(message.Conversation.Id, out var list))
                 {
-                    times[id] = list = [];
+                    times[message.Conversation.Id] = list = [];
                 }
 
-                list.Add(change.CreatedAt);
+                list.Add(at.WrittenAt);
             }
         }
 
         return times;
+    }
+
+    /// <summary>X-8 (round fourteen, F-36): each message's conversation and when it was written: from its change where the log holds it, else from what the site kept of the row.</summary>
+    private Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)> HeldMessageTimes(IEnumerable<ChangeRecord> counted)
+    {
+        var written = new Dictionary<EntityId, (EntityId Conversation, DateTimeOffset WrittenAt)>(Store.MessagesWritten);
+        foreach (var record in counted.Where(r => r.Envelope.EntityType == EntityKind.Message && r.Envelope.Operation == OperationKind.Create && !r.Envelope.IsStub))
+        {
+            written[record.Envelope.EntityId] = (Payload.Reference(record.Body, "Conversation").Id, record.Envelope.CreatedAt);
+        }
+
+        return written;
+    }
+
+    /// <summary>X-8 (round fourteen, F-36): each audit event's details: from its change where the log holds it, else from what the site kept of the row.</summary>
+    private Dictionary<EntityId, JsonObject> HeldAuditDetails(IEnumerable<ChangeRecord> counted)
+    {
+        var details = Store.AuditDetails.ToDictionary(e => e.Key, e => (JsonObject)JsonNode.Parse(e.Value)!);
+        foreach (var record in counted.Where(r => r.Envelope.EntityType == EntityKind.AuditEvent && r.Envelope.Operation == OperationKind.Create && !r.Envelope.IsStub))
+        {
+            details[record.Envelope.EntityId] = record.Body;
+        }
+
+        return details;
+    }
+
+    /// <summary>
+    /// K-1, X-8 (round fourteen, F-36): what a flag reads of a message or an audit event row is kept when pruning folds the row's change away, since the row stays: a flag
+    /// is computed from the rows and audit events the site holds, not from its log.
+    /// </summary>
+    private void KeepWhatFlagsRead(IEnumerable<ChangeRecord> pruned)
+    {
+        foreach (var record in pruned.Where(r => r.Envelope.Operation == OperationKind.Create && !r.Envelope.IsStub && r.Envelope.Payload is not null))
+        {
+            if (record.Envelope.EntityType == EntityKind.Message)
+            {
+                Store.MessagesWritten[record.Envelope.EntityId] = (Payload.Reference(record.Body, "Conversation").Id, record.Envelope.CreatedAt);
+            }
+            else if (record.Envelope.EntityType == EntityKind.AuditEvent
+                && Payload.Str(record.Body, "Action") is AuditActions.ConversationsOfExpunged or AuditActions.ConversationFlagDismissed)
+            {
+                Store.AuditDetails[record.Envelope.EntityId] = record.Envelope.Payload!;
+            }
+        }
     }
 
     private static bool WithinLimits(ConversationView conversation, ConversationKind? kind, DateTimeOffset? from, DateTimeOffset? to, Dictionary<EntityId, List<DateTimeOffset>> times) =>
@@ -652,24 +716,26 @@ internal sealed partial class SiteLogic
     /// </summary>
     public IReadOnlyList<FlaggedConversation> FlaggedNow()
     {
+        // X-8, round fourteen (F-36): a flag is computed from the rows and audit events the site holds, so pruning the log (K-1) changes no flag.
         var counted = Counted();
         var rows = Recomputation.Registers(counted, Store.BaseRows);
-        var times = ConversationTimes(counted);
+        var times = ConversationTimes(counted, rows);
+        var details = HeldAuditDetails(counted);
         var flagged = new List<FlaggedConversation>();
-        var audits = counted.Where(r => r.Envelope.EntityType == EntityKind.AuditEvent && !r.Envelope.IsStub).ToList();
-        foreach (var request in audits.Where(r => Payload.Str(r.Body, "Action") == AuditActions.ConversationsOfExpunged))
+        var audits = rows.AuditEvents.Values.Where(a => details.ContainsKey(a.AuditEvent.Id)).ToList();
+        var dismissals = audits.Where(a => a.Action == AuditActions.ConversationFlagDismissed).Select(a => details[a.AuditEvent.Id]).ToList();
+        foreach (var request in audits.Where(a => a.Action == AuditActions.ConversationsOfExpunged))
         {
-            var body = request.Body;
+            var body = details[request.AuditEvent.Id];
             var principal = Payload.Reference(body, "Principal");
             var kind = body["LimitKind"] is { } k ? Enum.Parse<ConversationKind>((string)k!) : (ConversationKind?)null;
             DateTimeOffset? from = body["From"] is { } f ? new DateTimeOffset((long)f!, TimeSpan.Zero) : null;
             DateTimeOffset? to = body["To"] is { } t ? new DateTimeOffset((long)t!, TimeSpan.Zero) : null;
-            var requestRef = request.Envelope.Entity;
-            foreach (var conversation in rows.Conversations.Values.Where(c => c.Owner == principal && c.CreatedHlc < request.Envelope.Hlc && WithinLimits(c, kind, from, to, times)))
+            var requestRef = request.AuditEvent;
+            foreach (var conversation in rows.Conversations.Values.Where(c => c.Owner == principal && c.CreatedHlc < request.Hlc && WithinLimits(c, kind, from, to, times)))
             {
-                var dismissed = audits.Any(a => Payload.Str(a.Body, "Action") == AuditActions.ConversationFlagDismissed
-                    && Payload.ReferenceOrNull(a.Body, "Conversation") == conversation.Conversation
-                    && Payload.ReferenceOrNull(a.Body, "Request") == requestRef);
+                var dismissed = dismissals.Any(d => Payload.ReferenceOrNull(d, "Conversation") == conversation.Conversation
+                    && Payload.ReferenceOrNull(d, "Request") == requestRef);
                 if (!dismissed)
                 {
                     flagged.Add(new FlaggedConversation(conversation.Conversation, requestRef));

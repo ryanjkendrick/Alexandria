@@ -35,21 +35,17 @@ internal sealed partial class SiteLogic
     {
         var delivered = new List<DeliveredChange>();
         var fromBuffer = new List<DeliveredChange>();
-        if (progress.Position == 0)
-        {
-            var released = ReleaseDeferred(fromBuffer, fetch.Stream); // T-4: the deferred changes of a stream are judged again before each batch of it.
-            if (released.Count != 0)
-            {
-                Rejudge(null, fromBuffer, released);
-            }
-        }
+
+        // T-4: the deferred changes of a stream are judged again before each batch of it, each as it is released. D-5 (round fourteen, M11: n61): one that then waits, and
+        // what waited for what they bring, is judged at the end of the transaction with the batch's own, not before the batch.
+        var released = progress.Position == 0 ? ReleaseDeferred(fromBuffer, fetch.Stream) : null;
 
         // D-5, decision 59 (n107, c60): the batch's own changes join in their order as they arrive; a change that was waiting, or that waits on one released here, is
         // judged again at the end of the transaction, after every change of the batch or of the part a purge bounds (X-4), in the buffer's order.
         BatchOutcome Committed()
         {
             BatchJudging = false;
-            Rejudge(null, fromBuffer);
+            Rejudge(null, fromBuffer, released);
             return new BatchOutcome(ExchangeResult.Completed, new ValueList<DeliveredChange>(delivered)) { FromBuffer = new ValueList<DeliveredChange>(fromBuffer) };
         }
 
