@@ -229,6 +229,34 @@ public sealed class FuzzRoundFourteenModelTests
         Assert.Contains(new FlaggedConversation(conversation, request), (await w.Report(site)).ConversationsFlaggedForFurtherRequest);
     }
 
+    // Found while looking, under M5, for what else the model read from its log that it holds in its rows. An attachment's purge scope is the attachment and its page (X-9),
+    // so a delete or restore of an attachment whose page is purged is refused as purged and names the page (X-2, case C-094). The model read the page from the change that
+    // created the attachment; once pruning (K-1) had taken that change, the stub the page's purge left of it, the write was refused as invalid instead. What the site
+    // recorded when the page's purge removed the attachment's row (X-6) names the page.
+    [RuleTheory("X-9", "X-2", "K-1")]
+    [InlineData("delete")]
+    [InlineData("restore")]
+    public async Task M5_a_write_to_an_attachment_whose_page_is_purged_names_the_page_after_pruning(string write)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (_, page, _) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var added = await w.ActAssertCommitted(new AddAttachment(w.A, w.Admin, page, "file.txt", "Bytes"));
+        var attachment = added.Value;
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed at A"));
+        for (var i = 0; i < 2; i++)
+        {
+            await w.Elapse(TimeSpan.FromDays(91));
+            await w.Settle();
+        }
+
+        var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
+        AssertSetup(added.Changes.All(c => pruned.Any(p => p.Id == c.Id)), "A to prune the attachment's creation");
+
+        var outcome = write == "delete" ? await w.Act(new Delete(w.A, w.Admin, attachment)) : await w.Act(new Restore(w.A, w.Admin, attachment));
+
+        Assert.Equal(page, outcome.AssertRefused(RefusalKind.Purged).Entity);
+    }
+
     // ---- M6, l62 and the shapes s5 and s6: the contract on RestoreStep ----------------------------------------------------------
 
     // A load whose adoption was refused (here as uncorroborated: two hours after the backup or the export, the peer out of reach and the operating system's flag off) shows
