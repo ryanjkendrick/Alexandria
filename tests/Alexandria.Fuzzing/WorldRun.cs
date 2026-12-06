@@ -164,7 +164,9 @@ public sealed class WorldRun : IAsyncDisposable
             .MakeGenericMethod(resultType);
         var task = (Task<object?>)method.Invoke(this, [action])!;
         var result = await task;
-        if (result is RestoreReport report)
+        // Round fifteen (the shape enable-not-adopted): a command refused outright (invalid, or not adopted) changes
+        // nothing, so it leaves what is known of the instance's adoption as it was.
+        if (result is RestoreReport report && report.Refusal is not { Kind: RefusalKind.Invalid or RefusalKind.NotAdopted })
         {
             // Whether the instance has adopted an incarnation: ExportSeed is defined only then (decision 49).
             _adopted[report.Instance] = report.Incarnation is not null;
