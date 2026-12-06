@@ -30,7 +30,8 @@ G2-the-inactive-configuration-ranks-higher | ProductAgainstModel | fixed | [prod
 G3-the-lower-chunker-ranks-higher | ProductAgainstModel | fixed | [product-model] | P-8: between two generations of one source with one extractor version, the lower chunker version is lexically active
 K2-pruning-without-acknowledgement | ProductAgainstModel | fixed | [product-model] | K-1: change rows pruned past the age without every peer's acknowledgement
 OF1-X8-period-start-ignored | ProductAgainstModel | fixed | [product-model] | X-8: an expunge of a principal's conversations for a period takes messages before the period's first day
-OF2-X3-retention-purges-a-delete-conflicted-page | ProductAgainstModel | fixed | [product-model] | X-3, P-5: retention purges a delete-conflicted page
+# OF2-X3-retention-purges-a-delete-conflicted-page: withdrawn (round fourteen's rulings). For content, deleted and delete-conflicted exclude each other (P-5: the projection gives a delete-conflicted entity as not deleted), so the condition the patch drops is always true where it is read and no history can observe it. OF2b stands in its place.
+OF2b-X3-retention-ignores-acknowledgement | ProductAgainstModel | fixed | [product-model] | X-3, K-4: retention purges a deleted page, document or project whose latest delete record a registered peer has not acknowledged
 OF3-I6-restore-opens-before-its-mark | ProductAgainstModel | fixed | [product-model] | I-6: a restore opens before its high-water mark is reached
 OF4-T4-skew-bound-doubled | ProductAgainstModel | fixed | [product-model] | T-4: a change is deferred for skew only beyond twice the bound
 OF5-D7-superseded-recorded-applied | ProductAgainstModel | fixed | [product-model] | D-7: a superseded change is recorded applied
