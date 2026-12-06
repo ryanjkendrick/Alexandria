@@ -1050,6 +1050,10 @@ public static partial class Oracle
                         await Do(Pull.Everything(site, peer));
                         await Do(new CompleteRestore(site));
                     }
+                    else if (await AdoptionDueAgain(world, site, state))
+                    {
+                        await Do(new CompleteRestore(site));
+                    }
                     else if (state.Mode == SiteMode.OpenIsolated)
                     {
                         await Do(new EnableReplication(site));
@@ -1124,6 +1128,11 @@ public static partial class Oracle
                         await Do(new CompleteRestore(site));
                         acted = true;
                     }
+                    else if (await AdoptionDueAgain(world, site, state))
+                    {
+                        await Do(new CompleteRestore(site));
+                        acted = true;
+                    }
                 }
 
                 await Do(new Settle());
@@ -1135,6 +1144,20 @@ public static partial class Oracle
             }
             return new StepResult(new ConvergeOutcome(new ValueList<SimulationAction>(actions), new ValueList<object?>(outcomes)));
         }
+
+        /// <summary>
+        /// Ruling F6 (round fifteen, l62): a restore whose adoption was refused because the logical counter could not
+        /// stamp it is completed at the convergence point, as an operator would, so that the adoption decision 61
+        /// attempts again at each completion is made; only once its wall clock has moved since the refusal, as before
+        /// that the attempt can only be refused again, and the invariant excuses the instance. An instance stopped by the
+        /// pruned-history check is not completed here (decision 51): its remedy is a seed.
+        /// </summary>
+        private static async Task<bool> AdoptionDueAgain(WorldRun world, SiteRef site, ReplicationState state) =>
+            state.Mode == SiteMode.Maintenance
+            && state.RestoreStep != RestoreStep.PrunedHistory
+            && world.AdoptionRefusedForCounterAt(site) is { } refusedAt
+            && state.Clocks.WallClock != refusedAt
+            && await world.HasNoIncarnation(site);
 
         // Every running instance, not only the newest: a stale instance that deregistered its peer would
         // otherwise never exchange again, and so never learn that it is retired (I-8).

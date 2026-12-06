@@ -121,6 +121,46 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Round fifteen (ruling F6, l62): the convergence point completes a restore whose adoption was refused because
+    /// the logical counter could not stamp it, as an operator would, once the clock has moved past the counter's
+    /// millisecond, so that the adoption decision 61 attempts again at each completion is made. B takes a forged copy
+    /// of A's page at the largest counter, is backed up, and is restored rejoining beside, stopped, degraded: B#2's
+    /// adoption is refused for the counter. A second passes, then the convergence point. Without F6 the convergence
+    /// point leaves B#2 unadopted and the invariant reports it left replaying.
+    /// </summary>
+    [Fact]
+    public async Task The_convergence_point_completes_a_restore_refused_for_the_counter_once_the_clock_has_moved()
+    {
+        var history = new History(1UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new PullStep(5, "B", "A", "Through", ["c4.0"], 0, 0L, null, false, null),
+            new ForgeStep(6, "B", "c4.0", "MaximalCounter"),
+            new TakeBackupStep(7, "B", "b7"),
+            new RestoreBackupStep(8, "b7", true, true, false, true, null),
+            new ClockChangeStep(9, null, "Elapse", 1L, false, 0L),
+            new ConvergeStep(10),
+        ]);
+
+        var report = await Oracle.Run(history, new OracleOptions { Trace = true });
+        var trace = report.Trace.ToString();
+        output.WriteLine(report.Summary());
+        output.WriteLine(trace);
+
+        Assert.False(report.Failed, report.Summary());
+        var restore = trace[trace.IndexOf("== step 8:", StringComparison.Ordinal)..trace.IndexOf("== step 9:", StringComparison.Ordinal)];
+        var converge = trace[trace.IndexOf("== step 10:", StringComparison.Ordinal)..];
+        foreach (var side in new[] { "product", "model" })
+        {
+            Assert.Matches($@"(?m)^  {side} outcome: .*ReadOnlyReason = LogicalCounterExhausted", restore);
+            Assert.Matches($@"(?m)^  {side} outcome: .*action CompleteRestore\{{Site=SiteRef\{{Instance=2, Name=""B""\}}\}}", converge);
+        }
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;
