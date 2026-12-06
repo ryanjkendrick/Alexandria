@@ -471,7 +471,12 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
                 }
 
-                state.Targets = new Queue<EntityRef>(entities.Targets);
+                // X-7 (round fourteen, M9: l20): the purges are issued in three classes, first every named entity that is not a page, a document or a project, then
+                // the pages and documents, then the projects, each class in the order named; an entity named twice is purged once. Every named entity has a purge of
+                // its own: a page named with its project is purged as named, not again as the project's content.
+                static int Class(EntityRef e) => e.Kind == EntityKind.Project ? 2 : e.Kind == EntityKind.Page || e.Kind == EntityKind.Document ? 1 : 0;
+                var named = entities.Targets.Distinct().ToList();
+                state.Targets = new Queue<EntityRef>(named.Where(e => Class(e) == 0).Concat(named.Where(e => Class(e) == 1)).Concat(named.Where(e => Class(e) == 2)));
             }
             else if (write.Target is ExpungeTarget.ConversationsOf of)
             {

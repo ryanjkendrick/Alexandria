@@ -332,6 +332,30 @@ public sealed class FuzzRoundFourteenModelTests
         await w.ActAssertCommitted(new CreateProject(a, w.Admin, "p7", "After"));
     }
 
+    // ---- M9, l20: X-7, X-4, the contract on Expunge ------------------------------------------------------------------------------------
+
+    // An expunge names a project, one of its pages twice and that page's revision. Its purges are issued in three classes (X-7): the revision, then the page, then the
+    // project with its remaining content first in X-4 order; the page named twice is purged once, as named, and not again as the project's content. B pulls through the
+    // purge of the page and stops there: the project and its other page stand at B. The model issued the purges in the order named, the project's content first.
+    [RuleFact("X-7", "X-4", "X-6")]
+    public async Task M9_an_expunge_issues_its_purges_in_three_classes_each_in_the_order_named_and_an_entity_named_twice_once()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        var g = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g", "text g"))).Value;
+        var h = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page h", "text h"))).Value;
+        await w.Settle();
+
+        var expunge = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(project, g.Page, g.Revision, g.Page), "reason 20"));
+
+        Assert.Equal([g.Revision, g.Page, h.Page, project], expunge.Value.Purged);
+        await w.PullThrough(w.B, w.A, expunge.Changes[1]);
+        var atB = await w.Registers(w.B);
+        Assert.False(atB.Pages.ContainsKey(g.Page.Id), "B holds the page purged as named");
+        Assert.True(atB.Pages.ContainsKey(h.Page.Id), "B holds the project's other page, purged after the pages named");
+        Assert.True(atB.Projects.ContainsKey(project.Id), "B holds the project, purged last");
+    }
+
     // ---- M10, l46: I-7, the contract on HighWaterMark ---------------------------------------------------------------------------------
 
     // B is restored (B#2) and opens; A learns B#2's incarnation in a handshake and receives nothing of its stream. B is then seeded from A with A out of reach, stopped
