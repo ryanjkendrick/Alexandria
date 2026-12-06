@@ -7,8 +7,9 @@
 #
 # The patch, <name>.patch beside this file, is applied to a scratch copy of the committed tree and
 # the fuzzer built and run there; nothing in src carries a hook. A patch that no longer applies
-# fails the run. "fixed" is the fixed seeds of the suite, which find nothing without a fault; the
-# fault must be found within them, each history stopping at its first finding.
+# fails the run. "fixed" is the fixed seeds of the suite and, after them, its fixed histories built
+# by hand (round fifteen), which find nothing without a fault; the fault must be found within them,
+# each history stopping at its first finding.
 T-receiver-clock-does-not-advance | ProductAgainstModel | fixed | [product-model] | T-3: once a site has an HLC, a received change no longer advances it
 I-fence-merged-by-minimum | ProductAgainstModel | fixed | [product-model] | I-3: retired maps merge by the lower fence
 R-higher-write-loses-a-field | ProductAgainstModel | fixed | [exception] product threw | R-1, R-2: a field keeps the lower HLC's value
@@ -31,7 +32,7 @@ G3-the-lower-chunker-ranks-higher | ProductAgainstModel | fixed | [product-model
 K2-pruning-without-acknowledgement | ProductAgainstModel | fixed | [product-model] | K-1: change rows pruned past the age without every peer's acknowledgement
 OF1-X8-period-start-ignored | ProductAgainstModel | fixed | [product-model] | X-8: an expunge of a principal's conversations for a period takes messages before the period's first day
 # OF2-X3-retention-purges-a-delete-conflicted-page: withdrawn (round fourteen's rulings). For content, deleted and delete-conflicted exclude each other (P-5: the projection gives a delete-conflicted entity as not deleted), so the condition the patch drops is always true where it is read and no history can observe it. OF2b stands in its place.
-OF2b-X3-retention-ignores-acknowledgement | ProductAgainstModel | fixed | [product-model] | X-3, K-4: retention purges a deleted page, document or project whose latest delete record a registered peer has not acknowledged
+OF2b-X3-retention-ignores-acknowledgement | ProductAgainstModel | fixed | [product-model] | X-3, K-4: retention purges a deleted page, document or project whose latest delete record a registered peer has not acknowledged; caught by the fixed history of2b, which no drawn history stands in for
 OF3-I6-restore-opens-before-its-mark | ProductAgainstModel | fixed | [product-model] | I-6: a restore opens before its high-water mark is reached
 OF4-T4-skew-bound-doubled | ProductAgainstModel | fixed | [product-model] | T-4: a change is deferred for skew only beyond twice the bound
 OF5-D7-superseded-recorded-applied | ProductAgainstModel | fixed | [product-model] | D-7: a superseded change is recorded applied

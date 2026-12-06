@@ -1,6 +1,7 @@
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Alexandria.Simulation;
 
 namespace Alexandria.Fuzzing;
 
@@ -35,7 +36,32 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
+    /// <summary>
+    /// The fixed histories, built by hand (round fifteen): run beside the core by the suite and after the extended seeds
+    /// by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), each for a seeded fault no drawn history reaches.
+    /// <list type="bullet">
+    /// <item><c>of2b</c> (OF2b, X-3 and K-4): a page at A, settled; A deletes it; 91 days pass; A pulls from B, so B is a
+    /// current peer that has not received the delete; retention at A must not purge the page.</item>
+    /// </list>
+    /// </summary>
+    public static readonly (string Name, History History)[] Histories =
+    [
+        ("of2b", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new SettleStep(4, 20),
+            new DeleteStep(6, "A", "g3"),
+            new ClockChangeStep(7, null, "Elapse", 91 * 86400, false, 0),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RunJobStep(9, "A", SiteJob.Retention),
+        ])),
+    ];
+
     public Dictionary<ulong, RunReport> Reports { get; } = [];
+
+    public Dictionary<string, RunReport> HistoryReports { get; } = [];
 
     public Coverage Coverage { get; } = new();
 
@@ -50,6 +76,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             var report = await Oracle.Run(Generator.Draw(seed, Weights));
             Reports[seed] = report;
+            Coverage.Add(report.Coverage);
+            ModelCoverage.Add(report.ModelCoverage);
+        }
+
+        foreach (var (name, history) in Histories)
+        {
+            var report = await Oracle.Run(history);
+            HistoryReports[name] = report;
             Coverage.Add(report.Coverage);
             ModelCoverage.Add(report.ModelCoverage);
         }
@@ -74,6 +108,19 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
 
         // R1 of the review: every fixed seed compares product and model to its end.
         Assert.True(report.CrossStopped is null, $"seed {seed} compared product and model only until {report.CrossStopped}");
+    }
+
+    public static TheoryData<string> Histories => [.. FixedSeedRuns.Histories.Select(h => h.Name)];
+
+    /// <summary>Each fixed history built by hand runs clean and compared to its end, as a fixed seed does (round fifteen).</summary>
+    [Theory]
+    [MemberData(nameof(Histories))]
+    public void A_fixed_history_finds_nothing(string name)
+    {
+        var report = runs.HistoryReports[name];
+        output.WriteLine(report.Summary());
+        Assert.False(report.Failed, report.Summary());
+        Assert.True(report.CrossStopped is null, $"the fixed history {name} compared product and model only until {report.CrossStopped}");
     }
 
     /// <summary>Deliverable 5: every counter is at or above its floor over the fixed seeds, counting only steps at which product and model were compared (R1).</summary>

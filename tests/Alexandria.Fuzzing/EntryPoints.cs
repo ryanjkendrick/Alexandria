@@ -55,18 +55,27 @@ public sealed class EntryPoints
         var clock = Stopwatch.StartNew();
         var coverage = new Coverage();
         RunReport? failed = null;
+        string? failedName = null;
         var ran = 0;
         var clean = 0;
         var toTheEnd = 0;
         var stopped = new List<string>();
-        foreach (var seed in seeds)
+        // Round fifteen: "fixed" runs the fixed histories built by hand after the fixed seeds.
+        var runs = seeds.Select(seed => (Seed: seed, Name: (string?)null, Given: (History?)null))
+            .Concat(replay is null && Text("ALEXANDRIA_FUZZ_SEEDS") == "fixed" ? FixedSeedRuns.Histories.Select(h => (h.History.Seed, Name: (string?)h.Name, Given: (History?)h.History)) : []);
+        foreach (var (seed, name, given) in runs)
         {
             if (clock.Elapsed.TotalSeconds >= seconds)
             {
                 break;
             }
 
-            var history = replay is not null ? History.FromJson(await File.ReadAllTextAsync(replay, TestContext.Current.CancellationToken)) : Generator.Draw(seed, weights);
+            if (name is not null)
+            {
+                log.AppendLine("the fixed history " + name + ":");
+            }
+
+            var history = given ?? (replay is not null ? History.FromJson(await File.ReadAllTextAsync(replay, TestContext.Current.CancellationToken)) : Generator.Draw(seed, weights));
             var report = await Oracle.Run(history, new OracleOptions { Comparisons = comparisons, StopAtFirst = mode == "fault", Trace = Text("ALEXANDRIA_FUZZ_TRACE") == "1", Excuses = KnownDisagreements.All });
             if (report.Trace.Length > 0 && output is not null)
             {
@@ -98,6 +107,7 @@ public sealed class EntryPoints
 
             if (report.Failed)
             {
+                failedName ??= failed is null ? name : null;
                 failed ??= report;
                 if (mode != "survey")
                 {
@@ -121,7 +131,7 @@ public sealed class EntryPoints
         log.AppendLine(coverage.Describe());
         if (failed is not null)
         {
-            log.AppendLine("FAILED at seed " + failed.History.Seed.ToString(CultureInfo.InvariantCulture));
+            log.AppendLine("FAILED at seed " + failed.History.Seed.ToString(CultureInfo.InvariantCulture) + (failedName is null ? string.Empty : $" (the fixed history {failedName})"));
             log.AppendLine(failed.History.ToJson());
         }
 
