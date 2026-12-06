@@ -154,6 +154,33 @@ public sealed class FuzzRoundFourteenModelTests
         Assert.Equal(second.Id.Value.ToString("D"), (await w.Registers(a2)).Settings[SettingKeys.ActiveChunkingConfigurationId].Value);
     }
 
+    // l37 (round fourteen, second set) is M3's shape for a profile's access row. A has the lower identifier. B creates the access row of A's profile and A, having pulled
+    // it, updates it. B, restored from a backup taken before the creation, pulls A's update before the creation, which its old incarnation's stream brings later: the update
+    // waits for the row (D-1), the creation is applied, and the update leaves the buffer applied. Before M3 the update applied at once and the creation was superseded.
+    [RuleFact("D-1", "D-5", "D-7")]
+    public async Task L37_an_update_of_a_profiles_access_row_received_before_its_creation_waits_for_the_row()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("A");
+        var profile = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ModelProfileAccess(profile, true)));
+        var created = (await w.Log(w.B)).Changes.Last(c => c.Envelope.EntityType == EntityKind.ModelProfileAccess && c.Envelope.Operation == OperationKind.Create).Ref;
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(profile, false)));
+        var updated = (await w.Log(w.A)).Changes.Last(c => c.Envelope.EntityType == EntityKind.ModelProfileAccess && c.Envelope.Operation == OperationKind.Update).Ref;
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        AssertSetup(!(await w.Registers(b2)).ModelProfileAccess.ContainsKey(profile.Id), "B#2 to hold no access row");
+
+        (await w.PullInOrder(b2, w.A, updated)).Got(updated).AssertBuffered(BufferReason.MissingDependencies, "A's update of the access row");
+
+        var pulled = await w.Pull(b2, w.A);
+
+        Assert.Equal(DispositionKind.Applied, pulled.Got(created)?.Disposition?.Kind);
+        Assert.Equal(DispositionKind.Applied, pulled.FromBufferOf(updated)?.Disposition?.Kind);
+        Assert.False((await w.Registers(b2)).ModelProfileAccess[profile.Id].IsRestricted.Value);
+    }
+
     // ---- M4, F-91d: T-5, T-6 (the model only) -----------------------------------------------------------------------------------
 
     // A runs an hour ahead; B holds A's update deferred for skew (T-4). The override of T-6 advances B's HLC to every change it passes and stamps its audit event after them. A
