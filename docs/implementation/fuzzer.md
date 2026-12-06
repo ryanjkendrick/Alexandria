@@ -659,6 +659,17 @@ alert `LogicalCounterExhausted`; once the clock passes it both lift the read-onl
 then, the product commits the label alone and never writes `ClockAcceptedWithoutPeer`; the model writes
 that event first, then the label, in the same write. **To rule.**
 
+**Surveys** of seeds 1 to 150, nothing excused (`Steps=40,ConvergeEvery=20`): c 150 clean (2,085 s), e
+150 (1,394 s), n with round nine's generator 150 (2,223 s); all compared to the end, no tie of P-8 met.
+**Faults:** 28 of 28 found by what their line names; without a fault the fixed seeds and histories find
+nothing (29 histories, `t5-unstampable` the new one). **Floors:** none below its floor; against the
+figures after F5 no counter fell, and those that rose rose by what `t5-unstampable` adds (a forgery,
+three labels, two pulls, five clock steps, `LogicalCounterExhausted` read-only and refused).
+
+**Before the timed runs:** l62's point is the instrument's and the generator can draw it again (l62
+came from a survey), so a timed run may stop on it; it waits for a ruling on which of the convergence
+point and the invariant moves.
+
 ## Round fourteen
 
 `origin/develop` merged. The round answers the adversarial review of the fuzzer (`reviews` keeps the
