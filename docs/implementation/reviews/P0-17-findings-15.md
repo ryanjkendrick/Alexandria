@@ -1,19 +1,20 @@
 # P0-17, sixteenth part: the fuzzer's fifteenth round, the first against decision 62's fixes
 
-**State: open (pull request 91).** A fresh engineer (Opus, high) merged round fourteen's fixes into
+**State: open (pull request 92).** A fresh engineer (Opus, high) merged round fourteen's fixes into
 the fuzzer and ran it. Every difference of round fourteen was gone at its history. Three surveys of
 150 histories ran 446 clean and compared to their ends; the four that differed were one race. The
 engineer then built 23 shapes the earlier rulings had asked for, 22 of which agreed, and reduced the
 eight seeds that had been left. The lead ruled from the traces; a modeller and a product engineer
 (Opus, medium) changed their sides, and each found, while there, something the fuzzer had not met.
-The sentences are decisions 63 and 64.
+The sentences are decisions 63, 64 and 65.
 
-The gate is not met. The fixed seeds ran clean and the planted-difference tests passed; every floor
-was met, three of them only by fixed histories built to reach them; 27 of 28 seeded faults were
-caught. The two timed runs were not made. **The fuzzer has not run against the fixes below**, and
-the changes to the instrument that this round's rulings ask for are being made on its own branch.
+The gate is not met. After the instrument's changes below, made on the fuzzer's own branch, the
+three surveys ran 450 of 450 clean and compared to their ends; the planted-difference tests passed;
+every floor was met, three of them only by fixed histories built to reach them; and 28 of 28 seeded
+faults were caught, each by what its entry names. The two timed runs were not made, and **the
+fuzzer has not run against the fixes below**.
 
-## The model was wrong: seven
+## The model was wrong: eight
 
 | Found | Rule | What changed in the model |
 |---|---|---|
@@ -24,6 +25,7 @@ the changes to the instrument that this round's rulings ask for are being made o
 | the modeller's test, against the product | T-5, new | An enable's fresh adoption was judged as after a reboot, and refused as uncorroborated at an instance that had run without a restart since its time was accepted. It is judged by the guard as a write of a running site is. |
 | the same | the contract, new | The report of an enable refused at its fresh adoption said `Replaying` and no incarnation. It names the step the instance stays at, the refusal and the incarnation it keeps. |
 | the product engineer's probe | I-9, I-7 | A restore stopped by the pruned-history check during its replay, after its adoption, still pulled and took a forged delivery. It is out of reach. |
+| shape, a restart that cannot stamp | T-5, new | A site with no peer, its logical counter exhausted by a forged change stamped ahead of its clock, restarted with a wall clock beyond the bound of its own last stamp. The acceptance's audit event could not be stamped, and the model held the time as awaiting corroboration, refusing as uncorroborated until the next start; its comment named that a reading no rule decided. It refuses for the exhausted counter and accepts the time, the event first, in the first write it can stamp, as the product did. |
 
 ## The product was wrong: three
 
@@ -33,17 +35,26 @@ the changes to the instrument that this round's rulings ask for are being made o
 | the engineer's probe | I-9, I-7 | A restore stopped by the pruned-history check during its replay still opened pulls and applied what they brought, and applied a forged delivery: the check for taking part in an exchange read only "has an incarnation" and "not opened isolated". It is out of reach as a puller and to a delivery, as it was as a responder. |
 | the engineer's reading, then built | the contract, R-7 | A restore that opened degraded while fenced as deregistered wrote its own row again where the row was stale: that write judged the guard and no fence. It writes nothing where a write would be refused. |
 
-## The fuzzer was wrong: five, four of them one cause
+## The fuzzer was wrong: five, of three causes
 
-- **Identifiers minted in one millisecond.** Each instance of each world draws its version-7
-  identifiers from its own seeded source, the two implementations draw in different numbers and
-  orders, and so two identifiers of one millisecond fell in an order that was each world's own.
-  Every rule that orders by identifier then gave each world its own answer: the order a pull takes
-  incarnations in, the tie of two HLCs, the order of a project's pages in an expunge. Seeds 197,
-  242, 221 and 297 and the surveys' one race are read as this; decision 52's fourth item and round
-  fourteen's open order were the same. Ruled to be cured at the source: the fuzzer's worlds mint
-  identifiers that order, within a millisecond, as they were minted. To be confirmed by running the
-  histories again.
+- **Identifiers minted in one millisecond** (seed 297 and the surveys' one race). Each instance of
+  each world drew its version-7 identifiers from its own seeded source, the two implementations
+  draw in different numbers and orders, and so two identifiers of one millisecond fell in an order
+  that was each world's own: here, the order of a project's pages in an expunge. Decision 52's
+  fourth item and round fourteen's open order were the same. Cured at the source: the fuzzer's
+  worlds mint identifiers that order, within a millisecond, as they were minted. The histories run
+  again are clean, and the allowance of decision 52 is removed from the comparison, with a planted
+  test that fails with it in place.
+- **Incarnation identifiers** (seeds 197, 242 and 221). An incarnation's identifier is random
+  (I-1), so wherever a rule orders two incarnations by identifier (the release of the override, a
+  tie of two HLCs) each world had its own order. Cured in the same place: in the fuzzer's worlds an
+  incarnation's identifier orders as it was drawn, rising or falling by the world's seed, so that
+  both orders are run and each is the same in the two worlds. Both implementations draw it as one
+  fill of 16 bytes, which a test of the instrument holds for each. The three seeds run clean in
+  both orders, and the exception that let two incarnations of a site be ordered differently is
+  removed from the comparison. Its planted test cannot be made to fail with the exception in place,
+  since the exception's condition was each world's own order; the test of the instrument is what
+  holds it.
 - **A tie that falls to a derived identifier** (seed 151). N-2 fixes the method by which a derived
   identifier is made and not its bytes, so the last element of P-8's tuple orders two
   configurations differently in the two worlds. Ruled: no comparison across the worlds there, and a
@@ -60,6 +71,10 @@ the changes to the instrument that this round's rulings ask for are being made o
   "reported by its own cause afterwards". The contract already said "A refused enable changes
   nothing", which the lead had not weighed: nothing is left pending to report. The modeller said
   so, as every ruling asks, and built to the contract.
+- **One cause for four seeds.** The lead read seeds 197, 242 and 221 as the same cause as 297,
+  identifiers of one millisecond. Run again after that cure they still differed: their order came
+  from incarnation identifiers, which no identifier source mints. The fuzzer's engineer found it
+  and changed nothing until it was ruled.
 - **A fault that cannot be observed.** The fault that drops the audit event of a stopped expunge
   was to be caught by a history. A stop is caused by the site beginning to refuse writes, and the
   event is written only where the refusal has ended again, which a race of two operations has no
@@ -76,8 +91,9 @@ the changes to the instrument that this round's rulings ask for are being made o
 - **The fence of a refusal as deregistered carried through a restore**, opened degraded with no
   answer from the peer, and the same met by a refusal as not registered: both sides agree, as
   decision 62 ruled.
-- **A forged change at the largest logical counter and a restart of a site with no peer:** both
-  sides agree at the three shapes built. None reached the restart that T-5 leaves open.
+- **A forged change at the largest logical counter:** both sides agree at the two shapes that
+  defer it and apply it. The third, built again, reached the restart that T-5 left open, and is
+  the model's eighth row above.
 
 ## Open after this round
 
@@ -85,7 +101,15 @@ the changes to the instrument that this round's rulings ask for are being made o
   every fault and the two timed runs.
 - **Shapes owed:** an exchange in each direction at a restore stopped by the pruned-history check
   during its replay; a fenced site's own row at its opening; an enable refused at its fresh
-  adoption; the restart that T-5 leaves open, which the shape built for it did not reach.
+  adoption; and two around decision 65, below.
+- **Not ruled, around decision 65.** The operating system's flag set while the acceptance cannot
+  be stamped: the model does not read it and writes the event at the first write; the product's
+  code, read by the lead and not run, judges every write afresh and would accept on the flag with
+  no event. A peer registered meanwhile: the model still writes the event; not tested on either
+  side. Both wait for a shape and its trace.
+- **The model's test of decision 65 runs on the model alone.** The contract has no forgery at the
+  largest counter, so the test sets the counter through a hook of the model's own. What the product
+  does there is held by the fuzzer's shape, which is not yet a fixed history of its suite.
 - **Not tested on the model's side:** a fenced site's own row at its opening. The contract gives
   no route to a stale row there without a replay; the model's check was read and not run. The
   product's test makes the row stale by a write to the database.
@@ -95,7 +119,9 @@ the changes to the instrument that this round's rulings ask for are being made o
   It is not added in this task and goes to the gate 0 report as not covered.
 - **The fuzzer's own changes of this round** (an allowance at the convergence point where an
   acceptance of the skew cannot be stamped, a convergence point that lifts a fence at a site with
-  no row for its peer, the order of an expunge's purges compared in full) have not been reviewed.
+  no row for its peer, the order of an expunge's purges compared in full, the two identifier
+  sources of its worlds, the comparison left out where a tie falls to a derived identifier, and
+  the two allowances removed) have not been reviewed.
 
 ## Independence
 
