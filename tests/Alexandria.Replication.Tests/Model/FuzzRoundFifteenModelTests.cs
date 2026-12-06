@@ -201,7 +201,7 @@ public sealed class FuzzRoundFifteenModelTests
 
         var enabled = await w.Act(new EnableReplication(b2.Instance));
 
-        AssertSetup(enabled.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, "the enable's fresh adoption to be refused as uncorroborated");
+        AssertSetup(enabled.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, $"the enable's fresh adoption to be refused as uncorroborated (the enable reported {enabled.Step}, refused {enabled.Refusal?.Kind} {enabled.Refusal?.ReadOnlyReason})");
         var state = await w.Replication(b2.Instance);
         Assert.Equal(SiteMode.OpenIsolated, state.Mode);
         Assert.Equal(RestoreStep.OpenIsolated, state.RestoreStep);
