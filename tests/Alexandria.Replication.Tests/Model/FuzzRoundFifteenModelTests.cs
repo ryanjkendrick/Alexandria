@@ -141,6 +141,77 @@ public sealed class FuzzRoundFifteenModelTests
         await AssertNothingAccepted(w, b2, deferred);
     }
 
+    // ---- M18, sh-enable-not-adopted (convergence): I-9 -------------------------------------------------------------------------------
+
+    // B is backed up and restored into an instance that adopts no incarnation: its adoption is refused as uncorroborated, or the restore stops at the pruned-history check.
+    // The link to A is up and A writes after the backup. "Until it has adopted an incarnation it ... takes part in no exchange, so that whatever calls it or delivers to it
+    // finds it out of reach; so does an instance refused by the pruned-history check" (I-9): its pull, a pull from it and a forged delivery to it are all out of reach, and
+    // nothing reaches its log. The model kept exchanges from the instance the check stopped and not from one whose adoption was refused: that one completed a pull and
+    // applied what it brought, and took a forged change. As a responder it is in maintenance, which the engine keeps out of reach, so that direction passed before.
+    [RuleTheory("I-9", "K-2")]
+    [InlineData("at its adoption", "its pull")]
+    [InlineData("at its adoption", "a pull from it")]
+    [InlineData("at its adoption", "a forged delivery")]
+    [InlineData("by the pruned-history check", "its pull")]
+    [InlineData("by the pruned-history check", "a pull from it")]
+    [InlineData("by the pruned-history check", "a forged delivery")]
+    public async Task M18_an_instance_that_has_adopted_no_incarnation_takes_part_in_no_exchange(string refused, string exchange)
+    {
+        await using var w = await WorldWithUnsynchronisedB();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var instance = await LoadRefused(w, await w.TakeBackup(w.B), refused, rejoin: true);
+        await w.Heal(w.A, instance);
+        var after = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After"))).Changes.Single();
+        var logged = (await w.Log(instance)).Changes.Count;
+
+        var report = exchange switch
+        {
+            "its pull" => await w.Pull(instance, w.A),
+            "a pull from it" => await w.Pull(w.A, instance),
+            _ => await w.DeliverForged(instance, after, new Forgery.OtherCoordinates()),
+        };
+
+        Assert.Equal(ExchangeResult.Unreachable, report.Result);
+        Assert.Empty(report.Delivered);
+        Assert.Equal(logged, (await w.Log(instance)).Changes.Count);
+    }
+
+    // ---- M19: the contract on EnableReplication, T-5, I-6 -----------------------------------------------------------------------------
+
+    // B's backup is restored isolated (B#2) and, a second later, rejoining (B#3), keeping the old instance; B#3 makes itself known to A. Two hours later A's clock is an hour
+    // ahead, and B#2's machine does not report its clock synchronised. `replication enable` at B#2 finds at A an incarnation of B adopted later than its own, so it adopts
+    // afresh (I-6); that adoption is judged as after a reboot and refused as uncorroborated (T-5): the peer's clock disagrees. "A refused enable changes nothing" (the
+    // contract on EnableReplication): B#2 stays opened isolated under the incarnation it adopted, writes as before, and a completion finds it opened isolated, with nothing
+    // pending. The model left it in maintenance, refusing writes as not adopted, and every later completion reported the refusal as uncorroborated, whatever refused it.
+    [RuleFact("T-5", "I-6", "I-9")]
+    public async Task M19_an_enable_whose_fresh_adoption_is_refused_changes_nothing()
+    {
+        await using var w = await WorldWithUnsynchronisedB();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var b2 = await w.Restore(new RestoreBackup(backup) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = false });
+        AssertSetup(b2.Step == RestoreStep.OpenIsolated, "B#2 to open isolated");
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var b3 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        (await w.Handshake(b3, w.A)).AssertExchange(ExchangeResult.Completed);
+        await w.Elapse(TimeSpan.FromHours(2));
+        await w.Skew(w.A, Jump);
+
+        var enabled = await w.Act(new EnableReplication(b2.Instance));
+
+        AssertSetup(enabled.Refusal?.ReadOnlyReason == ReadOnlyReason.ClockUncorroborated, "the enable's fresh adoption to be refused as uncorroborated");
+        var state = await w.Replication(b2.Instance);
+        Assert.Equal(SiteMode.OpenIsolated, state.Mode);
+        Assert.Equal(RestoreStep.OpenIsolated, state.RestoreStep);
+        Assert.Equal(b2.Incarnation, state.CurrentIncarnation);
+        await w.ActAssertCommitted(new CreateProject(b2.Instance, w.Admin, "p19", "Isolated"));
+        var completed = await w.Act(new CompleteRestore(b2.Instance));
+        Assert.Equal(RestoreStep.OpenIsolated, completed.Step);
+        Assert.Null(completed.Refusal);
+    }
+
     // ---- Helpers --------------------------------------------------------------------------------------------------------------------
 
     /// <summary>A world whose site B's machine does not report its clock synchronised, so that a restore two hours after its backup, out of reach of A, is refused as uncorroborated.</summary>
