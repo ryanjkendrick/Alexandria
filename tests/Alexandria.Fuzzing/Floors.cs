@@ -6,7 +6,9 @@ namespace Alexandria.Fuzzing;
 /// restore shapes). A floor is about two thirds of what the core seeds reached on compared steps when they were
 /// chosen (round fourteen), at least one, so that a generator that stops reaching something fails here. A
 /// counter that no clean history compared to its end reaches keeps a floor of one and fails, so that the gap
-/// shows; docs/implementation/fuzzer.md names the difference in its way.
+/// shows; docs/implementation/fuzzer.md names the difference in its way. The fixed histories built by hand or
+/// kept from a reduction (<see cref="FixedSeedRuns.Histories"/>) count with the core seeds: since round fifteen
+/// three counters no core seed reaches are reached by them.
 /// </summary>
 public static class Floors
 {
@@ -42,7 +44,7 @@ public static class Floors
         ["Buffer left MissingDependencies"] = 1,
         ["Buffer left UnknownOperation"] = 4,
         ["D-4 Rejected(CoordinatesReused)"] = 1,
-        ["D-4 Superseded"] = 1,  // reached by no clean history compared to its end: fails until a difference is settled (fuzzer.md)
+        ["D-4 Superseded"] = 1,  // no core seed reaches it; the fixed history e31 does (round fifteen)
         ["D-4 deferred before judgement (ClockSkew)"] = 1,
         ["D-4 deferred before judgement (UnknownOperation)"] = 1,
         ["D-4 step 2 buffered"] = 1,
@@ -64,7 +66,7 @@ public static class Floors
         ["D-7 Discarded(step 7)"] = 1,
         ["D-7 Discarded(step 8)"] = 1,
         ["D-7 Merged"] = 10,
-        ["D-7 Merged (from the buffer)"] = 1,  // reached by no clean history compared to its end: fails until a difference is settled (fuzzer.md)
+        ["D-7 Merged (from the buffer)"] = 1,  // no core seed reaches it; the fixed history n61 does (round fifteen)
         ["D-7 NoOpPurged"] = 1,
         ["D-7 NoOpPurged (from the buffer)"] = 1,
         ["D-7 NoOpStub"] = 27,
@@ -140,6 +142,6 @@ public static class Floors
         ["X-2 stub received"] = 27,
         ["X-2 whole change with a purged scope"] = 1,
         ["X-3 retention purged"] = 4,
-        ["X-7 expunge stopped part-way kept its purges"] = 1,  // reached by no clean history compared to its end: fails until a difference is settled (fuzzer.md)
+        ["X-7 expunge stopped part-way kept its purges"] = 1,  // no core seed reaches it; the fixed history x7 does (round fifteen)
     };
 }

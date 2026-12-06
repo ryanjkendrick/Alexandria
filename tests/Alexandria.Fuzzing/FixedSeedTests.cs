@@ -37,11 +37,19 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
     /// <summary>
-    /// The fixed histories, built by hand (round fifteen): run beside the core by the suite and after the extended seeds
-    /// by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), each for a seeded fault no drawn history reaches.
+    /// The fixed histories (round fifteen), built by hand or kept from a reduction: run beside the core by the suite and
+    /// after the extended seeds by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), each for a seeded fault or a
+    /// counter that no core seed reaches. Their counters count toward the floors.
     /// <list type="bullet">
     /// <item><c>of2b</c> (OF2b, X-3 and K-4): a page at A, settled; A deletes it; 91 days pass; A pulls from B, so B is a
     /// current peer that has not received the delete; retention at A must not purge the page.</item>
+    /// <item><c>x7</c> (the counter <c>X-7 expunge stopped part-way kept its purges</c>): round fourteen's F-R1a, reduced
+    /// (seed 75 of round thirteen's core): three pages of a project at A; backup A; A restored rejoining, degraded, beside;
+    /// a race of a pull by the retired A#1 against an expunge of the project at A#1.</item>
+    /// <item><c>e31</c> (the counter <c>D-4 Superseded</c>): seed 31 drawn with the core's weights and no macros, as
+    /// the survey "e" draws it; no core seed reaches the counter.</item>
+    /// <item><c>n61</c> (the counter <c>D-7 Merged (from the buffer)</c>): round fourteen's n61 reduced (seed 61 of round
+    /// nine's generator), which no longer differs.</item>
     /// </list>
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
@@ -56,6 +64,92 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ClockChangeStep(7, null, "Elapse", 91 * 86400, false, 0),
             new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new RunJobStep(9, "A", SiteJob.Retention),
+        ])),
+        ("x7", new History(75UL, false,
+        [
+            new CreateProjectStep(37, "A", "p37", "ops-2"),
+            new CreatePageStep(38, "A", "g38", "r38", "p37", null, "shape 38"),
+            new CreatePageStep(39, "A", "g39", "r39", "p37", null, "shape 39"),
+            new CreatePageStep(40, "A", "g40", "r40", "p37", null, "shape 40"),
+            new TakeBackupStep(42, "A", "b42"),
+            new RestoreBackupStep(43, "b42", true, false, false, true, null),
+            new RaceStep(47, new PullStep(45, "A#1", "B", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(46, "A#1", ["p37"]), 2, 154L),
+        ])),
+        ("e31", Generator.Draw(31, Weights with { Shapes = 0, MoreShapes = 0 })),
+        ("n61", new History(61UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, 2, false, null),
+            new TakeBackupStep(5, "B", "b5"),
+            new CreatePageStep(6, "B", "g6", "r6", "p2", null, "before 6"),
+            new RestoreBackupStep(7, "b5", false, true, false, true, null),
+            new AddRevisionStep(8, "B#1", "r8", "g6", "r6", [], true, "stale 8"),
+            new AddRevisionStep(17, "B", "r17", "g15", "r15", [], true, "second"),
+            new SettleStep(18, 20),
+            new ExpungeStep(19, "B", ["t16"]),
+            new ExpungeStep(20, "B", ["r17"]),
+            new SettleStep(21, 20),
+            new CreateChunkingConfigurationStep(22, "A", "k22", 0),
+            new SetActiveConfigurationStep(23, "A", "k22"),
+            new CreateEmbeddingSpaceStep(24, "A", "s24", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(25, "A", "f25", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s24"),
+            new SetMemberStep(26, "A", "m26", "ProjectModelPolicyEntry", "p2", "f25", null, true, null),
+            new SetEmbeddingRoleStep(27, "A", "s24", "f25", EmbeddingSpaceRole.Active),
+            new SettleStep(28, 20),
+            new SetEmbeddingRoleStep(29, "B", "s24", "f25", EmbeddingSpaceRole.Active),
+            new ClockChangeStep(30, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(31, 20),
+            new RunJobStep(32, "B", SiteJob.Retention),
+            new PullStep(49, "A", "B", "InOrder", ["c46.0", "c43.0"], 0, 0L, null, false, null),
+            new CompleteRestoreStep(50, "A"),
+            new SettleStep(51, 20),
+            new PublishEmbeddingsStep(52, "A", "r37", "g37", "n43", "s24", true, 2),
+            new ClockChangeStep(53, "A", "Restart", 7200L, false, 0L),
+            new PullStep(54, "B#2", "A#1", "Everything", [], 0, 0L, 2, false, 2),
+            new UpdatePageStep(55, "A", "g6", "Title 55", "pos3", "g37"),
+            new CreatePageStep(56, "A", "g56", "r56", "p2", null, "derived 56"),
+            new ConvergeStep(73),
+            new ClockChangeStep(74, "B", "Reboot", 30L, false, 90L),
+            new ClockChangeStep(75, "B#2", "Set", 86400L, false, 0L),
+            new CreatePageStep(76, "B", "g76", "r76", "p2", null, "purged 76"),
+            new AddAttachmentStep(77, "B", "t77", "g76", "file"),
+            new AddRevisionStep(78, "B", "r78", "g76", "r76", [], true, "second"),
+            new SettleStep(79, 20),
+            new ExpungeStep(80, "A", ["t77"]),
+            new ExpungeStep(81, "A", ["r76"]),
+            new SettleStep(82, 20),
+            new AcceptSkewStep(83, "A#2", "B"),
+            new CreatePageStep(84, "A", "g84", "r84", "p2", null, "derived 84"),
+            new SettleStep(85, 20),
+            new PublishGenerationStep(86, "A", "n86", "r84", "g84", 1, 1, "k22", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(87, "B", "n87", "r84", "g84", 1, 1, "k22", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(88, "A", "n88", "r84", "g84", 2, 1, "k22", ["chunk one", "chunk three"]),
+            new SettleStep(89, 20),
+            new PublishEmbeddingsStep(90, "A", "r84", "g84", "n86", "s24", false, 1),
+            new SettleStep(91, 20),
+            new CreateProjectStep(92, "A", "p92", "OPS"),
+            new CreatePageStep(93, "A", "g93", "r93", "p92", null, "shape 93"),
+            new CreatePageStep(94, "A", "g94", "r94", "p92", null, "shape 94"),
+            new SettleStep(95, 20),
+            new RaceStep(98, new AddRevisionStep(96, "B", "r96", "g93", "r93", [], true, "raced 96"), new ExpungeStep(97, "A", ["p92"]), 1, 307L),
+            new ExpungeStep(99, "A", ["p92"]),
+            new SettleStep(100, 20),
+            new PullStep(101, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(102, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(103, 20),
+            new RunJobStep(104, "B", SiteJob.Retention),
+            new RunJobStep(105, "A", SiteJob.Retention),
+            new RunJobStep(106, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(107, "A", SiteJob.ChangeLogPruning),
+            new ConfigurePeerStep(108, "A#1", "B", PeerAction.Deregister),
+            new AddRevisionStep(109, "A", "r109", "g66", "r68", [], true, "edit 109"),
+            new PublishEmbeddingsStep(110, "B", "r56", "g56", "n60", "s24", true, 3),
+            new ClockChangeStep(111, "B", "Suspend", 259200L, false, 0L),
+            new SetBuildStep(112, "B", "Rules:2:1"),
+            new CreateLabelStep(113, "A#2", "l113", "urgent"),
+            new ConfigurePeerStep(114, "B", "A", PeerAction.Deregister),
         ])),
     ];
 
