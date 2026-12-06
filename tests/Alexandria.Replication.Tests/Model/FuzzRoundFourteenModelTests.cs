@@ -186,11 +186,15 @@ public sealed class FuzzRoundFourteenModelTests
     // ---- M5, q14c-36: X-8, K-1 --------------------------------------------------------------------------------------------------
 
     // A conversation of the administrator at B; the sites settle; at A an expunge of the administrator's conversations limited to a period from now purges nothing. Half a year
-    // later, the sites settled, A prunes its change log (K-1), the request's audit event among what it prunes; then a message is written at A in the conversation, within the
-    // period. A flag is computed from the rows and audit events the site holds (X-8): the conversation is flagged for the request. The model read the request from its log, so
-    // pruning took the flag away.
-    [RuleFact("X-8", "K-1")]
-    public async Task M5_a_flag_for_a_further_request_survives_the_pruning_of_the_requests_change()
+    // later, the sites settled, A prunes its change log (K-1), the request's audit event among what it prunes. A message is written at A in the conversation, within the
+    // period: after the pruning (the trace), or before it, so that its change is pruned too. A flag is computed from the rows and audit events the site holds (X-8): the
+    // conversation is flagged for the request at A, and at a site seeded from A afterwards, which holds those rows and no change that wrote them. The model read the request,
+    // and the times of the messages, from its log, so pruning, or a seed, took the flag away.
+    [RuleTheory("X-8", "K-1")]
+    [InlineData("message after the pruning")]
+    [InlineData("message pruned with the request")]
+    [InlineData("seeded from A after the pruning")]
+    public async Task M5_a_flag_for_a_further_request_is_read_from_the_rows_held_after_pruning_and_in_a_seed(string variant)
     {
         await using var w = await SpecWorld.TwoSites();
         var conversation = (await w.ActAssertCommitted(new CreateConversation(w.B, w.Admin, ConversationKind.General))).Value;
@@ -199,6 +203,8 @@ public sealed class FuzzRoundFourteenModelTests
         var expunge = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, new ExpungeTarget.ConversationsOf(w.Admin) { ActiveFrom = now }, "reason 36"));
         AssertSetup(expunge.Value.Purged.Count == 0, "the request to purge nothing");
         var request = (await w.Registers(w.A)).AuditEvents.Values.Single(e => e.Action == AuditActions.ConversationsOfExpunged).AuditEvent;
+        var messageAfter = variant == "message after the pruning";
+        var message = messageAfter ? null : await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.User, "within the period"));
         for (var i = 0; i < 2; i++)
         {
             await w.Elapse(TimeSpan.FromDays(91));
@@ -207,10 +213,20 @@ public sealed class FuzzRoundFourteenModelTests
 
         var pruned = (await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned;
         AssertSetup(expunge.Changes.All(c => pruned.Any(p => p.Id == c.Id)), "A to prune the request's change");
+        AssertSetup(message is null || message.Changes.All(c => pruned.Any(p => p.Id == c.Id)), "A to prune the message's change");
 
-        await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.User, "within the period"));
+        if (messageAfter)
+        {
+            await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.User, "within the period"));
+        }
 
-        Assert.Contains(new FlaggedConversation(conversation, request), (await w.Report(w.A)).ConversationsFlaggedForFurtherRequest);
+        var site = w.A;
+        if (variant == "seeded from A after the pruning")
+        {
+            site = (await w.SeedFrom(w.A, w.B)).Instance;
+        }
+
+        Assert.Contains(new FlaggedConversation(conversation, request), (await w.Report(site)).ConversationsFlaggedForFurtherRequest);
     }
 
     // ---- M6, l62 and the shapes s5 and s6: the contract on RestoreStep ----------------------------------------------------------
