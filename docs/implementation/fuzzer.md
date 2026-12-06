@@ -371,6 +371,8 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   budget. The reference model's own record is `reviews/P0-17-model.md`.
 - **Round fourteen** answered the adversarial review of the fuzzer (rulings R1 to R10); nothing is
   excused. Its record is "Round fourteen" below.
+- **Round fifteen** merged the fixes of decision 62, compared an expunge's purges in full order and
+  added fixed histories; nothing is excused. Its record is "Round fifteen" below.
 
 ## Round six: what still differs
 
@@ -403,6 +405,109 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round fifteen
+
+The fixes of decision 62 merged without conflict. Nothing is excused. Readings below are mine.
+
+**Changes to the instrument:**
+
+- **An expunge's purges in full order (X-7, decision 62).** Each purge of an expunge of named
+  entities is labelled by the place of its entity in the request, so the comparison of outcomes and of
+  the log holds the whole order, and X-4's order is an invariant of each world for any expunge: the
+  named entities in their three classes, each in the order named, a project's pages then documents
+  (ascending identifier) before the project. Two planted tests: one swaps two purges in the model's
+  outcome (caught by the comparison of outcomes; with the old labelling it passed), one swaps two in
+  the log (caught by the invariant).
+- **Seed 91 (T-5, M4).** Both worlds refuse the acceptance of skew read-only, `LogicalCounterExhausted`,
+  where the audit event cannot be stamped, so what waits for skew waits on. Where the acceptance was so
+  refused and the wall clock has not moved since, the convergence point's site comparison and the
+  check at rest leave the skew buffer out, counted.
+- **Fixed histories.** `FixedSeedRuns.Histories`, run beside the core by the suite and after the
+  extended seeds by the faults script (`fixed`): `of2b` (built by hand for OF2b, which no drawn history
+  reaches: a scan of 40,000 seeds found one aged undelivered delete at retention, never with a current
+  peer); `x7`, `e31` and `n61`, which reach the three counters no core seed reaches (below).
+- **The generator** threw on seeds whose label assignment drew a page where only documents existed
+  (seeds 1215, 2405); every other draw is unchanged.
+- **A refused restore command** (invalid, not adopted) no longer resets what the executor knows of an
+  instance's adoption (the shape `enable-not-adopted` was reported as a restore left replaying).
+- **The convergence point** lifts the fence of a site fenced as deregistered that holds no row for
+  its peer: such a site cannot register the peer (it is read-only) and never pulls in a settle, so
+  both worlds stayed apart (seed 183). It pulls once the peer has registered it again, then registers
+  the peer.
+
+**The contract's new sentences**, read against the oracle: `DeliveredChange.MovedClock` is in every
+delivered and released line, so it is compared; a captured mark is compared as part of `Replication`;
+the replaying step of a refused load is compared, also under E11; the order of purges, above. The
+dispositions of decision 62's M8 are compared in outcomes and in the log.
+
+**Round fourteen's histories**, replayed (reduced and full): r1-75, r1-77, r5-93, c36, c101, l59, c37,
+l20, l37, l46, e53, n61, and the shapes s2, s2b, s3, s4b, s5, s6 run clean and compared to their end.
+Seed 91 (reduced and full) no longer differs between the worlds (above). l62 reduced is clean; **l62's
+full history differs**, reduced to 15 steps (`q-l62g`): a page and a generation at B, B serving the
+space; the forged largest counter reaches B; B backed up and restored rejoining, stopped; the adoption
+is refused (`LogicalCounterExhausted`); the embedding reconciler at the restored instance. The model
+queues the page's revision for local embedding; the product runs no job at an instance with no
+incarnation. engine.md (decision 58): "an instance that has adopted no incarnation runs no job". The
+model departs; `RunJob`'s contract says nothing of it.
+
+**Seed 151 and the seven** (`Steps=40,ConvergeEvery=20`, each reduced and traced, `q-s<seed>`,
+`t-s<seed>`):
+
+| Seed | Reduced | Product | Model | Reading |
+|------|---------|---------|-------|---------|
+| 151 | 11 steps: two chunking configurations, none active; a generation of one revision under each, same versions | the generation under one configuration is lexically active | the other | P-8 falls to `ConfigId`, a derived identifier each implementation hashes with its own tag and inputs (N-2 fixes the method, not the bytes), so the order is each world's own. The oracle's. Not mended. |
+| 183 | 4 steps (world not registered): A's project; B deregisters A; A pulls B | both worlds apart after the convergence | the same | The oracle's: mended (above). Clean now. |
+| 197, 242 | 29 steps (197; 242 not reduced, the same finding): two incarnations of B minted in one millisecond, their `Site.Update` deferred for skew at A, then accepted | releases one incarnation's first (both applied) | the other's first (one superseded) | R5's case (UUID v7 of one millisecond, each world's random bits), reached through a release by `AcceptSkew`, which the exception does not cover. The oracle's. Not mended. |
+| 221 | 7 steps: three restores of B in one millisecond | `LastHlc` names one incarnation | another, same time and counter | The same family: the tie of two HLCs falls to incarnation identifiers each world mints. The oracle's. Not mended. |
+| 246 | clean | | | |
+| 268 | 8 steps: A deregisters B; B restored rejoining, stopped; its replay pull refused as deregistered; `AcceptSkew` at the replaying B#2 | accepts | refuses, read-only `DeregisteredByPeer` | T-6 lets the override run while replaying; Semantics says a load meeting that refusal "opens fenced"; both show read-only `Maintenance` before. To rule; the text leans to the product. |
+| 297 | 9 steps: three pages of a project at B; B restored rejoining, beside; a race of the retired B#1's pull against an expunge of the project at B#1 | stops after one page's purge | in 24 schedules never stops there | X-7 allows a stop between any two transactions. To rule (also survey seeds c 38, n 23, 40, 57). |
+
+**Shapes built** (`shapes\<name>.json`, traced in `sh-<name>`): all reached their point.
+
+- `s2c`, `s2c-through` (the backup taken after a refusal as deregistered; restored rejoining with the
+  link down, completed or through): both open degraded and fenced, refuse writes, and lift the fence
+  at the pull after the peer registers them again. **Agree** (K-4, decision 59).
+- `s3b` (a restore's call refused as not registered while its loaded rows hold the fence): opens
+  degraded, no alert from the call; the next pull raises `PeerNotRegistered`, the fence stays.
+  **Agree** (decision 62's K-4 sentence).
+- `t5-deferred`, `t5-deferred-ahead`, `t5-applied` (the forged largest counter deferred for skew, or
+  rejected, then a reboot of the site with no peer): **agree**; the deferred change never moved the
+  clock, and the site writes after the reboot.
+- `m12-archived|setting|profile-pruned|seeded` (a received change after the receiver pruned, and at a
+  site rebuilt from its own seed): **agree** (D-7, N-3).
+- `m8-credential`, `m8-credential-password`, `m8-credential-pruned`, `m8-siterow`,
+  `m8-siterow-unpulled`: **agree** (N-2, N-3, D-7 case 2).
+- `skew-handshake-batch`, `skew-later-exchange`: the changes deferred for skew carry `MovedClock`
+  false in both; **agree** (decision 62's flag sentence).
+- `norow-rules-a`, `norow-rules-b` (a site with no row for its peer refused by rule version): no
+  alert, not read-only, in both. **Agree**; no sentence names the case.
+- `norow-pruned` (a site with no row for its peer pulls after the peer pruned what it needs): the pull
+  completes with nothing, and no alert, in both; only once the convergence point registers the peer
+  does the site meet pruned history and get seeded. **Agree**, but K-1 says a puller that needs what
+  was pruned learns it at every handshake. To rule.
+- `enable-not-adopted` (`EnableReplication` on a load whose adoption was refused): refused invalid in
+  both; the product's report names no incarnation, the model's names one. `RestoreReport.Incarnation`
+  is "the incarnation adopted, once adoption is done". **The model departs.**
+- Not built: *a site with no peer row meeting a refusal as not registered* cannot be reached: every
+  instance of B holds A registered or deregistered (B registers A when the world is built, and a seed
+  registers its exporter). *A forged partial embedding set*: the contract's `Forgery` has no kind that
+  alters a payload (`ReusedCoordinates`, `OtherCoordinates`, `SecondWrite`, `ExtraDependency`,
+  `MaximalCounter`); it needs a kind and a forger on both sides.
+
+**Surveys** (seeds 1 to 150, `Steps=40,ConvergeEvery=20`, nothing excused, before the mend of seed
+183):
+
+| Histories | Clean | Compared to the end | What differs |
+|-----------|------:|--------------------:|--------------|
+| n (round nine's generator) | 147 | 147 | the race of a retired instance's pull against an expunge (23, 40, 57) |
+| e (no macros) | 150 | 150 | nothing |
+| c | 149 | 149 | the same race (38) |
+
+**Floors.** No core seed reaches `D-4 Superseded`, `D-7 Merged (from the buffer)` or `X-7 expunge
+stopped part-way kept its purges`; the fixed histories `e31`, `n61` and `x7` do, and the floors test
+passes. Their floors stay at one.
 
 ## Round fourteen
 
