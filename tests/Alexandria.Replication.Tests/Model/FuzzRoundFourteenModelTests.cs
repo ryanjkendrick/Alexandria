@@ -295,6 +295,43 @@ public sealed class FuzzRoundFourteenModelTests
         Assert.Equal(adopted.Step, (await w.Replication(instance)).RestoreStep);
     }
 
+    // ---- M7, l59 and c101: K-4 -------------------------------------------------------------------------------------------------------
+
+    // In a world where A holds no row for B (B, seeded from A, holds one for A), B deregisters A; A pulls and is refused as deregistered, fences itself and raises the alert (K-4,
+    // "a running site that holds no row for the peer that refuses it fences itself ... as any site does"). B registers A again and A's next pull completes: the fence lifts by
+    // the same sentence as at any site, and A writes again. The same after a restore of A pointed at B (c101), completed once the pull has replayed. The model ended the
+    // alert and kept the fence where the site held no peer row, so A stayed read-only.
+    [RuleTheory("K-4")]
+    [InlineData("running")]
+    [InlineData("restored")]
+    public async Task M7_the_fence_of_a_refusal_as_deregistered_lifts_at_a_site_that_holds_no_row_for_the_peer(string site)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var a = w.A;
+        if (site == "restored")
+        {
+            var backup = await w.TakeBackup(w.A);
+            a = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        }
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Pull(a, w.B)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        if (site == "running")
+        {
+            AssertSetup((await w.Replication(a)).ReadOnly == ReadOnlyReason.DeregisteredByPeer, "A to be fenced by the refusal");
+        }
+
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+        (await w.Pull(a, w.B)).AssertExchange(ExchangeResult.Completed);
+        if (site == "restored")
+        {
+            AssertSetup((await w.Act(new CompleteRestore(a))).Step == RestoreStep.Open, "A#2 to open once its replay has reached its mark");
+        }
+
+        Assert.Null((await w.Replication(a)).ReadOnly);
+        await w.ActAssertCommitted(new CreateProject(a, w.Admin, "p7", "After"));
+    }
+
     private static void AssertSetup(bool holds, string what) =>
         Assert.True(holds, $"Setup: expected {what}; the world did not reach the state the test arranged.");
 
