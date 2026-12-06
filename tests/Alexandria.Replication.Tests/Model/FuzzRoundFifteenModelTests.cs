@@ -288,22 +288,12 @@ public sealed class FuzzRoundFifteenModelTests
     // A, a site with no peer, writes; 300 s later its last HLC is at the largest logical counter of a millisecond 50 s ahead of its wall clock, as a forged change at that
     // counter, rejected as a fault, moves it; A reboots with its wall clock beyond the bound of its own last stamp and behind that HLC. Its acceptance with an audit event
     // cannot be stamped: "the site refuses writes for the exhausted counter, not as uncorroborated, and accepts the time, with that event first, in the first write it can
-    // stamp" (T-5, decision 65). The operating system's flag, set meanwhile, is no other way out: the time does not await corroboration. The model left the time awaiting
-    // corroboration. No step of the contract forges a change at that counter: the provider sets the HLC, as the model's tests of round fourteen do, so this test runs on the
-    // model alone, whichever implementation the run selects.
-    [RuleTheory("T-5")]
-    [InlineData("the wall clock passes the HLC")]
-    [InlineData("the flag is set, then the wall clock passes the HLC")]
-    public async Task M23_a_site_with_no_peer_whose_acceptance_cannot_be_stamped_refuses_for_the_exhausted_counter_and_accepts_in_its_first_write(string what)
+    // stamp" (T-5, decision 65). The model left the time awaiting corroboration. No step of the contract forges a change at that counter: the provider sets the HLC, as the
+    // model's tests of round fourteen do, so this test runs on the model alone, whichever implementation the run selects.
+    [RuleFact("T-5")]
+    public async Task M23_a_site_with_no_peer_whose_acceptance_cannot_be_stamped_refuses_for_the_exhausted_counter_and_accepts_in_its_first_write()
     {
-        var databases = new DatabaseKeepingProvider();
-        await using var w = SpecWorld.ForSupportTests(
-            await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites with { RegisterPeers = false }, TestContext.Current.CancellationToken));
-        var written = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p23", "Before"))).Hlc!.Value;
-        await w.Elapse(w.A, TimeSpan.FromSeconds(300));
-        var forged = DateTimeOffset.FromUnixTimeMilliseconds(written.PhysicalMilliseconds) + TimeSpan.FromSeconds(350);
-        AssertSetup(databases.Databases.Count(d => ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(d, forged)) > 0, "A's HLC set at the largest counter (B's too, which the test does not use again)");
-        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+        await using var w = await NoPeerSiteWhoseAcceptanceCannotBeStamped();
 
         Assert.Equal(ReadOnlyReason.LogicalCounterExhausted, (await w.Replication(w.A)).ReadOnly);
         var report = await w.Report(w.A);
@@ -312,16 +302,114 @@ public sealed class FuzzRoundFifteenModelTests
         (await w.Act(new CreateProject(w.A, w.Admin, "refused", "Refused"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.LogicalCounterExhausted);
         Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
 
-        if (what.StartsWith("the flag", StringComparison.Ordinal))
+        await w.Elapse(w.A, TimeSpan.FromSeconds(60));
+        await AssertAcceptedWithTheEventFirst(w, await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After")));
+    }
+
+    // ---- M24: T-5 (decision 66) ----------------------------------------------------------------------------------------------------------
+
+    // As M23, and the operating system's flag reports the clock synchronised while A cannot stamp: a write then is refused for the exhausted counter. "Until then the time
+    // still awaits: that write is judged as any write is, on what it finds then, so where the operating system reports its clock synchronised then, the time is accepted on
+    // that report and no event is written" (T-5, decision 66). The flag as it stands at the first write that can be stamped decides: still set, that write commits itself
+    // alone and no event is written, then or later; cleared before it, the flag accepted nothing at the refused write and the event comes first. The model wrote the event
+    // in both. On the model alone, as M23.
+    [RuleTheory("T-5")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task M24_the_first_write_a_site_with_no_peer_can_stamp_is_judged_on_the_flag_as_it_stands_then(bool flagStillSet)
+    {
+        await using var w = await NoPeerSiteWhoseAcceptanceCannotBeStamped();
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        (await w.Act(new CreateProject(w.A, w.Admin, "flagged", "Flagged"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.LogicalCounterExhausted);
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockUncorroborated);
+        if (!flagStillSet)
         {
-            await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
-            (await w.Act(new CreateProject(w.A, w.Admin, "flagged", "Flagged"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.LogicalCounterExhausted);
-            (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.ClockUncorroborated);
+            await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
         }
 
         await w.Elapse(w.A, TimeSpan.FromSeconds(60));
         var accepted = await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After"));
 
+        if (flagStillSet)
+        {
+            Assert.Single(accepted.Changes);
+            Assert.NotEmpty((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "later", "Later"))).Changes);
+            Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+            Assert.Null((await w.Replication(w.A)).ReadOnly);
+        }
+        else
+        {
+            await AssertAcceptedWithTheEventFirst(w, accepted);
+        }
+    }
+
+    // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
+
+    // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored
+    // rejoining, stopped before the replay, beside the old instance: the adoption is refused for the exhausted counter. A writes twice more and the sites settle; 91 days
+    // later A prunes what B's old instance acknowledged. The completion attempts the adoption again, and an adoption attempted again is the whole adoption: it asks the
+    // peer again (decision 61) and makes the pruned-history check on what the peer answers then (I-7, K-1). The restore stops there, having adopted no incarnation (I-9),
+    // with the alert naming A. The model's second attempt left the check out and adopted. On the model alone: the contract forges no change at that counter.
+    [RuleFact("T-5", "I-7")]
+    public async Task M25_an_adoption_attempted_again_at_a_completion_makes_the_pruned_history_check()
+    {
+        var databases = new DatabaseKeepingProvider();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(databases.LastBackup!, (await w.Replication(w.B)).Clocks.WallClock);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false });
+        AssertSetup(
+            restored.Refusal == new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted } && restored.Incarnation is null,
+            "the restore's adoption refused for the exhausted counter");
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "later1", "Later one"));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "later2", "Later two"));
+        await w.Settle();
+        await w.Elapse(NinetyOneDays);
+        AssertSetup((await w.RunJob(w.A, SiteJob.ChangeLogPruning)).ChangesPruned.Count > 0, "A to prune what B's old instance acknowledged");
+        var siteA = (await w.Replication(w.A)).Site;
+
+        var completed = await w.Act(new CompleteRestore(restored.Instance));
+
+        Assert.Equal(RestoreStep.PrunedHistory, completed.Step);
+        Assert.Null(completed.Incarnation);
+        Assert.Contains((await w.Report(restored.Instance)).AssertAlertActive(AlertKind.PrunedHistory), a => a.Origin == siteA);
+        Assert.Equal(RestoreStep.PrunedHistory, (await w.Replication(restored.Instance)).RestoreStep);
+    }
+
+    // ---- Helpers --------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// M23, M24: A, a site with no peer, writes; 300 s later the provider sets its last HLC at the largest logical counter of a millisecond 50 s ahead of its wall clock (and
+    /// B's, which the tests do not use again), as a forged change at that counter, rejected as a fault, moves it; A reboots, the operating system's flag clear, with its
+    /// wall clock beyond the bound of its own last stamp and behind that HLC. On the model alone.
+    /// </summary>
+    private static async Task<SpecWorld> NoPeerSiteWhoseAcceptanceCannotBeStamped()
+    {
+        var databases = new DatabaseKeepingProvider();
+        var w = SpecWorld.ForSupportTests(
+            await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites with { RegisterPeers = false }, TestContext.Current.CancellationToken));
+        try
+        {
+            var written = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p23", "Before"))).Hlc!.Value;
+            await w.Elapse(w.A, TimeSpan.FromSeconds(300));
+            var forged = DateTimeOffset.FromUnixTimeMilliseconds(written.PhysicalMilliseconds) + TimeSpan.FromSeconds(350);
+            AssertSetup(databases.Databases.Count(d => ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(d, forged)) > 0, "A's HLC set at the largest counter");
+            await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+            AssertSetup((await w.Replication(w.A)).ReadOnly is not null, "A's writes refused after its reboot");
+            return w;
+        }
+        catch
+        {
+            await w.DisposeAsync();
+            throw;
+        }
+    }
+
+    /// <summary>M23, M24 (T-5, decisions 61, 65): the write commits two changes in one HLC, the first the audit event of the time accepted without a peer, with no actor.</summary>
+    private static async Task AssertAcceptedWithTheEventFirst(SpecWorld w, WriteOutcome<EntityRef> accepted)
+    {
         Assert.Equal(2, accepted.Changes.Count);
         var audit = Assert.Single((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
         var first = (await w.Log(w.A)).Changes.Single(c => c.Envelope.Id == accepted.Changes[0].Id);
@@ -330,8 +418,6 @@ public sealed class FuzzRoundFifteenModelTests
         Assert.Equal(accepted.Changes[1].Hlc.PhysicalMilliseconds, accepted.Changes[0].Hlc.PhysicalMilliseconds);
         Assert.Null((await w.Replication(w.A)).ReadOnly);
     }
-
-    // ---- Helpers --------------------------------------------------------------------------------------------------------------------
 
     /// <summary>
     /// A project at A; B is backed up, and the backup restored isolated (B#2) and, a second later, rejoining (B#3), keeping the old instance. B#3 makes itself known to A
@@ -410,6 +496,8 @@ public sealed class FuzzRoundFifteenModelTests
 
         public IReadOnlyList<SiteDatabase> Databases => _databases;
 
+        public DatabaseSnapshot? LastBackup { get; private set; }
+
         public string Name => _inner.Name;
 
         public bool RunsWritersConcurrently => _inner.RunsWritersConcurrently;
@@ -421,7 +509,11 @@ public sealed class FuzzRoundFifteenModelTests
             return database;
         }
 
-        public Task<DatabaseSnapshot> Snapshot(SiteDatabase database) => _inner.Snapshot(database);
+        public async Task<DatabaseSnapshot> Snapshot(SiteDatabase database)
+        {
+            LastBackup = await _inner.Snapshot(database);
+            return LastBackup;
+        }
 
         public async Task<SiteDatabase> Restore(DatabaseSnapshot snapshot)
         {
