@@ -464,6 +464,7 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory) { Incarnation = Store.Incarnation };
         }
 
+        var (wasRefusedAsPruned, wasIsolated, wasStep) = (Store.EnableRefusedAsPruned, Store.IsolatedRestore, Store.RestoreStep);
         Store.EnableRefusedAsPruned = false;
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
@@ -473,6 +474,14 @@ internal sealed partial class SiteLogic
             var refused = Adopt(peer, Store.LastHlc, false, null);
             if (refused is not null)
             {
+                // The contract on EnableReplication (round fifteen, M19): a refused enable changes nothing. A re-adoption refused here (T-5) leaves the instance opened
+                // isolated under the incarnation it adopted at its restore, writing as before, with nothing pending: a completion finds it opened isolated, and the
+                // operator enables again. Adopt refuses before it merges or writes anything, so only what this enable set is taken back. The report is the refusal's.
+                Store.AdoptionRefused = false;
+                Store.EnableRefusedAsPruned = wasRefusedAsPruned;
+                Store.Mode = SiteMode.OpenIsolated;
+                Store.IsolatedRestore = wasIsolated;
+                Store.RestoreStep = wasStep;
                 return refused;
             }
         }
