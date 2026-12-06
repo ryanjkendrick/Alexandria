@@ -471,10 +471,10 @@ public static partial class Oracle
             {
                 if (Compare(Comparisons.SiteAgainstSite))
                 {
-                    await CompareSites(product, step.Id);
+                    await CompareSites(product, step.Id, coverage);
                     if (model is not null)
                     {
-                        await CompareSites(model, step.Id);
+                        await CompareSites(model, step.Id, modelCoverage);
                     }
                 }
 
@@ -1818,20 +1818,30 @@ public static partial class Oracle
 
         // ---- Comparison 3: site against site ------------------------------------------------------
 
-        private async Task CompareSites(WorldRun world, int step)
+        private async Task CompareSites(WorldRun world, int step, Coverage coverage)
         {
             var open = new List<SiteRef>();
+            var skewHeld = false;
             foreach (var site in world.Sim.Sites)
             {
                 var state = await world.Observe.Replication(site);
                 if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
                     open.Add(site);
+                    skewHeld |= SkewHeldForCounter(world, site, state);
                 }
             }
 
             if (open.Count < 2)
             {
+                return;
+            }
+
+            // Round fifteen (seed 91): where an open instance holds changes for skew because its acceptance cannot be
+            // stamped (T-5, M4), the sites cannot agree until its clock has moved; the comparison is left out, counted.
+            if (skewHeld)
+            {
+                coverage.Count("Excluded: sites compared while skew waits on an acceptance the counter cannot stamp");
                 return;
             }
 
@@ -2007,7 +2017,12 @@ public static partial class Oracle
                 // limit never completes an exchange, and so never judges its buffer again; what it holds as
                 // unknown it holds at rest. No wider than that limit.
                 var waitingUnderLimit = await WaitingOnEachOther(world, site, state);
-                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced) || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit)))
+
+                // Round fifteen (seed 91, T-5, M4): an instance whose acceptance of the skew was refused because the
+                // logical counter cannot stamp its audit event, with no step since that has moved its clock, cannot
+                // run the override; what it holds for skew it holds until its clock moves.
+                var counterHeld = SkewHeldForCounter(world, site, state);
+                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld) || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
@@ -2046,6 +2061,14 @@ public static partial class Oracle
                 }
             }
         }
+
+        /// <summary>
+        /// Whether the instance holds changes for skew while its last acceptance of the skew was refused because the
+        /// logical counter could not stamp it, and its wall clock has not moved since (T-5; round fourteen's M4).
+        /// </summary>
+        private static bool SkewHeldForCounter(WorldRun world, SiteRef site, ReplicationState state) =>
+            state.Buffer.Any(b => b.Reason is BufferReason.ClockSkew)
+            && world.SkewRefusedForCounterAt(site) is { } refusedAt && state.Clocks.WallClock == refusedAt;
 
         /// <summary>
         /// Decision 57's limit (finding 137), as narrow as the rule: two instances, the newest of their sites,

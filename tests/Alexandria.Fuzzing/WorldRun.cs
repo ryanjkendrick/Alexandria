@@ -190,8 +190,30 @@ public sealed class WorldRun : IAsyncDisposable
             }
         }
 
+        // Round fifteen (seed 91, M4, T-5): an acceptance of the skew whose audit event the logical counter cannot
+        // stamp is refused read-only, and what waits for skew waits on until the instance's clock has moved.
+        if (action is AcceptSkew accept && result is WriteOutcome<Done> accepted)
+        {
+            if (accepted.Refusal is { ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted })
+            {
+                _skewRefusedForCounterAt[accept.Site] = (await Observe.Replication(accept.Site)).Clocks.WallClock;
+            }
+            else if (accepted.IsCommitted)
+            {
+                _skewRefusedForCounterAt.Remove(accept.Site);
+            }
+        }
+
         return result;
     }
+
+    private readonly Dictionary<SiteRef, DateTimeOffset> _skewRefusedForCounterAt = [];
+
+    /// <summary>
+    /// The wall clock at which this instance last had an acceptance of the skew refused because the logical counter
+    /// could not stamp its audit event (T-5, round fourteen's M4), while no later acceptance there has committed.
+    /// </summary>
+    public DateTimeOffset? SkewRefusedForCounterAt(SiteRef site) => _skewRefusedForCounterAt.TryGetValue(site, out var at) ? at : null;
 
     private readonly Dictionary<SiteRef, bool> _adopted = [];
     private readonly Dictionary<SiteRef, bool> _isolated = [];
