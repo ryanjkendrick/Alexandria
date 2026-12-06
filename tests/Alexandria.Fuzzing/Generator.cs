@@ -408,7 +408,9 @@ public sealed class Generator
                 var groups = Chance(4) ? _groups : _localGroups;
                 return new SetMemberStep(id, site, Sym("m"), "LocalGroupMembership", Pick(groups), Pick(principals), null, Chance(3) ? false : true, null);
             case 2 when _labels.Count > 0 && (_pages.Count > 0 || _documents.Count > 0):
-                return new SetMemberStep(id, site, Sym("m"), "LabelAssignment", Pick(_labels), _documents.Count > 0 && Chance(3) ? Pick(_documents).Document : Pick(_pages).Page, null, !Chance(3), null);
+                // Round fifteen: a document where no page is held (seeds 1215 and 2405 picked from no page and threw); the
+                // draw is the same as before wherever it did not throw.
+                return new SetMemberStep(id, site, Sym("m"), "LabelAssignment", Pick(_labels), _documents.Count > 0 && (Chance(3) || _pages.Count == 0) ? Pick(_documents).Document : Pick(_pages).Page, null, !Chance(3), null);
             case 3 when principals.Count > 0:
                 return new SetMemberStep(id, site, Sym("m"), "RoleAssignment", Pick(principals), null, null, Chance(3), Chance(2) ? SystemRole.SystemAdministrator : SystemRole.ProjectCreator);
             case 4 when _projects.Count > 0 && _profiles.Count > 0:
