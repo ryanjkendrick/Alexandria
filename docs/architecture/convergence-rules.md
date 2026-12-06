@@ -163,7 +163,10 @@ its loaded rows hold. A time no further ahead than the bound is accepted. One fu
 accepted when the operating system reports its clock synchronised, or when the peer's clock in its
 answer to the read-only incarnation call (I-6) agrees within the bound; a seeded site's peer is its
 exporter (K-4). A site with no peer accepts it with an audit event. Otherwise the adoption is
-refused as uncorroborated, and the site makes no replicated write (I-9).
+refused as uncorroborated, and the site makes no replicated write (I-9). An instance opened isolated
+that adopts afresh when its replication is enabled (I-6) has not restarted since its time was
+accepted: that adoption is judged by the guard as a write of a running site is, and not as after a
+reboot.
 
 Corroboration is an event, not a standing state: it happens when a site first starts, when a time
 is accepted after a reboot or at an adoption, and whenever an exchange shows the peer's clock
