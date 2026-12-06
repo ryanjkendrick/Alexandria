@@ -1,6 +1,6 @@
 # P0-17, fifteenth part: the fuzzer's fourteenth round, after its first review
 
-**State: open (pull request 88).** Before this round the fuzzer itself was reviewed for the
+**State: merged (pull request 88).** Before this round the fuzzer itself was reviewed for the
 first time, by a reviewer given the code and what to attack and none of the lead's conclusions
 (Opus, high). The review made ten findings against the instrument: floors counted on steps that
 were never compared, races replayed on one schedule for the model, the dispositions of an
