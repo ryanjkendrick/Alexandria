@@ -326,11 +326,33 @@ internal sealed partial class SiteLogic
                 record.Deferred = false;
                 AdvanceTo(record.Envelope.Hlc);
                 released.Add(record);
-                Rejudge(null, fromBuffer, released); // T-4, D-7 (finding 98): each is judged as it is released, so a revision deferred before its own purge is applied and then stubbed by it.
+                JudgeReleased(record, fromBuffer, released); // T-4, D-7 (finding 98): each is judged as it is released, so a revision deferred before its own purge is applied and then stubbed by it.
             }
         }
 
         return released;
+    }
+
+    /// <summary>
+    /// T-4, D-7 (finding 98): a change released from the skew buffer is judged as it is released, alone, where what it depends on has joined. D-5 (round fourteen, M11:
+    /// n61): one that then waits for a change still in the buffer, and every change that waited for what it brings, is judged again as any change that waits for a
+    /// dependency is: at the end of that transaction, after every change the judging released, by the caller's judging of the buffer.
+    /// </summary>
+    private void JudgeReleased(ChangeRecord record, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord> released)
+    {
+        var batch = BatchJudging;
+        BatchJudging = true;
+        try
+        {
+            if (Rejudge(record, fromBuffer, released) is { Disposition: not null } judged)
+            {
+                fromBuffer.Add(judged);
+            }
+        }
+        finally
+        {
+            BatchJudging = batch;
+        }
     }
 
     /// <summary>T-4, D-7: a change is deferred while an earlier change of its stream is held by the skew check.</summary>
@@ -363,8 +385,10 @@ internal sealed partial class SiteLogic
             record.Deferred = false;
             AdvanceTo(record.Envelope.Hlc);
             released.Add(record);
-            Rejudge(null, [], released);
+            JudgeReleased(record, [], released);
         }
+
+        Rejudge(null, [], released); // D-5 (round fourteen, M11): what waits is judged at the end, after every change the override released.
 
         var tx = Begin(write.Actor);
         AddAudit(tx, AuditClass.Administrative, AuditActions.SkewAccepted, new EntityRef(EntityKind.Site, new EntityId(origin.Value)));

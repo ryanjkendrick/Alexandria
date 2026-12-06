@@ -356,6 +356,39 @@ public sealed class FuzzRoundFourteenModelTests
         Assert.True(atB.Projects.ContainsKey(project.Id), "B holds the project, purged last");
     }
 
+    // ---- M11, n61: D-5, T-4, D-7 -----------------------------------------------------------------------------------------------------
+
+    // B has the lower identifier. B is restored keeping its old instance; A and B#2 run an hour ahead. A creates a page, B#2 retitles it, and A retitles it a second
+    // later. The old instance B defers all three for skew; once its clock catches up, one exchange releases them, B#2's stream first (the lower site) and then A's. B#2's
+    // change passes the skew check and waits for A's creation, still in the buffer: it is judged again at the end of that transaction, after every change the judging
+    // released (D-5), so after A's later title, and it is superseded. The model judged it as soon as the creation had joined, before A's title, and recorded it applied.
+    [RuleFact("D-5", "T-4", "D-7")]
+    public async Task M11_a_change_released_from_the_skew_buffer_that_waits_is_judged_after_every_change_the_judging_released()
+    {
+        await using var w = await SpecWorld.TwoSitesWithLowerIdentifier("B");
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        await w.Skew(w.A, TimeSpan.FromHours(1));
+        await w.Skew(b2, TimeSpan.FromHours(1));
+        var page = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page g", "text g"))).Value.Page;
+        (await w.Pull(b2, w.A)).AssertExchange(ExchangeResult.Completed);
+        var atB2 = (await w.ActAssertCommitted(new UpdatePage(b2, w.Admin, page) { Title = "from B#2" })).Last();
+        await w.Elapse(TimeSpan.FromSeconds(1));
+        var atA = (await w.ActAssertCommitted(new UpdatePage(w.A, w.Admin, page) { Title = "from A" })).Last();
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        AssertSetup(atB2.Hlc < atA.Hlc, "B#2's title to be the earlier");
+        (await w.Pull(w.B, w.A)).Got(atB2).AssertBuffered(BufferReason.ClockSkew, "B#2's title, an hour ahead, at the old instance");
+        await w.Elapse(w.B, TimeSpan.FromSeconds(3700));
+
+        (await w.Handshake(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
+
+        (await w.Disposition(w.B, atA)).AssertDisposition(ChangeDisposition.Applied, "A's title, released by the judging");
+        (await w.Disposition(w.B, atB2)).AssertDisposition(ChangeDisposition.Superseded, "B#2's title, which waited and was judged after every change released");
+        Assert.Equal(new Register<string>("from A", atA.Hlc), (await w.Registers(w.B)).Pages[page.Id].Title);
+    }
+
     // ---- M10, l46: I-7, the contract on HighWaterMark ---------------------------------------------------------------------------------
 
     // B is restored (B#2) and opens; A learns B#2's incarnation in a handshake and receives nothing of its stream. B is then seeded from A with A out of reach, stopped
