@@ -843,7 +843,10 @@ public sealed partial class SiteService
         }
 
         // A site that may not write now writes nothing: the site's own refusals first, a fence of
-        // I-8 or K-4 among them, as for any write, then the guard (the lead's P7).
+        // I-8 or K-4 among them, as for any write, then the guard (the lead's P7). The state the
+        // opening put is flushed first, so that the check reads the site opened and not in
+        // maintenance.
+        await writer.Flush(cancellationToken);
         if (await SiteRules.RefusalBeforeStamp(writer, counter, environment.Site, cancellationToken) is not null)
         {
             return null;
