@@ -64,7 +64,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.NoteWaiting();
         logic.LearnPending();
         logic.SyncCursorTimes();
-        if (!(storesWhen?.Invoke(result) ?? true) || copy.Incarnation is null || copy.NotAdopted)
+        if (!(storesWhen?.Invoke(result) ?? true) || copy.Incarnation is null || copy.NotAdopted || copy.AdoptionRefused) // K-2, I-9 (round fifteen, M18): AdoptedNone's predicate.
         {
             // K-2: a transaction that stores nothing leaves the counter as last stored.
             (copy.RunTimeBase, copy.AwakeAtStart) = counterBefore;
@@ -188,9 +188,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return new PullHandshake(ExchangeResult.Unreachable); // K-4: the deregistering site pulls nothing more from it.
         }
 
-        if (Observe(l => l.Store.NotAdopted))
+        if (Observe(l => l.AdoptedNone))
         {
-            return new PullHandshake(ExchangeResult.Unreachable); // decision 51 (86): an instance refused by the pruned-history check takes part in no exchange.
+            // Decision 51 (86), I-9 (round fifteen, M18): an instance that has adopted no incarnation, refused by the pruned-history check or at its adoption, takes part in
+            // no exchange. As a responder it is in maintenance, which the engine keeps out of reach.
+            return new PullHandshake(ExchangeResult.Unreachable);
         }
 
         var request = Observe(l => l.Request("Pull"));
@@ -327,8 +329,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     public Task<BatchOutcome> ReceiveForged(ChangeEnvelope original, Forgery forgery) =>
-        Observe(l => l.Store.NotAdopted)
-            ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118): an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
+        Observe(l => l.AdoptedNone)
+            ? Task.FromResult(new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty)) // decision 52 (105), decision 53 (118), M18: an instance that has adopted no incarnation takes part in no exchange, a forged delivery included.
             : Transact(l => l.ReceiveForged(original, forgery));
 
     // ---- Restore and seed -----------------------------------------------------------------------------------------
