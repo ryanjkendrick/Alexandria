@@ -670,6 +670,37 @@ three labels, two pulls, five clock steps, `LogicalCounterExhausted` read-only a
 came from a survey), so a timed run may stop on it; it waits for a ruling on which of the convergence
 point and the invariant moves.
 
+**Ruled:** (d) and the probe are the model's departures (decision 66; T-5, I-7 as they stand); l62's
+point is the instrument's. **F6:** the convergence point completes a restore whose adoption was refused
+for the exhausted counter, as an operator would, once its wall clock has moved since the refusal (before
+that the attempt could only be refused again, and the invariant excuses it); an instance stopped by the
+pruned-history check is still left to its seed. The invariant and its excuse are unchanged. An
+instrument test (a backup holding a forged change at the largest counter, restored rejoining; a second;
+the convergence point) fails without F6 with the restore left replaying in both worlds, and with it
+sees the completion adopt and the restore open. The fuzzing suite: 66 pass.
+
+With F6, **l62's full history differs at the convergence point** as the probe did: the product's
+completion of B#4 finds pruned history and adopts nothing; the model adopts, pulls and stays
+`Replaying`, and the incarnation it adopted then shows as retired in the sites' rows and peers. It waits
+for the model's change (M25).
+
+**Three more shapes around decision 66** (each side by side; the model as it stands, before M24):
+
+| Shape | The steps after the reboot | Product | Model |
+|-------|---------------------------|---------|-------|
+| `t5-unstampable-osflag-cleared` | write refused; flag set; write refused; flag cleared; the clock passes the forged stamp; write | event first, then the label | the same: agree |
+| `t5-unstampable-osflag-at-write` | write refused; write refused; the clock passes the forged stamp; flag set; write | the label alone, no event | `ClockAcceptedWithoutPeer` first, then the label: differ, as (d) |
+| `t5-peer-awaiting-osflag` | registered world, link down; reboot; write; flag set; write; flag cleared; the clock passes the forged stamp; write | see below | see below |
+
+The site with a peer, step by step: after the reboot both are read-only `ClockUncorroborated` and refuse
+the write so; once the flag is set both are read-only `LogicalCounterExhausted` and refuse the next
+write so. At that refused write they first differ: the product's `LastCorroboratedSinceBoot` stays
+00:05:01, the model's becomes 00:00:00. With the flag cleared the product returns to
+`ClockUncorroborated`; the model stays `LogicalCounterExhausted`, and once the clock passes the forged
+stamp is read-only no more. **The last write:** the product refuses it, `ReadOnly ClockUncorroborated`; the
+model commits the label (one change, no event). At the convergence point the link heals and both lift
+the state. **Not ruled.**
+
 ## Round fourteen
 
 `origin/develop` merged. The round answers the adversarial review of the fuzzer (`reviews` keeps the
