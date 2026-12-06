@@ -37,6 +37,6 @@ OF3-I6-restore-opens-before-its-mark | ProductAgainstModel | fixed | [product-mo
 OF4-T4-skew-bound-doubled | ProductAgainstModel | fixed | [product-model] | T-4: a change is deferred for skew only beyond twice the bound
 OF5-D7-superseded-recorded-applied | ProductAgainstModel | fixed | [product-model] | D-7: a superseded change is recorded applied
 OF6-D9-buffered-unknown-alert-drops-a-change | ProductAgainstModel | fixed | [product-model] | D-9: the alert of changes buffered as unknown leaves one out
-OF7-X7-stopped-expunge-writes-no-audit-event | ProductAgainstModel | fixed | [product-model] | X-7: an expunge writes no audit event after its purges; caught by the fixed history x7b, where the expunge is stopped between its last purge and its audit event (round fifteen)
+OF7-X7-stopped-expunge-writes-no-audit-event | ProductAgainstModel | fixed | [product-model] | X-7: an expunge writes no audit event after its purges; not caught (round fifteen): the patch drops only the audit event of an expunge stopped part-way, written if the site accepts it, and every stop a history reaches (a raced pull that retires the instance, the fixed histories x7 and x7b) leaves the site read-only, so the audit event is refused with or without the fault
 OF8-X3-retention-ignores-the-minimum-age | ProductAgainstModel | fixed | [product-model] | X-3, K-2: retention purges before the minimum age
 OF9-T4-skew-exactly-at-the-bound-deferred | ProductAgainstModel | fixed | [product-model] | T-4: a change exactly at the skew bound is deferred

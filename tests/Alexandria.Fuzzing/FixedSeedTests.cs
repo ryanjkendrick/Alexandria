@@ -46,7 +46,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>x7</c> (the counter <c>X-7 expunge stopped part-way kept its purges</c>): round fourteen's F-R1a, reduced
     /// (seed 75 of round thirteen's core): three pages of a project at A; backup A; A restored rejoining, degraded, beside;
     /// a race of a pull by the retired A#1 against an expunge of the project at A#1.</item>
-    /// <item><c>x7b</c> (OF7, X-7): round fourteen's F-R1b, reduced (seed 77 of round thirteen's core): the same at B, where
+    /// <item><c>x7b</c> (X-7): round fourteen's F-R1b, reduced (seed 77 of round thirteen's core): the same at B, where
     /// the expunge at the retired B#1 purges the three pages and the project and is stopped before its audit event.</item>
     /// <item><c>e31</c> (the counter <c>D-4 Superseded</c>): seed 31 drawn with the core's weights and no macros, as
     /// the survey "e" draws it; no core seed reaches the counter.</item>
