@@ -214,7 +214,7 @@ comparison of lines returns nothing) nine of them fail.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists 29 patches (28 run; the nine `OF` faults are the review's, round fourteen): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/faults.txt` lists 30 patches (28 run; the nine `OF` faults are the review's, round fourteen, OF2 withdrawn and replaced by OF2b in its follow-up): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -534,6 +534,70 @@ of the processor was busy before they started; the times may be high):
 **Not reached this round:** reductions of n38, n61, e53, F-101 and the long run's 20, 37, 46, 59; a
 search of seeds above 150 for G3; the shapes s2, s2b and s4 as intended; the mending of the ordinals in
 an unordered list (n38); the forged partial embedding set (carried to a later round by the brief).
+
+### Round fourteen, the follow-up
+
+After the lead's rulings on round fourteen (M1 to M6 for the model; nothing ruled for the product yet),
+the fuzzer's follow-up reduced and traced the nine histories left, mended the ordinals, replaced OF2
+and ran the faults and the shapes again. Nothing in `src` or `Reference` changed; nothing is excused.
+Reductions ran with a budget of 8 minutes (`ALEXANDRIA_FUZZ_REDUCE_MINUTES`); where it ran out the
+history is the smallest found then. Reduced histories are `m-q-<name>`, traces `m-t-<name>`, in the
+round's held folder. Readings are mine.
+
+| History | Reduced | What differs | Sentence | Reading |
+|---------|---------|--------------|----------|---------|
+| c 101 | 7 steps | unregistered; A restored rejoining, stopped; B seeded from A#2; B#2 deregisters A; A#2 pulls (refused as deregistered, in maintenance); at the convergence B#2 registers A, A#2's pull completes and A#2 opens; A#2 then registers B: committed in the product, refused read-only `DeregisteredByPeer` in the model | K-4: "only a completed exchange answered by the peer's current incarnation lifts the fence ... It lifts when the peer has registered the site again and an exchange with that peer completes" | the model departs: it keeps the fence of a site that holds no peer row for the peer after a completed exchange |
+| l 59 | 4 steps | unregistered; B deregisters A; A pulls (refused, fenced, alert); B registers A; A pulls, completed: the model ends the alert and keeps the fence | K-4, as for c 101 | the model departs; the same shape as c 101. Round thirteen's l59 fixed the product's raising of the fence at a site with no peer row; this is the lifting of it, in the model |
+| e 53 | 48 steps (budget ran out) | at an old instance of B running beside, changes of the current incarnation released from the skew buffer: `MovedClock` false in the product, true in the model; the product's own clock ends at those changes' HLC | `Outcomes.cs` (`DeliveredChange`): "every change that passed the skew check does, whatever became of it afterwards"; T-3 | the product departs: its report contradicts its own clock |
+| n 61 | 72 steps (budget ran out) | at the old instance B, a publication of B#2 released from the skew buffer before A's publication of the same generation: `Superseded`, `MovedClock` false in the product; `Applied`, true in the model | `MovedClock` as for e 53; D-7: "as superseded only when it alters nothing" | the product departs on `MovedClock` (the e 53 shape); on the disposition, I think the product departs as well: the receiver held no publication of that generation when it was released (the product's own journal releases it first) |
+| l 20 | 9 steps | one expunge naming a page and its second revision at B; A pulls with a batch of two and stops after the first purge: the product's first purge is the revision's, the model's the page's | X-4 orders the purges of a project's expunge only | neither departs: the contract leaves the order of an expunge of named entities open, and the history shows it. To rule: fix the order, or the fuzzer must treat a pull stopped inside such an expunge as an open order |
+| l 37 | 91 steps (budget ran out) | B#3 receives A's `ModelProfileAccess.Update` before B#2's creation of the row: the product buffers it (D-1) and applies the creation, the model applies the update and supersedes the creation | D-1 | F-93's shape (ruled M3), on a row keyed by its profile |
+| c 37 | 8 steps | B#2 and A each set a profile's access; at B#2, A's later creation of the row: `Applied` in the product, `Superseded` in the model; the states agree | N-3: the row records "the lowest site id and then the lowest HLC"; D-7: "a received creation that changes them and nothing else has altered the row, and is recorded as applied" | not F-93's shape. The model departs: A has the lower site id, so its creation moves the row's coordinates |
+| l 46 | 13 steps | B#4 seeded, stopped, from A#2's seed, which holds B#3's incarnation with nothing received of it: the product's mark for that stream is 0, the model shows none | I-7: the mark is "what the loaded rows hold and the head the peer reports"; `State.SiteLocal.cs` does not say whether a mark of 0 is shown | to rule; round thirteen's M1 family (the mark from the loaded rows) on a seed's path. I lean to the product, since the loaded rows hold a cursor for the stream |
+| 91 (F-91d) | 7 steps | a forged change with the largest logical counter, deferred for skew at B; at the convergence B accepts the skew: the product refuses read-only `LogicalCounterExhausted`, three times; the model throws | T-5; ruled M4 | the model departs, as ruled. The oracle now traces the step that threw (commit "Oracle: a step that throws is traced") |
+
+**Ordinals (R4).** Committed before this follow-up was taken over: an unordered list is sorted by its
+items with every unpaired identifier read alike, then by multiplicity, before the ordinals are given
+(`CanonTests`). n 38 and the long run's seeds 4 and 51, replayed from their saved histories: **gone**
+(each clean and compared to its end).
+
+**Faults.** OF2 is withdrawn (its line stays in `faults.txt`, commented, with the reason). In its place
+**OF2b** drops K-4's acknowledgement from X-3's test of a delete record, so retention purges a deleted
+page, document or project whose latest delete record a registered peer has not acknowledged. A
+history observes it: page at A; settle; A deletes it; 91 days; A pulls from B (B fresh, but it has
+not received the delete); retention at A purges the page in the product only (`PurgesIssued`, then
+the state). That history, built by hand, is clean without the fault. No fixed seed reaches it, nor
+any of seeds 151 to 300 (searched with the fault applied): the generator draws no aged delete with a
+fresh peer that has not received it. **G3** is caught by seed 198, found by a search of 151 to 300,
+now an extended seed (260 also catches it). The run at the last commit (`-Limit 900`, nothing
+excused): baseline 23 histories in 289 s; **26 of the 28 caught by what each names**, the seeds and
+comparisons as in the table above, with G3 by extended seed 198 (23 histories, 227 s). Not caught:
+OF2b (above) and OF7 (it waits on M1 and M2).
+
+**Shapes built again** (`shapes\<name>.json`, traced in `m-shape-<name>`):
+
+- `s2` (a rejoining restore, stopped, its link down, from a backup taken after the refusal; A
+  registers B; the completion is answered with the mark pending): **agree**, but the restored B#2
+  carries neither the alert nor the fence of the refusal in either, though K-4 says "a restore that
+  takes no answer from its peer keeps what its loaded rows hold of the peer's last answer, the fence
+  and the alert alike". So it did not reach its point, and both may depart from that sentence. To rule.
+- `s2b` (the same backup restored isolated, then enabled after A registers B): **agree**, and reached:
+  B#2 carries the alert and the fence; the enable's answered call lifts both.
+- `s3` (a rejoining restore whose call meets "not registered" while its loaded rows hold the
+  deregistered alert): **differ** at the restore. The product raises `PeerNotRegistered` at B#2, the
+  model raises nothing; neither keeps the loaded `DeregisteredByPeer` alert. K-4: "A site that is
+  loading a seed or restoring treats 'not registered' as a peer it cannot reach (I-6). A running site
+  that receives it does the same for that exchange and raises an alert". I read the product as
+  departing on the alert. Whether the refusal is an answer of another kind that ends the loaded alert
+  or no answer at all, which keeps it, the contract does not settle; to rule.
+- `s4b` (a forgery with an extra dependency of a change B holds deferred for skew; the skew accepted):
+  **agree**, and reached. The change waits again for `Page:never`, and its `ReceivedAt` becomes the
+  acceptance's time, as D-10 and `BufferEntry` say. `s4` as first built forged a change B did not
+  hold, which the fuzzer skips.
+
+**Seeds 151 to 300** (searched with G3 or OF2b applied, neither of which touched these): 140 clean.
+Seed 151 differs at head without any fault too (a source's lexically active generation); 183, 197,
+221, 242, 246, 268 and 297 differ with a fault applied and were not run at head. None was reduced.
 
 ## Round thirteen
 
