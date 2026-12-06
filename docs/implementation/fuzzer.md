@@ -372,7 +372,9 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Round fourteen** answered the adversarial review of the fuzzer (rulings R1 to R10); nothing is
   excused. Its record is "Round fourteen" below.
 - **Round fifteen** merged the fixes of decision 62, compared an expunge's purges in full order and
-  added fixed histories; nothing is excused. Its record is "Round fifteen" below.
+  added fixed histories; nothing is excused. After the lead's rulings the worlds mint identifiers of
+  one millisecond in the order the history gives, a tie of P-8 decided by `ConfigId` is held per world,
+  OF7 gave way to OF7b, and the shape for T-5 reached its point. Its record is "Round fifteen" below.
 
 ## Round six: what still differs
 
@@ -508,6 +510,70 @@ model departs; `RunJob`'s contract says nothing of it.
 **Floors.** No core seed reaches `D-4 Superseded`, `D-7 Merged (from the buffer)` or `X-7 expunge
 stopped part-way kept its purges`; the fixed histories `e31`, `n61` and `x7` do, and the floors test
 passes. Their floors stay at one.
+
+**After the rulings (F1 to F4).**
+
+- **Identifiers ordered across the world (F1).** `WorldSpec.OrderedIdentifiers`, off by default (the
+  replication suite's worlds are unchanged), on in every world the fuzzer builds, the model's replays
+  of a race included: every instance draws its version 7 identifiers from
+  `Engine.WorldOrderedIdentifierSource`, the instance's wall clock, then a 42-bit counter every
+  instance of the world shares and that only rises, then 32 random bits. Identifiers of one
+  millisecond order as minted, so both worlds order them as the history gives. An instrument test
+  checks the order and that each is a valid version 7. Incarnation identifiers are not minted by it:
+  both implementations draw them as 16 random bytes (`IncarnationId.NewRandom`), so an order of
+  incarnations stays each world's own.
+- **Decision 52's allowance removed.** A project's pages and documents in an expunge were compared by
+  kind alone (finding 112); now each is labelled by its name, so X-4's order is compared across the
+  worlds in full as well as held in each world. A planted test swaps two pages in the model's outcome;
+  it fails with the allowance and passes without it. **R5's exception stays**: it concerns the order of
+  incarnations, which F1 does not reach. Its guard reads the first 48 bits of two incarnations as a
+  millisecond, which random identifiers almost never share, so it has hidden no exchange in any survey.
+- **P-8 decided by `ConfigId` (F2).** Where two published generations of a source tie on the active
+  configuration and both versions, the lexically active generation (and what follows from it: G-5's
+  spaces, which generation is full-text indexed, semantically active or due for embedding) is not
+  compared across the worlds, counted (`Excluded: P-8 decided by configuration identifiers each
+  implementation derives its own way`); an invariant holds each world to the generation P-8 names by its
+  own identifiers. A planted test (seed 151 reduced) has the model choose the other.
+- **OF7 withdrawn, OF7b in its place (F3).** OF7's patch dropped the audit event of an expunge stopped
+  part-way, which X-7 writes only where the site accepts it; a stop comes from the site starting to
+  refuse writes, and a race of two operations has nothing to end that, so no history observes it.
+  OF7b writes that audit event although the site refuses writes; the fixed history `x7` catches it
+  (`[race]`: the product's stopped expunge carries an audit event no schedule of the model gives).
+
+**The eight histories of F1 again** (`Steps=40,ConvergeEvery=20`):
+
+| History | Now | Why |
+|---------|-----|-----|
+| 297 (full and reduced), races c 38, n 23, 40, 57 | clean | pages of one millisecond now order as created in both worlds |
+| 197 (full and reduced) | differs (step 47, the same `Site.Update`; now the product supersedes it) | two incarnations of B: their order is random bits, untouched by F1 |
+| 242 | differs (step 116, the same finding) | as 197 |
+| 221 | the full seed differs (step 103, `LastHlc` of a tie); the reduced history runs clean by chance, its draws having moved | the tie falls to incarnation identifiers |
+| 151 (full and reduced) | clean, the tie counted | F2 |
+
+For 197, 242 and 221 the ruling's reading of the cause does not hold, and nothing changed for them:
+they need incarnation identifiers ordered as minted, which both implementations draw from their random
+source in `src` and in the model.
+
+**T-5's point (F4)**, the shape `t5-unstampable`: a world not registered; A stamps a label; five
+minutes; B's clock 50 s ahead; B's page reaches A and its forgery at the largest counter follows
+(rejected as a fault, the clock moved, in both); A reboots with its clock right, so its wall clock is
+more than the bound past its own last stamp but short of the forged one. The product is read-only for
+the exhausted counter, refuses the next write so, and once its clock passes the forged stamp accepts
+the time with the audit event and writes. The model holds the time as awaiting corroboration, since
+the acceptance's audit event cannot be stamped, and refuses every write after that until the next
+start (its own reading; no rule says which). **They differ: to rule.**
+
+**Checked after F1** (every world of the fuzzer changed): the build with warnings as errors; the core
+tests (182); the whole replication suite with no provider set (1,771 pass, the 25 on PostgreSQL skip;
+the option is off there and nothing set it, so its worlds are as they were); the fuzzing suite (61).
+The surveys of seeds 1 to 150, nothing excused: c 150 clean (seed 38's race gone), e 150, n (round
+nine's generator) 150 (the races of 23, 40 and 57 gone); all compared to the end, no tie of P-8 met.
+**Floors:** over the fixed seeds and histories every counter is what it was before F1 (counted from
+the commit before it in a scratch copy); none is below its floor, and `D-4 Superseded`, `D-7 Merged
+(from the buffer)` and `X-7 expunge stopped part-way kept its purges` are still reached by the fixed
+histories alone (1, 1, 2), so their floors stay at one.
+**Faults:** 28 of 28 found by what their line names, OF7b by the race comparison of the fixed history
+`x7`; the fixed seeds and histories find nothing without a fault (28 histories).
 
 ## Round fourteen
 
