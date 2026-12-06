@@ -445,8 +445,10 @@ internal sealed partial class SiteLogic
     {
         if (Store.Mode != SiteMode.OpenIsolated)
         {
-            // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid.
-            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
+            // `replication enable` follows an isolated restore: on a site that was not opened isolated it is refused as invalid. The contract on RestoreReport.Incarnation
+            // (round fifteen, M16): the report names the incarnation adopted, so an instance that has adopted none (its adoption refused, or its restore stopped at the
+            // pruned-history check) names none: the incarnation it holds is its loaded rows', the old instance's.
+            return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
         }
 
         if (peer is null)
@@ -494,7 +496,7 @@ internal sealed partial class SiteLogic
     {
         // Decision 61: an instance that has adopted no incarnation, refused at the pruned-history check or at its adoption, reports none.
         RestoreReport Report(RestoreStep step, Refusal? refusal = null) =>
-            new(Context.Instance, step) { Incarnation = Store.NotAdopted || Store.AdoptionRefused ? null : Store.Incarnation, Refusal = refusal };
+            new(Context.Instance, step) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = refusal };
 
         if (Store.Mode != SiteMode.Maintenance)
         {
