@@ -388,12 +388,9 @@ internal sealed partial class SiteLogic
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
-        if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        if (restore.Rejoin && peer is not null && PrunedBeyond(peer))
         {
-            Store.RestoreStep = RestoreStep.PrunedHistory;
-            Store.PrunedFrom = peer.Peer;
-            Store.NotAdopted = true; // decision 51 (86), decision 52 (102, 105): refused by the check, the instance has adopted no incarnation and takes part in no exchange.
-            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
+            return StopAtThePrunedHistoryCheck(peer);
         }
 
         var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
@@ -453,6 +450,18 @@ internal sealed partial class SiteLogic
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = incarnation };
     }
 
+    /// <summary>I-7: a peer that serves a stream only from above what this site holds, while it holds more than this site, no longer has the history the replay needs.</summary>
+    private bool PrunedBeyond(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+
+    /// <summary>I-7, I-9: a rejoining restore refused by the pruned-history check before its adoption stops there, having adopted no incarnation.</summary>
+    private RestoreReport StopAtThePrunedHistoryCheck(PeerAnswer peer)
+    {
+        Store.RestoreStep = RestoreStep.PrunedHistory;
+        Store.PrunedFrom = peer.Peer;
+        Store.NotAdopted = true; // decision 51 (86), decision 52 (102, 105): refused by the check, the instance has adopted no incarnation and takes part in no exchange.
+        return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
+    }
+
     /// <summary>
     /// <c>replication enable</c> after an isolated restore (or degraded): maintenance again, the read-only
     /// incarnation call, a fresh adoption if the peer holds an incarnation of this site with a higher adoption
@@ -474,7 +483,7 @@ internal sealed partial class SiteLogic
         }
 
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
-        if (peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        if (PrunedBeyond(peer))
         {
             Store.EnableRefusedAsPruned = true;
             Store.PrunedFrom = peer.Peer;
@@ -545,6 +554,15 @@ internal sealed partial class SiteLogic
 
             var peer = askedAgain ? answer : pending.Peer;
             var deregistered = pending.Deregistered || (askedAgain && refusedAsDeregistered);
+            if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
+            {
+                // T-5, I-7, K-1, I-9 (round sixteen, M25): an adoption attempted again is the whole adoption: it asks the peer again and makes the pruned-history check on
+                // what the peer answers then, before it adopts. Refused by the check, the restore stops there, having adopted no incarnation, as at its start.
+                Store.AdoptionRefused = false;
+                Store.PendingAdoption = null;
+                return StopAtThePrunedHistoryCheck(peer);
+            }
+
             if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
             {
                 Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
