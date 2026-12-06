@@ -664,6 +664,7 @@ internal sealed partial class SiteLogic
         }
 
         var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
+        PayAcceptanceOwed(tx); // T-5, decision 65.
         tx.Add(
             EntityKind.Site,
             new EntityId(Site.Value),

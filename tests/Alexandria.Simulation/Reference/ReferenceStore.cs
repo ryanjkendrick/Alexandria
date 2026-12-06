@@ -63,6 +63,23 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
     }
 
     /// <summary>
+    /// For the model's own tests only, never the fuzzer's or the specification's: sets the last HLC of the site that <paramref name="database"/> holds to the largest logical
+    /// counter of the millisecond of <paramref name="at"/>, as a forged change at that counter, received and rejected as a fault, moves the clock (T-5; P0-17, round
+    /// fifteen, M23). No step of the contract can stamp so many times in one millisecond, and the contract's forgery kinds hold none at that counter. Returns whether it
+    /// set one; a database closed since, or one that holds no HLC, holds none.
+    /// </summary>
+    public static bool SetLastHlcAtLargestCounter(SiteDatabase database, DateTimeOffset at)
+    {
+        if (database is not ReferenceDatabase reference || !s_stores.TryGetValue(reference.Key, out var store) || store.LastHlc is not { } last)
+        {
+            return false;
+        }
+
+        store.LastHlc = new Hlc(at.ToUnixTimeMilliseconds(), uint.MaxValue, last.Site, last.Incarnation);
+        return true;
+    }
+
+    /// <summary>
     /// For the model's own tests only, never the fuzzer's or the specification's: sets the HLC of every change that <paramref name="database"/> holds deferred for skew to the
     /// largest logical counter of its millisecond, as a change forged at that counter would arrive, so that the override of T-6, which advances the site's HLC to each, cannot
     /// stamp its audit event after them (T-5; P0-17, round fourteen, F-91d). No step of the contract can stamp so many times in one millisecond, and the contract's forgery
@@ -381,6 +398,13 @@ internal sealed class ReferenceStore
     public TimeSpan AcceptedMono { get; set; }
 
     /// <summary>T-5: after a reboot, a restore or a seed, the time is further ahead than the bound and nothing has corroborated it.</summary>
+
+    /// <summary>
+    /// T-5, decision 65 (round fifteen, M23): a site with no peer has to accept the time of a reboot with an audit event, and that event cannot be stamped yet (the logical
+    /// counter of the last HLC's millisecond exhausted, the wall clock not past it). The site refuses writes for the exhausted counter meanwhile, not as uncorroborated, and
+    /// accepts the time, with that event first, in the first write it can stamp.
+    /// </summary>
+    public bool AcceptanceOwed { get; set; }
     public bool Awaiting { get; set; }
 
     /// <summary>D-10: when, in running time, the change began to wait for a missing dependency. Time buffered as unknown or for skew does not count towards the bound: it runs from this.</summary>
@@ -543,6 +567,7 @@ internal sealed class ReferenceStore
         AcceptedBoot = AcceptedBoot,
         AcceptedMono = AcceptedMono,
         Awaiting = Awaiting,
+        AcceptanceOwed = AcceptanceOwed,
         ClockAheadOrigin = ClockAheadOrigin,
         HwmUnknown = HwmUnknown,
         Chunks = new(Chunks),
@@ -614,6 +639,7 @@ internal sealed class ReferenceStore
         AcceptedBoot = other.AcceptedBoot;
         AcceptedMono = other.AcceptedMono;
         Awaiting = other.Awaiting;
+        AcceptanceOwed = other.AcceptanceOwed;
         ClockAheadOrigin = other.ClockAheadOrigin;
         HwmUnknown = other.HwmUnknown;
         Chunks = other.Chunks;

@@ -70,6 +70,7 @@ internal sealed partial class SiteLogic
     private void Accept()
     {
         Store.Awaiting = false;
+        Store.AcceptanceOwed = false;
         Store.AcceptedWall = Now;
         Store.AcceptedBoot = Monotonic.CurrentBoot;
         Store.AcceptedMono = Monotonic.SinceBootIncludingSuspend;
@@ -114,11 +115,12 @@ internal sealed partial class SiteLogic
     /// T-5: after a reboot the elapsed-time evidence is gone. A wall clock no further ahead of the last HLC
     /// than the bound is accepted; so is one further ahead when the operating system reports its clock
     /// synchronised; a site with no peer accepts it with an audit event; otherwise the time awaits
-    /// corroboration. A service restart within one boot needs none of this. Round fourteen (F-91d): the
-    /// acceptance of a site with no peer is a write, its audit event; where that event cannot be stamped
-    /// (the logical counter of the last HLC's millisecond is exhausted and the wall clock has not passed
-    /// it) it is not written, and the time goes on awaiting corroboration, until the next start or the
-    /// operating system's flag. This is the model's reading: no rule or ruling says which.
+    /// corroboration. A service restart within one boot needs none of this. T-5, decision 65 (round
+    /// fifteen, M23): that acceptance is a write; where its audit event cannot be stamped (the logical
+    /// counter of the last HLC's millisecond exhausted, the wall clock not yet past it) the site refuses
+    /// writes for the exhausted counter, not as uncorroborated, and accepts the time, with that event
+    /// first, in the first write it can stamp (<see cref="PayAcceptanceOwed"/>). The time does not await
+    /// corroboration meanwhile, so the operating system's flag is not read again until the next start.
     /// </summary>
     public void OnStart()
     {
@@ -127,16 +129,24 @@ internal sealed partial class SiteLogic
             return;
         }
 
+        Store.AcceptanceOwed = false;
         if (Store.LastStamped is not { } last
             || WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds
             || Context.Sources.Synchronisation.IsSynchronised)
         {
             Accept();
         }
-        else if (!HasPeer() && CanStampAbove(Store.LastHlc))
+        else if (!HasPeer())
         {
-            Accept();
-            WriteClockAcceptedWithoutPeer();
+            if (CanStampAbove(Store.LastHlc))
+            {
+                Accept();
+                WriteClockAcceptedWithoutPeer();
+            }
+            else
+            {
+                Store.AcceptanceOwed = true;
+            }
         }
         else
         {
@@ -148,7 +158,25 @@ internal sealed partial class SiteLogic
     private void WriteClockAcceptedWithoutPeer()
     {
         var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
-        AddAudit(tx, AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, new EntityRef(EntityKind.Site, new EntityId(Site.Value)));
+        AddClockAcceptedWithoutPeer(tx);
+    }
+
+    private void AddClockAcceptedWithoutPeer(Transaction tx) =>
+        AddAudit(tx, AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, new EntityRef(EntityKind.Site, new EntityId(Site.Value)), noActor: true);
+
+    /// <summary>
+    /// T-5, decision 65: a site with no peer whose acceptance could not be stamped at its start accepts the time in the first write it can stamp, the audit event first in
+    /// that write, in its HLC. Every write that stamps calls this as it begins; the guard has refused the writes before it (<see cref="GuardState.CounterExhausted"/>).
+    /// </summary>
+    private void PayAcceptanceOwed(Transaction tx)
+    {
+        if (!Store.AcceptanceOwed)
+        {
+            return;
+        }
+
+        AddClockAcceptedWithoutPeer(tx);
+        Accept();
     }
 
     /// <summary>T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag.</summary>
