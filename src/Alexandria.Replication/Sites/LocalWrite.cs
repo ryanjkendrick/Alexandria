@@ -154,9 +154,12 @@ internal static class SiteRules
     /// that has adopted no incarnation writes nothing before it does (I-9); one between its
     /// adoption and the open check is in maintenance; and one a peer refused as deregistered writes
     /// nothing that would reach nobody, until the peer registers it again and an exchange with it
-    /// completes (K-4). Null when none applies, and then the counter has an incarnation.
+    /// completes (K-4). Null when none applies, and then the counter has an incarnation. With
+    /// <paramref name="liftMaintenance"/> the refusal of maintenance alone is lifted, and every
+    /// other is judged as it would be were the instance open (T-6, decision 63).
     /// </summary>
-    public static async Task<WriteRefusal?> RefusalBeforeStamp(ISiteReader reader, SiteCounter? counter, SiteId self, CancellationToken cancellationToken)
+    public static async Task<WriteRefusal?> RefusalBeforeStamp(
+        ISiteReader reader, SiteCounter? counter, SiteId self, CancellationToken cancellationToken, bool liftMaintenance = false)
     {
         if (await IncarnationMerge.IsFenced(reader, counter, self, cancellationToken))
         {
@@ -169,7 +172,7 @@ internal static class SiteRules
         }
 
         var state = await reader.State(cancellationToken);
-        if (state?.Mode == ServiceMode.Maintenance)
+        if (state?.Mode == ServiceMode.Maintenance && !liftMaintenance)
         {
             return WriteRefusal.ReadOnlyBecause(ReadOnlyCause.Maintenance);
         }
