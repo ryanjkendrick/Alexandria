@@ -343,6 +343,46 @@ public sealed class FuzzRoundFifteenModelTests
         }
     }
 
+    // ---- M26: T-5 (decision 66) ----------------------------------------------------------------------------------------------------------
+
+    // A has a peer. A's last HLC is at the largest logical counter of a millisecond ahead of its wall clock, as a forged change at that counter, rejected as a fault, moves
+    // it; the link to the peer goes down; A reboots with its wall clock beyond the bound of its own last stamp and behind that HLC, the operating system's flag clear. "A write
+    // refused for the exhausted counter accepts no time, at a site with a peer as at one without, whatever the flag reported when it was judged: a refused write changes
+    // nothing" (T-5, decision 66). The write refused for the counter while the flag is set keeps neither an acceptance nor a corroboration reading; once the flag is cleared
+    // the time awaits again, and a write that could stamp is refused as uncorroborated. An exchange whose peer's clock agrees ends it. The model accepted the time at the
+    // refused write. On the model alone, as M23.
+    [RuleFact("T-5")]
+    public async Task M26_a_write_refused_for_the_exhausted_counter_accepts_no_time_at_a_site_with_a_peer()
+    {
+        var databases = new DatabaseKeepingProvider();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        var written = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p26", "Before"))).Hlc!.Value;
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Elapse(TimeSpan.FromSeconds(300));
+        var forged = DateTimeOffset.FromUnixTimeMilliseconds(written.PhysicalMilliseconds) + TimeSpan.FromSeconds(350);
+        AssertSetup(databases.Databases.Count(d => ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(d, forged)) > 0, "A's HLC set at the largest counter (B's too, which writes nothing after)");
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r1", "Uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var corroborated = (await w.Replication(w.A)).Clocks;
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r2", "Exhausted"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.LogicalCounterExhausted);
+        var after = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(corroborated.LastCorroboratedWallClock, after.LastCorroboratedWallClock);
+        Assert.Equal(corroborated.LastCorroboratedSinceBoot, after.LastCorroboratedSinceBoot);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Equal(ReadOnlyReason.ClockUncorroborated, (await w.Replication(w.A)).ReadOnly);
+        await w.Elapse(TimeSpan.FromSeconds(60));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r3", "Still uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+
+        await w.Heal(w.A, w.B);
+        (await w.Handshake(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "r4", "Corroborated"));
+    }
+
     // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
 
     // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored
