@@ -47,10 +47,10 @@ public sealed class Names
     public const char UnpairedClose = '\u0002';
 
     /// <summary>
-    /// The kind of each change and entity of one expunge of several entities (by identifier): X-4 fixes the order of
-    /// their kinds, pages then documents then the project, while within a kind the order follows identifiers each
-    /// world mints as its own, so an ordered list of them is compared as the sequence of kinds and the multiset of
-    /// its items (R4).
+    /// The label of each change and entity of one expunge of several entities (by identifier): its place among the
+    /// targets, its own name (a project's pages and documents, whose order of identifiers is the same in both worlds
+    /// since round fifteen, ruling F1), or its kind where no rule fixes the order (a principal's conversations); an
+    /// ordered list of them is compared as the sequence of labels and the multiset of its items (R4).
     /// </summary>
     public Dictionary<Guid, string> OrderKinds { get; } = [];
 

@@ -322,4 +322,30 @@ public sealed class PlantTests(ITestOutputHelper output)
             Armed = true,
         },
             "invariant", "Model P-8 chose against its own configuration identifiers");
+
+    /// <summary>
+    /// Round fifteen (ruling F1): the worlds mint identifiers of one millisecond in the order the history gives, so the
+    /// order of a project's pages in an expunge (X-4) is compared across the worlds in full, and decision 52's allowance
+    /// (that content compared by kind alone) is gone. Here the model's outcome lists the project's two pages swapped.
+    /// </summary>
+    [Fact]
+    public Task An_expunge_outcome_planted_with_a_projects_pages_swapped_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["p1"])), new Plant
+        {
+            Outcome = (action, result) =>
+            {
+                if (action is not Expunge || result is not WriteOutcome<ExpungeResult> { Result: { } expunged } outcome)
+                {
+                    return result;
+                }
+
+                var pages = expunged.Purged.Where(e => e.Kind == EntityKind.Page).ToList();
+                return pages.Count != 2 ? result : outcome with
+                {
+                    Result = new ExpungeResult(new ValueList<EntityRef>([.. expunged.Purged.Select(e => e == pages[0] ? pages[1] : e == pages[1] ? pages[0] : e)])),
+                };
+            },
+            Armed = true,
+        },
+            "product-model", "outcome differs at");
 }

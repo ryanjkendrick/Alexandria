@@ -1305,8 +1305,10 @@ public static partial class Oracle
         /// documents, then the projects, each class in the order named, an entity named twice purged once; a project's
         /// own content is purged before it, its pages then its documents, each kind by identifier (X-4). So every
         /// named entity's purge has one place, the same in both worlds: it is labelled by its first place among the
-        /// targets, and only a project's content, ordered by identifiers each world mints as its own, is labelled by
-        /// its kind alone. A principal's conversations are purged in an order the contract does not fix (none given).
+        /// targets. A project's content is labelled by its own name: since round fifteen (ruling F1) the worlds mint
+        /// identifiers of one millisecond in the order the history gives, so X-4's order of identifiers is the same in
+        /// both, and decision 52's allowance (finding 112: that content compared by its kind alone) is gone. A
+        /// principal's conversations are purged in an order the contract does not fix (none given): by kind alone.
         /// </summary>
         private static Dictionary<Guid, string> NamedPlaces(WorldRun world, ExpungeStep expunge)
         {
@@ -1362,7 +1364,12 @@ public static partial class Oracle
                     {
                         // R4 and M9: an expunge's purges are compared in full order, each named entity by its place among the
                         // targets and a project's content by its kind (NamedPlaces); a principal's conversations as a multiset.
-                        var label = places is null ? "purged" : places.TryGetValue(change.EntityId.Value, out var place) ? place : change.EntityType.ToString();
+                        // Round fifteen (F1): a project's pages and documents order by identifiers minted in the order the
+                        // history gives in both worlds, so each is labelled by its own name and the order compared in full.
+                        var label = places is null ? "purged"
+                            : places.TryGetValue(change.EntityId.Value, out var place) ? place
+                            : (change.EntityType == EntityKind.Page || change.EntityType == EntityKind.Document) && names.TryGet(change.EntityId.Value, out var name) ? name
+                            : change.EntityType.ToString();
                         names.OrderKinds[change.Id.Value] = change.Operation == OperationKind.Purge ? "purge " + label : change.Type.ToString();
                         if (change.Operation == OperationKind.Purge)
                         {
