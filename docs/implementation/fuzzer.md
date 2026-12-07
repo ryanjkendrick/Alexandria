@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 20 core fixed seeds of `FixedSeedRuns.Seeds` (chosen again in round fourteen, each compared to its end; `ExtendedSeeds`, run only by the faults script), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone (see "Budgets") |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 18 core fixed seeds of `FixedSeedRuns.Seeds` and the 26 fixed histories of `FixedSeedRuns.Histories` (since the second review of the fuzzer; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 3, 22, 198), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 28 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 35 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -171,7 +171,16 @@ peer deregistered), the skew deferred anywhere accepted (T-6, also at an instanc
 every instance still in maintenance replayed and completed, and settled. Then every open instance
 (open or degraded, not fenced as retired) of each world agrees with every other on `State`: every
 register, projection, purge set and selection. Left out: the activity audit events either site
-removed on its own schedule (K-3 b).
+removed on its own schedule (K-3 b); and, while an open instance holds changes for skew because its
+acceptance could not be stamped (T-5, seed 91) and its wall clock has not moved since, the pairs that
+include that instance, each pair counted as `Excluded: a pair of sites left out while one holds skew on an
+acceptance the counter cannot stamp` (ruling V5 of the second review; before it the whole comparison was
+left out at such a step). The other open instances are still compared; a planted test shows a difference
+between two of them reported beside a third holding skew, and not reported by the oracle before the ruling.
+
+**Ceilings.** Every `Excluded` counter has a ceiling over the fixed set (`Floors.Ceilings`, ruling V6): F63
+at 2, every other at 0, what the fixed set gave when they were set. The floors test fails when one rises
+above its ceiling, and a counter not named there has a ceiling of 0.
 
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
 lowest row to its highest (T-1, K-1); a refused outcome shows no `Hlc` (round fourteen, R1). Around every
@@ -214,7 +223,7 @@ comparison of lines returns nothing) nine of them fail.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists 30 patches (28 run; the nine `OF` faults are the review's, round fourteen, OF2 withdrawn and replaced by OF2b in its follow-up): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/faults.txt` lists 37 patches (35 run; the nine `OF` faults are the review's, round fourteen, OF2 withdrawn and replaced by OF2b in its follow-up; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -227,9 +236,9 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest run is round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
-outcome and the second adoption"): all 28 found, each by what its line names. The table below is round
-fourteen's.
+The latest run is the second review's (under "The second review of the fuzzer"): all 35 found, each by what
+its line names. Before it, round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
+outcome and the second adoption"): all 28. The table below is round fourteen's.
 
 Round fourteen's run (`pwsh tools/fuzz/run-seeded-faults.ps1 -Limit 900`, nothing excused, `-Out` outside every checkout; the 20 core seeds of round fourteen and extended seed 3, then 22 added): the baseline found nothing (21 histories, 261 s; 22 histories, 280 s with seed 22). A fault counts only when the first finding is the comparison or check its line names (R3). **25 of the 28 are caught that way; G3, OF2 and OF7 are not, and the script exits non-zero.** Twenty-two were caught at commit `2a27e47`; OF1, C1 and D2 again at the next commit, after a pairing conflict was moved behind its step's comparisons (OF1 had been caught first by the `pairing` finding its difference brought) and seed 22 joined the extended set. Only extended seeds catch D2 (seed 3) and C1 (seed 22).
 
@@ -311,11 +320,18 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds and histories (the second review):** the 17 core seeds and 26 fixed histories took 257 s in
+  the suite's fixture alone (with 18 seeds, 273 s, so 72 left; see the review's V8); the whole fuzzing
+  project, 115 tests, 271 s. The budget is 300 s alone; the target for room is 270 s. The faults script's
+  baseline over 18 core, 3 extended and 26 histories (47 runs, before 72 and 3 left), 322 s; the whole
+  script, baseline and 35 faults, about 4250 s (71 minutes, from its files' times).
 - **Fixed seeds and histories (round seventeen):** the 18 core seeds and 22 fixed histories took 260 s
   in the suite's fixture, possibly under load (with 15 histories 252 s, the seeds 211 s and the
   histories 41 s; with 20 histories 257 s); with 20 seeds and nine histories they had taken 279 s and
   292 s. The budget is 300 s alone; the target for room is 270 s. The faults script's baseline, core,
   extended and the histories, 313 s (43 histories).
+- **The surveys (the second review):** 1451 s to 2313 s (e the cheapest, n the dearest), one at a time,
+  possibly under load.
 - **The surveys (round seventeen):** 150 histories of 40 steps each, 1433 s to 2303 s (survey e the
   cheapest, n the dearest), one at a time, possibly under load.
 - **The seeded faults (round seventeen):** the whole script, baseline and 28 faults, 2530 s.
@@ -388,6 +404,10 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   one millisecond in the order the history gives, a tie of P-8 decided by `ConfigId` is held per world,
   OF7 gave way to OF7b, the shape for T-5 reached its point, and incarnations order as adopted, the same
   in both worlds, so R5's exception is gone. Its record is "Round fifteen" below.
+- **The second review of the fuzzer** (rulings V1 to V8): identifiers of one millisecond fall as minted on a
+  share of histories, four fixed histories and seven seeded faults joined, every hand-built history asserts
+  what it reaches, the site comparison leaves out only the pairs with an instance holding skew, the exclusions
+  have ceilings, and 72 and extended seed 3 left. Its record is "The second review of the fuzzer" below.
 
 ## Round six: what still differs
 
@@ -420,6 +440,159 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## The second review of the fuzzer (rulings V1 to V8)
+
+An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
+ruled V1 to V8. Nothing under `src`, `Reference`, `Product` or the replication tests changed; the seeded faults
+are patches the script applies and takes out. Timings were taken on the development machine, one run at a time,
+possibly under load.
+
+**V1 (F-A): identifiers of one millisecond fall as minted on a share of histories.** Rulings F1 and F5 had both
+worlds mint identifiers of one millisecond in rising order, so mint order and identifier order were always the
+same, and a product that kept insertion order where a rule asks for identifier order passed everything (the
+reviewer's mutant kept a project's pages in insertion order for X-4 and passed the fixed set). The shipped
+identifier source is random within a millisecond, so both orders occur in production. Now
+`WorldSpec.OrderedIdentifiersFall` has the ordered identifier source count down within the millisecond (the
+counter's complement), in both worlds alike; the fuzzer draws it from the seed (`WorldRun.IdentifiersFall`, from
+its own derived stream, apart from the incarnation order: all four pairings occur among seeds 1 to 64), and a
+history may name it (`History.IdentifiersFall`, kept in its JSON). The generator is unchanged: seeds 1 to 150
+draw the same steps as before in each of the three surveys' weights (compared step by step). What the worlds do
+with those steps differs wherever a tie falls to an identifier.
+
+- Which order runs where. Core seeds falling: 148, 31, 79, 135, 26, 56, 136, 124, 132, 107, 63; rising:
+  110, 20, 66, 50, 150, 16. Extended: 198 falling, 22 rising. Hand-built histories: `x7` and `x7b` name
+  rising (the order under which they catch OF7b and D2); `x4-one-ms` names falling; every other history's seed
+  (1, 31, 61, 62) draws falling. A test asserts both orders among the core seeds and among the histories.
+- The fixed history `x4-one-ms`: three pages and two documents of a project created in one millisecond, then
+  the project expunged; with identifiers falling, X-4's order is the reverse of insertion. Its fact is the purge
+  order, `g5, g4, g3, d7, d6, p2`.
+- The reviewer's mutant is the seeded fault `MA-X4-pages-kept-in-insertion-order`, found by product against
+  model: first by the race of the fixed history `n61` at step 98 (250 s into its run of the faults script).
+- The N-1 tie mutants (`ThenBy(Id)` dropped in the revision graph's head order, and in the page tree's cycle
+  break) and the P-3 key tie (the lowest project identifier keeps a contested key) were each run over the
+  whole fixed set (core, extended and the 26 histories, 47 runs, about 307 s each): **none was caught**. All
+  three decide between rows whose HLCs are equal, and an HLC is unique per transaction (physical time, logical
+  counter, site, incarnation), so a tie needs two such rows logged in one transaction. No write of the contract
+  and no forgery logs two revision heads of one page, two parent registers forming a cycle, or two key
+  registers of projects in one transaction. A shape that would reach them: a write or forgery that logs two
+  such rows under one HLC, which the contract does not offer. They are not seeded faults.
+
+**V2 (F-B): the rules of rounds fifteen to seventeen.** Two fixed histories from the reviewer's probes:
+`d1-second-writes` (a label assignment, a role assignment and a group membership created at A, settled and
+written again at B; a project's policy and a profile's access restriction each written twice; each later write
+lists nothing its row's creation listed) and `x7-classes` (an expunge naming a page before a revision of another
+page purges the revision first). Five seeded faults from the review's patches, and a sixth for the no-peer arm:
+
+| Fault | Breaks | Found by | First at | Seconds (faults script) |
+|-------|--------|----------|----------|---------:|
+| PF1-T5-an-empty-write-accepts-the-time | T-5, decision 68 | product against model | `empty-update-peer`, step 10 | 255 s |
+| PF2-T5-a-refused-write-accepts-the-time | T-5, decision 67 | product against model | `awaiting-invalid-peer`, step 10 | 247 s |
+| PF2b-T5-a-refused-write-accepts-the-time-without-a-peer | T-5, decision 67 (the no-peer arm) | product against model | `awaiting-invalid-nopeer`, step 14 | 265 s |
+| PF4-X7-the-expunge-outcome-drops-the-acceptance-event | X-7, decision 69 | product against model | `nopeer-expunge-first`, step 13 | 256 s |
+| PF5-D1-a-label-assignment-update-lists-again | D-1, decision 69 | product against model | `d1-second-writes`, step 21 (its log) | 264 s |
+| MX7-X7-the-expunge-ignores-the-classes | X-7, decision 62 | the X-4 invariant (`[invariant] Product X-4`) | `x7-classes`, step 7 | 129 s |
+
+The sentence on D-1's update rule under "Round seventeen, after the model's fixes" is corrected: when written,
+only a credential and a project membership held it.
+
+**V3 (F-C): each hand-built history shows it reaches what it was built for.** `FixedSeedTests.Expected` holds,
+for every hand-built history, the steps it performs and skips, exactly, and for those of rounds fifteen to
+seventeen, `of2b`, `l62-probe` and the new ones a fact of its situation at the step that matters (the others,
+`x7`, `x7b`, `e31`, `n61`, `d4-stub`, `g8-chunks` and `floors17`, a counter they were built to reach),
+read in both worlds through `OracleOptions.Watch` (`Facts.cs`: the outcome, with what it logged; the clock's
+corroboration and read-only reason; the restore's mode and mark; the buffer; the purge order). The test
+`A_fixed_history_reaches_what_it_was_built_for` asserts both; `Every_fixed_history_states_what_it_reaches` that
+none is left out. Shown: with the key step turned into one refused in both worlds (`nopeer-label`, its write
+refused `Invalid`) the fact fails; with it skipped in both (`nopeer-expunge-first`, its expunge naming nothing
+resolved) the count fails (15 performed and 1 skipped against 16 and 0). `awaiting-invalid-nopeer` is a fixed
+history; PF2's no-peer arm alone (`PF2b`, the peer arm left right) fails it at step 14 and nothing earlier.
+Incarnation order of the fixed histories, drawn from their seeds: rising for `x7`, `l62-probe` and `e31`; falling
+for every other, among them the restore histories `x7b`, `n61`, `floors17`, `nopeer-adoption-first`,
+`completion` and `completion-nopeer`. None also runs under the other order: the budget does not allow it (V8).
+
+**V4 (F-D): D2.** The extended seeds' comment and "D2 at 77" above now name `x7b`, which finds D2 first, by
+product against model (`relation-absent-row` also reaches it, by the product's own check). Extended seed 3 was the first finder of no seeded fault in this review's faults run (D2 first at `x7b`), so it left; the extended set is 22 and 198. The
+gate's description ("How it runs") says the suite does not run the extended seeds, and that C1 and G3 are found
+only by them. Shown: the C1 and G3 patches run over the suite's own set (the core seeds and the 26 histories, 43 runs) found nothing (142 s and 214 s); the faults script finds them at 22 and 198.
+
+**V5 (F-E):** described under the oracle's site comparison: only the pairs that include the instance holding
+skew are left out, each counted; a planted test (`Two_sites_planted_apart_beside_one_holding_skew_...`) is
+reported by the comparison of sites, and fails against the oracle before the ruling.
+
+**V6 (F-G):** described under the oracle: a ceiling per `Excluded` counter over the fixed set (F63 at 2, every
+other at 0), the floors test failing on a rise. Over the fixed set now: F63 2, every other 0, each at its ceiling.
+
+**Limits (V6's F-F and V7, not changed).**
+
+- *The derived consequences of a P-8 tie.* Where two generations of one source tie under P-8 and each world
+  decides by its own configuration identifiers, both worlds have their lexically active generation and
+  `EmbeddableIn` blanked in state, and `FullTextIndexed`, `SemanticallyActive` and `DueForLocalEmbedding`
+  blanked in derived rows. Each world's choice is held to its own identifiers by an invariant, but nothing
+  checks those derived rows against the choice. No survey and no fixed history has reached a tie; the ceiling
+  of 0 on `Excluded: P-8 decided by configuration identifiers ...` is what shows the day one does.
+- *The ordered random source answers every 16-byte fill.* `WorldOrderedRandomSource` orders incarnation
+  identifiers by giving every 16-byte draw the world's counter, so it also answers 16-byte draws that are not
+  incarnations (the product's password salt is one), and those advance the shared counter in one world only.
+  Harmless today: only relative order is kept, within a world, and the worlds are paired by names, never by
+  the counter's values; a password hash, its salt with it, is each implementation's encoding and is not compared
+  (E7). It would matter if a 16-byte draw that is not an
+  incarnation came to be compared across the worlds, or ordered against one.
+
+**V8: the budget.** With V1 to V3 the fixture took 273 s alone (18 seeds, 26 histories), over the target of 270 s. The
+criteria of round seventeen were applied: a seed may leave if it is the first finder of no seeded fault and every
+floor it alone held is held by a short history. The faults run below names the first finders among the core: 148,
+135, 110, 31, 79, 20, 50, 56, 132, 16 and 66; the others are 26, 150, 136, 72, 124, 107 and 63. A scratch test
+listed what each seed alone holds: 135 holds nothing alone but finds I and I2; of the seven that find nothing, 72
+(about 7 s) alone held one floor, `Refusal ReadOnly/Stopped` (17 against 15, 3 from 72), which a write at a stopped
+instance reaches; 136 alone holds `Restore Adopted refused Invalid`, which no short history reaches; the others
+hold two or more. **72 left**, and `floors17` gained three steps (B stopped, two labels written there and refused
+`ReadOnly Stopped`), which hold that floor (16 now). The fixture then took **257 s alone** (17 seeds, 26
+histories); the whole fuzzing project 271 s, the fixture sharing the machine with the plant and instrument tests.
+The restore histories were not also run under the other incarnation order: the budget does not allow it.
+Possibly under load.
+
+**Run after all of the above, nothing excused:** the build with warnings as errors (no warning); the fuzzing project, 115
+tests, 271 s; the core tests, 182.
+
+**Surveys** of seeds 1 to 150 (survey mode, nothing excused), the first under falling identifiers on a share of
+histories:
+
+| Survey | Weights | Clean | Compared to the end | Time | Excluded |
+|--------|---------|------:|--------------------:|-----:|----------|
+| c | the default, with the shapes | 150 | 150 | 2127 s | F63 9 |
+| e | no shapes | 150 | 150 | 1451 s | F63 9, F73 2 |
+| n | round nine's generator | 150 | 150 | 2313 s | F63 12, F73 3 |
+
+No survey left out a pair of sites for skew, and none reached a P-8 tie.
+
+**Seeded faults** (`run-seeded-faults.ps1 -Limit 900`, nothing excused, `-Out` outside every checkout; the 18
+core seeds and 3 extended seeds before 72 and 3 left, then the 26 histories): the baseline found nothing (47
+runs, 322 s); **all 35 found, each by the comparison or check its line names; the script exits zero.** The 28
+of before are found where round seventeen's run found them: T, T2, R, K, X3, OF3, OF5 and OF6 at 148; I and I2
+at 135; P, P2 and G at 110; D and C3 at 31; X at 79; R2 at 20; K2 at 56; G2 at 50; OF1 at 132; OF4 and OF9 at
+16; OF8 at 66; D2 at `x7b`; C1 at extended seed 22; G3 at extended seed 198; OF2b at `of2b`; OF7b by the race of
+`x7`. Neither 72 nor 3 was the first finder of any, so their leaving changes no fault's finder. The new seven are
+in the tables of V1 and V2. The slowest: PF2b 265 s, PF5 264 s, PF4 256 s, PF1 255 s, MA 250 s.
+
+**Floors:** every counter reaches its floor over the 17 seeds and 26 histories, and every exclusion is at or
+under its ceiling. At their floor exactly (above 1): `Alert GenerationOutputDiffers` 5, `Exchange Unreachable`
+20, `G-7 queued for local embedding` 2, `Refusal Purged` 7, `Restore OpenDegraded` 2, `Restore mode rejoining,
+through, replacing` 4, `X-2 local write refused as purged` 7, `X-3 retention purged` 4.
+
+**The fixed set as it stands.** Core seeds (17): 148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 124, 132,
+107, 63, 16. Extended (the faults script only): 22, 198. Fixed histories (26), run by the suite and by the faults
+script after the extended seeds: `of2b`, `x7`, `x7b`, `t5-unstampable`, `t5-osflag`, `t5-peer-osflag`,
+`l62-probe`, `e31`, `n61`, `d4-stub`, `g8-chunks`, `floors17`, `awaiting-invalid-peer`, `empty-update-peer`,
+`empty-update-nopeer`, `nopeer-label`, `credential-update`, `relation-absent-row`, `nopeer-expunge-first`,
+`nopeer-adoption-first`, `completion`, `completion-nopeer`, `awaiting-invalid-nopeer`, `x4-one-ms`,
+`x7-classes`, `d1-second-writes`.
+
+**Not reached** (of what the reviewer listed, and still not reached here): the M27 reversal; byte-order
+comparator mutants on incarnation and stream order (I-7); the whole fixed set run with the shipped identifier
+source (V1 runs both orders of the ordered source instead); the extended seeds under the reviewer's own mutants
+(the faults run includes them, stopping at each fault's first finder). The P-3 and N-1 tie mutants are now run,
+not inferred (V1), and each hand-built history's situation is asserted as a fact in both worlds (V3).
 
 ## Round seventeen
 
@@ -657,7 +830,7 @@ floors are listed under "Coverage counters".
 **Seeded faults** (`run-seeded-faults.ps1 -Limit 900`, nothing excused): the baseline found nothing (43
 histories, 313 s); **all 28 found, each by the comparison or check its line names**, the same seeds as
 round sixteen's run: T, T2, R, K, X3, OF3, OF5 and OF6 at 148; I and I2 at 135; P, P2 and G at 110; D and
-C3 at 31; X at 79; R2 at 20; K2 at 56; G2 at 50; OF1 at 132; OF4 and OF9 at 16; OF8 at 66; D2 at 77; C1
+C3 at 31; X at 79; R2 at 20; K2 at 56; G2 at 50; OF1 at 132; OF4 and OF9 at 16; OF8 at 66; D2 at the fixed history `x7b` (the 24th history of the run; corrected by ruling V4 of the second review, which read this as a seed); C1
 at extended seed 22; G3 at extended seed 198; OF2b at its fixed history; OF7b by the race of `x7`. R is
 found by the product's own check, as its line names; C1 by the incremental comparison alone, C3 by the
 site comparison alone. The slowest: D2 216 s, OF2b 215 s, OF7b 215 s, G3 204 s.
@@ -672,9 +845,12 @@ purged` 7, `X-3 retention purged` 4.
 assignment or a role (drawn, seeds 1 to 150, in each of the three surveys). The second writes it does
 draw are few: survey c, a project's policy in 3 seeds, an access restriction in 1, a policy entry in 2,
 an access entry in 1; survey e, 5, 1, 6 and none; survey n, 1, 2, 4 and none. D-1's rule for an update
-(it lists nothing the row's creation listed) is held for those rows only by the fixed histories
-`credential-update` and `relation-absent-row` and by the shapes `c-relations` and `d-absent-row`, not by
-the surveys or the long run. Nor do the surveys draw the shapes of T-5 at a site with no peer (a forgery
+(it lists nothing the row's creation listed) was held, when this was written, only for a credential and
+a project membership, by the fixed histories `credential-update` and `relation-absent-row`; `c-relations`, the
+one shape with the other rows, was never a fixed history nor committed (corrected by ruling V2 of the second
+review, which found the sentence overstated). Since that review the fixed history `d1-second-writes` holds it
+for a label assignment, a role assignment, a group membership, a project's policy and a profile's access, with
+PF5 beside it. The surveys and the long run do not reach it. Nor do the surveys draw the shapes of T-5 at a site with no peer (a forgery
 at the largest counter, a reboot and the clock past the forged stamp); those are held by the fixed
 histories named for them.
 
