@@ -307,6 +307,9 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds and histories (round seventeen):** the 18 core seeds and 15 fixed histories took 252 s
+  in the suite's fixture (the seeds 211 s, the histories 41 s), possibly under some load; with 20 seeds
+  and nine histories they had taken 279 s and 292 s. The budget is 300 s alone.
 - **Fixed seeds (round fourteen):** the 20 core seeds took 237 s in the suite's test and 252 s alone with
   the machine busy; the faults script's baseline over core and extended, 261 s to 280 s. The budget is
   300 s alone.
@@ -452,6 +455,94 @@ replacing`, 19 s, and 148 is also the finder of eight seeded faults; 21 `G-8 chu
 and 56 are the finders of R2 and K2.
 
 The surveys, faults and floors were not run: two shapes differ.
+
+### Round seventeen, against the model's fixes M28 and M29
+
+Decision 68 rules both `empty-update` differences for the product: in a write, a time is accepted only
+where the write commits a change, and a site with no peer whose acceptance is owed writes its event in
+the first write it can stamp even where that write would change nothing else. The model changed (M28: a
+write that commits no change puts its clock acceptance back; M29: a no-peer site whose acceptance is
+owed and whose flag is clear writes the event as the only change of an otherwise empty write). The
+product did not change. Timings possibly under load.
+
+**Checked:** the build with warnings as errors (no warning); the core tests (182); the fuzzing suite
+(69, 294 s). **Replayed, each clean and compared to its end:** `empty-update-peer`,
+`empty-update-nopeer`, `empty-update-nopeer-flag`, `awaiting-invalid-peer`, `awaiting-invalid-nopeer`.
+
+**The fixed set.** Seeds 21 and 125 left the core: neither is the first finder of a seeded fault, and
+each alone held one counter whose floor is 1. Two short fixed histories hold those now: `d4-stub` (a
+page at A, a generation and an embedding set for it, the page expunged before B has any of it; B
+receives the set's change as a stub; 0.9 s in the fixture) and `g8-chunks` (a generation at A, settled;
+a newer revision; the chunks collected at A after 91 days; the revision expunged, so the older is
+current again; A derives the generation again with other text, stores nothing and obtains the recorded
+chunks from B; 1.3 s). Taking the two seeds out also put seven floors above 1 below their floor (`Alert
+GenerationOutputDiffers` 2 of 5, `D-7 Merged` 9 of 10, `G-7 queued for local embedding` 1 of 2, `Mode
+OpenDegraded` 5 of 14, `Restore OpenDegraded` 1 of 2, `Restore mode rejoining, through, replacing` 3 of
+4, `X-3 retention purged` 3 of 4); a third history, `floors17` (40 steps, 4.2 s), gives them back: one
+generation published at both sites with differing text; another superseded after B embedded it, so B
+embeds locally after the grace period; one page expunged at both; one deleted and purged by retention
+after 91 days; A restored rejoining with B out of reach, opened degraded, and written at while
+degraded. Every floor holds over the 18 seeds and 15 histories. 148, `n61` and `e31` are unchanged.
+
+**Fixed histories added** (their time in the fixture): `awaiting-invalid-peer` (1.2 s),
+`empty-update-peer` (1.1 s), `empty-update-nopeer` (1.3 s). The fixture took 252 s, from 279 s.
+
+**Empty writes, ruled by decision 68.** At the `empty-update-peer` site (peer out of reach, time
+awaiting, flag set, the writes, flag cleared, an ordinary write), with each world's last corroboration
+read after every step:
+
+- an update of a page, of a document and of a principal that sets no field; a credential and a project's
+  policy set with no field; the creation of a label that is there, of a chunking configuration and of
+  an embedding space that are there; the publication of a generation already published with the same
+  text: each commits nothing and accepts nothing, in both worlds, and the ordinary write after the flag
+  is cleared is refused `ClockUncorroborated` in both. Both follow the sentence.
+- a credential's `IsEnabled` set to what it is, a project's policy set to what it is, a model profile's
+  access set to what it is, and a second local user of a name already used: each commits a change in
+  both worlds (a register written again, or a new row), so each accepts the time on the flag in both.
+  They are not empty writes in either world.
+
+At the `empty-update-nopeer` site (no peer, its acceptance owed after a forgery at the largest counter
+and a reboot, the clock past the forged stamp, the flag never set):
+
+- an update of a page that sets no field, and a project's policy set with no field (`nopeer-policy2`):
+  both worlds commit the event `ClockAcceptedWithoutPeer` as the only change and accept the time there.
+  Both follow the sentence.
+- **the creation of a label that is there** (`nopeer-label`) and **the publication of a generation
+  already published** (`nopeer-gen`): **the product commits nothing and accepts nothing**, and writes
+  the event first in the next write; **the model commits the event alone and accepts the time there**.
+  **Differs; the model follows the sentence.** The product's label and generation writes decide whether
+  to commit on what they wrote themselves (`CreateLabelWrite` commits only where the label was absent,
+  `PublishGenerationWrite` only where it stored something), not on what the transaction logged, so the
+  acceptance's event, logged by the stamped writer, is rolled back with them; the other writes commit
+  where the transaction logged anything.
+
+**Found beside:** an update of a local credential's registers (`cred-same`, `cred-other`: a local user,
+its password set, then `IsEnabled` set) is logged by the product with no dependencies and by the model
+with the principal as a dependency; the two differ at the next convergence. The credential's creation
+lists the principal in both. D-1: the row an update changes is required without being listed, and the
+list holds the entities it names and no others. The generator draws `SetCredential` in 7 of seeds 1 to
+150 and never a second one on the same local user, so no survey reached it. Not judged here.
+
+**One shape not ruled**, both worlds side by side, judged by nothing: the opening of a restore at an
+instance that rebooted after its adoption (the restore stopped before its replay, 300 s, the peer out of
+reach, a reboot, a write refused for maintenance, the flag set, the completion, the flag cleared, an
+ordinary write). No opening wrote anything in either world.
+
+- **opened isolated** (`isolated`): neither world keeps an acceptance from the opening; with the flag
+  cleared both are `ClockUncorroborated` and refuse the ordinary write. Agrees.
+- **a completion that opens** (`completion`, the restore rejoining) and **one that opens degraded**
+  (`degraded`, the peer out of reach at the restore, the operator's acknowledgement given): **the model
+  keeps an acceptance from the opening** (its last corroboration becomes 00:05:01 there) and commits the
+  ordinary write; **the product keeps none**, is `ClockUncorroborated` once the flag is cleared and
+  refuses the write. Differs at the opening.
+- **in a world with no peer** (`completion-nopeer`, `isolated-nopeer`): the worlds differ already at the
+  reboot of the instance in maintenance: the model accepts the time there with the event
+  `ClockAcceptedWithoutPeer`, the product writes nothing and accepts nothing until the ordinary write
+  after the opening, which commits the event first, then the label. Neither keeps anything from the
+  opening itself.
+
+The surveys and the seeded faults were not run: two empty writes differ. The floors were checked with
+the fixed set above.
 
 ## Round sixteen
 
@@ -1939,8 +2030,8 @@ Which fixed seed holds what among the 20 (round fourteen; chosen from the clean 
 - 107: D-4 Rejected(CoordinatesReused)
 - 63: D-7 Superseded (from the buffer)
 - 16: D-7 Rejected(Fault) (from the buffer)
-- 21: G-8 chunk set obtained
-- 125: D-4 stub
+- 21: G-8 chunk set obtained (left the core in round seventeen; now held by the fixed history `g8-chunks`)
+- 125: D-4 stub (left the core in round seventeen; now held by the fixed history `d4-stub`)
 
 
 Which fixed seed holds what (round twelve; the core set of the suite, chosen from the 124 histories of
