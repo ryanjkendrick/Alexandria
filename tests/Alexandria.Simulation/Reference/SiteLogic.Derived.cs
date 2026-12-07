@@ -668,7 +668,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
     {
-        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r, BufferOrder).ToList();
+        // D-5, D-9: a set that a build which cannot read it has judged again waits as unknown, and is judged again only by a build that reads it, in an exchange.
+        var waiting = Store.Records.Where(r => r.Awaiting && !Recomputation.IsUnknown(r, Build)).OrderBy(r => r, BufferOrder).ToList();
         if (waiting.Count == 0)
         {
             return;
