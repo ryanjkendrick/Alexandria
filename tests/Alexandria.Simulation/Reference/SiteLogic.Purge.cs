@@ -523,9 +523,9 @@ internal sealed partial class SiteLogic
             }
 
             var tx = Begin(write.Actor);
-            if (PurgeEntity(tx, current, currentSet, next, PurgeReason.Expunge, write.Reason) is { } change)
+            if (PurgeEntity(tx, current, currentSet, next, PurgeReason.Expunge, write.Reason) is not null)
             {
-                state.Changes.Add(change);
+                state.Changes.AddRange(tx.Changes); // round seventeen (M34): every change the step logged, in order, an acceptance's event before the purge included.
                 state.Purged.Add(next);
                 state.Last = tx.Hlc;
                 if (next == target)
