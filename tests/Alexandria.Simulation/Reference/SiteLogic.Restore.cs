@@ -580,6 +580,11 @@ internal sealed partial class SiteLogic
             Store.PendingAdoption = null;
             if (pending.Restore is { Rejoin: false })
             {
+                // Decision 66 (round seventeen, M35): an adoption attempted again is the adoption it would have been. An isolated restore asks its peer for no mark and
+                // captures none (I-6, I-7), as at its first attempt.
+                Store.HighWaterMark.Clear();
+                Store.HwmUnknown = false;
+                Store.IsolatedRestore = true;
                 Store.Mode = SiteMode.OpenIsolated;
                 Store.RestoreStep = RestoreStep.OpenIsolated;
                 return Report(RestoreStep.OpenIsolated);
