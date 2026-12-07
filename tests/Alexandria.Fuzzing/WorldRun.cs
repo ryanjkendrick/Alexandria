@@ -81,7 +81,7 @@ public sealed class WorldRun : IAsyncDisposable
         var a = new SiteSpec("A") { Id = history.LowerSiteIsA ? low : high };
         var b = new SiteSpec("B") { Id = history.LowerSiteIsA ? high : low };
         return new WorldSpec(new ValueList<SiteSpec>([a, b])) { Seed = history.Seed, RegisterPeers = !history.Unregistered, OrderedIdentifiers = true,
-            OrderedIncarnationsFall = IncarnationsFall(history.Seed) };
+            OrderedIncarnationsFall = IncarnationsFall(history.Seed), OrderedIdentifiersFall = IdentifiersFall(history) };
     }
 
     /// <summary>
@@ -89,6 +89,16 @@ public sealed class WorldRun : IAsyncDisposable
     /// both worlds, so that over the seeds both orders are run.
     /// </summary>
     public static bool IncarnationsFall(ulong seed) => (new SeededRandom(SeededRandom.Derive(seed, "incarnation order")).NextUInt64() & 1) == 1;
+
+    /// <summary>
+    /// Ruling V1 of the second review: whether a history's identifiers of one millisecond sort falling as they are
+    /// minted, drawn from its seed apart from <see cref="IncarnationsFall"/>, the same in both worlds, so that over the
+    /// seeds both orders are run. The generator's draws do not read it.
+    /// </summary>
+    public static bool IdentifiersFall(ulong seed) => (new SeededRandom(SeededRandom.Derive(seed, "identifier order")).NextUInt64() & 1) == 1;
+
+    /// <summary>A hand-built history may name its identifier order; otherwise it is drawn from the seed.</summary>
+    public static bool IdentifiersFall(History history) => history.IdentifiersFall ?? IdentifiersFall(history.Seed);
 
     public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null)
     {

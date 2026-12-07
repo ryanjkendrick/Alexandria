@@ -289,7 +289,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             instance.Clock,
             instance.Clock,
             Spec.OrderedIdentifiers
-                ? new WorldOrderedIdentifierSource(instance.Clock.WallClock, random, _identifierCounter)
+                ? new WorldOrderedIdentifierSource(instance.Clock.WallClock, random, _identifierCounter, Spec.OrderedIdentifiersFall)
                 : new Version7IdentifierSource(instance.Clock.WallClock, random),
             random);
         var context = new SiteHostContext(

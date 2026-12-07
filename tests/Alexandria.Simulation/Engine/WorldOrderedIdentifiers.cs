@@ -19,15 +19,21 @@ public sealed class WorldIdentifierCounter
 /// (round fifteen of the fuzzer, ruling F1): the instance's wall clock in milliseconds, as
 /// <see cref="Version7IdentifierSource"/> takes it; then the world's counter in the 12 bits of <c>rand_a</c> and
 /// the first 30 bits of <c>rand_b</c>; then 32 random bits from the instance's source. Still a valid version 7
-/// (RFC 9562, method 2 of its section 6.2: a counter after the timestamp).
+/// (RFC 9562, method 2 of its section 6.2: a counter after the timestamp). Where <c>falling</c> is set (ruling V1 of
+/// the fuzzer's second review, <see cref="WorldSpec.OrderedIdentifiersFall"/>) the 42 bits hold the counter's
+/// complement instead, so identifiers of one millisecond order falling as they were minted: the later sorts lower,
+/// as the shipped source's random bits may make it. Identifiers of different milliseconds still order by the clock.
 /// </summary>
 public sealed class WorldOrderedIdentifierSource : IIdentifierSource
 {
+    private const ulong CounterMask = (1UL << 42) - 1;
+
     private readonly TimeProvider _wallClock;
     private readonly IRandomSource _random;
     private readonly WorldIdentifierCounter _counter;
+    private readonly bool _falling;
 
-    public WorldOrderedIdentifierSource(TimeProvider wallClock, IRandomSource random, WorldIdentifierCounter counter)
+    public WorldOrderedIdentifierSource(TimeProvider wallClock, IRandomSource random, WorldIdentifierCounter counter, bool falling = false)
     {
         ArgumentNullException.ThrowIfNull(wallClock);
         ArgumentNullException.ThrowIfNull(random);
@@ -35,6 +41,7 @@ public sealed class WorldOrderedIdentifierSource : IIdentifierSource
         _wallClock = wallClock;
         _random = random;
         _counter = counter;
+        _falling = falling;
     }
 
     public Guid NewVersion7()
@@ -49,6 +56,11 @@ public sealed class WorldOrderedIdentifierSource : IIdentifierSource
         if (count >= 1UL << 42)
         {
             throw new InvalidOperationException("The world's identifier counter has run out.");
+        }
+
+        if (_falling)
+        {
+            count = CounterMask - count;
         }
 
         Span<byte> bytes = stackalloc byte[16];

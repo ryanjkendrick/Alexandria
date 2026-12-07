@@ -105,6 +105,16 @@ public sealed record WorldSpec(ValueList<SiteSpec> Sites)
     /// </summary>
     public bool OrderedIncarnationsFall { get; init; }
 
+    /// <summary>
+    /// Read only where <see cref="OrderedIdentifiers"/> is on: whether version 7 identifiers minted within one
+    /// millisecond order falling as they are minted, so that the later sorts lower, rather than rising
+    /// (<see cref="Engine.WorldOrderedIdentifierSource"/>, ruling V1 of the fuzzer's second review). The shipped source
+    /// orders such identifiers by random bits, so either order occurs in production; with this off, a product that keeps
+    /// insertion order where a rule asks for identifier order would agree with the model in every history. The fuzzer
+    /// draws it from the world's seed, the same in both worlds and apart from <see cref="OrderedIncarnationsFall"/>.
+    /// </summary>
+    public bool OrderedIdentifiersFall { get; init; }
+
     /// <summary>Two sites named A and B, peers of each other, connected.</summary>
     public static WorldSpec TwoSites { get; } = new(new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B")]));
 }

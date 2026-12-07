@@ -81,6 +81,73 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Ruling V1 of the second review: with the option to fall, identifiers minted in one millisecond by two instances
+    /// order falling as they were minted, each still a valid version 7, and identifiers of a later millisecond still
+    /// sort higher than those of an earlier one.
+    /// </summary>
+    [Fact]
+    public void Identifiers_of_one_millisecond_fall_as_minted_where_the_world_says_so()
+    {
+        var clock = new FixedClock(new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero));
+        var counter = new Simulation.Engine.WorldIdentifierCounter();
+        var a = new Simulation.Engine.WorldOrderedIdentifierSource(clock, new Simulation.Engine.SeededRandom(1), counter, falling: true);
+        var b = new Simulation.Engine.WorldOrderedIdentifierSource(clock, new Simulation.Engine.SeededRandom(2), counter, falling: true);
+        var ordinal = Comparer<Guid>.Create((x, y) => string.CompareOrdinal(x.ToString("D"), y.ToString("D")));
+        var minted = Enumerable.Range(0, 64).Select(i => (i % 3 == 0 ? b : a).NewVersion7()).ToList();
+        Assert.Equal(minted, minted.OrderDescending(ordinal));
+        Assert.All(minted, g => Assert.Equal(7, g.Version));
+        Assert.All(minted, g => Assert.Equal(0b10, g.Variant >> 2));
+        Assert.All(minted, g => Assert.StartsWith("019b76da-a800-", g.ToString("D"), StringComparison.Ordinal));
+
+        var laterClock = new FixedClock(new DateTimeOffset(2026, 1, 1, 0, 0, 0, 1, TimeSpan.Zero));
+        var later = new Simulation.Engine.WorldOrderedIdentifierSource(laterClock, new Simulation.Engine.SeededRandom(3), counter, falling: true).NewVersion7();
+        Assert.True(minted.All(g => ordinal.Compare(g, later) < 0), "an identifier of a later millisecond sorts higher");
+        output.WriteLine(minted[0].ToString("D") + " .. " + minted[^1].ToString("D") + ", then " + later.ToString("D"));
+    }
+
+    /// <summary>
+    /// Ruling V1 of the second review: the identifier order is drawn from the seed apart from the incarnation order, so
+    /// all four pairings occur among seeds 1 to 64; a history that names its order is run so, whatever its seed; and the
+    /// world's spec carries it.
+    /// </summary>
+    [Fact]
+    public void The_identifier_order_is_drawn_from_the_seed_apart_from_the_incarnation_order()
+    {
+        var pairs = Enumerable.Range(1, 64).Select(s => (WorldRun.IncarnationsFall((ulong)s), WorldRun.IdentifiersFall((ulong)s))).Distinct().Count();
+        Assert.Equal(4, pairs);
+        var history = new History(1UL, true, []);
+        Assert.Equal(WorldRun.IdentifiersFall(1UL), WorldRun.SpecFor(history).OrderedIdentifiersFall);
+        Assert.True(WorldRun.SpecFor(history with { IdentifiersFall = true }).OrderedIdentifiersFall);
+        Assert.False(WorldRun.SpecFor(history with { IdentifiersFall = false }).OrderedIdentifiersFall);
+        Assert.Null(History.FromJson(history.ToJson()).IdentifiersFall);
+        Assert.True(History.FromJson((history with { IdentifiersFall = true }).ToJson()).IdentifiersFall);
+    }
+
+    /// <summary>
+    /// Ruling V1 of the second review: among the core seeds, and among the fixed histories built by hand, identifiers of
+    /// one millisecond rise in some runs and fall in others. Prints which run has which (both orders, identifiers then
+    /// incarnations), for the write-up.
+    /// </summary>
+    [Fact]
+    public void The_fixed_seeds_and_the_fixed_histories_run_both_identifier_orders()
+    {
+        static string Order(bool falls) => falls ? "falling" : "rising";
+        var seeds = FixedSeedRuns.Seeds.Concat(FixedSeedRuns.ExtendedSeeds)
+            .Select(s => (Name: "seed " + s.ToString(CultureInfo.InvariantCulture), Core: FixedSeedRuns.Seeds.Contains(s), Identifiers: WorldRun.IdentifiersFall(s), Incarnations: WorldRun.IncarnationsFall(s)))
+            .ToList();
+        var histories = FixedSeedRuns.Histories
+            .Select(h => (Name: h.Name, Core: true, Identifiers: WorldRun.IdentifiersFall(h.History), Incarnations: WorldRun.IncarnationsFall(h.History.Seed)))
+            .ToList();
+        foreach (var run in seeds.Concat(histories))
+        {
+            output.WriteLine($"{run.Name}: identifiers {Order(run.Identifiers)}, incarnations {Order(run.Incarnations)}");
+        }
+
+        Assert.Equal(2, seeds.Where(s => s.Core).Select(s => s.Identifiers).Distinct().Count());
+        Assert.Equal(2, histories.Select(h => h.Identifiers).Distinct().Count());
+    }
+
+    /// <summary>
     /// Round fifteen (ruling F5): the assumption the ordered incarnations rest on, held for both hosts. Each world's
     /// sites initialise, then B is backed up and restored isolated beside, so B#2 adopts an incarnation after B#1's: the
     /// two order as the seed's option says, rising or falling, in the product's world and in the model's, and each

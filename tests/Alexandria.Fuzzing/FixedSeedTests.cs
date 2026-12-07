@@ -106,7 +106,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>nopeer-adoption-first</c> (T-5, I-6): the no-peer site's backup after the forgery restored isolated,
     /// its adoption refused for the counter; a reboot; the completion adopts at a second attempt and leaves no
     /// high-water mark.</item>
+    /// <item><c>awaiting-invalid-nopeer</c> (T-5, decision 67; ruling V3 of the second review): at the no-peer site whose
+    /// acceptance is owed, the flag set, a write refused by its own validation accepts no time; the next write writes
+    /// the acceptance's event first.</item>
+    /// <item><c>x4-one-ms</c> (X-4; ruling V1): three pages and two documents of a project created in one millisecond,
+    /// then the project expunged, with identifiers falling as minted, so that the order of identifiers X-4 asks for is
+    /// the reverse of the order the rows were inserted in.</item>
+    /// <item><c>x7-classes</c> (X-7, decision 62; ruling V2): an expunge naming a page before a revision of another page;
+    /// the revision's class is purged first.</item>
+    /// <item><c>d1-second-writes</c> (D-1, decision 69; ruling V2): a label assignment, a role assignment and a group
+    /// membership created at A, settled, and written again at B; a project's policy and a profile's access
+    /// restriction each written twice. Each later write lists nothing its row's creation listed.</item>
     /// </list>
+    /// Identifier order (ruling V1): a history draws it from its seed unless it names it. <c>x4-one-ms</c> names falling;
+    /// <c>x7</c> and <c>x7b</c> name rising, the order under which they were found to catch OF7b and D2; every other
+    /// history's seed draws falling.
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
     [
@@ -130,7 +144,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new TakeBackupStep(42, "A", "b42"),
             new RestoreBackupStep(43, "b42", true, false, false, true, null),
             new RaceStep(47, new PullStep(45, "A#1", "B", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(46, "A#1", ["p37"]), 2, 154L),
-        ])),
+        ]) { IdentifiersFall = false }),
         ("x7b", new History(77UL, true,
         [
             new CreateProjectStep(34, "B", "p34", "ops-2"),
@@ -141,7 +155,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(40, "b39", true, false, false, true, null),
             new PullStep(41, "A", "B", "Everything", [], 0, 0L, null, false, null),
             new RaceStep(44, new PullStep(42, "B#1", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(43, "B#1", ["p34"]), 1, 457L),
-        ])),
+        ]) { IdentifiersFall = false }),
         ("t5-unstampable", new History(1UL, true,
         [
             new ClockChangeStep(1, null, "Elapse", 1, false, 0),
@@ -529,7 +543,184 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ]) { Unregistered = true }),
         ("completion", new History(1UL, true, CompletionAfterReboot()) { Unregistered = false }),
         ("completion-nopeer", new History(1UL, true, CompletionAfterReboot()) { Unregistered = true }),
+        ("awaiting-invalid-nopeer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new ClockChangeStep(13, "A", "OsFlag", 0, true, 0),
+            new CreateProjectStep(14, "A", "p14", "Not a key!"),
+            new ClockChangeStep(15, "A", "OsFlag", 0, false, 0),
+            new CreateLabelStep(16, "A", "l16", "an ordinary write"),
+            new ConvergeStep(17),
+        ]) { Unregistered = true }),
+        ("x4-one-ms", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "text 5"),
+            new CreateDocumentStep(6, "A", "d6", "v6", "p2", "bytes 6"),
+            new CreateDocumentStep(7, "A", "d7", "v7", "p2", "bytes 7"),
+            new ExpungeStep(8, "A", ["p2"]),
+            new ConvergeStep(9),
+        ]) { IdentifiersFall = true }),
+        ("x7-classes", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new AddRevisionStep(5, "A", "r5", "g4", "r4", [], true, "second"),
+            new SettleStep(6, 20),
+            new ExpungeStep(7, "A", ["g3", "r5"]),
+            new ConvergeStep(8),
+        ])),
+        ("d1-second-writes", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreateLabelStep(4, "A", "l4", "topic"),
+            new SetMemberStep(5, "A", "m5", "LabelAssignment", "l4", "g3", null, true, null),
+            new CreatePrincipalStep(6, "A", "u6", "LocalUser", "Sam", null),
+            new SetMemberStep(7, "A", "m7", "RoleAssignment", "u6", null, null, false, SystemRole.ProjectCreator),
+            new CreatePrincipalStep(8, "A", "k8", "LocalGroup", "Readers", null),
+            new SetMemberStep(9, "A", "m9", "LocalGroupMembership", "k8", "u6", null, true, null),
+            new SetProjectPolicyStep(10, "A", "p2", true, null),
+            new CreateEmbeddingSpaceStep(11, "A", "s11", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(12, "A", "f12", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s11"),
+            new SetProfileAccessStep(13, "A", "f12", true),
+            new SettleStep(14, 20),
+            new SetMemberStep(15, "B", "m15", "LabelAssignment", "l4", "g3", null, false, null),
+            new SetMemberStep(16, "B", "m16", "RoleAssignment", "u6", null, null, true, SystemRole.ProjectCreator),
+            new SetMemberStep(17, "B", "m17", "LocalGroupMembership", "k8", "u6", null, false, null),
+            new SetProjectPolicyStep(18, "B", "p2", false, null),
+            new SetProfileAccessStep(19, "B", "f12", false),
+            new SettleStep(20, 20),
+            new ConvergeStep(21),
+        ])),
     ];
+
+    /// <summary>
+    /// Ruling V3 of the second review: what each fixed history must show besides finding nothing. The steps it performed
+    /// and skipped, exactly; for a history built for a counter, that counter reached; and for a history built by hand in
+    /// rounds fifteen to seventeen (and after), each world's fact at the step it was built for (<see cref="Facts"/>),
+    /// the same text in both. A change to guards or to a step's meaning that turned the key step into one skipped or
+    /// refused in both worlds then fails the history rather than leaving it a sole holder of nothing.
+    /// </summary>
+    public sealed record Expectation(int Performed, int Skipped)
+    {
+        public string[] Counters { get; init; } = [];
+
+        public (int Step, Func<WorldRun, StepResult, Task<string>> Fact, string Wanted)[] Facts { get; init; } = [];
+    }
+
+    public static readonly Dictionary<string, Expectation> Expected = new(StringComparer.Ordinal)
+    {
+        ["of2b"] = new(8, 0) { Facts = [(9, Fuzzing.Facts.Outcome("A"), "job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")] },
+        ["x7"] = new(7, 0) { Counters = ["X-7 expunge stopped part-way kept its purges"] },
+        ["x7b"] = new(8, 0) { Counters = ["X-7 expunge stopped part-way kept its purges"] },
+        ["t5-unstampable"] = new(13, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/LogicalCounterExhausted, nothing logged"),
+                (13, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+        },
+        ["t5-osflag"] = new(16, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/LogicalCounterExhausted, nothing logged"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed: Label Create; corroborated 00:06:01, read-only no")],
+        },
+        ["t5-peer-osflag"] = new(18, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/LogicalCounterExhausted, nothing logged"),
+                (17, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["l62-probe"] = new(32, 10) { Facts = [(200, Fuzzing.Facts.Outcome("B"), "restore PrunedHistory")] },
+        ["e31"] = new(63, 0) { Counters = ["D-4 Superseded"] },
+        ["n61"] = new(62, 10) { Counters = ["D-7 Merged (from the buffer)"] },
+        ["d4-stub"] = new(12, 0) { Counters = ["D-4 stub"] },
+        ["g8-chunks"] = new(14, 0) { Counters = ["G-8 chunk set obtained"] },
+        ["floors17"] = new(40, 0)
+        {
+            Counters = ["Alert GenerationOutputDiffers", "D-7 Merged", "G-7 queued for local embedding", "Mode OpenDegraded", "Restore OpenDegraded",
+                "Restore mode rejoining, through, replacing", "X-3 retention purged"],
+        },
+        ["awaiting-invalid-peer"] = new(13, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "refused Invalid, nothing logged; corroborated 00:00:01, read-only no"),
+                (12, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["empty-update-peer"] = new(13, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed, nothing logged; corroborated 00:00:01, read-only no"),
+                (12, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["empty-update-nopeer"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed: ClockAcceptedWithoutPeer; corroborated 00:06:01, read-only no")],
+        },
+        ["nopeer-label"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed: ClockAcceptedWithoutPeer; corroborated 00:06:01, read-only no")],
+        },
+        ["credential-update"] = new(5, 0) { Facts = [(4, Fuzzing.Facts.Outcome("A"), "committed: LocalCredential Update")] },
+        ["relation-absent-row"] = new(14, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "pull Completed: ProjectMembership.SetMember buffered MissingDependencies; buffer ProjectMembership.SetMember MissingDependencies"),
+                (12, Fuzzing.Facts.Buffer("A"), "buffer empty")],
+        },
+        ["nopeer-expunge-first"] = new(16, 0) { Facts = [(13, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Page Purge, Expunge")] },
+        ["nopeer-adoption-first"] = new(18, 0)
+        {
+            Facts = [(18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")),
+                "restore OpenIsolated; mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams")],
+        },
+        ["completion"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 2 streams"),
+                (15, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["completion-nopeer"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 2 streams"),
+                (15, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+        },
+        ["awaiting-invalid-nopeer"] = new(17, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "refused Invalid, nothing logged; corroborated 00:05:01, read-only no"),
+                (16, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+        },
+        ["x4-one-ms"] = new(9, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4", "g5", "d6", "d7", "p2")),
+                "committed: Page Purge, Page Purge, Page Purge, Document Purge, Document Purge, Project Purge, Expunge; purged g5, g4, g3, d7, d6, p2")],
+        },
+        ["x7-classes"] = new(8, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4", "r5")),
+                "committed: PageRevision Purge, Page Purge, Expunge; purged r5, g3")],
+        },
+        ["d1-second-writes"] = new(21, 0)
+        {
+            Facts = [(15, Fuzzing.Facts.Outcome("B"), "committed: LabelAssignment SetMember"),
+                (16, Fuzzing.Facts.Outcome("B"), "committed: RoleAssignment SetMember, PermissionChanged"),
+                (17, Fuzzing.Facts.Outcome("B"), "committed: LocalGroupMembership SetMember, PermissionChanged"),
+                (18, Fuzzing.Facts.Outcome("B"), "committed: ProjectModelPolicy Update, PermissionChanged"),
+                (19, Fuzzing.Facts.Outcome("B"), "committed: ModelProfileAccess Update, PermissionChanged")],
+        },
+    };
 
     /// <summary>
     /// A restore rejoining, stopped before its replay; 300 s; the peer out of reach; a reboot; a write refused for
@@ -577,7 +768,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
 
         foreach (var (name, history) in Histories)
         {
-            var report = await Oracle.Run(history);
+            var watch = Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
+            var report = await Oracle.Run(history, new OracleOptions { Watch = watch });
             HistoryReports[name] = report;
             Coverage.Add(report.Coverage);
             ModelCoverage.Add(report.ModelCoverage);
@@ -616,6 +808,47 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         output.WriteLine(report.Summary());
         Assert.False(report.Failed, report.Summary());
         Assert.True(report.CrossStopped is null, $"the fixed history {name} compared product and model only until {report.CrossStopped}");
+    }
+
+    /// <summary>
+    /// Ruling V3 of the second review: each fixed history still reaches what it was built for: its steps performed and
+    /// skipped exactly, its counters reached, and at each watched step the same fact in both worlds as expected.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Histories))]
+    public void A_fixed_history_reaches_what_it_was_built_for(string name)
+    {
+        var report = runs.HistoryReports[name];
+        Assert.True(FixedSeedRuns.Expected.TryGetValue(name, out var expected), $"the fixed history {name} states nothing it reaches");
+        var facts = expected.Facts.Select(f => (f.Step, Wanted: f.Wanted, Got: report.Facts.GetValueOrDefault(f.Step) ?? [])).ToList();
+        foreach (var (step, wanted, got) in facts)
+        {
+            output.WriteLine($"step {step}: wanted {wanted}");
+            foreach (var line in got)
+            {
+                output.WriteLine($"  {line}");
+            }
+        }
+
+        Assert.Equal((expected.Performed, expected.Skipped), (report.StepsPerformed, report.StepsSkipped));
+        foreach (var counter in expected.Counters)
+        {
+            Assert.True(report.Coverage[counter] > 0, $"the fixed history {name} no longer reaches {counter}");
+        }
+
+        foreach (var (step, wanted, got) in facts)
+        {
+            Assert.Equal(["product: " + wanted, "model: " + wanted], got);
+        }
+    }
+
+    /// <summary>Ruling V3: every fixed history states what it reaches, and nothing is stated of a history not in the set.</summary>
+    [Fact]
+    public void Every_fixed_history_states_what_it_reaches()
+    {
+        Assert.Equal(FixedSeedRuns.Histories.Select(h => h.Name).Order(StringComparer.Ordinal), FixedSeedRuns.Expected.Keys.Order(StringComparer.Ordinal));
+        Assert.All(FixedSeedRuns.Histories.Where(h => h.Name != "e31"), h => Assert.True(
+            FixedSeedRuns.Expected[h.Name].Facts.Length > 0 || FixedSeedRuns.Expected[h.Name].Counters.Length > 0, $"{h.Name} asserts no fact of its situation"));
     }
 
     /// <summary>Deliverable 5: every counter is at or above its floor over the fixed seeds, counting only steps at which product and model were compared (R1).</summary>

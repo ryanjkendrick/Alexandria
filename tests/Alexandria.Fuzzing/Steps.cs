@@ -414,6 +414,13 @@ public sealed record History(ulong Seed, bool LowerSiteIsA, IReadOnlyList<Step> 
 {
     public bool Unregistered { get; init; }
 
+    /// <summary>
+    /// Whether identifiers of one millisecond sort falling as minted (<c>WorldSpec.OrderedIdentifiersFall</c>, ruling
+    /// V1 of the second review). Null, as every drawn history leaves it, draws it from the seed; a hand-built history
+    /// may name it, so that the fixed histories run both orders.
+    /// </summary>
+    public bool? IdentifiersFall { get; init; }
+
     private static readonly JsonSerializerOptions s_json = new()
     {
         WriteIndented = true,

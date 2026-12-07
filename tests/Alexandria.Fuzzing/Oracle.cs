@@ -74,6 +74,9 @@ public sealed class RunReport
 
     public int StepsSkipped { get; set; }
 
+    /// <summary>With <see cref="OracleOptions.Watch"/>: per watched step, each world's fact (ruling V3 of the second review).</summary>
+    public Dictionary<int, List<string>> Facts { get; } = [];
+
     /// <summary>The step after which product and model were no longer compared, and why (a race whose schedules differ, or a first disagreement).</summary>
     public string? CrossStopped { get; set; }
 
@@ -152,6 +155,14 @@ public sealed record OracleOptions
     /// run of the fuzzer.
     /// </summary>
     public Func<Implementation, ISimulation, ISimulation>? Plant { get; init; }
+
+    /// <summary>
+    /// Ruling V3 of the second review: after the step of each id here, each world's fact as the function reads it from
+    /// that world and the step's result, kept in <see cref="RunReport.Facts"/> as <c>product: ...</c> and
+    /// <c>model: ...</c>. Read by the fixed histories' assertions that each still reaches its situation; null in every
+    /// other run.
+    /// </summary>
+    public IReadOnlyDictionary<int, Func<WorldRun, StepResult, Task<string>>>? Watch { get; init; }
 }
 
 /// <summary>
@@ -486,6 +497,17 @@ public static partial class Oracle
             if (options.Trace)
             {
                 await TraceStep(step, p.Outcome, m?.Outcome);
+            }
+
+            if (options.Watch is { } watch && watch.TryGetValue(step.Id, out var fact))
+            {
+                // Ruling V3: what each world shows at the step a fixed history was built for.
+                var facts = report.Facts.TryGetValue(step.Id, out var held) ? held : report.Facts[step.Id] = [];
+                facts.Add("product: " + await fact(product, p));
+                if (model is not null)
+                {
+                    facts.Add("model: " + await fact(model, m!));
+                }
             }
 
             if (step is ConvergeStep)
