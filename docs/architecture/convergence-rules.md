@@ -157,7 +157,10 @@ write is judged as any write is, on what it finds then, so where the operating s
 clock synchronised then, the time is accepted on that report and no event is written. A write
 that is refused accepts no time, whatever it is refused for (the exhausted counter, or as invalid
 or forbidden), at a site with a peer as at one without, and whatever the flag reported when it was
-judged: a refused write changes nothing.
+judged: a refused write changes nothing. Nor does a write that changes nothing accept a time: in a
+write, a time is accepted only where the write commits a change. The event of an acceptance without
+a peer is itself a change, so a site with no peer writes it in the first write it can stamp even
+where that write would change nothing else, and accepts the time there.
 While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.

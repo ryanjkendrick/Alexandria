@@ -615,6 +615,23 @@ internal sealed class ReferenceStore
     };
 
     /// <summary>Replaces this store's content by another's: the commit of a transaction that worked on a copy.</summary>
+    /// <summary>
+    /// T-5, decision 68: puts back the clock's acceptance as <paramref name="other"/> holds it: whether a time awaits or an acceptance without a peer is owed, the time
+    /// accepted and the corroboration readings. For a write that commits no change, which accepts no time.
+    /// </summary>
+    public void TakeClockAcceptanceFrom(ReferenceStore other)
+    {
+        ArgumentNullException.ThrowIfNull(other);
+        Awaiting = other.Awaiting;
+        AcceptanceOwed = other.AcceptanceOwed;
+        AcceptedWall = other.AcceptedWall;
+        AcceptedBoot = other.AcceptedBoot;
+        AcceptedMono = other.AcceptedMono;
+        CorroboratedWall = other.CorroboratedWall;
+        CorroboratedSinceBoot = other.CorroboratedSinceBoot;
+        CorroboratedBoot = other.CorroboratedBoot;
+    }
+
     public void CopyFrom(ReferenceStore other)
     {
         ArgumentNullException.ThrowIfNull(other);
