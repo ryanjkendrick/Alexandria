@@ -303,8 +303,14 @@ adoption HLCs of another site's incarnations are not merged: another site's cloc
 only through changes that pass the skew check (T-4), or the merge would be an override nobody ran. A
 restore whose mark was pending because its peer was out of reach makes the same check when the peer
 answers, and adopts afresh where the peer holds an incarnation of the site with a higher adoption
-HLC. The peer answers at a completion or in an exchange, whichever comes first, whether or not the
-restore holds a row for it (K-4): the restore takes its mark there and does not wait for a pull. A
+HLC. The peer answers when an instance of it answers the call a completion makes, whether or not
+the restore holds a row for it (K-4) and whether or not that instance is the peer's current
+incarnation: whoever answers is a holder in reach (I-7), and the restore takes its mark from that
+answer and does not wait for a pull. An exchange gives no mark: what a pull brings while the mark is
+pending is applied, and the next completion still asks. A completion whose call is not answered
+leaves the mark pending, whatever an exchange has brought since. A restore that a pull has told,
+before a completion of its own is answered, that its incarnation is retired does not adopt afresh:
+it stays retired (I-8), and the remedy is another restore. A
 peer that refuses the request as not registered (K-4), or that a transport failure keeps out
 of reach, is one it cannot reach. A restore that cannot reach its peer opens degraded, and only on
 the operator's acknowledgement, because it may lack its own site's later writes, which the peer
@@ -1141,8 +1147,10 @@ minimum age (K-2) has passed since it last was either. Collection takes with a g
 the vectors still on them, each recorded as the reconciler's removals are (K-3): a vector without
 its chunk selects nothing. A generation whose output is empty is never collected: it has no chunk
 to remove, and a site that holds its empty chunk set goes on holding it, so nothing has to be got
-back for it under G-8. The `DerivationGeneration` row itself (identity, output hash, publisher) is
-kept until its source is purged, so G-3 and D-4 never lose their inputs. The convergence claim is
+back for it under G-8. A seeded site holds the empty chunk set of every generation its seed gives
+it whose output is empty, whether or not that generation is lexically active: a seed has no chunk
+to carry for one. The `DerivationGeneration` row itself (identity, output hash, publisher) is kept
+until its source is purged, so G-3 and D-4 never lose their inputs. The convergence claim is
 therefore over **selection**: for a source both sites hold as current, both select the same
 lexically active generation with the same output hash. It is not claimed that both sites retain the
 same chunks of superseded revisions. A source that becomes current again (X-6) without chunks gets
@@ -1328,8 +1336,8 @@ what the loaded rows themselves hold of a stream is its mark still (I-7), and is
 For the load that site is not a peer, since the loaded site will pull nothing from it and a mark
 taken from its answer could never be reached. A site so left with no peer restores as a site with no
 peer does. A site that holds no peer row at all is not so left: it asks the peer its restore was
-pointed at, and while that peer is out of reach its mark is pending (I-6). When that peer answers,
-at a completion or in an exchange, the restore takes its mark from the answer and goes on as any
+pointed at, and while that peer is out of reach its mark is pending (I-6). When that peer answers
+the call of a completion, the restore takes its mark from the answer and goes on as any
 restore does. Registering a peer makes it enabled. A site with no peer has no acknowledgement to
 wait for, and only the age conditions apply.
 
