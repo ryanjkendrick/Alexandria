@@ -184,8 +184,7 @@ internal sealed partial class SiteLogic
             return new JobReport(SiteJob.Retention) { PurgesIssued = new ValueList<EntityRef>(state.Issued) };
         }
 
-        var tx = new Transaction(this, Stamp(), JobsActor(rows));
-        PayAcceptanceOwed(tx); // T-5, decision 65.
+        var tx = new Transaction(this, Stamp(), JobsActor(rows)) { PaysAcceptance = true }; // T-5, decisions 65 and 66.
         PurgeEntity(tx, rows, set, entity, PurgeReason.Retention, null);
         AddAudit(tx, AuditClass.Administrative, AuditActions.RetentionPurge, entity);
         state.Issued.Add(entity);
