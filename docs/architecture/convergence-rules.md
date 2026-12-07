@@ -775,8 +775,10 @@ embedding set buffered under step 9 of D-4 (`AwaitingGeneration`) is
 never reported as lost history either: it ends under D-4's own re-judging. A change waiting for an
 entity named by a purge that waits in the buffer, as unknown or deferred for skew, is reported with
 that purge, after the same bound, and not as lost history: the purge settles it once it applies
-(D-2). That report has the shape of lost history's, one for each origin, with the purge beside the
-waiting changes. Its buffer reason stays the missing dependency; that it waits on such a purge is
+(D-2). Beside a purge buffered as unknown that report is one of its own, with the shape of lost
+history's, one for each origin, with the purge beside the waiting changes. Beside a purge deferred
+for skew it is that purge's own report of skew (T-4), which the waiting change joins at the bound,
+and no other report is made. Its buffer reason stays the missing dependency; that it waits on such a purge is
 worked out when it is reported, not stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
@@ -962,7 +964,8 @@ reaches it. A stub row is a replicated row, and travels in a seed as the purge s
 **X-7. Expunge is a purge issued at once.** A System Administrator, which is any principal holding
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
 revision, version, attachment or project without waiting for X-3, and a conversation under X-8. It
-is named by entity id, never by key, carries a reason and is audited.
+is named by entity id, never by key, carries a reason and is audited. A reason that is empty or
+blank is none: the expunge, or the request of X-8, is refused as invalid and keeps nothing.
 
 A revision, version or attachment whose page or document is already purged may still be expunged:
 its purge adds it to the purge set and removes nothing (X-6), and carries the stub fields that the
@@ -1019,10 +1022,12 @@ while the other deletes the conversation is removed at both, whichever arrives f
 write is refused under X-2, and applying the purge cancels any generation in flight for the
 conversation, so an answer that finishes afterwards stores nothing.
 
-A request for every conversation of a principal purges, one by one, those the site holds (X-4). One
-that arrives afterwards was not named, and stays. An administrator's request is an administrative
-audit event with an HLC, written **after** its purges, so that a conversation created at the
-issuing site while they ran is flagged and not missed. A conversation of that principal that is
+A request for every conversation of a principal purges, one by one, those the site holds (X-4),
+and looks again after each until it finds none, so that one created at the issuing site while the
+purges ran is purged with the rest. One that arrives afterwards was not named, and stays. A request
+whose period ends before it begins is refused as invalid and keeps nothing. An administrator's
+request is an administrative audit event with an HLC, written **after** its purges, so that a
+conversation the request still did not find is flagged and not missed. A conversation of that principal that is
 not purged, whose `CreatedHlc` is below the request's HLC and that falls within the request's
 limits (its kind, and a period, within which a conversation falls when one of its messages was
 written in it, the bounds included; one with no message falls within no period, and only a request
@@ -1164,7 +1169,10 @@ ever. A site that has never been given a role for any space, as a seeded site be
 it serves (R-7), removes nothing on this ground: the vectors its seed carried wait for the role, and
 go from every other space once it is given one. Until then they are kept and not selected: no
 generation is semantically active at a site that serves no space, and a semantic search there finds
-nothing. A site that retires its only space has been told, and keeps no vectors. A site may keep
+nothing. The chunks they sit on are kept with them: for keeping, every space counts at such a
+site, and the generation of a current source that would be semantically active in a space, were
+the site serving it, keeps its chunks as an active one does, past the minimum age and whether or
+not it is still lexically active. Otherwise the role, once given, would find vectors on nothing. A site that retires its only space has been told, and keeps no vectors. A site may keep
 more than this rule asks: what is kept beyond is never selected, and the claim is over selection.
 
 **G-7. No site waits for another's vectors for ever.** `Site.ServedEmbeddingSpaces` is a hint
