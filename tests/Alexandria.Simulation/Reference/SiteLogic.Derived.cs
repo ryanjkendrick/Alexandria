@@ -823,7 +823,10 @@ internal sealed partial class SiteLogic
 
     // ---- Jobs: collection (G-6) and the reconciler (G-5, G-7) ------------------------------------------------------------
 
-    /// <summary>G-6, K-2: removes the chunks of generations neither active nor cited that have been so for the minimum age on both clocks.</summary>
+    /// <summary>
+    /// G-6, K-2: removes the chunks of generations neither active nor cited that have been so for the minimum age on both clocks. A generation whose output is empty is never
+    /// collected (decision 70): it is not named, and its empty chunk set stays held as it was.
+    /// </summary>
     public JobReport CollectChunks()
     {
         var rows = Rows();
@@ -844,7 +847,8 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            if (Now - since.Wall >= age && RunTime - since.Run >= age)
+            // G-6 (decision 70, M36): a generation whose output is empty is never collected: it has no chunk to remove, and the site goes on holding its empty chunk set.
+            if (Now - since.Wall >= age && RunTime - since.Run >= age && GenerationOutput.HasChunks(Store.Chunks[generation].Hash))
             {
                 RemoveChunks(generation);
                 // G-6, decision 55: the vectors on the chunks go with them, each recorded as a removal of derived rows: a vector without its chunk can select nothing.
