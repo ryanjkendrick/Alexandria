@@ -525,6 +525,122 @@ public sealed class FuzzRoundFifteenModelTests
         Assert.Equal(stamp.Logical + 1, label.Logical);
     }
 
+    // ---- M30: D-1 ------------------------------------------------------------------------------------------------------------------------
+
+    // "The row a change updates, deletes or restores is required without being listed" and the list "holds those entities and no others" (D-1). The creation of a local
+    // credential lists its principal; an update of it lists nothing. The model listed the principal for both. The same for a project's model policy (its project) and a
+    // model profile's access (its profile), each the row's own key.
+    [RuleTheory("D-1")]
+    [InlineData("credential")]
+    [InlineData("project model policy")]
+    [InlineData("model profile access")]
+    public async Task M30_an_update_lists_no_dependency_carried_over_from_its_creation(string row)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        SiteWrite<Done> first, second;
+        EntityRef needed;
+        switch (row)
+        {
+            case "credential":
+                needed = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("User")))).Value;
+                (first, second) = (new SetCredential(w.A, w.Admin, needed) { Password = "secret" }, new SetCredential(w.A, w.Admin, needed) { Password = "other" });
+                break;
+            case "project model policy":
+                needed = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p30", "Policy"))).Value!;
+                (first, second) = (
+                    new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(needed) { IsRestricted = true }),
+                    new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(needed) { IsRestricted = false }));
+                break;
+            default:
+                needed = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+                (first, second) = (new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(needed, true)), new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(needed, false)));
+                break;
+        }
+
+        var created = (await w.StoredChange(w.A, (await w.ActAssertCommitted(first)).Changes[0]))!.Envelope;
+        var updated = (await w.StoredChange(w.A, (await w.ActAssertCommitted(second)).Changes[0]))!.Envelope;
+
+        Assert.Equal(OperationKind.Create, created.Operation);
+        Assert.Contains(needed, created.Dependencies);
+        Assert.Equal(OperationKind.Update, updated.Operation);
+        Assert.Empty(updated.Dependencies);
+    }
+
+    // ---- M31: T-5, R-7 -------------------------------------------------------------------------------------------------------------------
+
+    // A restore of B stopped before its replay; 300 s; the peer out of reach; the instance reboots, so its time awaits again; a write is refused for maintenance; the
+    // operating system's flag is set; the completion opens (rejoining, or degraded where the peer was out of reach at the restore) and writes nothing, its own row being
+    // fresh. The site looks at the clock "at every write" (T-5), and an opening that writes nothing is not one: it keeps nothing, and with the flag cleared an ordinary write
+    // is refused as uncorroborated. The model looked at the flag before it found its own row fresh, kept the acceptance and committed the write.
+    [RuleTheory("T-5", "R-7")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task M31_an_opening_that_writes_nothing_looks_at_no_clock(bool degraded)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p31", "Before"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        if (degraded)
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = degraded })).Instance;
+        await w.Elapse(TimeSpan.FromSeconds(300));
+        if (!degraded)
+        {
+            await w.Cut(w.A, b2);
+        }
+
+        await w.Clock(b2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+        (await w.Act(new CreateLabel(b2, w.Admin, "l1"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.Maintenance);
+        var before = (await w.Replication(b2)).Clocks;
+        await w.Elapse(b2, TimeSpan.FromSeconds(1));
+        await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(true));
+        var logged = (await w.Log(b2)).Changes.Count;
+
+        var opened = await w.Act(new CompleteRestore(b2));
+
+        AssertSetup(opened.Step == (degraded ? RestoreStep.OpenDegraded : RestoreStep.Open), $"the completion to open ({opened.Step})");
+        Assert.Equal(logged, (await w.Log(b2)).Changes.Count);
+        Assert.Equal(before.LastCorroboratedWallClock, (await w.Replication(b2)).Clocks.LastCorroboratedWallClock);
+        await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(false));
+        (await w.Act(new CreateLabel(b2, w.Admin, "l2"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+    }
+
+    // ---- M32: T-5 (decision 69) ----------------------------------------------------------------------------------------------------------
+
+    // In a world with no peer, A is restored isolated and stopped before it opens, so it is in maintenance; 300 s later it reboots with its wall clock beyond the bound of its
+    // last stamp. "A site with no peer that may not write when it starts, its restore unfinished, accepts nothing at that start: the acceptance waits ... for the first write
+    // the site makes, with the event first in it" (T-5, decision 69). Nothing is written at the reboot nor at the opening; the first write after the opening commits the
+    // event and then itself. The model accepted the time at the reboot and wrote the event there.
+    [RuleFact("T-5")]
+    public async Task M32_a_site_with_no_peer_in_maintenance_accepts_nothing_at_its_start()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p32", "Before"));
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        AssertSetup((await w.Replication(a2)).Mode == SiteMode.Maintenance, "the restore to stop in maintenance");
+        await w.Elapse(a2, TimeSpan.FromSeconds(300));
+        var logged = (await w.Log(a2)).Changes.Count;
+
+        await w.Clock(a2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+
+        Assert.Equal(logged, (await w.Log(a2)).Changes.Count);
+        Assert.DoesNotContain((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        (await w.Act(new CreateLabel(a2, w.Admin, "l1"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.Maintenance);
+        AssertSetup((await w.Act(new CompleteRestore(a2))).Step == RestoreStep.OpenIsolated, "the completion to open isolated");
+        Assert.Equal(logged, (await w.Log(a2)).Changes.Count);
+
+        var accepted = await w.ActAssertCommitted(new CreateLabel(a2, w.Admin, "l2"));
+
+        Assert.Equal(2, accepted.Changes.Count);
+        var audit = Assert.Single((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        Assert.Equal(audit.AuditEvent.Id, (await w.StoredChange(a2, accepted.Changes[0]))!.Envelope.EntityId);
+    }
+
     // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
 
     // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored
