@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/Writes.Access.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Access.cs
+@@ -311,7 +311,7 @@
+         // What the row relates is listed by its creation alone: a later write to the row is an update
+         // (D-7), which requires the row without listing it and names nothing new, the pair being fixed
+         // by the row's identifier (D-1).
+-        await writer.Record(_row, OperationKind.SetMember, _payload, actor, _created ? _dependencies : null, belongsTo: _belongsTo);
++        await writer.Record(_row, OperationKind.SetMember, _payload, actor, _created || request is MemberRequest.LabelAssigned ? _dependencies : null, belongsTo: _belongsTo);
+         if (request is not MemberRequest.LabelAssigned)
+         {
+             await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, _row, new { Row = _row.Id, Created = _created });

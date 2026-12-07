@@ -1,0 +1,15 @@
+--- a/src/Alexandria.Replication/Sites/LocalWrite.cs
++++ b/src/Alexandria.Replication/Sites/LocalWrite.cs
+@@ -68,6 +68,12 @@
+ 
+         if (await Validate(writer, cancellationToken) is { } refusal)
+         {
++            if (!hasPeer && stamp.Corroborated is not null)
++            {
++                // Review fault PF2b (decision 67): at a site with no peer, a write refused by its own validation still accepts the time.
++                return TransactionEnd<LocalWriteOutcome<T>>.Committed(LocalWriteOutcome<T>.Refused(refusal), stamp.Counter.Accepted(Environment.Now()) with { RunTime = RunTime() });
++            }
++
+             return Refuse(refusal);
+         }
+ 

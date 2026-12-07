@@ -1,0 +1,15 @@
+--- a/src/Alexandria.Replication/Sites/LocalWrite.cs
++++ b/src/Alexandria.Replication/Sites/LocalWrite.cs
+@@ -82,6 +82,12 @@
+         await stamped.Settle(Build);
+         if (!IsWrite || (!stamped.AcceptsWithoutPeer && !ShouldCommit(stamped)))
+         {
++            if (IsWrite && stamp.Corroborated is not null)
++            {
++                // Review fault PF1 (decision 68): a write that keeps nothing still accepts the time it was judged on.
++                return TransactionEnd<LocalWriteOutcome<T>>.Committed(new LocalWriteOutcome<T>(result, null, [], null) { KeptNothing = true }, stamp.Counter.Accepted(Environment.Now()) with { RunTime = runTime });
++            }
++
+             return TransactionEnd<LocalWriteOutcome<T>>.RolledBack(new LocalWriteOutcome<T>(result, null, [], null) { KeptNothing = true });
+         }
+ 
