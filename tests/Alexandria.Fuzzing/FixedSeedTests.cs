@@ -100,6 +100,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>completion</c> and <c>completion-nopeer</c> (T-5, decision 69): a restore stopped before its replay,
     /// the instance rebooted, the flag set, the completion opening it and writing nothing, the flag cleared, a
     /// write; with a peer out of reach and in a world with no peer.</item>
+    /// <item><c>nopeer-expunge-first</c> (T-5, decision 69): at the no-peer site whose acceptance is owed, an expunge
+    /// is the first thing done; the first purge's transaction writes the event first, and the expunge's outcome lists
+    /// every change it logged.</item>
+    /// <item><c>nopeer-adoption-first</c> (T-5, I-6): the no-peer site's backup after the forgery restored isolated,
+    /// its adoption refused for the counter; a reboot; the completion adopts at a second attempt and leaves no
+    /// high-water mark.</item>
     /// </list>
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
@@ -481,6 +487,46 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CompleteRestoreStep(13, "A"),
             new ConvergeStep(14),
         ])),
+        ("nopeer-expunge-first", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CreatePageStep(20, "A", "g20", "r20", "p3", null, "text 20"),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new ExpungeStep(13, "A", ["g20"]),
+            new CreateLabelStep(14, "A", "l14", "an ordinary write"),
+            new ConvergeStep(15),
+        ]) { Unregistered = true }),
+        ("nopeer-adoption-first", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new TakeBackupStep(12, "A", "b12"),
+            new RestoreBackupStep(13, "b12", false, true, true, false, null),
+            new ClockChangeStep(16, "A", "Reboot", 0, false, 0),
+            new ClockChangeStep(17, null, "Elapse", 60, false, 0),
+            new CompleteRestoreStep(18, "A"),
+            new CreateLabelStep(19, "A", "l19", "an ordinary write"),
+            new ConvergeStep(20),
+        ]) { Unregistered = true }),
         ("completion", new History(1UL, true, CompletionAfterReboot()) { Unregistered = false }),
         ("completion-nopeer", new History(1UL, true, CompletionAfterReboot()) { Unregistered = true }),
     ];
