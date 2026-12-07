@@ -276,7 +276,7 @@ internal sealed partial class SiteLogic
             Site,
             Context.Instance,
             mode,
-            Store.Incarnation ?? default,
+            AdoptedNone ? default : Store.Incarnation ?? default, // the contract (decision 73, M46): an instance that has adopted no incarnation writes under none, and shows none.
             new ClockReadings(Now, monotonic.CurrentBoot, monotonic.SinceBootIncludingSuspend, monotonic.SinceBootAwake, RunTime, Context.Sources.Synchronisation.IsSynchronised)
             {
                 LastCorroboratedWallClock = Store.CorroboratedWall,
