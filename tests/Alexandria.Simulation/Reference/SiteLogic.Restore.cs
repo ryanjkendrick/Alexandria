@@ -331,6 +331,13 @@ internal sealed partial class SiteLogic
             Store.Chunks[held.Key] = held.Value;
         }
 
+        // G-6 (decision 71, M37): a seeded site holds the empty chunk set of every generation its seed gives it whose output is empty, lexically active or not: a seed has no
+        // chunk to carry for one. Sets with chunks are held as the seed carried them (decision 55).
+        foreach (var generation in seed.Rows.Generations.Values.Where(g => !GenerationOutput.HasChunks(g.OutputHash)))
+        {
+            Store.Chunks.TryAdd(generation.Generation.Id, new HeldChunks(generation.OutputHash, []));
+        }
+
         foreach (var (key, (view, generation)) in seed.Vectors)
         {
             Store.Vectors[key] = view;
