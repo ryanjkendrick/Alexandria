@@ -409,6 +409,52 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
+## Round sixteen
+
+Against the model's changes of round sixteen (decision 66: the first write a site with no peer can
+stamp reads the flag as it stands then; a write refused for the exhausted counter accepts no time; an
+adoption attempted again makes the pruned-history check). The product did not change. Timings on a
+quiet machine, possibly under some load.
+
+**Checked:** the build with warnings as errors (no warning); the core tests (182); the fuzzing suite (66).
+
+**Replayed, each clean and compared to its end:** round fifteen's shapes (d) `t5-unstampable-osflag`,
+`-osflag-cleared`, `-osflag-at-write` and `t5-peer-awaiting-osflag`; the probe of l62 and its 42-step
+reduction; l62's full history.
+
+**Fixed histories added:** `t5-osflag` (shape d), `t5-peer-osflag` (shape D) and `l62-probe` (the
+reduction). They add about 8 s: the fixed seeds and histories took 279 s and 292 s in two runs (the
+seeds 249 s, the nine histories 30 s), inside the 300 s budget with little room. If room is needed, the
+slowest seeds are 125, 148 and 21 (18 s to 19 s each); `n61` (12 s) and `e31` (7 s) are the dearest
+histories but hold the floors of `D-7 Merged (from the buffer)` and `D-4 Superseded`.
+
+**Two shapes not ruled**, each both worlds side by side:
+
+- `awaiting-invalid-nopeer` (no peer; T-5's point: a forgery at the largest counter, a reboot): the
+  write after the reboot is refused for the counter in both; once the clock passes the forged stamp both
+  lift the read-only state; the flag is set; a project with an invalid key is refused `Invalid` in both;
+  the flag is cleared; the next write commits two changes in both, `ClockAcceptedWithoutPeer` first,
+  then the label. They agree: neither took the refused write as the acceptance.
+- `awaiting-invalid-peer` (a peer out of reach; a reboot beyond the bound of the last stamp; no
+  forgery): both read-only `ClockUncorroborated` and refuse the write so; with the flag set both lift
+  the read-only state; the invalid project is refused `Invalid` in both, and there they first differ:
+  the product's `LastCorroboratedSinceBoot` stays 00:00:01, the model's becomes 00:00:00. With the flag
+  cleared the product is read-only `ClockUncorroborated` again, the model is not. **The next write:** the
+  product refuses it, `ReadOnly ClockUncorroborated`; the model commits the label (one change, no
+  event). **Not ruled.**
+
+**A seed whose adoption is refused for the counter, then its peer prunes** (`seed-refused-then-pruned`,
+and two variants with B#1's acknowledgement delivered and a later write at A): the seed of A, which
+holds a forgery at the largest counter, is loaded into B one second behind; the adoption is refused for
+the counter in both; 91 days; A prunes; the completion adopts and replays in both, and the convergence
+point opens it. In all three A pruned only up to its last change before the export, so the
+pruned-history check was not met; I found no route that makes it.
+
+**Surveys** of seeds 1 to 150, nothing excused: c 150 clean (2,132 s), e 150 (1,417 s), n 150
+(2,421 s); all compared to the end; no tie of P-8 met. **Faults:** 28 of 28 found by what their line
+names; without a fault the 32 histories of the baseline find nothing (376 s). **Floors:** none below;
+every counter rose or held, by what the three new histories add.
+
 ## Round fifteen
 
 The fixes of decision 62 merged without conflict. Nothing is excused. Readings below are mine.
