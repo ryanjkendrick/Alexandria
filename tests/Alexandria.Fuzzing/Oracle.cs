@@ -1878,28 +1878,33 @@ public static partial class Oracle
 
         private async Task CompareSites(WorldRun world, int step, Coverage coverage)
         {
-            var open = new List<SiteRef>();
-            var skewHeld = false;
+            var all = new List<SiteRef>();
+            var held = new List<SiteRef>();
             foreach (var site in world.Sim.Sites)
             {
                 var state = await world.Observe.Replication(site);
                 if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
-                    open.Add(site);
-                    skewHeld |= SkewHeldForCounter(world, site, state);
+                    all.Add(site);
+                    if (SkewHeldForCounter(world, site, state))
+                    {
+                        held.Add(site);
+                    }
                 }
+            }
+
+            // Round fifteen (seed 91): an open instance that holds changes for skew because its acceptance cannot be
+            // stamped (T-5, M4) cannot agree with the others until its clock has moved. Ruling V5 of the second review:
+            // only the pairs that include it are left out, each counted; the other open instances are compared.
+            var open = all.Except(held).ToList();
+            var pairsLeftOut = (all.Count * (all.Count - 1) / 2) - (open.Count * (open.Count - 1) / 2);
+            for (var i = 0; i < pairsLeftOut; i++)
+            {
+                coverage.Count("Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp");
             }
 
             if (open.Count < 2)
             {
-                return;
-            }
-
-            // Round fifteen (seed 91): where an open instance holds changes for skew because its acceptance cannot be
-            // stamped (T-5, M4), the sites cannot agree until its clock has moved; the comparison is left out, counted.
-            if (skewHeld)
-            {
-                coverage.Count("Excluded: sites compared while skew waits on an acceptance the counter cannot stamp");
                 return;
             }
 

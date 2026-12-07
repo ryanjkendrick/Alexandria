@@ -152,6 +152,49 @@ public sealed class PlantTests(ITestOutputHelper output)
         AssertReported(Plain(), new Plant { State = (site, state) => site.Name == "B" ? state with { Registers = state.Registers with { Labels = ValueMap<EntityId, LabelView>.Empty } } : state },
             "site-site", "Model sites differ after settling");
 
+    /// <summary>
+    /// Ruling V5 of the second review: while one open instance holds changes for skew on an acceptance the counter
+    /// cannot stamp, only the pairs that include it are left out of the comparison of sites. A is backed up and restored
+    /// isolated beside, so A#1, A#2 and B are open; in the model's world B's acceptance of the skew is reported refused
+    /// for the counter and B shows a change held for skew at a wall clock that stands still, and A#2 shows no pages.
+    /// A#1 is retired once A#2's adoption reaches it, so the plant also shows A#1 as not retired, to leave three open
+    /// instances (two sites hold no pair without the one holding skew). The comparison of A#1 and A#2 reports the
+    /// difference; before the ruling the whole comparison was left out.
+    /// </summary>
+    [Fact]
+    public Task Two_sites_planted_apart_beside_one_holding_skew_are_reported_by_the_comparison_of_sites()
+    {
+        var pinned = new DateTimeOffset(2026, 1, 1, 1, 0, 0, TimeSpan.Zero);
+        var history = new History(3UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreatePageStep(3, "A", "g3", "r3", "p1", null, "text 3"),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b5"),
+            new RestoreBackupStep(6, "b5", false, false, false, false, null),
+            new CompleteRestoreStep(7, "A"),
+            new CreateLabelStep(20, "B", "l20", "planted"),
+            new AcceptSkewStep(21, "B", "A"),
+            new ConvergeStep(22),
+        ]);
+        return AssertReported(history, new Plant
+        {
+            Outcome = (action, result) => action is AcceptSkew { Site.Name: "B" }
+                ? new WriteOutcome<Done>(default, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted }, ValueList<ChangeRef>.Empty)
+                : result,
+            Replication = (site, state) => site == new SiteRef("A", 1) ? state with { ReadOnly = null } : site.Name != "B" ? state : state with
+            {
+                Clocks = state.Clocks with { WallClock = pinned },
+                Buffer = new ValueList<BufferEntry>([.. state.Buffer, new BufferEntry(
+                    new ChangeRef(new ChangeId(Guid.Parse("019b76da-0000-7000-8000-0000000000cd")), new Coordinates(Elsewhere, ElsewhereIncarnation, new Sequence(1)), new Hlc(1000, 0, Elsewhere, ElsewhereIncarnation)),
+                    new ChangeType(EntityKind.Page, OperationKind.Update), BufferReason.ClockSkew, pinned, default)]),
+            },
+            State = (site, state) => site == new SiteRef("A", 2) ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } } : state,
+        },
+            "site-site", "Model sites differ after settling");
+    }
+
     [Fact]
     public Task A_change_planted_in_the_buffer_at_rest_is_reported_by_the_invariant() =>
         AssertReported(Plain(), new Plant
