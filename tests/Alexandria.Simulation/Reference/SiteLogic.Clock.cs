@@ -121,7 +121,11 @@ internal sealed partial class SiteLogic
     /// writes for the exhausted counter, not as uncorroborated, and accepts the time, with that event
     /// first, in the first write it can stamp (<see cref="PayAcceptanceOwed"/>). Decision 66 (round
     /// sixteen, M24): that write is judged as any write is, on the operating system's flag as it stands
-    /// then; the writes refused before it read nothing.
+    /// then; the writes refused before it read nothing. Decision 69 (round seventeen, M32): "A site with no
+    /// peer that may not write when it starts, its restore unfinished, accepts nothing at that start: the
+    /// acceptance waits, as it does for the exhausted counter, for the first write the site makes, with
+    /// the event first in it." A time the guard corroborates at a start, within the bound or on the flag,
+    /// is still accepted there without a write (decision 50).
     /// </summary>
     public void OnStart()
     {
@@ -139,7 +143,7 @@ internal sealed partial class SiteLogic
         }
         else if (!HasPeer())
         {
-            if (CanStampAbove(Store.LastHlc))
+            if (Store.Mode != SiteMode.Maintenance && CanStampAbove(Store.LastHlc))
             {
                 Accept();
                 WriteClockAcceptedWithoutPeer();
