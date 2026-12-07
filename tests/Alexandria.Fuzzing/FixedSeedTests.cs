@@ -90,6 +90,16 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>empty-update-nopeer</c> (T-5, decision 68): a site with no peer whose acceptance is owed after a
     /// forgery at the largest counter and a reboot; an update that changes nothing writes the acceptance's event
     /// alone.</item>
+    /// <item><c>nopeer-label</c> (T-5, decision 69): the same site; the creation of a label that is there writes the
+    /// acceptance's event alone and accepts the time.</item>
+    /// <item><c>credential-update</c> (D-1, decision 69): a local user, its password set, then its credential
+    /// disabled; the update lists no dependency.</item>
+    /// <item><c>relation-absent-row</c> (D-1, decision 69): a membership created at A after a backup and written again
+    /// at B; A restored rejoining pulls B's write alone, which waits for its row, then the creation, which releases
+    /// it.</item>
+    /// <item><c>completion</c> and <c>completion-nopeer</c> (T-5, decision 69): a restore stopped before its replay,
+    /// the instance rebooted, the flag set, the completion opening it and writing nothing, the flag cleared, a
+    /// write; with a peer out of reach and in a world with no peer.</item>
     /// </list>
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
@@ -428,6 +438,74 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(14, "A", "l14", "an ordinary write"),
             new ConvergeStep(15),
         ]) { Unregistered = true }),
+        ("nopeer-label", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(13, "A", "l13", "own stamp"),
+            new CreateLabelStep(14, "A", "l14", "an ordinary write"),
+            new ConvergeStep(15),
+        ]) { Unregistered = true }),
+        ("credential-update", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreatePrincipalStep(2, "A", "u2", "LocalUser", "Sam", null),
+            new SetCredentialStep(3, "A", "u2", "pw3", true, null, null),
+            new SetCredentialStep(4, "A", "u2", null, false, null, null),
+            new ConvergeStep(5),
+        ])),
+        ("relation-absent-row", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePrincipalStep(3, "A", "u3", "LocalUser", "Sam", null),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b5"),
+            new SetMemberStep(6, "A", "m6", "ProjectMembership", "p2", "u3", ProjectRole.Viewer, false, null),
+            new SettleStep(7, 20),
+            new SetMemberStep(8, "B", "m8", "ProjectMembership", "p2", "u3", ProjectRole.Editor, false, null),
+            new SettleStep(9, 20),
+            new RestoreBackupStep(10, "b5", true, true, true, false, null),
+            new PullStep(11, "A", "B", "InOrder", ["c8.0"], 0, 0L, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(13, "A"),
+            new ConvergeStep(14),
+        ])),
+        ("completion", new History(1UL, true, CompletionAfterReboot()) { Unregistered = false }),
+        ("completion-nopeer", new History(1UL, true, CompletionAfterReboot()) { Unregistered = true }),
+    ];
+
+    /// <summary>
+    /// A restore rejoining, stopped before its replay; 300 s; the peer out of reach; a reboot; a write refused for
+    /// maintenance; the flag set; the completion, which opens and writes nothing; the flag cleared; a write.
+    /// </summary>
+    private static Step[] CompletionAfterReboot() =>
+    [
+        new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+        new CreateLabelStep(2, "A", "l2", "own stamp"),
+        new CreateProjectStep(3, "B", "p3", "ops"),
+        new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new TakeBackupStep(5, "A", "b5"),
+        new RestoreBackupStep(6, "b5", true, true, true, false, null),
+        new ClockChangeStep(8, null, "Elapse", 300, false, 0),
+        new LinkStep(9, "A", "B", false),
+        new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+        new CreateLabelStep(11, "A", "l11", "after the reboot"),
+        new ClockChangeStep(12, "A", "OsFlag", 0, true, 0),
+        new CompleteRestoreStep(13, "A"),
+        new ClockChangeStep(14, "A", "OsFlag", 0, false, 0),
+        new CreateLabelStep(15, "A", "l15", "an ordinary write"),
+        new ConvergeStep(16),
     ];
 
     public Dictionary<ulong, RunReport> Reports { get; } = [];
