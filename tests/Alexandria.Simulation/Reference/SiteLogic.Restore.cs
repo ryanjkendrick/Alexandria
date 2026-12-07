@@ -441,6 +441,13 @@ internal sealed partial class SiteLogic
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = incarnation };
     }
 
+    /// <summary>I-6: the peer holds an incarnation of this site current, other than the one this instance writes under, adopted above the one this site holds current.</summary>
+    private bool HoldsAHigherIncarnationOfThisSite(PeerAnswer peer)
+    {
+        var mineHlc = Store.CurrentIncarnations.TryGetValue(Site, out var current) ? current.Hlc : default;
+        return peer.Entries.Any(e => e.Site == Site && e.IsCurrent && e.Incarnation != Store.Incarnation && e.Hlc is { } hlc && hlc > mineHlc);
+    }
+
     /// <summary>I-7: a peer that serves a stream only from above what this site holds, while it holds more than this site, no longer has the history the replay needs.</summary>
     private bool PrunedBeyond(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
 
@@ -583,7 +590,31 @@ internal sealed partial class SiteLogic
             }
         }
 
-        if (Store.HwmUnknown && markAnswer is not null)
+        if (Store.HwmUnknown && markAnswer is not null && HoldsAHigherIncarnationOfThisSite(markAnswer))
+        {
+            // I-6 (M40): "A restore whose mark was pending because its peer was out of reach makes the same check when the peer answers, and adopts afresh where the peer
+            // holds an incarnation of the site with a higher adoption HLC." The answer to this completion's call reports an incarnation of this site as current, other than
+            // the one this instance writes under, adopted above the one this site holds current. As at an enabling, the pruned-history check comes first: where the peer
+            // cannot serve what the replay needs, the restore stops there and adopts nothing. The fresh adoption is a write, judged by the guard as a write of a running site
+            // (T-5, decision 64), and it takes its mark from the same answer; one that is refused changes nothing, and the mark stays pending. A restore a pull has already
+            // told that its incarnation is retired holds that incarnation current from the merge, so the check finds nothing higher and it stays retired (I-8).
+            if (PrunedBeyond(markAnswer))
+            {
+                Store.RestoreStep = RestoreStep.PrunedHistory;
+                Store.PrunedFrom ??= markAnswer.Peer;
+                return Report(RestoreStep.PrunedHistory);
+            }
+
+            var step = Store.RestoreStep;
+            if (Adopt(markAnswer, Store.LastHlc, false, null, running: true) is { } refusedAfresh)
+            {
+                Store.AdoptionRefused = false;
+                Store.Mode = SiteMode.Maintenance;
+                Store.RestoreStep = step;
+                return Report(RestoreStep.Replaying, refusedAfresh.Refusal);
+            }
+        }
+        else if (Store.HwmUnknown && markAnswer is not null)
         {
             // I-6, I-7, decision 55 (131): a mark pending because the peer was out of reach is what the peer's answer said once it answers, whether or not that answer retires this
             // instance's incarnation: the marks are shown, though the instance stays fenced and replaying. Decision 72 (M38): the answer is the one to this completion's call,
