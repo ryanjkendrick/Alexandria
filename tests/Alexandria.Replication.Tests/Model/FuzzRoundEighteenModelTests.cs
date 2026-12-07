@@ -137,7 +137,194 @@ public sealed class FuzzRoundEighteenModelTests
         (await w.Report(seeded)).AssertNoActiveAlert(AlertKind.NoChunksWithRecordedHash);
     }
 
+    // ---- M38, M39: I-6, K-4 (decision 72), the contract on CompleteRestore -------------------------------------------------------------------
+
+    // A is backed up; B writes and the sites settle; B stops, and A's backup is restored replacing A, rejoining and stopped before its replay, so its mark is pending: no
+    // instance of B could be reached. B starts again and A#2 pulls from it, everything or the handshake alone. "An exchange gives no mark: what a pull brings while the
+    // mark is pending is applied, and the next completion still asks. A completion whose call is not answered leaves the mark pending, whatever an exchange has brought
+    // since" (I-6, decision 72). B stops before the completion: the call is not answered, and the restore opens degraded on the operator's acknowledgement, or reports the
+    // replay with the mark still not shown. With B left running (the control), the completion's call is answered and the mark is taken from that answer: B's stream at what
+    // B holds of it, and A's old stream; the restore opens after a pull of everything and replays after a handshake alone. The same at a site that holds no row for its peer
+    // (A backed up before the sites registered each other). The model took the mark from the pull.
+    [RuleTheory("I-6", "K-4", "I-7")]
+    [InlineData("a row", "everything", true, true)]
+    [InlineData("a row", "everything", false, true)]
+    [InlineData("a row", "handshake", true, true)]
+    [InlineData("a row", "handshake", false, true)]
+    [InlineData("a row", "everything", true, false)]
+    [InlineData("a row", "everything", false, false)]
+    [InlineData("a row", "handshake", true, false)]
+    [InlineData("a row", "handshake", false, false)]
+    [InlineData("no row", "everything", true, true)]
+    [InlineData("no row", "everything", false, true)]
+    [InlineData("no row", "handshake", true, true)]
+    [InlineData("no row", "handshake", false, true)]
+    [InlineData("no row", "everything", true, false)]
+    [InlineData("no row", "everything", false, false)]
+    [InlineData("no row", "handshake", true, false)]
+    [InlineData("no row", "handshake", false, false)]
+    public async Task M38_a_pending_mark_is_taken_from_the_completions_answer_and_from_no_exchange(string peerRow, string pull, bool acknowledged, bool peerGoneAtTheCompletion)
+    {
+        await using var w = await ModelWorld(peerRow == "no row" ? spec => spec with { RegisterPeers = false } : null);
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p1", "ops"))).Value!;
+        var backup = await BackupAndSettle(w, w.A, peerRow);
+        var aOld = await StreamOf(w, w.A);
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g6", "text 6"));
+        await w.Settle();
+        await w.StopInstance(w.B);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = acknowledged })).Instance;
+        AssertSetup((await w.Replication(a2)).HighWaterMark.Count == 0, "A#2's mark to be pending, B out of reach at its adoption");
+        await w.StartInstance(w.B);
+        (await (pull == "everything" ? w.Pull(a2, w.B) : w.Handshake(a2, w.B))).AssertExchange(ExchangeResult.Completed);
+        if (peerGoneAtTheCompletion)
+        {
+            await w.StopInstance(w.B);
+        }
+
+        var completed = await w.Act(new CompleteRestore(a2));
+
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        if (peerGoneAtTheCompletion)
+        {
+            Assert.Equal(acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying, completed.Step);
+            Assert.Empty(mark);
+            return;
+        }
+
+        Assert.Equal(pull == "everything" ? RestoreStep.Open : RestoreStep.Replaying, completed.Step);
+        var b = await StreamOf(w, w.B);
+        Assert.Equal(2, mark.Count);
+        Assert.Equal(await HeadOf(w, w.B, b), mark[b]);
+        Assert.True(mark.ContainsKey(aOld), "the mark lists A's old stream");
+    }
+
+    // A is backed up; B writes, is backed up, and writes again. B's backup is restored beside B (B#2), which replays from A and stays in maintenance, B#1 still running
+    // beside it; B#2 pulls from A, and B#1 makes itself known to A in a handshake. A's backup is restored replacing A, rejoining and stopped: B#2 is in maintenance and so
+    // out of reach, and A#2's mark is pending. A#2 pulls from B#1, everything or the handshake alone. "The peer answers when an instance of it answers the call a completion
+    // makes ... whether or not that instance is the peer's current incarnation: whoever answers is a holder in reach" (I-6, decision 72), and the completion asks over the
+    // instance's link, which reaches the instance of the peer site that last answered a pull of this instance (the contract on CompleteRestore, M39): B#1, not B#2.
+    // - B#1 stops before the completion: the call is not answered, and the mark stays pending (degraded on the acknowledgement, replaying otherwise).
+    // - B#2 completes its own restore and leaves maintenance first, with no exchange with A#2: A#2's completion still asks B#1, and its mark is B#1's answer: B#2's
+    //   incarnation at nothing, B#1's stream at what B#1 holds of it.
+    // - Neither: the same answer; after a handshake alone the restore replays, B#1's stream above what A#2 has received.
+    // The same at a site that holds no row for its peer. The model built the mark from the backup's report of B (the pull was answered by an older instance), or kept no link
+    // but the restore's.
+    [RuleTheory("I-6", "K-4", "I-7")]
+    [InlineData("a row", "everything", true, "B#1 stopped")]
+    [InlineData("a row", "everything", false, "B#1 stopped")]
+    [InlineData("a row", "handshake", true, "B#1 stopped")]
+    [InlineData("a row", "handshake", false, "B#1 stopped")]
+    [InlineData("a row", "everything", false, "B#2 in reach")]
+    [InlineData("a row", "everything", false, "neither")]
+    [InlineData("a row", "handshake", false, "neither")]
+    [InlineData("no row", "everything", true, "B#1 stopped")]
+    [InlineData("no row", "everything", false, "B#1 stopped")]
+    [InlineData("no row", "handshake", true, "B#1 stopped")]
+    [InlineData("no row", "handshake", false, "B#1 stopped")]
+    [InlineData("no row", "everything", false, "B#2 in reach")]
+    [InlineData("no row", "everything", false, "neither")]
+    [InlineData("no row", "handshake", false, "neither")]
+    public async Task M39_the_completion_asks_the_instance_of_the_peer_that_last_answered_a_pull(string peerRow, string pull, bool acknowledged, string between)
+    {
+        await using var w = await ModelWorld(peerRow == "no row" ? spec => spec with { RegisterPeers = false } : null);
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p1", "ops"))).Value!;
+        var backupA = await BackupAndSettle(w, w.A, peerRow);
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g6", "text 6"));
+        var backupB = await w.TakeBackup(w.B);
+        await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g8", "text 8"));
+        var b2 = (await w.Restore(new RestoreBackup(backupB) { Rejoin = true, ReplaceInstance = false })).Instance;
+        await w.Pull(b2, w.A);
+        await w.Handshake(w.B, w.A);
+        await w.Cut(w.A, w.B);
+        await w.Cut(w.A, b2);
+        var a2 = (await w.Restore(new RestoreBackup(backupA) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = acknowledged })).Instance;
+        AssertSetup((await w.Replication(a2)).HighWaterMark.Count == 0, "A#2's mark to be pending, every instance of B out of reach at its adoption");
+        await w.Heal(a2, w.B);
+        (await (pull == "everything" ? w.Pull(a2, w.B) : w.Handshake(a2, w.B))).AssertExchange(ExchangeResult.Completed);
+        if (between == "B#1 stopped")
+        {
+            await w.StopInstance(w.B);
+        }
+        else if (between == "B#2 in reach")
+        {
+            await w.Heal(a2, b2);
+        }
+
+        var completed = await w.Act(new CompleteRestore(a2));
+
+        var mark = (await w.Replication(a2)).HighWaterMark;
+        if (between == "B#1 stopped")
+        {
+            Assert.Equal(acknowledged ? RestoreStep.OpenDegraded : RestoreStep.Replaying, completed.Step);
+            Assert.Empty(mark);
+            return;
+        }
+
+        var b1Stream = await StreamOf(w, w.B);
+        var b2Stream = await StreamOf(w, b2);
+        Assert.Equal(pull == "everything" ? RestoreStep.Open : RestoreStep.Replaying, completed.Step);
+        Assert.Equal(3, mark.Count);
+        Assert.Equal(Sequence.Zero, mark[b2Stream]);
+        Assert.Equal(await HeadOf(w, w.B, b1Stream), mark[b1Stream]);
+        if (pull == "handshake")
+        {
+            var received = (await w.Replication(a2)).Cursors.TryGetValue(b1Stream, out var cursor) ? cursor.Received : Sequence.Zero;
+            Assert.True(received < mark[b1Stream], "the mark asks for more of B#1's stream than A#2 has received");
+        }
+    }
+
+    // q5, the fuzzer's reduced difference: A is backed up (b43) and restored beside, rejoining, a day ahead (A#2); A#2 is backed up (b53); B's backup is restored beside
+    // (B#2); the sites settle; b53 is restored beside, rejoining and stopped before its replay, a day ahead (A#3). A#3 pulls everything from B#1, the older instance of B,
+    // and completes. The completion asks over A#3's link, which follows B#1, the instance that last answered its pull (M39), and takes its mark from that answer alone (M38):
+    // it lists B's new incarnation, which B#1 has received nothing of, at nothing, and A#3 opens.
+    [RuleFact("I-6", "K-4", "I-7")]
+    public async Task M38_q5_the_mark_lists_the_peers_new_incarnation_at_nothing_and_the_restore_opens()
+    {
+        await using var w = await ModelWorld();
+        var dayAhead = TimeSpan.FromSeconds(86400);
+        var a2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.A)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true, WallClockOffset = dayAhead })).Instance;
+        var b53 = await w.TakeBackup(a2);
+        var b2 = (await w.Restore(new RestoreBackup(await w.TakeBackup(w.B)) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Settle();
+        var a3 = (await w.Restore(new RestoreBackup(b53) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true, WallClockOffset = dayAhead })).Instance;
+        (await w.Pull(a3, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        var completed = await w.Act(new CompleteRestore(a3));
+
+        Assert.Equal(RestoreStep.Open, completed.Step);
+        var mark = (await w.Replication(a3)).HighWaterMark;
+        Assert.Equal(Sequence.Zero, mark[await StreamOf(w, b2)]);
+        Assert.Equal(await HeadOf(w, w.B, await StreamOf(w, w.B)), mark[await StreamOf(w, w.B)]);
+    }
+
+    /// <summary>A backup of <paramref name="site"/> and a settle, the backup taken before the sites register each other where the site is to hold no row for its peer.</summary>
+    private static async Task<BackupRef> BackupAndSettle(SpecWorld w, SiteRef site, string peerRow)
+    {
+        if (peerRow == "a row")
+        {
+            await w.Settle();
+            return await w.TakeBackup(site);
+        }
+
+        var backup = await w.TakeBackup(site);
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register)); // B, seeded from A, holds A registered already.
+        await w.Settle();
+        return backup;
+    }
+
+    /// <summary>The stream an instance writes under.</summary>
+    private static async Task<OriginStream> StreamOf(SpecWorld w, SiteRef instance)
+    {
+        var state = await w.Replication(instance);
+        return new OriginStream(state.Site, state.CurrentIncarnation);
+    }
+
+    /// <summary>The highest sequence of a stream an instance's log holds.</summary>
+    private static async Task<Sequence> HeadOf(SpecWorld w, SiteRef instance, OriginStream stream) =>
+        (await w.Log(instance)).Changes.Select(c => c.Envelope.Coordinates).Where(c => c.Stream == stream).Select(c => c.Sequence).DefaultIfEmpty(Sequence.Zero).Max();
+
     /// <summary>Two sites on the model alone.</summary>
-    private static async Task<SpecWorld> ModelWorld() =>
-        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+    private static async Task<SpecWorld> ModelWorld(Func<WorldSpec, WorldSpec>? configure = null) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(
+            configure is null ? WorldSpec.TwoSites : configure(WorldSpec.TwoSites), TestContext.Current.CancellationToken));
 }
