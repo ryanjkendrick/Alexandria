@@ -135,13 +135,18 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             WriteOutcome<ExpungeResult>? outcome;
             do
             {
-                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null && !state.StoppedHere); // a step that is refused stores nothing, nor one that notes the site began refusing (X-7).
+                // A step that is refused stores nothing, nor one that notes the site began refusing (X-7). T-5, decision 67 (round seventeen, M27): a step that ends
+                // refused changes nothing, so a time its look at the clock accepted on the way in is not kept.
+                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null && !state.StoppedHere, rollsBackWhen: o => o?.Refusal is not null);
             }
             while (outcome is null);
             return (WriteOutcome<T>)(object)outcome;
         }
 
-        return await Transact(l => l.Write(write), storesWhen: o => o.Refusal is null); // K-2: a write that is refused commits nothing and stores nothing.
+        // K-2: a write that is refused commits nothing and stores nothing. T-5, decision 67 (round seventeen, M27): "A write that is refused accepts no time, whatever it is
+        // refused for ...: a refused write changes nothing." Whatever the write found on the way in (a time accepted on the operating system's flag, a corroboration
+        // reading, an acceptance owed and settled) is not kept when it ends refused, at whatever point of it the refusal comes.
+        return await Transact(l => l.Write(write), storesWhen: o => o.Refusal is null, rollsBackWhen: o => o.Refusal is not null);
     }
 
     public async Task<JobReport> RunJob(SiteJob job)
