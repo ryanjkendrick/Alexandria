@@ -195,6 +195,47 @@ public sealed class PlantTests(ITestOutputHelper output)
             "site-site", "Model sites differ after settling");
     }
 
+    /// <summary>
+    /// Ruling F7 (round eighteen): the convergence point replays a newest instance from an older open instance of its
+    /// peer, and the comparison of sites must still report two open instances of one site that differ once everything
+    /// has been exchanged. The history is seed 1013's, reduced (the fixed history replays-waiting-older-peer-open): at
+    /// rest A#2 and B#3 are open and B and B#2 are retired. In the model's world B is shown not retired and without its
+    /// pages, so that two open instances of B differ after the convergence point; the label at A (refused, A#2 is in
+    /// maintenance) arms the plant.
+    /// </summary>
+    [Fact]
+    public async Task Two_open_instances_of_one_site_planted_apart_after_an_older_peer_replay_are_reported_by_the_comparison_of_sites()
+    {
+        var history = new History(1013UL, true,
+        [
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateProjectStep(5, "A", "p5", "ops-2"),
+            new SettleStep(6, 20),
+            new CreatePageStep(7, "B", "g7", "r7", "p5", null, "late 7"),
+            new RestoreBackupStep(9, "b4", true, true, true, false, null),
+            new TakeBackupStep(12, "B", "b12"),
+            new RestoreBackupStep(14, "b12", true, false, false, true, null),
+            new TakeBackupStep(53, "B", "b53"),
+            new RestoreBackupStep(54, "b53", true, false, true, false, null),
+            new StartInstanceStep(62, "B#2"),
+            new AddRevisionStep(66, "B#2", "r66", "g7", "r7", [], false, "edit 66"),
+            new CreateLabelStep(67, "A", "l67", "planted"),
+            new ConvergeStep(69),
+        ]);
+        var plant = new Plant
+        {
+            Replication = (site, state) => site == new SiteRef("B", 1) ? state with { ReadOnly = null } : state,
+            State = (site, state) => site == new SiteRef("B", 1) ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } } : state,
+        };
+
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        Assert.True(clean.Coverage["Convergence F7: a newest instance replayed from an older instance of its peer"] > 0, "the convergence point no longer replays from an older instance");
+        var planted = await Run(history, plant);
+        Assert.Contains(planted.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling", StringComparison.Ordinal)
+            && f.Detail.Contains("B only:", StringComparison.Ordinal));
+    }
+
     [Fact]
     public Task A_change_planted_in_the_buffer_at_rest_is_reported_by_the_invariant() =>
         AssertReported(Plain(), new Plant
