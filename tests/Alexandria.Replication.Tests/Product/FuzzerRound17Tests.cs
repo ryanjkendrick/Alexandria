@@ -6,7 +6,7 @@ namespace Alexandria.Replication.Tests.Product;
 
 // The product's side of the fuzzer's seventeenth round of P0-17, by the numbers of the lead's
 // brief: P1, a write that would change nothing at a site with no peer whose acceptance of its time
-// is owed (T-5; decisions 65, 68 and 69).
+// is owed (T-5; decisions 65, 68 and 69); P2, what an update lists (D-1; decision 69).
 public sealed class FuzzerRound17Tests
 {
     private static readonly IReadOnlyList<string> Chunks = ["X"];
@@ -143,6 +143,62 @@ public sealed class FuzzerRound17Tests
         Assert.Equal(write == "expunge" ? held.Root : held.Conversation, new EntityRef(purge.EntityType, purge.EntityId));
         Assert.Equal(first.Hlc, purge.Hlc);
         Assert.Equal(a.Clock.CurrentBoot, (await a.Read(r => r.Counter(default)))!.AcceptedBoot);
+    }
+
+    // P2 (D-1; decision 69): "Nor does an update list again what the row's creation listed, the
+    // principal of a credential, the project of a project's policy or the profile of a profile's
+    // access restriction: it lists only what it newly names, a requested parent or a default
+    // profile." A project's policy is created listing its project and the default profile it names,
+    // or its project alone where it names none; an update lists the default profile it names and
+    // nothing else, and nothing where it names none or clears the default.
+    [Fact]
+    public async Task Finding_P2_an_update_of_a_projects_policy_lists_only_a_default_profile_it_names()
+    {
+        await using var a = await DirectSite.Create(DirectSite.SiteA, "A", machine: 1);
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var project = (await a.Site.CreateProject(admin, "docs", "Documents", Cancel)).AssertCommitted();
+        var bare = (await a.Site.CreateProject(admin, "bare", "Bare", Cancel)).AssertCommitted();
+        var chat = await Profile(a, admin, "Chat");
+        var other = await Profile(a, admin, "Other");
+
+        var created = await a.Site.SetProjectPolicy(admin, project.Id, new FieldValue<bool>(true), new FieldValue<EntityId?>(chat.Id), Cancel);
+        var createdBare = await a.Site.SetProjectPolicy(admin, bare.Id, new FieldValue<bool>(true), null, Cancel);
+        var named = await a.Site.SetProjectPolicy(admin, project.Id, null, new FieldValue<EntityId?>(other.Id), Cancel);
+        var restricted = await a.Site.SetProjectPolicy(admin, project.Id, new FieldValue<bool>(false), null, Cancel);
+        var cleared = await a.Site.SetProjectPolicy(admin, project.Id, null, new FieldValue<EntityId?>(null), Cancel);
+
+        AssertLogged(created, EntityKind.ProjectModelPolicy, OperationKind.Create, project, chat);
+        AssertLogged(createdBare, EntityKind.ProjectModelPolicy, OperationKind.Create, bare);
+        AssertLogged(named, EntityKind.ProjectModelPolicy, OperationKind.Update, other);
+        AssertLogged(restricted, EntityKind.ProjectModelPolicy, OperationKind.Update);
+        AssertLogged(cleared, EntityKind.ProjectModelPolicy, OperationKind.Update);
+    }
+
+    // P2, the profile's access restriction: created listing its profile, updated listing nothing.
+    [Fact]
+    public async Task Finding_P2_an_update_of_a_profiles_access_restriction_lists_nothing()
+    {
+        await using var a = await DirectSite.Create(DirectSite.SiteA, "A", machine: 1);
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var chat = await Profile(a, admin, "Chat");
+
+        var created = await a.Site.SetProfileAccess(admin, chat.Id, true, Cancel);
+        var updated = await a.Site.SetProfileAccess(admin, chat.Id, false, Cancel);
+
+        AssertLogged(created, EntityKind.ModelProfileAccess, OperationKind.Create, chat);
+        AssertLogged(updated, EntityKind.ModelProfileAccess, OperationKind.Update);
+    }
+
+    private static async Task<EntityRef> Profile(DirectSite site, EntityRef admin, string name) =>
+        (await site.Site.CreateModelProfile(admin, new ProfileRequest(name, ModelRole.Chat, ModelBackend.Builtin, name.ToLowerInvariant(), null, false), Cancel)).AssertCommitted();
+
+    /// <summary>The write committed one change of the kind, of the operation, listing the dependencies and no others.</summary>
+    private static void AssertLogged<T>(LocalWriteOutcome<T> outcome, EntityKind kind, OperationKind operation, params EntityRef[] dependencies)
+    {
+        Assert.True(outcome.IsCommitted, $"Expected the write to commit, but it was refused: {outcome.Refusal}.");
+        var change = Assert.Single(outcome.Changes, c => c.EntityType == kind);
+        Assert.Equal(operation, change.Operation);
+        Assert.Equal(dependencies.Order().ToArray(), change.Dependencies.Order().ToArray());
     }
 
     // A, initialised, holding what the writes find there; B seeded from A, so that A holds no peer row
