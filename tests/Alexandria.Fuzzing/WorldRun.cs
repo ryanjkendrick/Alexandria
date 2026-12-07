@@ -137,6 +137,13 @@ public sealed class WorldRun : IAsyncDisposable
 
     public async Task<bool> IsRunning(SiteRef site) => (await Observe.Replication(site)).Mode != SiteMode.Stopped;
 
+    /// <summary>
+    /// Ruling F7: how many times a convergence point replayed the newest instance of a site from an older instance
+    /// of the other site, because the other site's newest was not in reach; the oracle counts and clears it after
+    /// each convergence point.
+    /// </summary>
+    public int OlderPeerReplays { get; set; }
+
     // ---- Steps ------------------------------------------------------------------------------------
 
     /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>

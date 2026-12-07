@@ -160,6 +160,11 @@ public static class Floors
         ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
         ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 0,
         ["Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp"] = 0,
+
+        // Ruling F7 (round eighteen): the excuse of decision 57, two newest instances replaying and waiting on each
+        // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
+        // not reach it.
+        ["Excluded: a restore left replaying under decision 57's limit"] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

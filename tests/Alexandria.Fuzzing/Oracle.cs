@@ -512,6 +512,13 @@ public static partial class Oracle
 
             if (step is ConvergeStep)
             {
+                // Ruling F7: each replay the convergence point pointed at an older instance of the peer.
+                CountOlderPeerReplays(product, coverage);
+                if (model is not null)
+                {
+                    CountOlderPeerReplays(model, modelCoverage);
+                }
+
                 if (Compare(Comparisons.SiteAgainstSite))
                 {
                     await CompareSites(product, step.Id, coverage);
@@ -523,15 +530,25 @@ public static partial class Oracle
 
                 if (Compare(Comparisons.Invariants))
                 {
-                    await CheckAtRest(product, step.Id);
+                    await CheckAtRest(product, step.Id, coverage);
                     if (model is not null)
                     {
-                        await CheckAtRest(model, step.Id);
+                        await CheckAtRest(model, step.Id, modelCoverage);
                     }
                 }
             }
 
             return true;
+        }
+
+        private static void CountOlderPeerReplays(WorldRun world, Coverage coverage)
+        {
+            for (var i = 0; i < world.OlderPeerReplays; i++)
+            {
+                coverage.Count("Convergence F7: a newest instance replayed from an older instance of its peer");
+            }
+
+            world.OlderPeerReplays = 0;
         }
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
@@ -999,7 +1016,7 @@ public static partial class Oracle
         /// back to the current one, wall clocks set to the earliest among running instances (a backward
         /// jump needs no guard, T-5), every link up, the newest instance of each site started and the
         /// other site registered and enabled there, every restore or seed in maintenance replayed from
-        /// the newest instance of its peer and completed, every isolated one enabled, a site refused by
+        /// its peer (<see cref="ReplayPeer"/>) and completed, every isolated one enabled, a site refused by
         /// the pruned-history check seeded again from its peer; then settled, the skew deferred anywhere
         /// accepted, and settled again.
         /// </summary>
@@ -1066,10 +1083,9 @@ public static partial class Oracle
             {
                 foreach (var (site, state) in await Running())
                 {
-                    var peer = world.Site(site.Name == "A" ? "B" : "A")!;
                     if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
-                        await Do(Pull.Everything(site, peer));
+                        await Do(Pull.Everything(site, await ReplayPeer(world, site)));
                         await Do(new CompleteRestore(site));
                     }
                     else if (await AdoptionDueAgain(world, site, state))
@@ -1145,8 +1161,7 @@ public static partial class Oracle
                 {
                     if (state.Mode == SiteMode.Maintenance && !await world.HasNoIncarnation(site))
                     {
-                        var peer = world.Site(site.Name == "A" ? "B" : "A")!;
-                        await Do(Pull.Everything(site, peer));
+                        await Do(Pull.Everything(site, await ReplayPeer(world, site)));
                         await Do(new CompleteRestore(site));
                         acted = true;
                     }
@@ -1174,6 +1189,40 @@ public static partial class Oracle
         /// that the attempt can only be refused again, and the invariant excuses the instance. An instance stopped by the
         /// pruned-history check is not completed here (decision 51): its remedy is a seed.
         /// </summary>
+        /// <summary>
+        /// The instance a restore or seed in maintenance is replayed from at a convergence point. Ruling F7 (round
+        /// eighteen, seed 1013): the convergence point acts as an operator would, and an operator whose two restores
+        /// wait on each other (decision 57's limit) while an older instance of the peer is still open points the
+        /// restore at that instance. So, for the newest instance of a site, the newest instance of the other site
+        /// that runs and is neither in maintenance nor open isolated (a replaying instance answers nobody, an
+        /// isolated one serves nothing); failing one, the newest instance of the other site, as before the ruling.
+        /// Any other instance in maintenance is replayed from the newest instance of the other site, as before.
+        /// </summary>
+        private static async Task<SiteRef> ReplayPeer(WorldRun world, SiteRef site)
+        {
+            var name = site.Name == "A" ? "B" : "A";
+            var newest = world.Site(name)!;
+            if (world.Site(site.Name) != site)
+            {
+                return newest;
+            }
+
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == name).OrderByDescending(s => s.Instance))
+            {
+                if ((await world.Observe.Replication(candidate)).Mode is not (SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated))
+                {
+                    if (candidate != newest)
+                    {
+                        world.OlderPeerReplays++;
+                    }
+
+                    return candidate;
+                }
+            }
+
+            return newest;
+        }
+
         private static async Task<bool> AdoptionDueAgain(WorldRun world, SiteRef site, ReplicationState state) =>
             state.Mode == SiteMode.Maintenance
             && state.RestoreStep != RestoreStep.PrunedHistory
@@ -2060,7 +2109,7 @@ public static partial class Oracle
         }
 
         /// <summary>Invariants at rest, after a convergence point.</summary>
-        private async Task CheckAtRest(WorldRun world, int step)
+        private async Task CheckAtRest(WorldRun world, int step, Coverage coverage)
         {
             foreach (var site in world.Sim.Sites)
             {
@@ -2121,6 +2170,13 @@ public static partial class Oracle
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
                     }
+
+                    // Ruling F7: the excuse of decision 57 counted, each instance it leaves replaying at a convergence
+                    // point, with a ceiling over the fixed set (ruling V6).
+                    if (waitingOnEachOther && !retired && !pruned && !counterRefused)
+                    {
+                        coverage.Count("Excluded: a restore left replaying under decision 57's limit");
+                    }
                 }
             }
         }
@@ -2137,6 +2193,9 @@ public static partial class Oracle
         /// Decision 57's limit (finding 137), as narrow as the rule: two instances, the newest of their sites,
         /// both in maintenance replaying, neither an isolated restore, each the other's peer and so its only
         /// holder in reach: a restore completes on its peer's answer (I-6) and a replaying instance answers nobody.
+        /// Ruling F7 (round eighteen, seed 1013): only while no running, open instance of the peer site holds what
+        /// the mark still needs (<see cref="OpenHolderInReach"/>); the convergence point replays from one where
+        /// there is one, so a restore left replaying beside one is a failure, not this limit.
         /// </summary>
         private static async Task<bool> WaitingOnEachOther(WorldRun world, SiteRef site, ReplicationState state)
         {
@@ -2147,7 +2206,38 @@ public static partial class Oracle
 
             var peer = world.Site(site.Name == "A" ? "B" : "A");
             return peer is not null && await world.IsRunning(peer) && !world.IsIsolatedRestore(peer)
-                && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying };
+                && await world.Observe.Replication(peer) is { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying }
+                && !await OpenHolderInReach(world, site, state);
+        }
+
+        /// <summary>
+        /// Ruling F7: whether an instance of the other site runs, is neither in maintenance nor open isolated (so it
+        /// answers; every link is up at rest), and holds what the replaying instance's mark still needs: for each
+        /// stream of the mark the instance has not yet received to the mark, a row at or above it. A pending mark
+        /// (none captured, I-6) needs only an answer, so any such instance holds what it needs.
+        /// </summary>
+        private static async Task<bool> OpenHolderInReach(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            var needed = state.HighWaterMark
+                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Received.Value < m.Value.Value)
+                .ToList();
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name != site.Name))
+            {
+                if ((await world.Observe.Replication(candidate)).Mode is SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated)
+                {
+                    continue;
+                }
+
+                var log = await world.Observe.Log(candidate);
+                var held = log.Changes.GroupBy(c => c.Envelope.Coordinates.Stream)
+                    .ToDictionary(g => g.Key, g => g.Max(c => c.Envelope.Coordinates.Sequence.Value));
+                if (needed.All(m => held.TryGetValue(m.Key, out var top) && top >= m.Value.Value))
+                {
+                    return true;
+                }
+            }
+
+            return false;
         }
 
         private readonly Dictionary<(string, SiteRef), HashSet<(AlertKind, SiteId?)>> _activeAlerts = [];
