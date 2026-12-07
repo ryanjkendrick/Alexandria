@@ -127,45 +127,57 @@ internal static class ReferenceModel
         return new ValueList<ChangeTypeDescription>(types);
     }
 
+    /// <summary>The contract (RowRemovalDescription, decision 73): a handler that applies a change type is named by that type's text, as <see cref="ChangeType"/> prints it.</summary>
+    private static string Handler(EntityKind entity, OperationKind operation) => new ChangeType(entity, operation).ToString();
+
+    /// <summary>
+    /// X-5, X-6, X-8, K-3: the tables whose rows the purge of an entity of this kind removes, as the record of removals names them. A project's purge orphans its content and
+    /// removes none of it (X-2): only the project's row, its memberships and policy, and the label assignments on it. A page's or a document's takes its revisions or versions,
+    /// a page's attachments, the label assignments on it and the derived rows of its sources. A revision, a version or an attachment takes the derived rows of the source; a
+    /// purged revision's own row is reduced to its stub, not removed, while its page or document lives. A conversation's takes its row and its messages.
+    /// </summary>
+    private static string[] PurgeRemoves(EntityKind kind) =>
+        kind == EntityKind.Project ? ["Project", "Relation", "ProjectModelPolicy"]
+        : kind == EntityKind.Page ? ["Page", "Revision", "Attachment", "Relation", "DerivationGeneration", "Chunk", "Embedding"]
+        : kind == EntityKind.Document ? ["Document", "Revision", "Relation", "DerivationGeneration", "Chunk", "Embedding"]
+        : kind.IsRevisionKind ? ["DerivationGeneration", "Chunk", "Embedding"]
+        : kind == EntityKind.Attachment ? ["Attachment", "DerivationGeneration", "Chunk", "Embedding"]
+        : kind == EntityKind.Conversation ? ["Conversation", "Message"]
+        : [];
+
     /// <summary>
     /// K-3: the ways this model removes a replicated row: a purge, the activity audit retention, and derived rows (G-3, G-5, G-6, D-4). No handler deletes a replicated row otherwise.
-    /// The tables are named as the record of removals names them, which is what is observed: "Revision" for a page's revision and a document's version alike, "Relation" for a
-    /// project membership, a policy entry and a label assignment. The model refuses to record a removal whose cause and table this list does not declare (<see cref="AssertDeclared"/>).
+    /// A handler that applies a change type is named by that type's text (the purge of each kind, a generation's publication, an embedding set); a job, which applies none, by its
+    /// <see cref="SiteJob"/>. The tables are named as the record of removals names them, which is what is observed: "Revision" for a page's revision and a document's version alike,
+    /// "Relation" for a project membership, a policy entry and a label assignment. The model refuses to record a removal whose cause and table this list does not declare, and a
+    /// purge's removal that the purge of its entity's kind does not declare (<see cref="AssertDeclared"/>).
     /// </summary>
     private static ValueList<RowRemovalDescription> Removals() => new(
     [
-        new("Purge", "Project", RemovalKind.Purge),
-        new("Purge", "Page", RemovalKind.Purge),
-        new("Purge", "Document", RemovalKind.Purge),
-        new("Purge", "Revision", RemovalKind.Purge),
-        new("Purge", "Attachment", RemovalKind.Purge),
-        new("Purge", "Relation", RemovalKind.Purge),
-        new("Purge", "ProjectModelPolicy", RemovalKind.Purge),
-        new("Purge", "Conversation", RemovalKind.Purge),
-        new("Purge", "Message", RemovalKind.Purge),
-        new("Purge", "DerivationGeneration", RemovalKind.Purge),
-        new("Purge", "Chunk", RemovalKind.Purge),
-        new("Purge", "Embedding", RemovalKind.Purge),
-        new("Retention", "AuditEvent", RemovalKind.ActivityAuditRetention),
-        new("Reconciler", "Embedding", RemovalKind.DerivedRows),
-        new("ChunkCollection", "Chunk", RemovalKind.DerivedRows),
-        new("ChunkCollection", "Embedding", RemovalKind.DerivedRows),
-        new("EmbeddingSetApplication", "Embedding", RemovalKind.DerivedRows),
-        new("GenerationPublication", "Chunk", RemovalKind.DerivedRows),
-        new("GenerationPublication", "Embedding", RemovalKind.DerivedRows), // decision 54: each vector of the losing text is discarded and recorded.
+        .. EntityKind.Purgeable.SelectMany(kind => PurgeRemoves(kind).Select(table => new RowRemovalDescription(Handler(kind, OperationKind.Purge), table, RemovalKind.Purge))),
+        new(nameof(SiteJob.Retention), "AuditEvent", RemovalKind.ActivityAuditRetention),
+        new(nameof(SiteJob.EmbeddingReconciler), "Embedding", RemovalKind.DerivedRows),
+        new(nameof(SiteJob.ChunkCollection), "Chunk", RemovalKind.DerivedRows),
+        new(nameof(SiteJob.ChunkCollection), "Embedding", RemovalKind.DerivedRows),
+        new(Handler(EntityKind.EmbeddingSet, OperationKind.PublishEmbeddings), "Embedding", RemovalKind.DerivedRows),
+        new(Handler(EntityKind.DerivationGeneration, OperationKind.PublishGeneration), "Chunk", RemovalKind.DerivedRows),
+        new(Handler(EntityKind.DerivationGeneration, OperationKind.PublishGeneration), "Embedding", RemovalKind.DerivedRows), // decision 54: each vector of the losing text is discarded and recorded.
     ]);
 
     private static readonly HashSet<(string Table, RemovalKind Kind)> s_declared = [.. Removals().Select(r => (r.Table, r.Kind))];
 
+    private static readonly HashSet<(string Handler, string Table)> s_declaredPurges = [.. Removals().Where(r => r.Kind == RemovalKind.Purge).Select(r => (r.Handler, r.Table))];
+
     /// <summary>
-    /// K-3: a removal is recorded only if its cause and table are declared in <see cref="Removals"/>, so that the list stays a true statement of what the model records in every
-    /// history run through it. Any other is a fault of the model, and is thrown.
+    /// K-3: a removal is recorded only if its cause and table are declared in <see cref="Removals"/>, and a purge's only if the purge of its purged entity's kind declares the
+    /// table, so that the list stays a true statement of what the model records in every history run through it. Any other is a fault of the model, and is thrown.
     /// </summary>
     internal static void AssertDeclared(RowRemoval removal)
     {
-        if (!s_declared.Contains((removal.Table, removal.Cause)))
+        if (!s_declared.Contains((removal.Table, removal.Cause))
+            || (removal.Cause == RemovalKind.Purge && removal.PurgedEntity is { } purged && !s_declaredPurges.Contains((Handler(purged.Kind, OperationKind.Purge), removal.Table))))
         {
-            throw new InvalidOperationException($"K-3: the model recorded a removal of {removal.Table} as {removal.Cause}, which its list of removals does not declare.");
+            throw new InvalidOperationException($"K-3: the model recorded a removal of {removal.Table} as {removal.Cause} (under {removal.PurgedEntity}), which its list of removals does not declare.");
         }
     }
 }
