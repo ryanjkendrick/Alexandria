@@ -68,6 +68,40 @@ public static class Facts
             .Select(e => named.TryGetValue(e.EntityId, out var symbol) ? symbol : e.EntityType.ToString()));
     };
 
+    /// <summary>
+    /// Every instance of both sites, by name and instance: its mode, and why it is read-only where it is but for its
+    /// mode (a stopped instance or one in maintenance is read-only for that). Ruling F7 (round eighteen).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Instances() => async (world, _) =>
+    {
+        var texts = new List<string>();
+        foreach (var site in world.Sim.Sites.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Instance))
+        {
+            var state = await world.Observe.Replication(site);
+            var readOnly = state.ReadOnly is { } reason && reason.ToString() != state.Mode.ToString() ? $", read-only {reason}" : string.Empty;
+            texts.Add($"{site} {state.Mode}{readOnly}");
+        }
+
+        return string.Join(", ", texts);
+    };
+
+    /// <summary>The instances, open or degraded, that hold the revision of the symbol. Ruling F7 (round eighteen).</summary>
+    public static Func<WorldRun, StepResult, Task<string>> RevisionHeld(string symbol) => async (world, _) =>
+    {
+        var id = world.Entity(symbol)!.Value.Id;
+        var holders = new List<string>();
+        foreach (var site in world.Sim.Sites.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Instance))
+        {
+            if ((await world.Observe.Replication(site)).Mode is SiteMode.Open or SiteMode.OpenDegraded
+                && (await world.Observe.State(site)).Registers.Revisions.ContainsKey(id))
+            {
+                holders.Add(site.ToString());
+            }
+        }
+
+        return $"{symbol} held at " + (holders.Count == 0 ? "no open instance" : string.Join(", ", holders));
+    };
+
     /// <summary>Several facts of one step, in order.</summary>
     public static Func<WorldRun, StepResult, Task<string>> All(params Func<WorldRun, StepResult, Task<string>>[] facts) => async (world, result) =>
     {

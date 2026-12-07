@@ -619,6 +619,26 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SettleStep(20, 20),
             new ConvergeStep(21),
         ])),
+
+        // Round eighteen, ruling F7: seed 1013 of the long run, reduced. A restores replacing and stops before its
+        // replay (A#2); B restores beside its old instance, opens degraded (B#2), and is restored again replacing
+        // (B#3), which waits on A#2 as A#2 waits on B#3 (decision 57's limit); B#2 is started again and writes r66.
+        // The convergence point replays A#2 from B#2, the newest instance of B in reach, and everything comes to rest.
+        ("replays-waiting-older-peer-open", new History(1013UL, true,
+        [
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateProjectStep(5, "A", "p5", "ops-2"),
+            new SettleStep(6, 20),
+            new CreatePageStep(7, "B", "g7", "r7", "p5", null, "late 7"),
+            new RestoreBackupStep(9, "b4", true, true, true, false, null),
+            new TakeBackupStep(12, "B", "b12"),
+            new RestoreBackupStep(14, "b12", true, false, false, true, null),
+            new TakeBackupStep(53, "B", "b53"),
+            new RestoreBackupStep(54, "b53", true, false, true, false, null),
+            new StartInstanceStep(62, "B#2"),
+            new AddRevisionStep(66, "B#2", "r66", "g7", "r7", [], false, "edit 66"),
+            new ConvergeStep(69),
+        ])),
     ];
 
     /// <summary>
@@ -728,6 +748,13 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 (17, Fuzzing.Facts.Outcome("B"), "committed: LocalGroupMembership SetMember, PermissionChanged"),
                 (18, Fuzzing.Facts.Outcome("B"), "committed: ProjectModelPolicy Update, PermissionChanged"),
                 (19, Fuzzing.Facts.Outcome("B"), "committed: ModelProfileAccess Update, PermissionChanged")],
+        },
+        ["replays-waiting-older-peer-open"] = new(12, 0)
+        {
+            Counters = ["Convergence F7: a newest instance replayed from an older instance of its peer"],
+            Facts = [(69, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.RevisionHeld("r66")),
+                "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded, read-only IncarnationRetired, B#3 Open; "
+                + "r66 held at A#2, B, B#2, B#3")],
         },
     };
 
