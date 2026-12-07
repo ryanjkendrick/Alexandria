@@ -448,6 +448,83 @@ public sealed class FuzzRoundFifteenModelTests
         Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
     }
 
+    // ---- M28, M29: T-5 (decision 68) -----------------------------------------------------------------------------------------------------
+
+    // A has a peer out of reach and reboots beyond the bound, so its time awaits. With the operating system's flag set, a write that changes nothing (an update of a project
+    // that sets no field, or the creation of a label that is there) commits with no change. "Nor does a write that changes nothing accept a time: in a write, a time is
+    // accepted only where the write commits a change" (T-5, decision 68). The corroboration readings stay as they were; the flag cleared, the time awaits again and the next
+    // label is refused as uncorroborated. The model took the look as an acceptance and committed the label.
+    [RuleTheory("T-5")]
+    [InlineData("an update that sets no field")]
+    [InlineData("a label that is there")]
+    public async Task M28_a_write_that_changes_nothing_accepts_no_time(string empty)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p28", "Before"))).Value!;
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "there"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.FromMinutes(5), OperatingSystemSynchronised: false));
+        (await w.Act(new CreateLabel(w.A, w.Admin, "l1"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var before = (await w.Replication(w.A)).Clocks;
+        await w.Elapse(w.A, TimeSpan.FromSeconds(1));
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        var changes = empty == "a label that is there"
+            ? (await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "there"))).Changes
+            : (await w.ActAssertCommitted(new UpdateProject(w.A, w.Admin, project))).Changes;
+        Assert.Empty(changes);
+        var after = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(before.LastCorroboratedWallClock, after.LastCorroboratedWallClock);
+        Assert.Equal(before.LastCorroboratedSinceBoot, after.LastCorroboratedSinceBoot);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Equal(ReadOnlyReason.ClockUncorroborated, (await w.Replication(w.A)).ReadOnly);
+        (await w.Act(new CreateLabel(w.A, w.Admin, "l2"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+    }
+
+    // As M23: A, a site with no peer, owes its acceptance with an audit event; the wall clock then passes the exhausted millisecond, so a write can be stamped. The first
+    // write it can stamp changes nothing else (an update of a project that sets no field). Flag clear: "a site with no peer writes it in the first write it can stamp even
+    // where that write would change nothing else, and accepts the time there" (T-5, decision 68): the update commits the event as its only change, in its own HLC, which is
+    // now the last HLC, and the next label commits one change in that millisecond at the next counter. The model wrote nothing at the update and put the event first in the
+    // label's write. Flag set at the update and cleared after: no event is owed on the flag, so the update changes nothing and accepts nothing, and the label commits two
+    // changes, the event first (unchanged). On the model alone, as M23.
+    [RuleTheory("T-5")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task M29_a_site_with_no_peer_writes_its_acceptance_in_the_first_write_it_can_stamp_though_it_changes_nothing_else(bool flagSetAtTheUpdate)
+    {
+        await using var w = await NoPeerSiteWhoseAcceptanceCannotBeStamped();
+        var project = (await w.Registers(w.A)).Projects.Values.Single().Project;
+        await w.Elapse(w.A, TimeSpan.FromSeconds(60));
+        if (flagSetAtTheUpdate)
+        {
+            await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        }
+
+        var update = await w.ActAssertCommitted(new UpdateProject(w.A, w.Admin, project));
+
+        if (flagSetAtTheUpdate)
+        {
+            Assert.Empty(update.Changes);
+            Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+            await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+            await AssertAcceptedWithTheEventFirst(w, await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After")));
+            return;
+        }
+
+        var stamp = Assert.Single(update.Changes).Hlc;
+        var audit = Assert.Single((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        Assert.Equal(audit.AuditEvent.Id, (await w.Log(w.A)).Changes.Single(c => c.Envelope.Id == update.Changes[0].Id).Envelope.EntityId);
+        Assert.Equal(stamp, update.Hlc);
+        Assert.Equal(stamp, (await w.Replication(w.A)).LastHlc);
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+
+        var label = Assert.Single((await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "l29"))).Changes).Hlc;
+        Assert.Equal(stamp.PhysicalMilliseconds, label.PhysicalMilliseconds);
+        Assert.Equal(stamp.Logical + 1, label.Logical);
+    }
+
     // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
 
     // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored
