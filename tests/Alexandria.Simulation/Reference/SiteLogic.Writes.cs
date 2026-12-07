@@ -112,7 +112,25 @@ internal sealed partial class SiteLogic
             DismissConversationFlag w => DismissFlag(w),
             _ => throw new SiteHostNotImplementedException(write.GetType().Name, "stage 5 of P0-7 (derived data, deregistration)"),
         };
-        return (WriteOutcome<T>)outcome;
+        return WithAcceptanceOwed((WriteOutcome<T>)outcome);
+    }
+
+    /// <summary>
+    /// T-5, decision 68 (round seventeen, M29): "The event of an acceptance without a peer is itself a change, so a site with no peer writes it in the first write it can
+    /// stamp even where that write would change nothing else, and accepts the time there." A write that commits and would change nothing, at a site whose acceptance is
+    /// owed, writes that event as its only change, stamped with the write's own HLC. Where the operating system reports its clock synchronised then, no event is owed
+    /// (decision 66) and the write changes nothing, so it accepts nothing either (the host keeps no acceptance of a write that commits no change).
+    /// </summary>
+    private WriteOutcome<T> WithAcceptanceOwed<T>(WriteOutcome<T> outcome)
+    {
+        if (outcome.Refusal is not null || outcome.Changes.Count != 0 || !Store.AcceptanceOwed || Context.Sources.Synchronisation.IsSynchronised)
+        {
+            return outcome;
+        }
+
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = true };
+        PayAcceptanceOwed(tx);
+        return outcome with { Changes = new ValueList<ChangeRef>(tx.Changes), Hlc = tx.Hlc };
     }
 
     // T-5, decisions 65 and 66: the acceptance owed comes first in the first write that stamps.
