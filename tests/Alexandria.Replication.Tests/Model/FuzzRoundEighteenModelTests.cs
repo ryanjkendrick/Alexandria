@@ -94,6 +94,49 @@ public sealed class FuzzRoundEighteenModelTests
         await AssertChunksHeld(w, w.B, empty.Generation, GenerationOutput.EmptyOutputHash);
     }
 
+    // ---- M37: G-6 (decision 71), G-8, X-6 ---------------------------------------------------------------------------------------------------
+
+    // A holds two pages, each with a superseded first revision: one generation of the first page's first revision with no chunks, and one of the second page's with a
+    // chunk. B is seeded from A. "A seeded site holds the empty chunk set of every generation its seed gives it whose output is empty, whether or not that generation is
+    // lexically active: a seed has no chunk to carry for one" (G-6, decision 71); the generation with a chunk, of a superseded revision, is not carried (decision 55). 91 days
+    // later a chunk collection at the seeded site names neither: the first is never collected (decision 70), the second is not held. An expunge there of the first page's
+    // current revision makes the older one current again (X-6): its empty generation is held and lexically active, nothing is asked of a peer for it, and no alert of G-8
+    // stands. The model held at the import only what the seed carried.
+    [RuleFact("G-6", "G-8", "X-6")]
+    public async Task M37_a_seeded_site_holds_every_empty_chunk_set_its_seed_gives_it()
+    {
+        await using var w = await ModelWorld();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value!;
+        var configuration = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("cl100k", 200, 400, 20)))).Value;
+        var emptyPage = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page e1", "empty one"))).Value;
+        var empty = (await PublishAssertCommitted(w, w.A, emptyPage.Revision, emptyPage.Page, configuration, Chunks())).Value;
+        var newer = (await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, emptyPage.Page, emptyPage.Revision, "empty two"))).Value;
+        var chunkedPage = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page c1", "chunked one"))).Value;
+        var chunked = (await PublishAssertCommitted(w, w.A, chunkedPage.Revision, chunkedPage.Page, configuration, Chunks("chunk one"))).Value;
+        await w.ActAssertCommitted(new AddRevision(w.A, w.Admin, chunkedPage.Page, chunkedPage.Revision, "chunked two"));
+        await w.Settle();
+        AssertSetup(empty.OutputHash == GenerationOutput.EmptyOutputHash, "the first generation committed with the empty output's hash");
+
+        var seeded = (await w.SeedFrom(await w.ExportSeed(w.A), w.B)).Instance;
+
+        await AssertChunksHeld(w, seeded, empty.Generation, GenerationOutput.EmptyOutputHash);
+        await AssertChunksNotHeld(w, seeded, chunked.Generation, "a seed carries nothing of a superseded revision's generation with chunks");
+        await AssertChunksOnlyUnderRecordedHash(w, seeded);
+
+        await w.Elapse(NinetyOneDays);
+        Assert.Empty((await w.RunJob(seeded, SiteJob.ChunkCollection)).GenerationsCollected);
+        await AssertChunksHeld(w, seeded, empty.Generation, GenerationOutput.EmptyOutputHash);
+
+        await w.ActAssertCommitted(new Expunge(seeded, w.Admin, ExpungeTarget.Of(newer), "reason 37"));
+
+        var held = (await w.Derived(seeded)).Generations[empty.Generation.Id];
+        Assert.True(held.ChunksPresent && held.FullTextIndexed, "the older revision's empty generation is held and lexically active");
+        Assert.Equal(GenerationOutput.EmptyOutputHash, held.ChunksHash);
+        (await w.Report(seeded)).AssertNoActiveAlert(AlertKind.NoChunksWithRecordedHash);
+        Assert.Empty((await w.Pull(seeded, w.A)).ChunkSetsObtained);
+        (await w.Report(seeded)).AssertNoActiveAlert(AlertKind.NoChunksWithRecordedHash);
+    }
+
     /// <summary>Two sites on the model alone.</summary>
     private static async Task<SpecWorld> ModelWorld() =>
         SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
