@@ -58,6 +58,16 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// writes for the exhausted counter, and once its clock has passed the forged stamp accepts the time, the audit event
     /// of the acceptance first, in the first write it can stamp. Built in round fifteen; the product did so before the
     /// ruling and the model since.</item>
+    /// <item><c>t5-osflag</c> (T-5, decision 66): the same, with the operating system's flag set after the reboot while
+    /// the counter cannot stamp. The write refused for the counter accepts no time; the first write it can stamp finds
+    /// the flag and accepts the time on it, with no audit event. Round fifteen's shape (d).</item>
+    /// <item><c>t5-peer-osflag</c> (T-5, decision 66): a site with a peer out of reach, its time awaiting
+    /// corroboration after a reboot and its counter exhausted by a forgery: the flag set, a write refused for the
+    /// counter, the flag cleared, the clock past the forged stamp, a write, which is refused as uncorroborated. Round
+    /// fifteen's shape D.</item>
+    /// <item><c>l62-probe</c> (T-5, I-7, decision 66): round fifteen's probe of l62, reduced: a restore whose adoption
+    /// was refused for the counter is completed after 91 days and its peer's pruning; the adoption attempted again
+    /// makes the pruned-history check and stops there.</item>
     /// </list>
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
@@ -110,6 +120,91 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ClockChangeStep(12, null, "Elapse", 60, false, 0),
             new CreateLabelStep(13, "A", "l13", "once the clock passes the forged stamp"),
         ]) { Unregistered = true }),
+        ("t5-osflag", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, "A", "OsFlag", 0, true, 0),
+            new CreateLabelStep(13, "A", "l13", "still short of the forged stamp"),
+            new ClockChangeStep(14, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(15, "A", "l15", "once the clock passes the forged stamp"),
+            new ConvergeStep(16),
+        ]) { Unregistered = true }),
+        ("t5-peer-osflag", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new LinkStep(10, "A", "B", false),
+            new ClockChangeStep(11, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(12, "A", "l12", "after the reboot"),
+            new ClockChangeStep(13, "A", "OsFlag", 0, true, 0),
+            new CreateLabelStep(14, "A", "l14", "with the flag set"),
+            new ClockChangeStep(15, "A", "OsFlag", 0, false, 0),
+            new ClockChangeStep(16, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(17, "A", "l17", "once the clock passes the forged stamp"),
+            new ConvergeStep(18),
+        ])),
+        ("l62-probe", new History(62UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ClockChangeStep(4, "A", "Restart", 60L, false, 0L),
+            new CreatePageStep(6, "A", "g6", "r6", "p2", null, "purged 6"),
+            new AddAttachmentStep(7, "A", "t7", "g6", "file"),
+            new SetProfileAccessStep(81, "A", "f9", true),
+            new CreatePageStep(82, "A", "g82", "r82", "p2", null, "shape 82"),
+            new PullStep(83, "B", "A", "Through", ["c82.0"], 0, 0L, null, false, null),
+            new ForgeStep(84, "B", "c82.0", "MaximalCounter"),
+            new CreatePageStep(85, "B", "g85", "r85", "p2", null, "shape 85"),
+            new ClockChangeStep(86, null, "Elapse", 1L, false, 0L),
+            new PullStep(101, "B", "A", "InOrder", ["c100.0"], 0, 0L, null, false, null),
+            new ExpungeStep(102, "B", ["g97"]),
+            new SettleStep(103, 20),
+            new UpdateModelProfileStep(104, "A#1", "f9", null, true),
+            new TakeBackupStep(105, "B", "b105"),
+            new CreatePageStep(106, "B", "g106", "r106", "p2", null, "before 106"),
+            new RestoreBackupStep(107, "b105", true, true, false, true, null),
+            new AddRevisionStep(108, "B#3", "r108", "g106", "r106", [], true, "stale 108"),
+            new PullStep(109, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+            new AddRevisionStep(121, "A", "r121", "g82", "r82", [], false, "edit 121"),
+            new CreateLabelStep(122, "B", "l122", "Urgent "),
+            new CreateDocumentStep(123, "B", "d123", "v123", "p2", "bytes 123"),
+            new RestoreEntityStep(124, "A", "g66"),
+            new UpdateProjectStep(125, "B#2", "p20", "dev", "Renamed", null, true),
+            new ConvergeStep(126),
+            new ClockChangeStep(127, "A#1", "OsFlag", 0L, false, 0L),
+            new ClockChangeStep(128, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(129, 20),
+            new RunJobStep(130, "B", SiteJob.Retention),
+            new RunJobStep(131, "A", SiteJob.Retention),
+            new RunJobStep(132, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(133, "A", SiteJob.ChangeLogPruning),
+            new CreatePageStep(134, "A", "g134", "r134", "p2", null, "shape 134"),
+            new SettleStep(135, 20),
+            new SettleStep(165, 20),
+            new CreateProjectStep(166, "A", "p166", "dev"),
+            new UpdateDocumentStep(167, "B", "d123", "Doc 167", null),
+            new ExpungeStep(168, "A#2", ["c5"]),
+            new CompleteRestoreStep(200, "B"),
+            new ConvergeStep(169),
+        ])),
         ("e31", Generator.Draw(31, Weights with { Shapes = 0, MoreShapes = 0 })),
         ("n61", new History(61UL, false,
         [
