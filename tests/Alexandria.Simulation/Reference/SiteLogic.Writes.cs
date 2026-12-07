@@ -728,12 +728,13 @@ internal sealed partial class SiteLogic
             return Refused<EntityRef>(RefusalKind.Invalid);
         }
 
+        var created = !rows.Relations.ContainsKey(row.Id);
         var body = new JsonObject
         {
             ["Subject"] = Payload.Ref(row.Subject),
             ["Object"] = Payload.RefOrNull(row.Object),
             [row.Field] = row.Value,
-            ["Created"] = !rows.Relations.ContainsKey(row.Id),
+            ["Created"] = created,
         };
         if (write.Relation is Relation.RoleAssignment role)
         {
@@ -742,7 +743,9 @@ internal sealed partial class SiteLogic
 
         var tx = Begin(write.Actor);
         var rowRef = new EntityRef(row.Kind, row.Id);
-        tx.Add(row.Kind, row.Id, OperationKind.SetMember, body, [row.Subject, .. row.Object is { } o ? [o] : Array.Empty<EntityRef>()], row.Scope);
+        // D-1, D-7 (round seventeen, M33): the write that creates the row at this site lists what the row relates; a later write to a row the site holds is an update, and
+        // lists nothing again (the row it writes is required without being listed).
+        tx.Add(row.Kind, row.Id, OperationKind.SetMember, body, created ? [row.Subject, .. row.Object is { } o ? [o] : Array.Empty<EntityRef>()] : [], row.Scope);
         if (row.Kind != EntityKind.LabelAssignment)
         {
             AddAudit(tx, AuditClass.Administrative, AuditActions.PermissionChanged, rowRef);
