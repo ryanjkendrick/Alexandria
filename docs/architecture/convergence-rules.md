@@ -573,7 +573,10 @@ generation, the conversation of a message. The applier buffers a change whose de
 absent; it never fails the change and never applies it against a placeholder. The list holds those
 entities and no others. The row a change updates, deletes or restores is required without being
 listed: such a change at a site that does not hold the row waits for it, with the row named as
-missing. Waiting is for received changes. A local write that names an entity the site does not hold
+missing. Nor does an update list again what the row's creation listed, the principal of a
+credential, the project of a project's policy or the profile of a profile's access restriction: it
+lists only what it newly names, a requested parent or a default profile. Waiting is for received
+changes. A local write that names an entity the site does not hold
 is refused as invalid, a model profile that names an embedding space the site does not hold among
 them. An entity in the purge set is not one the site does not hold: a message's prompt sources and
 citations, and the page or document one belongs to, may be purged, and the message is then stored as
