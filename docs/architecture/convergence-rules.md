@@ -1141,8 +1141,10 @@ minimum age (K-2) has passed since it last was either. Collection takes with a g
 the vectors still on them, each recorded as the reconciler's removals are (K-3): a vector without
 its chunk selects nothing. A generation whose output is empty is never collected: it has no chunk
 to remove, and a site that holds its empty chunk set goes on holding it, so nothing has to be got
-back for it under G-8. The `DerivationGeneration` row itself (identity, output hash, publisher) is
-kept until its source is purged, so G-3 and D-4 never lose their inputs. The convergence claim is
+back for it under G-8. A seeded site holds the empty chunk set of every generation its seed gives
+it whose output is empty, whether or not that generation is lexically active: a seed has no chunk
+to carry for one. The `DerivationGeneration` row itself (identity, output hash, publisher) is kept
+until its source is purged, so G-3 and D-4 never lose their inputs. The convergence claim is
 therefore over **selection**: for a source both sites hold as current, both select the same
 lexically active generation with the same output hash. It is not claimed that both sites retain the
 same chunks of superseded revisions. A source that becomes current again (X-6) without chunks gets
