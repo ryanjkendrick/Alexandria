@@ -622,7 +622,10 @@ internal sealed partial class SiteLogic
         var project = rows.Pages.TryGetValue(sourceView.Root.Id, out var page) ? page.ProjectId.Value
             : rows.Documents.TryGetValue(sourceView.Root.Id, out var document) ? document.ProjectId.Value
             : default;
-        if (!sourceView.IsCurrent || !sourceView.IsLive || !Projections.PolicyAllows(rows, project, space.Id))
+        // G-5: orphaned content (X-2) is embeddable in no space: it has no project, and so no policy that could allow a profile, whatever the policy of the project it was
+        // last in. A received set for it is discarded here, as the other uses of the predicate (the projection's EmbeddableIn) say.
+        var orphaned = projections.Content.TryGetValue(sourceView.Root.Id, out var root) && root.IsOrphaned;
+        if (!sourceView.IsCurrent || !sourceView.IsLive || orphaned || !Projections.PolicyAllows(rows, project, space.Id))
         {
             return ChangeDisposition.Discarded(4);
         }
@@ -668,7 +671,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
     {
-        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r, BufferOrder).ToList();
+        // D-5, D-9: a set that a build which cannot read it has judged again waits as unknown, and is judged again only by a build that reads it, in an exchange.
+        var waiting = Store.Records.Where(r => r.Awaiting && !Recomputation.IsUnknown(r, Build)).OrderBy(r => r, BufferOrder).ToList();
         if (waiting.Count == 0)
         {
             return;
@@ -697,7 +701,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void SyncDerived()
     {
-        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.Lacking.Count == 0)
+        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.Lacking.Count == 0
+            && (Store.BaseRows?.Generations.Count ?? 0) == 0 && !Store.Records.Any(r => r.Envelope.EntityType == EntityKind.DerivationGeneration))
         {
             return;
         }
@@ -732,8 +737,11 @@ internal sealed partial class SiteLogic
             Store.Inactive.Remove(gone);
         }
 
+        // G-6, K-2: the minimum age of a generation's chunks runs from when it last was active (lexically or semantically, or cited), whether or not the site held its chunks
+        // then: so every generation the site holds a row of is followed, and what was noted of one is kept when its chunks are collected, and is still the time it last was
+        // active if they are stored again. A generation never active here since the site has held its row is noted from when it first held it.
         var projections = Projections.Of(rows);
-        foreach (var generation in Store.Chunks.Keys.ToList())
+        foreach (var generation in rows.Generations.Keys.Concat(Store.Chunks.Keys).Distinct().ToList())
         {
             if (IsActive(rows, projections, generation))
             {
@@ -745,7 +753,7 @@ internal sealed partial class SiteLogic
             }
         }
 
-        foreach (var generation in Store.Inactive.Keys.Where(g => !Store.Chunks.ContainsKey(g)).ToList())
+        foreach (var generation in Store.Inactive.Keys.Where(g => !rows.Generations.ContainsKey(g) && !Store.Chunks.ContainsKey(g)).ToList())
         {
             Store.Inactive.Remove(generation);
         }
@@ -783,7 +791,11 @@ internal sealed partial class SiteLogic
             return true;
         }
 
-        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, projections, row.Source, s.Space) == row.Generation))
+        // G-6 (decision 73): at a site never told what it serves (it holds no role for any space, a retired one included), every space counts for keeping: the generation of
+        // a current source that would be semantically active in a space, were the site serving it, keeps its chunks as an active one does, so the vectors its seed carried
+        // keep the chunks they sit on until the role is given. Selection is not changed: nothing is semantically active at such a site.
+        var spaces = Store.Spaces.Count == 0 ? rows.EmbeddingSpaces.Values.Select(s => s.Space) : Store.Spaces.Values.Where(Serves).Select(s => s.Space);
+        if (spaces.Any(space => SemanticallyActive(rows, projections, row.Source, space) == row.Generation))
         {
             return true;
         }
@@ -857,8 +869,7 @@ internal sealed partial class SiteLogic
                     RemoveVector(key);
                 }
 
-                Store.Inactive.Remove(generation);
-                collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation));
+                collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation)); // G-6: what was noted of it stays: the time it last was active does not move.
             }
         }
 

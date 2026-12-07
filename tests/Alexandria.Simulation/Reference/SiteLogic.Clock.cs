@@ -399,6 +399,9 @@ internal sealed partial class SiteLogic
     /// </summary>
     private void JudgeReleased(ChangeRecord record, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord> released)
     {
+        // D-9, T-6: a change released from the skew buffer is judged again under the build the site now runs, whichever route releases it (an exchange, which has judged the
+        // whole buffer under that build already, or the override), so its form is derived from the purge set as that build reads it.
+        record.JudgedUnder = Build;
         var batch = BatchJudging;
         BatchJudging = true;
         try
@@ -462,6 +465,20 @@ internal sealed partial class SiteLogic
             && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound);
     }
 
+    /// <summary>
+    /// D-10: the changes buffered for a missing dependency that one of these purges, waiting in the buffer, names, once the bound of lost history has passed in running time
+    /// since each began to wait: reported with the purge that waits, not as lost history.
+    /// </summary>
+    private IEnumerable<ChangeRecord> WaitingNaming(IReadOnlyCollection<ChangeRecord> purges, IEnumerable<ChangeRecord> buffered, HashSet<EntityRef> existing)
+    {
+        var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
+        return named.Count == 0
+            ? []
+            : buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
+                && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound
+                && Recomputation.MissingDependencies(r.Envelope, existing).Any(named.Contains));
+    }
+
     /// <summary>D-10: the creations of messages held redacted, with a prompt source or its page or document named by one of these purges: reported with the purge that waits.</summary>
     private IEnumerable<RedactedMessage> RedactedNaming(IEnumerable<ChangeRecord> purges)
     {
@@ -488,13 +505,19 @@ internal sealed partial class SiteLogic
                 break;
         }
 
-        foreach (var origin in Store.Records.Where(r => r.Deferred).GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key))
+        var deferred = Store.Records.Where(r => r.Deferred).ToList();
+        var buffered = deferred.Any(r => r.Envelope.Operation == OperationKind.Purge) ? Buffered() : [];
+        var existing = buffered.Count == 0 ? [] : Recomputation.ExistingInRows(rows);
+        foreach (var origin in deferred.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key))
         {
+            // D-10 (decision 73): a change waiting past the bound for an entity a purge deferred for skew names joins that purge's report of skew.
+            var purges = origin.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
             yield return new Alert(AlertKind.ClockSkewDeferred, true)
             {
                 Origin = origin.Key,
                 Changes = new ValueSet<ChangeRef>(origin
-                    .Concat(StubsNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)))
+                    .Concat(WaitingNaming(purges, buffered, existing))
+                    .Concat(StubsNaming(purges))
                     .Concat(RedactedNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)).Where(m => m.Creation is not null).Select(m => m.Creation!))
                     .Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
                 Subjects = new ValueSet<EntityRef>(RedactedNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)).Where(m => m.Creation is null).Select(m => new EntityRef(EntityKind.Message, m.Message))),

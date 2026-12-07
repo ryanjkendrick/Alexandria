@@ -198,7 +198,9 @@ internal sealed partial class SiteLogic
         var waiting = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub }).ToList();
         var accounted = stubs.Where(s => s.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToHashSet();
-        var unknownPurges = waiting; // D-10: a purge that waits as unknown or deferred for skew.
+        // D-10 (decision 73): a change waiting for an entity named by a purge buffered as unknown is reported in a report of its own, beside that purge; one waiting for an
+        // entity named by a purge deferred for skew joins that purge's report of skew (ClockAlerts, WaitingNaming) and no other report is made.
+        var unknownPurges = waiting.Where(p => !p.Deferred).ToList();
         bool Names(ChangeRecord purge, ChangeRecord other) => other.Envelope.PurgeScope.Entities.Contains(purge.Envelope.Entity);
 
         var expunged = ExpungedNow();
@@ -245,9 +247,7 @@ internal sealed partial class SiteLogic
 
         // A change waiting for an entity named by a purge buffered as unknown is reported with that purge, not as lost history.
         var existing = Recomputation.ExistingInRows(Rows());
-        var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
-            && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
-            && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
+        var waiters = WaitingNaming(unknownPurges, buffered, existing).ToList();
         // D-10, decision 56 (141): every report of D-10 has one shape. One alert for each origin of the waiting changes, naming that origin; its subjects are the missing
         // identifiers those changes wait for, all of them; its changes are the waiting changes and each buffered purge that names one of those identifiers.
         foreach (var byOrigin in waiters.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
@@ -280,7 +280,7 @@ internal sealed partial class SiteLogic
             Site,
             Context.Instance,
             mode,
-            Store.Incarnation ?? default,
+            AdoptedNone ? default : Store.Incarnation ?? default, // the contract (decision 73, M46): an instance that has adopted no incarnation writes under none, and shows none.
             new ClockReadings(Now, monotonic.CurrentBoot, monotonic.SinceBootIncludingSuspend, monotonic.SinceBootAwake, RunTime, Context.Sources.Synchronisation.IsSynchronised)
             {
                 LastCorroboratedWallClock = Store.CorroboratedWall,
@@ -299,7 +299,8 @@ internal sealed partial class SiteLogic
             Buffer = new ValueList<BufferEntry>(buffered.Select(r => new BufferEntry(
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,
-                r.Awaiting ? BufferReason.AwaitingGeneration : r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
+                // D-7's order (T-4, D-9, D-4): a set that waited under step 9 and that a build which cannot read it has judged again since waits as unknown (D-5).
+                r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : r.Awaiting ? BufferReason.AwaitingGeneration : BufferReason.MissingDependencies,
                 r.WaitingSinceAt ?? r.StoredAt, // D-10: the time the bound runs from, the receipt or the start of a wait for a missing dependency.
                 r.WaitingSince ?? r.StoredRunTime)
             {

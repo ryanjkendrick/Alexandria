@@ -103,7 +103,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// D-4, D-5: an embedding set waiting under step 9 does not hold the applied watermark, however long it waits;
     /// a build older than the one that buffered it judges it again as unknown (D-9), and it holds the watermark from then.
     /// </summary>
-    public bool HoldsWatermark(ChangeRecord record) => !record.Awaiting || Recomputation.IsUnknown(record.Envelope, Build);
+    /// <remarks>
+    /// The fall comes when the older build judges the set again, in an exchange (Semantics.cs: never when a build changes), so the set is read as the build it was last judged
+    /// under reads it, as the buffer shows it.
+    /// </remarks>
+    public bool HoldsWatermark(ChangeRecord record) => !record.Awaiting || Recomputation.IsUnknown(record, Build);
 
     /// <summary>Every stream this site keeps a cursor for, and the one it writes.</summary>
     public IEnumerable<OriginStream> Streams() => Store.Cursors.Keys;

@@ -68,7 +68,12 @@ public sealed record TextOccurrences(ValueList<TextOccurrence> Found)
     public bool IsEmpty => Found.Count == 0;
 }
 
-/// <summary>One place a marker was found: a table and column, with the row or the change.</summary>
+/// <summary>
+/// One place a marker was found: a table and column, with the row or the change. The text of a chunk
+/// row a site holds is found at <c>Chunk.Text</c>, and a change's payload at <c>Change.Payload</c>
+/// (decision 73). How any other place is named is not fixed: an implementation names it after its
+/// own store, and a test reads only that a marker is found there or is not.
+/// </summary>
 public sealed record TextOccurrence(string Place)
 {
     public EntityRef? Row { get; init; }
@@ -195,7 +200,9 @@ public enum AlertKind
 {
     /// <summary>
     /// T-4: an origin's changes are deferred for skew. It names the origin, stands while a change
-    /// of that origin is deferred for skew, and clears when none is.
+    /// of that origin is deferred for skew, and clears when none is. A change waiting past the bound
+    /// of lost history for an entity named by a purge of that origin deferred for skew is among its
+    /// <see cref="Alert.Changes"/>, and no other report is made of it (D-10, decision 73).
     /// </summary>
     ClockSkewDeferred,
 

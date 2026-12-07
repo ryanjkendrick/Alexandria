@@ -475,6 +475,20 @@ internal sealed partial class SiteLogic
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.Open) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = new Refusal(RefusalKind.Invalid) };
         }
 
+        if (peer is null && LeftWithNoPeer())
+        {
+            // K-4, decision 48: the enabling asks nothing of a peer its loaded rows hold deregistered, and a site so left with no peer restores as a site with no peer does:
+            // no mark is asked for or pending, what the loaded rows hold of each stream is its mark, reached at once, and the replay and the opening follow as at a restore.
+            Store.EnableRefusedAsPruned = false;
+            Store.Mode = SiteMode.Maintenance;
+            Store.IsolatedRestore = false;
+            CaptureHighWaterMark([]);
+            AddLoadedMarks();
+            Store.HwmUnknown = false;
+            Store.RestoreStep = RestoreStep.Adopted;
+            return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
+        }
+
         if (peer is null)
         {
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
@@ -613,6 +627,15 @@ internal sealed partial class SiteLogic
                 Store.RestoreStep = step;
                 return Report(RestoreStep.Replaying, refusedAfresh.Refusal);
             }
+        }
+        else if (Store.HwmUnknown && markAnswer is not null && PrunedBeyond(markAnswer))
+        {
+            // I-7, the restore procedure's step 3: the pruned-history check runs "when a restore whose peer was out of reach first reaches it", before the mark is taken from
+            // the answer. Where the peer cannot serve what the replay needs, the restore stops there: it takes no mark and writes nothing more, and every later completion
+            // reports the same.
+            Store.RestoreStep = RestoreStep.PrunedHistory;
+            Store.PrunedFrom ??= markAnswer.Peer;
+            return Report(RestoreStep.PrunedHistory);
         }
         else if (Store.HwmUnknown && markAnswer is not null)
         {

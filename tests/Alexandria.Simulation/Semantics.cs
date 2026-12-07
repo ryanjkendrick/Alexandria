@@ -251,8 +251,10 @@
 //   identifier: two HLCs equal in time and counter (the site), the lowest site identifier of N-3, the
 //   ascending order of X-4 (finding 70).
 // - An instance refused by the pruned-history check, or loaded and not adopted, can only be seeded or
-//   restored again. Beyond its restore step, its alert, and that it refuses every write and takes part
-//   in no exchange, what it shows is not defined: the figures about peers (lag, the changes held back,
+//   restored again. Its current incarnation (`ReplicationState.CurrentIncarnation`) is shown as none,
+//   the default identifier: it has adopted none, and writes under none. Beyond that, its restore step,
+//   its alert, and that it refuses every write and takes part in no exchange, what it shows is not
+//   defined: the figures about peers (lag, the changes held back,
 //   whether a peer is current) among it, which finding 67 first named; tests and generators do not
 //   compare it (finding 86, which widens decision 50's sentence on peer figures).
 // - A view of a row that two sites can create (N-2) carries the coordinates the row records as its

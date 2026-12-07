@@ -324,7 +324,11 @@ public enum PurgeScopeRow
     Empty,
 }
 
-/// <summary>A path by which a handler removes a replicated row, and which removal of K-3 it is.</summary>
+/// <summary>
+/// A path by which a handler removes a replicated row, and which removal of K-3 it is. A handler that
+/// applies a change type is named by that type's text, the entity and operation as
+/// <see cref="ChangeType"/> prints them (<c>Conversation.Purge</c>; decision 73).
+/// </summary>
 public sealed record RowRemovalDescription(string Handler, string Table, RemovalKind Kind);
 
 public enum RemovalKind

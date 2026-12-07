@@ -29,7 +29,7 @@ public sealed class ReferenceProduct : ISiteProduct
         Task.FromResult(SiteLogic.FindText(ReferenceDatabaseProvider.StoreOf(database), marker));
 
     public Task<TextOccurrences> FindText(SeedFile seed, string marker) =>
-        Task.FromResult(SiteLogic.FindText(SeedPayload.FromFile(seed).Rows, marker));
+        Task.FromResult(SiteLogic.FindText(SeedPayload.FromFile(seed), marker));
 }
 
 /// <summary>One instance of a site on a store of the reference provider.</summary>

@@ -199,6 +199,8 @@ public enum MessageOutcome
 /// per conversation held, then, after them, the request's administrative audit event
 /// (<see cref="AuditActions.ConversationsOfExpunged"/>), whose HLC the flag of X-8 compares with.
 /// A purge's entity type is the purged kind (finding H4).
+/// An expunge whose reason is empty or blank carries none, and is refused as invalid at its check,
+/// keeping nothing (X-7, decision 73).
 /// </summary>
 public sealed record Expunge(SiteRef Site, EntityRef Actor, ExpungeTarget Target, string Reason)
     : SiteWrite<ExpungeResult>(Site, Actor);
@@ -212,7 +214,12 @@ public abstract record ExpungeTarget
     /// <summary>Named entities, by identifier, never by key.</summary>
     public sealed record Entities(ValueList<EntityRef> Targets) : ExpungeTarget;
 
-    /// <summary>Every conversation of a principal held here, optionally by kind and period.</summary>
+    /// <summary>
+    /// Every conversation of a principal held here, optionally by kind and period. The request looks
+    /// again after each purge until it finds none, so that one created at the issuing site while its
+    /// purges ran is purged with the rest (X-8, decision 73). A request whose period ends before it
+    /// begins is refused as invalid at its check, keeping nothing (X-8, decision 73).
+    /// </summary>
     public sealed record ConversationsOf(EntityRef Principal) : ExpungeTarget
     {
         public ConversationKind? Kind { get; init; }
