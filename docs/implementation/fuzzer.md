@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 18 core fixed seeds of `FixedSeedRuns.Seeds` and the 26 fixed histories of `FixedSeedRuns.Histories` (since the second review of the fuzzer; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 3, 22, 198), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 17 core fixed seeds of `FixedSeedRuns.Seeds` and the 26 fixed histories of `FixedSeedRuns.Histories` (since the second review of the fuzzer; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the fixed seeds first without any fault (they must find nothing), then each of the 35 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the fixed seeds run with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 26 fixed histories first without any fault (they must find nothing), then each of the 35 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -223,7 +223,7 @@ comparison of lines returns nothing) nine of them fail.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/faults.txt` lists 37 patches (35 run; the nine `OF` faults are the review's, round fourteen, OF2 withdrawn and replaced by OF2b in its follow-up; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 37 patches, and `faults.txt` lists the 35 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -468,7 +468,13 @@ with those steps differs wherever a tie falls to an identifier.
   the project expunged; with identifiers falling, X-4's order is the reverse of insertion. Its fact is the purge
   order, `g5, g4, g3, d7, d6, p2`.
 - The reviewer's mutant is the seeded fault `MA-X4-pages-kept-in-insertion-order`, found by product against
-  model: first by the race of the fixed history `n61` at step 98 (250 s into its run of the faults script).
+  model. **Its first finder is the race of the fixed history `n61`** at step 98 (250 s into its run of the
+  faults script), which meets it in passing; **its holder is `x4-one-ms`**, the history built for it. Shown
+  with MA applied over the 26 histories alone (every comparison): `x4-one-ms` fails at step 8, its expunge,
+  by the X-4 invariant (`Product X-4 an expunge purged out of order`) and by product against model (the
+  product purges its pages and documents in insertion order, the model in X-4's); `n61` fails at step 98; the
+  other 24 run clean. With `x4-one-ms`'s identifiers set rising, MA passes it, compared to the end: the
+  falling order is what catches it.
 - The N-1 tie mutants (`ThenBy(Id)` dropped in the revision graph's head order, and in the page tree's cycle
   break) and the P-3 key tie (the lowest project identifier keeps a contested key) were each run over the
   whole fixed set (core, extended and the 26 histories, 47 runs, about 307 s each): **none was caught**. All
