@@ -160,7 +160,10 @@ or forbidden), at a site with a peer as at one without, and whatever the flag re
 judged: a refused write changes nothing. Nor does a write that changes nothing accept a time: in a
 write, a time is accepted only where the write commits a change. The event of an acceptance without
 a peer is itself a change, so a site with no peer writes it in the first write it can stamp even
-where that write would change nothing else, and accepts the time there.
+where that write would change nothing else, and accepts the time there. A site with no peer that
+may not write when it starts, its restore unfinished, accepts nothing at that start: the acceptance
+waits, as it does for the exhausted counter, for the first write the site makes, with the event
+first in it.
 While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
