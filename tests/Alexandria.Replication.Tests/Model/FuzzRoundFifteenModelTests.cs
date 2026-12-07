@@ -383,6 +383,71 @@ public sealed class FuzzRoundFifteenModelTests
         await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "r4", "Corroborated"));
     }
 
+    // ---- M27: T-5 (decision 67) ----------------------------------------------------------------------------------------------------------
+
+    // Two registered sites, no forgery. The link goes down; A reboots with its wall clock beyond the bound of its last stamp, so its time awaits corroboration, and a write is
+    // refused as uncorroborated. The operating system's flag is set, and a write is refused for another reason: as invalid (a key that is not a key), or as purged (a project
+    // expunged before the reboot). "A write that is refused accepts no time, whatever it is refused for ..., and whatever the flag reported when it was judged: a refused write
+    // changes nothing" (T-5, decision 67). The corroboration readings stay where they were; the flag cleared, the time awaits again and a write is refused as uncorroborated.
+    // The model accepted the time at the refused write, and committed the last write. The contract refuses no write as forbidden at this site, so there is no case of it.
+    [RuleTheory("T-5")]
+    [InlineData("invalid")]
+    [InlineData("purged")]
+    public async Task M27_a_write_refused_for_any_reason_accepts_no_time(string refusedAs)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var expunged = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "gone", "Gone"))).Value!;
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(expunged), "removed"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.FromMinutes(5), OperatingSystemSynchronised: false));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r1", "Uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var before = (await w.Replication(w.A)).Clocks;
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        if (refusedAs == "invalid")
+        {
+            (await w.Act(new CreateProject(w.A, w.Admin, "Not a key!", "Invalid"))).AssertRefused(RefusalKind.Invalid);
+        }
+        else
+        {
+            (await w.Act(new UpdateProject(w.A, w.Admin, expunged) { Name = "Back" })).AssertRefused(RefusalKind.Purged);
+        }
+
+        var after = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(before.LastCorroboratedWallClock, after.LastCorroboratedWallClock);
+        Assert.Equal(before.LastCorroboratedSinceBoot, after.LastCorroboratedSinceBoot);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Equal(ReadOnlyReason.ClockUncorroborated, (await w.Replication(w.A)).ReadOnly);
+        (await w.Act(new CreateProject(w.A, w.Admin, "r2", "Still uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+    }
+
+    // As M27, and the write made while the flag is set commits a change: it accepts the time on the flag as before, with no event (A has a peer), and corroborates. Once
+    // the flag is cleared the time stays accepted, and a write commits.
+    [RuleFact("T-5")]
+    public async Task M27_a_write_that_commits_while_the_flag_is_set_accepts_the_time()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p27", "Before"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.FromMinutes(5), OperatingSystemSynchronised: false));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r1", "Uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var before = (await w.Replication(w.A)).Clocks;
+        await w.Elapse(w.A, TimeSpan.FromSeconds(1));
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        Assert.Single((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "flagged", "Flagged"))).Changes);
+        Assert.Equal((await w.Replication(w.A)).Clocks.WallClock, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+        Assert.NotEqual(before.LastCorroboratedWallClock, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After"));
+        Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+    }
+
     // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
 
     // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored
