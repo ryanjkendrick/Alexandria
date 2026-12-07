@@ -133,8 +133,18 @@ internal static class Recomputation
             required = required.Append(change.Entity);
         }
 
+        // D-1, D-7 (round seventeen, M33): "A later write to a relation row is such an update": one whose change does not say it created the row requires the row, and at a
+        // site that does not hold it waits for it, named as missing.
+        if (change.Operation == OperationKind.SetMember && !SaysItCreated(change))
+        {
+            required = required.Append(change.Entity);
+        }
+
         return new(required.Where(d => !existing.Contains(d)).Distinct());
     }
+
+    private static bool SaysItCreated(ChangeEnvelope change) =>
+        change.Payload is not { } text || JsonNode.Parse(text) is not JsonObject body || !Payload.Has(body, "Created") || Payload.Flag(body, "Created");
 
     // D-1, round fourteen (F-93): every entity type with an operation that is not a creation, the three rows keyed by what they belong to or by their name included: a
     // global setting, a project's model policy and a profile's access row. Until then an update of one of those three applied at a site that did not hold the row.

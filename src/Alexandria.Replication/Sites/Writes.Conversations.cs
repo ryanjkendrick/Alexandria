@@ -207,6 +207,8 @@ public sealed class DeleteConversationWrite(SiteEnvironment environment, Func<Ru
 internal sealed class ConversationRequestCheck(SiteEnvironment environment, Func<RunningTime> runTime, ConversationRequest request, string reason)
     : LocalWrite<bool>(environment, runTime)
 {
+    protected override bool IsWrite => false;
+
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
         string.IsNullOrWhiteSpace(reason)
         || (request.ActiveFrom is { } from && request.ActiveTo is { } to && from > to)
@@ -215,8 +217,6 @@ internal sealed class ConversationRequestCheck(SiteEnvironment environment, Func
             : null;
 
     protected override Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken) => Task.FromResult(true);
-
-    protected override bool ShouldCommit(StampedWriter writer) => false;
 }
 
 /// <summary>

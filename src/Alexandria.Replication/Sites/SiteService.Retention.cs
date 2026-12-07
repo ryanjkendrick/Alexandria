@@ -318,6 +318,9 @@ public sealed partial class SiteService
 /// purge goes through the purge write of P0-13 without the expunged flag (reason retention, by the
 /// principal background jobs act as), so that it meets an expunge of the same entity in either order
 /// as X-1 merges them, and is followed in the same transaction by its administrative audit event.
+/// A step that finds nothing to purge is not a write (T-5; decision 68): it keeps nothing, and a
+/// time the site, having no peer, owes the acceptance of is accepted, with its event first, in the
+/// first write that follows. A step that purges writes that event first in its purge.
 /// </summary>
 internal sealed class RetentionPurgeWrite(SiteEnvironment environment, Func<RunningTime> runTime, BuildProfile build)
     : LocalWrite<EntityRef?>(environment, runTime)
@@ -356,7 +359,7 @@ internal sealed class RetentionPurgeWrite(SiteEnvironment environment, Func<Runn
         return target;
     }
 
-    protected override bool ShouldCommit(StampedWriter writer) => _target is not null;
+    protected override bool IsWrite => _target is not null;
 }
 
 /// <summary>

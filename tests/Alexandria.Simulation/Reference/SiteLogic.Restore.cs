@@ -150,6 +150,7 @@ internal sealed partial class SiteLogic
             .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
             .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
         var withoutPeer = false;
+        var accepted = false;
         if (running)
         {
             LookAgainAtTheTime(stampAbove); // T-5: while a time awaits corroboration, the site looks again at every write; decision 66: not at one refused for the counter.
@@ -166,7 +167,7 @@ internal sealed partial class SiteLogic
             var bound = BoundMilliseconds;
             var withinBound = lastLoaded is not { } last || WallMilliseconds - last.PhysicalMilliseconds <= bound;
             var agrees = peer is not null && Math.Abs((peer.Wall - Now).TotalMilliseconds) <= bound;
-            var accepted = withinBound || Context.Sources.Synchronisation.IsSynchronised || agrees;
+            accepted = withinBound || Context.Sources.Synchronisation.IsSynchronised || agrees;
             withoutPeer = !accepted && !seeded && LeftWithNoPeer();
             if (!accepted && !withoutPeer)
             {
@@ -241,7 +242,10 @@ internal sealed partial class SiteLogic
 
         Store.CurrentIncarnations[Site] = (incarnation, adoption);
         var hasRow = Rows().SiteRows.ContainsKey(Site);
-        var tx = new Transaction(this, adoption, new EntityRef(EntityKind.Principal, NewId())) { NoActor = true }; // the site adopts, not a principal.
+        // T-5, decisions 65, 66 and 69 (round seventeen, M32): an acceptance without a peer still owed at this site (its start found it unable to write) is settled by the
+        // adoption, the first write it makes, with the event first in it, unless the adoption itself accepts the time (within the bound, on the flag, or on its peer's clock).
+        var paysOwed = Store.AcceptanceOwed && (running || !accepted);
+        var tx = new Transaction(this, adoption, new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = paysOwed }; // the site adopts, not a principal.
         tx.Add(
             EntityKind.Site,
             new EntityId(Site.Value),
@@ -259,7 +263,7 @@ internal sealed partial class SiteLogic
             AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(source.Value)));
         }
 
-        if (withoutPeer)
+        if (withoutPeer && !paysOwed)
         {
             AddAudit(tx, AuditClass.Administrative, AuditActions.ClockAcceptedWithoutPeer, siteRef);
         }
@@ -576,6 +580,11 @@ internal sealed partial class SiteLogic
             Store.PendingAdoption = null;
             if (pending.Restore is { Rejoin: false })
             {
+                // Decision 66 (round seventeen, M35): an adoption attempted again is the adoption it would have been. An isolated restore asks its peer for no mark and
+                // captures none (I-6, I-7), as at its first attempt.
+                Store.HighWaterMark.Clear();
+                Store.HwmUnknown = false;
+                Store.IsolatedRestore = true;
                 Store.Mode = SiteMode.OpenIsolated;
                 Store.RestoreStep = RestoreStep.OpenIsolated;
                 return Report(RestoreStep.OpenIsolated);
@@ -670,13 +679,15 @@ internal sealed partial class SiteLogic
     /// </summary>
     private void WriteOwnRowIfStale()
     {
-        if (ReadOnlyRefusal(true, true) is not null)
+        // T-5, R-7 (round seventeen, M31): the site looks at the clock "at every write", and an opening that writes nothing is not one: where the row is fresh nothing is
+        // looked at and nothing is kept. Where it is stale, the write of the row is judged as any write is.
+        var served = Store.Spaces.Values.Where(Serves).Select(x => x.Space).ToHashSet();
+        if (Rows().SiteRows.TryGetValue(Site, out var row) && row.CurrentIncarnation == Store.Incarnation && row.ServedEmbeddingSpaces.Value.ToHashSet().SetEquals(served))
         {
             return;
         }
 
-        var served = Store.Spaces.Values.Where(Serves).Select(x => x.Space).ToHashSet();
-        if (Rows().SiteRows.TryGetValue(Site, out var row) && row.CurrentIncarnation == Store.Incarnation && row.ServedEmbeddingSpaces.Value.ToHashSet().SetEquals(served))
+        if (ReadOnlyRefusal(true, true) is not null)
         {
             return;
         }

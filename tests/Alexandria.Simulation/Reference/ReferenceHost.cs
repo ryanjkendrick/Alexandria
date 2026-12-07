@@ -43,8 +43,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// Runs one transaction on a copy of the store and commits it. K-2, decision 58: every transaction a site runs to its end stores the running-time counter, whether
     /// or not it changed anything (a job that found nothing to do, a refusal recorded site-locally), unless <paramref name="storesWhen"/> says it is one that stores
     /// nothing: a refused write, a restore's refusal step, a start's re-projection and clock acceptance. An instance that has adopted no incarnation stores nothing.
+    /// Where <paramref name="acceptsNoTimeWhen"/> holds, the transaction is committed but keeps the clock's acceptance as it was before it (T-5, decision 68).
     /// </summary>
-    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null)
+    private async Task<T> Transact<T>(Func<SiteLogic, T> work, Func<T, bool>? storesWhen = null, Func<T, bool>? rollsBackWhen = null, Func<T, bool>? acceptsNoTimeWhen = null)
     {
         await context.Interleaving.Yield();
         var copy = _store.Clone();
@@ -68,6 +69,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         {
             // K-2: a transaction that stores nothing leaves the counter as last stored.
             (copy.RunTimeBase, copy.AwakeAtStart) = counterBefore;
+        }
+
+        if (acceptsNoTimeWhen?.Invoke(result) ?? false)
+        {
+            copy.TakeClockAcceptanceFrom(_store);
         }
 
         _store.CopyFrom(copy);
@@ -135,13 +141,20 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             WriteOutcome<ExpungeResult>? outcome;
             do
             {
-                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null && !state.StoppedHere); // a step that is refused stores nothing, nor one that notes the site began refusing (X-7).
+                // A step that is refused stores nothing, nor one that notes the site began refusing (X-7). T-5, decision 67 (round seventeen, M27): a step that ends
+                // refused changes nothing, so a time its look at the clock accepted on the way in is not kept.
+                outcome = await Transact(l => l.ExpungeStep(expunge, state), storesWhen: o => o?.Refusal is null && !state.StoppedHere, rollsBackWhen: o => o?.Refusal is not null, acceptsNoTimeWhen: o => o is { Refusal: null, Changes.Count: 0 });
             }
             while (outcome is null);
             return (WriteOutcome<T>)(object)outcome;
         }
 
-        return await Transact(l => l.Write(write), storesWhen: o => o.Refusal is null); // K-2: a write that is refused commits nothing and stores nothing.
+        // K-2: a write that is refused commits nothing and stores nothing. T-5, decision 67 (round seventeen, M27): "A write that is refused accepts no time, whatever it is
+        // refused for ...: a refused write changes nothing." Whatever the write found on the way in (a time accepted on the operating system's flag, a corroboration
+        // reading, an acceptance owed and settled) is not kept when it ends refused, at whatever point of it the refusal comes.
+        // T-5, decision 68 (round seventeen, M28): "Nor does a write that changes nothing accept a time: in a write, a time is accepted only where the write commits a
+        // change." A write that commits no change keeps what else it does (an idempotent create's answer, chunks held, a local setting), but not a time its look accepted.
+        return await Transact(l => l.Write(write), storesWhen: o => o.Refusal is null, rollsBackWhen: o => o.Refusal is not null, acceptsNoTimeWhen: o => o.Changes.Count == 0);
     }
 
     public async Task<JobReport> RunJob(SiteJob job)

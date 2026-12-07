@@ -383,6 +383,427 @@ public sealed class FuzzRoundFifteenModelTests
         await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "r4", "Corroborated"));
     }
 
+    // ---- M27: T-5 (decision 67) ----------------------------------------------------------------------------------------------------------
+
+    // Two registered sites, no forgery. The link goes down; A reboots with its wall clock beyond the bound of its last stamp, so its time awaits corroboration, and a write is
+    // refused as uncorroborated. The operating system's flag is set, and a write is refused for another reason: as invalid (a key that is not a key), or as purged (a project
+    // expunged before the reboot). "A write that is refused accepts no time, whatever it is refused for ..., and whatever the flag reported when it was judged: a refused write
+    // changes nothing" (T-5, decision 67). The corroboration readings stay where they were; the flag cleared, the time awaits again and a write is refused as uncorroborated.
+    // The model accepted the time at the refused write, and committed the last write. The contract refuses no write as forbidden at this site, so there is no case of it.
+    [RuleTheory("T-5")]
+    [InlineData("invalid")]
+    [InlineData("purged")]
+    public async Task M27_a_write_refused_for_any_reason_accepts_no_time(string refusedAs)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var expunged = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "gone", "Gone"))).Value!;
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(expunged), "removed"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.FromMinutes(5), OperatingSystemSynchronised: false));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r1", "Uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var before = (await w.Replication(w.A)).Clocks;
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        if (refusedAs == "invalid")
+        {
+            (await w.Act(new CreateProject(w.A, w.Admin, "Not a key!", "Invalid"))).AssertRefused(RefusalKind.Invalid);
+        }
+        else
+        {
+            (await w.Act(new UpdateProject(w.A, w.Admin, expunged) { Name = "Back" })).AssertRefused(RefusalKind.Purged);
+        }
+
+        var after = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(before.LastCorroboratedWallClock, after.LastCorroboratedWallClock);
+        Assert.Equal(before.LastCorroboratedSinceBoot, after.LastCorroboratedSinceBoot);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Equal(ReadOnlyReason.ClockUncorroborated, (await w.Replication(w.A)).ReadOnly);
+        (await w.Act(new CreateProject(w.A, w.Admin, "r2", "Still uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+    }
+
+    // As M27, and the write made while the flag is set commits a change: it accepts the time on the flag as before, with no event (A has a peer), and corroborates. Once
+    // the flag is cleared the time stays accepted, and a write commits.
+    [RuleFact("T-5")]
+    public async Task M27_a_write_that_commits_while_the_flag_is_set_accepts_the_time()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p27", "Before"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.FromMinutes(5), OperatingSystemSynchronised: false));
+        (await w.Act(new CreateProject(w.A, w.Admin, "r1", "Uncorroborated"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var before = (await w.Replication(w.A)).Clocks;
+        await w.Elapse(w.A, TimeSpan.FromSeconds(1));
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        Assert.Single((await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "flagged", "Flagged"))).Changes);
+        Assert.Equal((await w.Replication(w.A)).Clocks.WallClock, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+        Assert.NotEqual(before.LastCorroboratedWallClock, (await w.Replication(w.A)).Clocks.LastCorroboratedWallClock);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After"));
+        Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+    }
+
+    // ---- M28, M29: T-5 (decision 68) -----------------------------------------------------------------------------------------------------
+
+    // A has a peer out of reach and reboots beyond the bound, so its time awaits. With the operating system's flag set, a write that changes nothing (an update of a project
+    // that sets no field, or the creation of a label that is there) commits with no change. "Nor does a write that changes nothing accept a time: in a write, a time is
+    // accepted only where the write commits a change" (T-5, decision 68). The corroboration readings stay as they were; the flag cleared, the time awaits again and the next
+    // label is refused as uncorroborated. The model took the look as an acceptance and committed the label.
+    [RuleTheory("T-5")]
+    [InlineData("an update that sets no field")]
+    [InlineData("a label that is there")]
+    public async Task M28_a_write_that_changes_nothing_accepts_no_time(string empty)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p28", "Before"))).Value!;
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "there"));
+        await w.Settle();
+        await w.Cut(w.A, w.B);
+        await w.Clock(w.A, new ClockStep.Reboot(TimeSpan.FromMinutes(5), OperatingSystemSynchronised: false));
+        (await w.Act(new CreateLabel(w.A, w.Admin, "l1"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+        var before = (await w.Replication(w.A)).Clocks;
+        await w.Elapse(w.A, TimeSpan.FromSeconds(1));
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        var changes = empty == "a label that is there"
+            ? (await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "there"))).Changes
+            : (await w.ActAssertCommitted(new UpdateProject(w.A, w.Admin, project))).Changes;
+        Assert.Empty(changes);
+        var after = (await w.Replication(w.A)).Clocks;
+        Assert.Equal(before.LastCorroboratedWallClock, after.LastCorroboratedWallClock);
+        Assert.Equal(before.LastCorroboratedSinceBoot, after.LastCorroboratedSinceBoot);
+
+        await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+        Assert.Equal(ReadOnlyReason.ClockUncorroborated, (await w.Replication(w.A)).ReadOnly);
+        (await w.Act(new CreateLabel(w.A, w.Admin, "l2"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+    }
+
+    // As M23: A, a site with no peer, owes its acceptance with an audit event; the wall clock then passes the exhausted millisecond, so a write can be stamped. The first
+    // write it can stamp changes nothing else (an update of a project that sets no field). Flag clear: "a site with no peer writes it in the first write it can stamp even
+    // where that write would change nothing else, and accepts the time there" (T-5, decision 68): the update commits the event as its only change, in its own HLC, which is
+    // now the last HLC, and the next label commits one change in that millisecond at the next counter. The model wrote nothing at the update and put the event first in the
+    // label's write. Flag set at the update and cleared after: no event is owed on the flag, so the update changes nothing and accepts nothing, and the label commits two
+    // changes, the event first (unchanged). On the model alone, as M23.
+    [RuleTheory("T-5")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task M29_a_site_with_no_peer_writes_its_acceptance_in_the_first_write_it_can_stamp_though_it_changes_nothing_else(bool flagSetAtTheUpdate)
+    {
+        await using var w = await NoPeerSiteWhoseAcceptanceCannotBeStamped();
+        var project = (await w.Registers(w.A)).Projects.Values.Single().Project;
+        await w.Elapse(w.A, TimeSpan.FromSeconds(60));
+        if (flagSetAtTheUpdate)
+        {
+            await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(true));
+        }
+
+        var update = await w.ActAssertCommitted(new UpdateProject(w.A, w.Admin, project));
+
+        if (flagSetAtTheUpdate)
+        {
+            Assert.Empty(update.Changes);
+            Assert.DoesNotContain((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+            await w.Clock(w.A, new ClockStep.SetOperatingSystemSynchronised(false));
+            await AssertAcceptedWithTheEventFirst(w, await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "after", "After")));
+            return;
+        }
+
+        var stamp = Assert.Single(update.Changes).Hlc;
+        var audit = Assert.Single((await w.Registers(w.A)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        Assert.Equal(audit.AuditEvent.Id, (await w.Log(w.A)).Changes.Single(c => c.Envelope.Id == update.Changes[0].Id).Envelope.EntityId);
+        Assert.Equal(stamp, update.Hlc);
+        Assert.Equal(stamp, (await w.Replication(w.A)).LastHlc);
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+
+        var label = Assert.Single((await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "l29"))).Changes).Hlc;
+        Assert.Equal(stamp.PhysicalMilliseconds, label.PhysicalMilliseconds);
+        Assert.Equal(stamp.Logical + 1, label.Logical);
+    }
+
+    // ---- M30: D-1 ------------------------------------------------------------------------------------------------------------------------
+
+    // "The row a change updates, deletes or restores is required without being listed" and the list "holds those entities and no others" (D-1). The creation of a local
+    // credential lists its principal; an update of it lists nothing. The model listed the principal for both. The same for a project's model policy (its project) and a
+    // model profile's access (its profile), each the row's own key.
+    [RuleTheory("D-1")]
+    [InlineData("credential")]
+    [InlineData("project model policy")]
+    [InlineData("model profile access")]
+    public async Task M30_an_update_lists_no_dependency_carried_over_from_its_creation(string row)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        SiteWrite<Done> first, second;
+        EntityRef needed;
+        switch (row)
+        {
+            case "credential":
+                needed = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("User")))).Value;
+                (first, second) = (new SetCredential(w.A, w.Admin, needed) { Password = "secret" }, new SetCredential(w.A, w.Admin, needed) { Password = "other" });
+                break;
+            case "project model policy":
+                needed = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p30", "Policy"))).Value!;
+                (first, second) = (
+                    new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(needed) { IsRestricted = true }),
+                    new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(needed) { IsRestricted = false }));
+                break;
+            default:
+                needed = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+                (first, second) = (new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(needed, true)), new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(needed, false)));
+                break;
+        }
+
+        var created = (await w.StoredChange(w.A, (await w.ActAssertCommitted(first)).Changes[0]))!.Envelope;
+        var updated = (await w.StoredChange(w.A, (await w.ActAssertCommitted(second)).Changes[0]))!.Envelope;
+
+        Assert.Equal(OperationKind.Create, created.Operation);
+        Assert.Contains(needed, created.Dependencies);
+        Assert.Equal(OperationKind.Update, updated.Operation);
+        Assert.Empty(updated.Dependencies);
+    }
+
+    // ---- M33: D-1, D-7 ------------------------------------------------------------------------------------------------------------------
+
+    // "Nor does an update list again what the row's creation listed ... or what a relation row relates ... A later write to a relation row is such an update (D-7)" (D-1).
+    // The write that creates a relation row at this site lists what the row relates; a later write to the row lists nothing. The model listed the pair on every write.
+    [RuleTheory("D-1", "D-7")]
+    [InlineData("ProjectMembership")]
+    [InlineData("LocalGroupMembership")]
+    [InlineData("LabelAssignment")]
+    [InlineData("RoleAssignment")]
+    [InlineData("ProjectModelPolicyEntry")]
+    [InlineData("ModelProfileAccessEntry")]
+    public async Task M33_a_later_write_to_a_relation_row_lists_nothing(string relation)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (first, later, related) = await RelationWrites(w, w.A, relation);
+
+        var created = (await w.StoredChange(w.A, (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, first))).Changes[0]))!.Envelope;
+        var updated = (await w.StoredChange(w.A, (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, later))).Changes[0]))!.Envelope;
+
+        Assert.Equal(related.ToHashSet(), created.Dependencies.ToHashSet());
+        Assert.Empty(updated.Dependencies);
+    }
+
+    // The receiving side: a later write to a relation row that lists nothing, arriving at a site that does not hold the row, waits for the row, named as missing (D-1),
+    // and is applied once the row's creation arrives. B is backed up; B creates a membership, and A, having received it, writes it again. B restored from the backup,
+    // stopped before its replay, takes A's stream alone first: A's later write waits for the row; the creation, in B's old stream, comes after and releases it.
+    [RuleFact("D-1", "D-7")]
+    public async Task M33_a_later_write_to_a_relation_row_waits_for_the_row_where_it_is_absent()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (first, later, _) = await RelationWrites(w, w.A, "ProjectMembership");
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var row = (await w.ActAssertCommitted(new SetMember(w.B, w.Admin, first))).Value!;
+        await w.Settle();
+        var written = (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, later))).Changes[0];
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+
+        await w.PullBatch(b2, w.A, await w.CurrentStream(w.A), 100);
+
+        var entry = (await w.Replication(b2)).BufferEntryOf(written);
+        Assert.NotNull(entry);
+        Assert.Equal(BufferReason.MissingDependencies, entry.Reason);
+        Assert.Equal([row], entry.MissingDependencies);
+        await w.Pull(b2, w.A);
+        Assert.Null((await w.Replication(b2)).BufferEntryOf(written));
+    }
+
+    /// <summary>M33: a write that creates a relation row at <paramref name="site"/>, a later write to it, and what the row relates.</summary>
+    private static async Task<(Relation First, Relation Later, EntityRef[] Related)> RelationWrites(SpecWorld w, SiteRef site, string relation)
+    {
+        async Task<EntityRef> User(string name) => (await w.ActAssertCommitted(new CreatePrincipal(site, w.Admin, new PrincipalSpec.LocalUser(name)))).Value;
+        async Task<EntityRef> Profile() => (await w.ActAssertCommitted(new CreateModelProfile(site, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+        switch (relation)
+        {
+            case "ProjectMembership":
+                {
+                    var project = (await w.ActAssertCommitted(new CreateProject(site, w.Admin, "p33", "Members"))).Value!;
+                    var user = await User("Member");
+                    return (new Relation.ProjectMembership(project, user, ProjectRole.Viewer), new Relation.ProjectMembership(project, user, ProjectRole.Editor), [project, user]);
+                }
+
+            case "LocalGroupMembership":
+                {
+                    var group = (await w.ActAssertCommitted(new CreatePrincipal(site, w.Admin, new PrincipalSpec.LocalGroup("Group")))).Value;
+                    var user = await User("Member");
+                    return (new Relation.LocalGroupMembership(group, user, true), new Relation.LocalGroupMembership(group, user, false), [group, user]);
+                }
+
+            case "LabelAssignment":
+                {
+                    var (_, page, _) = await w.CreateProjectWithPageAssertCommitted(site);
+                    var label = (await w.ActAssertCommitted(new CreateLabel(site, w.Admin, "l33"))).Value!;
+                    return (new Relation.LabelAssignment(label, page, true), new Relation.LabelAssignment(label, page, false), [label, page]);
+                }
+
+            case "RoleAssignment":
+                {
+                    var user = await User("Creator");
+                    return (new Relation.RoleAssignment(user, SystemRole.ProjectCreator, false), new Relation.RoleAssignment(user, SystemRole.ProjectCreator, true), [user]);
+                }
+
+            case "ProjectModelPolicyEntry":
+                {
+                    var project = (await w.ActAssertCommitted(new CreateProject(site, w.Admin, "p33", "Policy"))).Value!;
+                    var profile = await Profile();
+                    return (new Relation.ProjectModelPolicyEntry(project, profile, true), new Relation.ProjectModelPolicyEntry(project, profile, false), [project, profile]);
+                }
+
+            default:
+                {
+                    var profile = await Profile();
+                    var user = await User("Member");
+                    return (new Relation.ModelProfileAccessEntry(profile, user, true), new Relation.ModelProfileAccessEntry(profile, user, false), [profile, user]);
+                }
+        }
+    }
+
+    // ---- M31: T-5, R-7 -------------------------------------------------------------------------------------------------------------------
+
+    // A restore of B stopped before its replay; 300 s; the peer out of reach; the instance reboots, so its time awaits again; a write is refused for maintenance; the
+    // operating system's flag is set; the completion opens (rejoining, or degraded where the peer was out of reach at the restore) and writes nothing, its own row being
+    // fresh. The site looks at the clock "at every write" (T-5), and an opening that writes nothing is not one: it keeps nothing, and with the flag cleared an ordinary write
+    // is refused as uncorroborated. The model looked at the flag before it found its own row fresh, kept the acceptance and committed the write.
+    [RuleTheory("T-5", "R-7")]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task M31_an_opening_that_writes_nothing_looks_at_no_clock(bool degraded)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p31", "Before"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        if (degraded)
+        {
+            await w.Cut(w.A, w.B);
+        }
+
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = degraded })).Instance;
+        await w.Elapse(TimeSpan.FromSeconds(300));
+        if (!degraded)
+        {
+            await w.Cut(w.A, b2);
+        }
+
+        await w.Clock(b2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+        (await w.Act(new CreateLabel(b2, w.Admin, "l1"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.Maintenance);
+        var before = (await w.Replication(b2)).Clocks;
+        await w.Elapse(b2, TimeSpan.FromSeconds(1));
+        await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(true));
+        var logged = (await w.Log(b2)).Changes.Count;
+
+        var opened = await w.Act(new CompleteRestore(b2));
+
+        AssertSetup(opened.Step == (degraded ? RestoreStep.OpenDegraded : RestoreStep.Open), $"the completion to open ({opened.Step})");
+        Assert.Equal(logged, (await w.Log(b2)).Changes.Count);
+        Assert.Equal(before.LastCorroboratedWallClock, (await w.Replication(b2)).Clocks.LastCorroboratedWallClock);
+        await w.Clock(b2, new ClockStep.SetOperatingSystemSynchronised(false));
+        (await w.Act(new CreateLabel(b2, w.Admin, "l2"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.ClockUncorroborated);
+    }
+
+    // ---- M32: T-5 (decision 69) ----------------------------------------------------------------------------------------------------------
+
+    // In a world with no peer, A is restored isolated and stopped before it opens, so it is in maintenance; 300 s later it reboots with its wall clock beyond the bound of its
+    // last stamp. "A site with no peer that may not write when it starts, its restore unfinished, accepts nothing at that start: the acceptance waits ... for the first write
+    // the site makes, with the event first in it" (T-5, decision 69). Nothing is written at the reboot nor at the opening; the first write after the opening commits the
+    // event and then itself. The model accepted the time at the reboot and wrote the event there.
+    [RuleFact("T-5")]
+    public async Task M32_a_site_with_no_peer_in_maintenance_accepts_nothing_at_its_start()
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p32", "Before"));
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        AssertSetup((await w.Replication(a2)).Mode == SiteMode.Maintenance, "the restore to stop in maintenance");
+        await w.Elapse(a2, TimeSpan.FromSeconds(300));
+        var logged = (await w.Log(a2)).Changes.Count;
+
+        await w.Clock(a2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+
+        Assert.Equal(logged, (await w.Log(a2)).Changes.Count);
+        Assert.DoesNotContain((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        (await w.Act(new CreateLabel(a2, w.Admin, "l1"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.Maintenance);
+        AssertSetup((await w.Act(new CompleteRestore(a2))).Step == RestoreStep.OpenIsolated, "the completion to open isolated");
+        Assert.Equal(logged, (await w.Log(a2)).Changes.Count);
+
+        var accepted = await w.ActAssertCommitted(new CreateLabel(a2, w.Admin, "l2"));
+
+        Assert.Equal(2, accepted.Changes.Count);
+        var audit = Assert.Single((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        Assert.Equal(audit.AuditEvent.Id, (await w.StoredChange(a2, accepted.Changes[0]))!.Envelope.EntityId);
+    }
+
+    // ---- M34: the contract's outcome, T-5 (decisions 65, 69) ---------------------------------------------------------------------------
+
+    // As M32: a site with no peer, its acceptance owed since it rebooted in maintenance, opened isolated; the flag is clear. The first write is an expunge, of a project or of
+    // a principal's conversations. The acceptance's event comes first in the expunge's first transaction, and the outcome lists every change the write logged, in order: the
+    // event, the purge where there is one, then the expunge's audit event. The model left the event out of the outcome where a purge's transaction carried it.
+    [RuleTheory("T-5", "X-7")]
+    [InlineData("a project")]
+    [InlineData("conversations")]
+    public async Task M34_an_expunges_outcome_lists_every_change_it_logged(string target)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p34", "Before"))).Value!;
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        await w.Elapse(a2, TimeSpan.FromSeconds(300));
+        await w.Clock(a2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+        AssertSetup((await w.Act(new CompleteRestore(a2))).Step == RestoreStep.OpenIsolated, "the completion to open isolated");
+        var logged = (await w.Log(a2)).Changes.Select(c => c.Ref.Id).ToHashSet();
+
+        var expunged = await w.ActAssertCommitted(new Expunge(a2, w.Admin, target == "a project" ? ExpungeTarget.Of(project) : new ExpungeTarget.ConversationsOf(w.Admin), "removed"));
+
+        var log = (await w.Log(a2)).Changes.Where(c => !logged.Contains(c.Ref.Id)).OrderBy(c => c.Envelope.Coordinates.Sequence.Value).Select(c => c.Ref.Id).ToList();
+        Assert.Equal(log, expunged.Changes.Select(c => c.Id).ToList());
+        Assert.Equal(target == "a project" ? 3 : 2, expunged.Changes.Count);
+        var audit = Assert.Single((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        Assert.Equal(audit.AuditEvent.Id, (await w.StoredChange(a2, expunged.Changes[0]))!.Envelope.EntityId);
+    }
+
+    // ---- M35: decision 66, I-6, I-7 ------------------------------------------------------------------------------------------------------
+
+    // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. Restored isolated, its
+    // adoption is refused for the exhausted counter; the instance reboots and 60 s pass; the completion attempts the adoption again, adopts and opens isolated. "An
+    // adoption attempted again at a completion is the whole adoption" (decision 66), and an isolated restore asks for no mark and captures none (I-6, I-7): the mark is
+    // empty, as at an isolated restore adopted at its first attempt. The model captured the loaded rows' streams at the second attempt. On the model alone: the contract
+    // forges no change at that counter.
+    [RuleTheory("I-6", "I-7")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task M35_an_isolated_restore_adopted_at_a_second_attempt_captures_no_mark(bool refusedFirst)
+    {
+        var databases = new DatabaseKeepingProvider();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p35", "Before"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        if (refusedFirst)
+        {
+            ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(databases.LastBackup!, (await w.Replication(w.B)).Clocks.WallClock);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { ReplaceInstance = true });
+        var b2 = restored.Instance;
+        if (refusedFirst)
+        {
+            AssertSetup(restored.Step == RestoreStep.Replaying && restored.Incarnation is null && (await w.Replication(b2)).HighWaterMark.Count == 0, "the adoption refused, no mark");
+            await w.Clock(b2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+            await w.Elapse(b2, TimeSpan.FromSeconds(60));
+            restored = await w.Act(new CompleteRestore(b2));
+        }
+
+        Assert.Equal(RestoreStep.OpenIsolated, restored.Step);
+        Assert.NotNull(restored.Incarnation);
+        Assert.Empty((await w.Replication(b2)).HighWaterMark);
+    }
+
     // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
 
     // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored

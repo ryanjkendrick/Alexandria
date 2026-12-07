@@ -68,6 +68,13 @@ public sealed class StampedWriter
 
     public Hlc Hlc => Stamp.Hlc;
 
+    /// <summary>
+    /// Whether <see cref="Open"/> logged the event of a time accepted because the site has no peer
+    /// (T-5). That event is a change of its own: the transaction carries it whatever else the write
+    /// changes, and commits it even where the write would change nothing else (decision 68).
+    /// </summary>
+    public bool AcceptsWithoutPeer => Stamp.Corroborated == CorroborationSource.NoPeer;
+
     public RunningTime RunTime { get; }
 
     /// <summary>The changes logged so far, in order.</summary>
