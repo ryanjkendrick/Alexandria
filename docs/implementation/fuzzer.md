@@ -227,6 +227,10 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
+The latest run is round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
+outcome and the second adoption"): all 28 found, each by what its line names. The table below is round
+fourteen's.
+
 Round fourteen's run (`pwsh tools/fuzz/run-seeded-faults.ps1 -Limit 900`, nothing excused, `-Out` outside every checkout; the 20 core seeds of round fourteen and extended seed 3, then 22 added): the baseline found nothing (21 histories, 261 s; 22 histories, 280 s with seed 22). A fault counts only when the first finding is the comparison or check its line names (R3). **25 of the 28 are caught that way; G3, OF2 and OF7 are not, and the script exits non-zero.** Twenty-two were caught at commit `2a27e47`; OF1, C1 and D2 again at the next commit, after a pairing conflict was moved behind its step's comparisons (OF1 had been caught first by the `pairing` finding its difference brought) and seed 22 joined the extended set. Only extended seeds catch D2 (seed 3) and C1 (seed 22).
 
 | Fault | Breaks | Seed | Histories | Seconds | Found by |
@@ -307,9 +311,14 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
-- **Fixed seeds and histories (round seventeen):** the 18 core seeds and 15 fixed histories took 252 s
-  in the suite's fixture (the seeds 211 s, the histories 41 s), possibly under some load; with 20 seeds
-  and nine histories they had taken 279 s and 292 s. The budget is 300 s alone.
+- **Fixed seeds and histories (round seventeen):** the 18 core seeds and 22 fixed histories took 260 s
+  in the suite's fixture, possibly under load (with 15 histories 252 s, the seeds 211 s and the
+  histories 41 s; with 20 histories 257 s); with 20 seeds and nine histories they had taken 279 s and
+  292 s. The budget is 300 s alone; the target for room is 270 s. The faults script's baseline, core,
+  extended and the histories, 313 s (43 histories).
+- **The surveys (round seventeen):** 150 histories of 40 steps each, 1433 s to 2303 s (survey e the
+  cheapest, n the dearest), one at a time, possibly under load.
+- **The seeded faults (round seventeen):** the whole script, baseline and 28 faults, 2530 s.
 - **Fixed seeds (round fourteen):** the 20 core seeds took 237 s in the suite's test and 252 s alone with
   the machine busy; the faults script's baseline over core and extended, 261 s to 280 s. The budget is
   300 s alone.
@@ -609,6 +618,65 @@ a policy in 5, an access restriction in 1, a policy entry in 6; survey n, a poli
 restriction in 2, a policy entry in 4. Drawn is not performed: a write may be refused or skipped.
 
 The surveys and the seeded faults were not run: the new shapes differ.
+
+### Round seventeen, after the model's fixes for the expunge's outcome and the second adoption
+
+The two differences above were ruled the model's, and the model changed: an expunge's outcome lists
+every change the expunge logged, the acceptance's event in its place; an isolated restore adopted at a
+second attempt leaves no high-water mark, clears its pending mark and is marked isolated, as at a first
+attempt. That neither world writes `ClockAcceptedWithoutPeer` at that adoption is settled as agreeing.
+No rule changed and the product did not change. Timings possibly under load.
+
+**Checked:** the build with warnings as errors (no warning); the core tests (182); the fuzzing suite
+(78, 279 s). **Replayed, each clean and compared to its end** (28): `b1-expunge-first`,
+`b2-conversations`, `e-adoption-first`, `e2-adoption-owed`, `a1-retention-none`, `a2-retention-purge`,
+`c-relations`, `d-absent-row`, and the twenty of the turn before (the `nopeer-`, `cred-` and `many-peer`
+runs, the five openings, the three `empty-update` runs and the two `awaiting-invalid` runs).
+
+**Fixed histories added:** `nopeer-expunge-first` (from `b1-expunge-first`: the first purge writes the
+event first, and the outcome lists the three changes; 1.5 s in the fixture) and `nopeer-adoption-first`
+(from `e-adoption-first`: the adoption at a second attempt leaves no high-water mark; 1.7 s). The
+fixture took 260 s with 18 seeds and 22 histories; every floor holds.
+
+**The fixed set as it stands.** Core seeds (18): 148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136,
+72, 124, 132, 107, 63, 16. Extended seeds, run only by the faults script: 3, 22, 198. Fixed histories
+(22): `of2b`, `x7`, `x7b`, `t5-unstampable`, `t5-osflag`, `t5-peer-osflag`, `l62-probe`, `e31`, `n61`,
+`d4-stub`, `g8-chunks`, `floors17`, `awaiting-invalid-peer`, `empty-update-peer`,
+`empty-update-nopeer`, `nopeer-label`, `credential-update`, `relation-absent-row`,
+`nopeer-expunge-first`, `nopeer-adoption-first`, `completion`, `completion-nopeer`. The holders of the
+floors are listed under "Coverage counters".
+
+**Surveys** of seeds 1 to 150, nothing excused, 40 steps, a convergence every 20:
+
+| Survey | Weights | Clean | Compared to the end | Time |
+|--------|---------|------:|--------------------:|-----:|
+| c | the default, with the shapes | 150 | 150 | 2125 s |
+| e | no shapes | 150 | 150 | 1433 s |
+| n | round nine's generator | 150 | 150 | 2303 s |
+
+**Seeded faults** (`run-seeded-faults.ps1 -Limit 900`, nothing excused): the baseline found nothing (43
+histories, 313 s); **all 28 found, each by the comparison or check its line names**, the same seeds as
+round sixteen's run: T, T2, R, K, X3, OF3, OF5 and OF6 at 148; I and I2 at 135; P, P2 and G at 110; D and
+C3 at 31; X at 79; R2 at 20; K2 at 56; G2 at 50; OF1 at 132; OF4 and OF9 at 16; OF8 at 66; D2 at 77; C1
+at extended seed 22; G3 at extended seed 198; OF2b at its fixed history; OF7b by the race of `x7`. R is
+found by the product's own check, as its line names; C1 by the incremental comparison alone, C3 by the
+site comparison alone. The slowest: D2 216 s, OF2b 215 s, OF7b 215 s, G3 204 s.
+
+**Floors:** every counter reaches its floor over the 18 seeds and 22 histories. At their floor exactly
+(above 1): `Alert GenerationOutputDiffers` 5, `G-7 queued for local embedding` 2, `Refusal Purged` 7,
+`Restore OpenDegraded` 2, `Restore mode rejoining, through, replacing` 4, `X-2 local write refused as
+purged` 7, `X-3 retention purged` 4.
+
+**What the surveys cannot reach.** The generator was not changed, and it draws no second
+`SetCredential` on one local user and no second write to a membership, a group membership, a label
+assignment or a role (drawn, seeds 1 to 150, in each of the three surveys). The second writes it does
+draw are few: survey c, a project's policy in 3 seeds, an access restriction in 1, a policy entry in 2,
+an access entry in 1; survey e, 5, 1, 6 and none; survey n, 1, 2, 4 and none. D-1's rule for an update
+(it lists nothing the row's creation listed) is held for those rows only by the fixed histories
+`credential-update` and `relation-absent-row` and by the shapes `c-relations` and `d-absent-row`, not by
+the surveys or the long run. Nor do the surveys draw the shapes of T-5 at a site with no peer (a forgery
+at the largest counter, a reboot and the clock past the forged stamp); those are held by the fixed
+histories named for them.
 
 ## Round sixteen
 
@@ -2098,6 +2166,13 @@ Which fixed seed holds what among the 20 (round fourteen; chosen from the clean 
 - 16: D-7 Rejected(Fault) (from the buffer)
 - 21: G-8 chunk set obtained (left the core in round seventeen; now held by the fixed history `g8-chunks`)
 - 125: D-4 stub (left the core in round seventeen; now held by the fixed history `d4-stub`)
+
+Round seventeen: the 18 core seeds above, less 21 and 125, and the 22 fixed histories hold every
+floor. The histories that hold a floor no seed holds: `d4-stub` (D-4 stub), `g8-chunks` (G-8 chunk set
+obtained) and `floors17`, which keeps seven floors above 1 at their value since 21 and 125 left (`Alert
+GenerationOutputDiffers`, `D-7 Merged`, `G-7 queued for local embedding`, `Mode OpenDegraded`,
+`Restore OpenDegraded`, `Restore mode rejoining, through, replacing`, `X-3 retention purged`). The
+histories of T-5, D-1 and decision 69 were added for their shapes, not for a floor.
 
 
 Which fixed seed holds what (round twelve; the core set of the suite, chosen from the 124 histories of
