@@ -1,6 +1,6 @@
 # P0-17, seventeenth part: the fuzzer's sixteenth round, the first against decision 65's fixes
 
-**State: open (pull request 94).** The fuzzer's engineer (Opus, high) merged round fifteen's fixes
+**State: merged (pull request 94).** The fuzzer's engineer (Opus, high) merged round fifteen's fixes
 into the fuzzer and ran it. Every difference of round fifteen was gone at its history. Three surveys
 of 150 histories ran 450 clean and compared to their ends, all 28 seeded faults were caught, each by
 what its entry names, and every floor was met. The engineer then built the shapes round fifteen had
