@@ -691,7 +691,8 @@ internal sealed partial class SiteLogic
         }
 
         var tx = Begin(write.Actor);
-        tx.Add(EntityKind.LocalCredential, write.Principal.Id, exists ? OperationKind.Update : OperationKind.Create, body, [write.Principal]);
+        // D-1 (round seventeen, M30): the creation lists the principal it needs; an update lists nothing, the row it updates being required without being listed.
+        tx.Add(EntityKind.LocalCredential, write.Principal.Id, exists ? OperationKind.Update : OperationKind.Create, body, exists ? [] : [write.Principal]);
         return tx.Done(default(Done));
     }
 
