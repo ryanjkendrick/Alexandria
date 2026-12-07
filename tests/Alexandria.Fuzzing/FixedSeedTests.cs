@@ -32,7 +32,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
     /// the suite: histories that find a seeded fault the core does not, kept out of the suite's time budget.
-    /// 3 finds D2, 22 finds C1 and 198 (from a search of 151 to 300) finds G3.
+    /// 22 finds C1 and 198 (from a search of 151 to 300) finds G3; nothing else finds either. D2, which 3 found
+    /// once, is found first by the fixed history <c>x7b</c> (product against model), and by <c>relation-absent-row</c>
+    /// through the product's own check (ruling V4 of the second review).
     /// </summary>
     public static readonly ulong[] ExtendedSeeds = [3, 22, 198];
 
@@ -859,6 +861,10 @@ public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output)
         output.WriteLine(runs.Coverage.Describe(Floors.All));
         var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
         Assert.True(below.Count == 0, "Counters below their floors: " + string.Join("; ", below));
+
+        // Ruling V6 of the second review: what the oracle leaves out stays at or under its ceiling.
+        var above = Floors.AboveCeilings(runs.Coverage);
+        Assert.True(above.Count == 0, "Exclusions above their ceilings: " + string.Join("; ", above));
     }
 
     /// <summary>The two proofs that a clean run searched something: the floors above, and the seeded faults (tools/fuzz).</summary>

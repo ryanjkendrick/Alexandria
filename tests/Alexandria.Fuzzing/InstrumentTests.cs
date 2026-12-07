@@ -106,6 +106,29 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Ruling V6 of the second review: an exclusion at its ceiling passes; one above it, or one with no ceiling named
+    /// that is counted at all, is reported.
+    /// </summary>
+    [Fact]
+    public void An_exclusion_above_its_ceiling_is_reported()
+    {
+        var atCeiling = new Coverage();
+        atCeiling.Count("Excluded F63: two restores would wait on each other");
+        atCeiling.Count("Excluded F63: two restores would wait on each other");
+        Assert.Empty(Floors.AboveCeilings(atCeiling));
+
+        var above = new Coverage();
+        foreach (var _ in Enumerable.Range(0, 3))
+        {
+            above.Count("Excluded F63: two restores would wait on each other");
+        }
+
+        above.Count("Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp");
+        above.Count("Excluded: an exclusion with no ceiling named");
+        Assert.Equal(3, Floors.AboveCeilings(above).Count);
+    }
+
+    /// <summary>
     /// Ruling V1 of the second review: the identifier order is drawn from the seed apart from the incarnation order, so
     /// all four pairings occur among seeds 1 to 64; a history that names its order is run so, whatever its seed; and the
     /// world's spec carries it.

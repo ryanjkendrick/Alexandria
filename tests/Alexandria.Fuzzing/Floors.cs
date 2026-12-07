@@ -144,4 +144,26 @@ public static class Floors
         ["X-3 retention purged"] = 4,
         ["X-7 expunge stopped part-way kept its purges"] = 1,  // no core seed reaches it; the fixed history x7 does (round fifteen)
     };
+
+    /// <summary>
+    /// Ruling V6 of the second review: the ceilings of the counters of what the oracle leaves out ("Excluded"), over
+    /// the fixed seeds and histories, each what they gave when it was set. A floor holds a counter up; a ceiling holds
+    /// an exclusion down, so that a change that made the oracle leave out more fails the floors test. An exclusion not
+    /// named here has a ceiling of zero. The P-8 tie (F-F of the review: the derived consequences of a tie are not
+    /// compared) is not reached by the fixed set: its ceiling of zero is what shows the day a fixed history reaches it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["Excluded F63: two restores would wait on each other"] = 2,
+        ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
+        ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
+        ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
+        ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 0,
+        ["Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp"] = 0,
+    };
+
+    /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>
+    public static List<string> AboveCeilings(Coverage coverage) =>
+        [.. coverage.Counts.Where(c => c.Key.StartsWith("Excluded", StringComparison.Ordinal) && c.Value > Ceilings.GetValueOrDefault(c.Key))
+            .Select(c => $"{c.Key}: {c.Value} > {Ceilings.GetValueOrDefault(c.Key)}")];
 }
