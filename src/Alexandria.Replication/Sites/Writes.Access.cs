@@ -191,8 +191,8 @@ public sealed class SetCredentialWrite(SiteEnvironment environment, Func<Running
 /// <summary>
 /// Writes one relation register (<c>SetMember</c>) on the one row whose identifier is derived from
 /// what it relates (R-3, R-8, N-2): the write that first names a pair at this site creates the row,
-/// and its change says so (D-7); a later one writes its register. Then, except for a label
-/// assignment, an administrative audit event.
+/// and its change says so (D-7), listing what the row relates (D-1); a later one writes its
+/// register and lists nothing. Then, except for a label assignment, an administrative audit event.
 /// </summary>
 public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime> runTime, EntityId actor, MemberRequest request)
     : LocalWrite<EntityRef>(environment, runTime)
@@ -308,7 +308,10 @@ public sealed class SetMemberWrite(SiteEnvironment environment, Func<RunningTime
 
     protected override async Task<EntityRef> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
-        await writer.Record(_row, OperationKind.SetMember, _payload, actor, _dependencies, belongsTo: _belongsTo);
+        // What the row relates is listed by its creation alone: a later write to the row is an update
+        // (D-7), which requires the row without listing it and names nothing new, the pair being fixed
+        // by the row's identifier (D-1).
+        await writer.Record(_row, OperationKind.SetMember, _payload, actor, _created ? _dependencies : null, belongsTo: _belongsTo);
         if (request is not MemberRequest.LabelAssigned)
         {
             await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, _row, new { Row = _row.Id, Created = _created });

@@ -112,13 +112,25 @@ public sealed class SetProjectPolicyWrite(
 
         var entity = new EntityRef(EntityKind.ProjectModelPolicy, project);
         var projectRef = new EntityRef(EntityKind.Project, project);
-        var dependencies = defaultProfile is { Value: { } profile }
-            ? new ValueSet<EntityRef>([projectRef, new EntityRef(EntityKind.ModelProfile, profile)])
-            : new ValueSet<EntityRef>([projectRef]);
+
+        // The creation lists its project and a default profile it names; an update lists only a
+        // default profile it names, the row it updates being required without being listed and its
+        // project listed by the creation alone (D-1).
+        var dependencies = new List<EntityRef>();
+        if (!_exists)
+        {
+            dependencies.Add(projectRef);
+        }
+
+        if (defaultProfile is { Value: { } profile })
+        {
+            dependencies.Add(new EntityRef(EntityKind.ModelProfile, profile));
+        }
+
         object payload = _exists
             ? new ProjectModelPolicyUpdatePayload(isRestricted, defaultProfile)
             : new ProjectModelPolicyPayload(isRestricted?.Value ?? false, defaultProfile?.Value);
-        await writer.Record(entity, _exists ? OperationKind.Update : OperationKind.Create, payload, actor, dependencies, belongsTo: [projectRef]);
+        await writer.Record(entity, _exists ? OperationKind.Update : OperationKind.Create, payload, actor, new ValueSet<EntityRef>(dependencies), belongsTo: [projectRef]);
         await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Policy = project });
         return true;
     }
@@ -145,13 +157,15 @@ public sealed class SetProfileAccessWrite(SiteEnvironment environment, Func<Runn
 
     protected override async Task<bool> Write(StampedWriter writer, CancellationToken cancellationToken)
     {
+        // The creation lists the profile; an update lists nothing, the row it updates being required
+        // without being listed and its profile listed by the creation alone (D-1).
         var entity = new EntityRef(EntityKind.ModelProfileAccess, profile);
         await writer.Record(
             entity,
             _exists ? OperationKind.Update : OperationKind.Create,
             new ModelProfileAccessPayload(isRestricted),
             actor,
-            new ValueSet<EntityRef>([new EntityRef(EntityKind.ModelProfile, profile)]));
+            _exists ? null : new ValueSet<EntityRef>([new EntityRef(EntityKind.ModelProfile, profile)]));
         await writer.Audit(AuditClass.Administrative, AuditActions.PermissionChanged, actor, entity, new { Access = profile });
         return true;
     }
