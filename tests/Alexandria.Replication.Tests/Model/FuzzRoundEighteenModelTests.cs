@@ -297,6 +297,97 @@ public sealed class FuzzRoundEighteenModelTests
         Assert.Equal(await HeadOf(w, w.B, await StreamOf(w, w.B)), mark[await StreamOf(w, w.B)]);
     }
 
+    // ---- M40: I-6 ---------------------------------------------------------------------------------------------------------------------------
+
+    // A is backed up; the backup is restored beside A, rejoining, a day ahead (A#2, incarnation X), and B hears of it. B stops; the backup is restored beside again, rejoining
+    // and stopped before its replay (A#3, incarnation Y, adopted below X), its mark pending. B starts, and A#3's completion is the first answer it has: B reports X as A's
+    // current incarnation. "A restore whose mark was pending because its peer was out of reach makes the same check when the peer answers, and adopts afresh where the peer
+    // holds an incarnation of the site with a higher adoption HLC" (I-6). A#3 adopts Z, above X, and retires X and Y; it takes its mark from the same answer, listing Y at what
+    // it holds of it and leaving out Z alone; it writes its row and the adoption's audit event under Z, its HLC is now a day ahead of its wall clock, and it replays, not
+    // fenced. The model took the mark and left Y current, to be fenced at its first pull.
+    [RuleFact("I-6", "I-7", "T-8")]
+    public async Task M40_a_completions_answer_that_holds_a_higher_incarnation_of_the_site_makes_the_restore_adopt_afresh()
+    {
+        await using var w = await ModelWorld();
+        var (backup, first, x, a2) = await RestoredAheadThenBackupAgain(w);
+        await w.StopInstance(w.B);
+        var a3 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false })).Instance;
+        var before = await w.Replication(a3);
+        var y = before.CurrentIncarnation;
+        AssertSetup(before.HighWaterMark.Count == 0 && before.Mode == SiteMode.Maintenance, "A#3's mark to be pending");
+        await w.StartInstance(w.B);
+        var logged = (await w.Log(a3)).Changes.Count;
+
+        var completed = await w.Act(new CompleteRestore(a3));
+
+        Assert.Equal(RestoreStep.Replaying, completed.Step);
+        Assert.Null(completed.Refusal);
+        var z = completed.Incarnation;
+        Assert.NotNull(z);
+        Assert.NotEqual(y, z);
+        Assert.NotEqual(x, z);
+        var after = await w.Replication(a3);
+        Assert.Equal(SiteMode.Maintenance, after.Mode);
+        Assert.Equal(z, after.CurrentIncarnation);
+        Assert.NotEqual(ReadOnlyReason.IncarnationRetired, after.ReadOnly);
+        var ofA = after.Incarnations.Where(i => i.Site == after.Site).ToDictionary(i => i.Incarnation);
+        Assert.True(ofA[z!.Value].IsCurrent);
+        Assert.True(ofA[x].Fence is not null && ofA[y].Fence is not null && ofA[first].Fence is not null, "X, Y and the first incarnation retired");
+        Assert.Equal(await HeadOf(w, a3, new OriginStream(after.Site, y)), ofA[y].Fence);
+        Assert.Equal(await HeadOf(w, a2, new OriginStream(after.Site, x)), ofA[x].Fence);
+        var xAdopted = (await w.Replication(a2)).Incarnations.Single(i => i.Incarnation == x).AdoptionHlc;
+        Assert.True(ofA[z.Value].AdoptionHlc > xAdopted, "Z adopted above X");
+        var mark = after.HighWaterMark;
+        Assert.Equal(4, mark.Count);
+        Assert.True(mark.ContainsKey(new OriginStream(after.Site, y)) && mark.ContainsKey(new OriginStream(after.Site, x)) && mark.ContainsKey(new OriginStream(after.Site, first)));
+        Assert.True(mark.ContainsKey(await StreamOf(w, w.B)));
+        var underZ = (await w.Log(a3)).Changes.Where(c => c.Envelope.Coordinates.Stream == new OriginStream(after.Site, z.Value)).ToList();
+        Assert.Equal(2, underZ.Count);
+        Assert.Equal(logged + 2, (await w.Log(a3)).Changes.Count);
+        Assert.Contains((await w.Registers(a3)).AuditEvents.Values, e => e.Action == AuditActions.IncarnationAdopted && e.Hlc.Incarnation == z);
+        (await w.Report(a3)).AssertAlertActive(AlertKind.HlcAheadOfWallClock);
+
+        // The mark is no longer pending: a second completion adopts nothing more.
+        Assert.Equal(z, (await w.Act(new CompleteRestore(a3))).Incarnation);
+        Assert.Equal(z, (await w.Replication(a3)).CurrentIncarnation);
+    }
+
+    // The same history, and A#3 pulls everything from B before it completes. "A restore that a pull has told, before a completion of its own is answered, that its incarnation
+    // is retired does not adopt afresh: it stays retired (I-8), and the remedy is another restore" (I-6). The completion reports the replay, refused read-only as the
+    // incarnation is retired, and A#3 writes under no new incarnation.
+    [RuleFact("I-6", "I-8")]
+    public async Task M40_a_restore_a_pull_told_its_incarnation_is_retired_does_not_adopt_afresh()
+    {
+        await using var w = await ModelWorld();
+        var (backup, _, _, _) = await RestoredAheadThenBackupAgain(w);
+        await w.StopInstance(w.B);
+        var a3 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = false })).Instance;
+        var y = (await w.Replication(a3)).CurrentIncarnation;
+        await w.StartInstance(w.B);
+        await w.Pull(a3, w.B);
+        AssertSetup((await w.Replication(a3)).ReadOnly == ReadOnlyReason.IncarnationRetired, "the pull to tell A#3 that its incarnation is retired");
+
+        var completed = await w.Act(new CompleteRestore(a3));
+
+        Assert.Equal(RestoreStep.Replaying, completed.Step);
+        Assert.Equal(ReadOnlyReason.IncarnationRetired, completed.Refusal?.ReadOnlyReason);
+        Assert.Equal(y, completed.Incarnation);
+        Assert.Equal(y, (await w.Replication(a3)).CurrentIncarnation);
+        Assert.Equal(ReadOnlyReason.IncarnationRetired, (await w.Replication(a3)).ReadOnly);
+    }
+
+    /// <summary>M40: A backed up, restored beside a day ahead and settled. Returns the backup, A's first incarnation, the incarnation A#2 adopted and A#2.</summary>
+    private static async Task<(BackupRef Backup, IncarnationId First, IncarnationId Ahead, SiteRef AheadInstance)> RestoredAheadThenBackupAgain(SpecWorld w)
+    {
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p1", "ops"));
+        await w.Settle();
+        var first = (await w.Replication(w.A)).CurrentIncarnation;
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, WallClockOffset = TimeSpan.FromSeconds(86400) })).Instance;
+        await w.Settle();
+        return (backup, first, (await w.Replication(a2)).CurrentIncarnation, a2);
+    }
+
     /// <summary>A backup of <paramref name="site"/> and a settle, the backup taken before the sites register each other where the site is to hold no row for its peer.</summary>
     private static async Task<BackupRef> BackupAndSettle(SpecWorld w, SiteRef site, string peerRow)
     {
