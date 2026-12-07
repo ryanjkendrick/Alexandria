@@ -566,6 +566,104 @@ public sealed class FuzzRoundFifteenModelTests
         Assert.Empty(updated.Dependencies);
     }
 
+    // ---- M33: D-1, D-7 ------------------------------------------------------------------------------------------------------------------
+
+    // "Nor does an update list again what the row's creation listed ... or what a relation row relates ... A later write to a relation row is such an update (D-7)" (D-1).
+    // The write that creates a relation row at this site lists what the row relates; a later write to the row lists nothing. The model listed the pair on every write.
+    [RuleTheory("D-1", "D-7")]
+    [InlineData("ProjectMembership")]
+    [InlineData("LocalGroupMembership")]
+    [InlineData("LabelAssignment")]
+    [InlineData("RoleAssignment")]
+    [InlineData("ProjectModelPolicyEntry")]
+    [InlineData("ModelProfileAccessEntry")]
+    public async Task M33_a_later_write_to_a_relation_row_lists_nothing(string relation)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (first, later, related) = await RelationWrites(w, w.A, relation);
+
+        var created = (await w.StoredChange(w.A, (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, first))).Changes[0]))!.Envelope;
+        var updated = (await w.StoredChange(w.A, (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, later))).Changes[0]))!.Envelope;
+
+        Assert.Equal(related.ToHashSet(), created.Dependencies.ToHashSet());
+        Assert.Empty(updated.Dependencies);
+    }
+
+    // The receiving side: a later write to a relation row that lists nothing, arriving at a site that does not hold the row, waits for the row, named as missing (D-1),
+    // and is applied once the row's creation arrives. B is backed up; B creates a membership, and A, having received it, writes it again. B restored from the backup,
+    // stopped before its replay, takes A's stream alone first: A's later write waits for the row; the creation, in B's old stream, comes after and releases it.
+    [RuleFact("D-1", "D-7")]
+    public async Task M33_a_later_write_to_a_relation_row_waits_for_the_row_where_it_is_absent()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var (first, later, _) = await RelationWrites(w, w.A, "ProjectMembership");
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var row = (await w.ActAssertCommitted(new SetMember(w.B, w.Admin, first))).Value!;
+        await w.Settle();
+        var written = (await w.ActAssertCommitted(new SetMember(w.A, w.Admin, later))).Changes[0];
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+
+        await w.PullBatch(b2, w.A, await w.CurrentStream(w.A), 100);
+
+        var entry = (await w.Replication(b2)).BufferEntryOf(written);
+        Assert.NotNull(entry);
+        Assert.Equal(BufferReason.MissingDependencies, entry.Reason);
+        Assert.Equal([row], entry.MissingDependencies);
+        await w.Pull(b2, w.A);
+        Assert.Null((await w.Replication(b2)).BufferEntryOf(written));
+    }
+
+    /// <summary>M33: a write that creates a relation row at <paramref name="site"/>, a later write to it, and what the row relates.</summary>
+    private static async Task<(Relation First, Relation Later, EntityRef[] Related)> RelationWrites(SpecWorld w, SiteRef site, string relation)
+    {
+        async Task<EntityRef> User(string name) => (await w.ActAssertCommitted(new CreatePrincipal(site, w.Admin, new PrincipalSpec.LocalUser(name)))).Value;
+        async Task<EntityRef> Profile() => (await w.ActAssertCommitted(new CreateModelProfile(site, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+        switch (relation)
+        {
+            case "ProjectMembership":
+                {
+                    var project = (await w.ActAssertCommitted(new CreateProject(site, w.Admin, "p33", "Members"))).Value!;
+                    var user = await User("Member");
+                    return (new Relation.ProjectMembership(project, user, ProjectRole.Viewer), new Relation.ProjectMembership(project, user, ProjectRole.Editor), [project, user]);
+                }
+
+            case "LocalGroupMembership":
+                {
+                    var group = (await w.ActAssertCommitted(new CreatePrincipal(site, w.Admin, new PrincipalSpec.LocalGroup("Group")))).Value;
+                    var user = await User("Member");
+                    return (new Relation.LocalGroupMembership(group, user, true), new Relation.LocalGroupMembership(group, user, false), [group, user]);
+                }
+
+            case "LabelAssignment":
+                {
+                    var (_, page, _) = await w.CreateProjectWithPageAssertCommitted(site);
+                    var label = (await w.ActAssertCommitted(new CreateLabel(site, w.Admin, "l33"))).Value!;
+                    return (new Relation.LabelAssignment(label, page, true), new Relation.LabelAssignment(label, page, false), [label, page]);
+                }
+
+            case "RoleAssignment":
+                {
+                    var user = await User("Creator");
+                    return (new Relation.RoleAssignment(user, SystemRole.ProjectCreator, false), new Relation.RoleAssignment(user, SystemRole.ProjectCreator, true), [user]);
+                }
+
+            case "ProjectModelPolicyEntry":
+                {
+                    var project = (await w.ActAssertCommitted(new CreateProject(site, w.Admin, "p33", "Policy"))).Value!;
+                    var profile = await Profile();
+                    return (new Relation.ProjectModelPolicyEntry(project, profile, true), new Relation.ProjectModelPolicyEntry(project, profile, false), [project, profile]);
+                }
+
+            default:
+                {
+                    var profile = await Profile();
+                    var user = await User("Member");
+                    return (new Relation.ModelProfileAccessEntry(profile, user, true), new Relation.ModelProfileAccessEntry(profile, user, false), [profile, user]);
+                }
+        }
+    }
+
     // ---- M31: T-5, R-7 -------------------------------------------------------------------------------------------------------------------
 
     // A restore of B stopped before its replay; 300 s; the peer out of reach; the instance reboots, so its time awaits again; a write is refused for maintenance; the
