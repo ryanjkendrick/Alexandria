@@ -152,7 +152,11 @@ an audit event, which names the site and carries no actor: the site accepts by r
 principal acts (R-7). That acceptance is a write: where its audit event cannot be stamped, the
 logical counter of the last HLC's millisecond being exhausted and the wall clock not yet past it,
 the site refuses writes for the exhausted counter, not as uncorroborated, and accepts the time,
-with that event first, in the first write it can stamp.
+with that event first, in the first write it can stamp. Until then the time still awaits: that
+write is judged as any write is, on what it finds then, so where the operating system reports its
+clock synchronised then, the time is accepted on that report and no event is written. A write
+refused for the exhausted counter accepts no time, at a site with a peer as at one without,
+whatever the flag reported when it was judged: a refused write changes nothing.
 While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
