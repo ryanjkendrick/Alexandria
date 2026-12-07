@@ -189,6 +189,65 @@ public sealed class FuzzerRound17Tests
         AssertLogged(updated, EntityKind.ModelProfileAccess, OperationKind.Update);
     }
 
+    // P2, the relation rows (D-1, D-7): "a later write to a row the receiver already holds is an
+    // update". The write that creates a relation row lists what it relates; a later write to its
+    // register lists nothing, the pair being fixed by the row's identifier.
+    [Theory]
+    [InlineData("project member")]
+    [InlineData("group member")]
+    [InlineData("label")]
+    [InlineData("role")]
+    [InlineData("policy entry")]
+    [InlineData("access entry")]
+    public async Task Finding_P2_an_update_of_a_relation_row_lists_nothing_its_creation_listed(string relation)
+    {
+        await using var a = await DirectSite.Create(DirectSite.SiteA, "A", machine: 1);
+        var admin = (await a.Site.Initialise(Cancel)).Administrator;
+        var project = (await a.Site.CreateProject(admin, "docs", "Documents", Cancel)).AssertCommitted();
+        var (page, _) = (await a.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        var label = (await a.Site.CreateLabel(admin, "ops", Cancel)).AssertCommitted();
+        var user = (await a.Site.CreatePrincipal(admin, new PrincipalRequest(PrincipalKind.User, "Reader"), Cancel)).AssertCommitted();
+        var group = (await a.Site.CreatePrincipal(admin, new PrincipalRequest(PrincipalKind.Group, "Readers"), Cancel)).AssertCommitted();
+        var chat = await Profile(a, admin, "Chat");
+        var row = relation switch
+        {
+            "project member" => new Relation(
+                EntityKind.ProjectMembership,
+                new MemberRequest.ProjectMember(project.Id, user.Id, ProjectRole.Viewer),
+                new MemberRequest.ProjectMember(project.Id, user.Id, ProjectRole.None),
+                [project, user]),
+            "group member" => new Relation(
+                EntityKind.LocalGroupMembership,
+                new MemberRequest.GroupMember(group.Id, user.Id, true),
+                new MemberRequest.GroupMember(group.Id, user.Id, false),
+                [group, user]),
+            "label" => new Relation(
+                EntityKind.LabelAssignment, new MemberRequest.LabelAssigned(label.Id, page, true), new MemberRequest.LabelAssigned(label.Id, page, false), [label, page]),
+            "role" => new Relation(
+                EntityKind.RoleAssignment,
+                new MemberRequest.RoleHeld(user.Id, SystemRole.ProjectCreator, false),
+                new MemberRequest.RoleHeld(user.Id, SystemRole.ProjectCreator, true),
+                [user]),
+            "policy entry" => new Relation(
+                EntityKind.ProjectModelPolicyEntry,
+                new MemberRequest.ProjectProfile(project.Id, chat.Id, true),
+                new MemberRequest.ProjectProfile(project.Id, chat.Id, false),
+                [project, chat]),
+            _ => new Relation(
+                EntityKind.ModelProfileAccessEntry,
+                new MemberRequest.ProfilePrincipal(chat.Id, user.Id, true),
+                new MemberRequest.ProfilePrincipal(chat.Id, user.Id, false),
+                [chat, user]),
+        };
+
+        var created = await a.Site.SetMember(admin, row.Create, Cancel);
+        var updated = await a.Site.SetMember(admin, row.Update, Cancel);
+
+        AssertLogged(created, row.Kind, OperationKind.SetMember, [.. row.Relates]);
+        AssertLogged(updated, row.Kind, OperationKind.SetMember);
+        Assert.Equal(created.Result, updated.Result);
+    }
+
     private static async Task<EntityRef> Profile(DirectSite site, EntityRef admin, string name) =>
         (await site.Site.CreateModelProfile(admin, new ProfileRequest(name, ModelRole.Chat, ModelBackend.Builtin, name.ToLowerInvariant(), null, false), Cancel)).AssertCommitted();
 
@@ -313,6 +372,9 @@ public sealed class FuzzerRound17Tests
     /// <summary>What the writes find at A, and who makes them.</summary>
     private sealed record Held(
         EntityRef Admin, EntityRef Jobs, EntityRef Label, EntityRef Source, EntityRef Root, EntityId Configuration, EntityRef Generation, EntityRef Conversation);
+
+    /// <summary>A relation row: its kind, the write that creates it, a later write to its register, and what it relates.</summary>
+    private sealed record Relation(EntityKind Kind, MemberRequest Create, MemberRequest Update, IReadOnlyList<EntityRef> Relates);
 
     /// <summary>What a write did, in the terms its caller is told: its refusal, its result, the changes it committed and their HLC, and whether it kept nothing.</summary>
     private sealed record Done(WriteRefusal? Refusal, EntityRef? Result, IReadOnlyList<ChangeEnvelope> Changes, Hlc? Hlc, bool KeptNothing);
