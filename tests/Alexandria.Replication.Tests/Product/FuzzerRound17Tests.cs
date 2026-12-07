@@ -10,8 +10,12 @@ namespace Alexandria.Replication.Tests.Product;
 public sealed class FuzzerRound17Tests
 {
     private static readonly IReadOnlyList<string> Chunks = ["X"];
+    private static readonly TimeSpan PastTheMinimumAge = TimeSpan.FromDays(91);
 
-    /// <summary>A write that changes nothing where a site holds what it would write (decision 47).</summary>
+    /// <summary>
+    /// A write that changes nothing where a site holds what it would write (decision 47), or a pass of
+    /// retention that finds nothing to purge, which is not a write.
+    /// </summary>
     public enum EmptyWrite
     {
         /// <summary>Creating a label the site holds.</summary>
@@ -35,11 +39,10 @@ public sealed class FuzzerRound17Tests
     // exhausted, so the acceptance it owes cannot be stamped. Once its clock has passed that
     // millisecond, A's first write is one that would change nothing: it commits the acceptance's
     // event as its one change, with its HLC, the time is accepted there, and the next write carries
-    // no event.
+    // no event. (A pass of retention with nothing to purge is not a write: see the guard below.)
     [Theory]
     [InlineData(EmptyWrite.LabelHeld)]
     [InlineData(EmptyWrite.GenerationPublished)]
-    [InlineData(EmptyWrite.RetentionWithNothingToPurge)]
     public async Task Finding_P1_a_write_that_changes_nothing_else_at_a_site_with_no_peer_owing_its_acceptance_writes_the_event_and_accepts(EmptyWrite write)
     {
         var (a, b, held) = await NoPeerOwingItsAcceptance();
@@ -141,6 +144,62 @@ public sealed class FuzzerRound17Tests
         Assert.Equal((EntityKind.AuditEvent, accepted.Id), (first.EntityType, first.EntityId));
         Assert.Equal(OperationKind.Purge, purge.Operation);
         Assert.Equal(write == "expunge" ? held.Root : held.Conversation, new EntityRef(purge.EntityType, purge.EntityId));
+        Assert.Equal(first.Hlc, purge.Hlc);
+        Assert.Equal(a.Clock.CurrentBoot, (await a.Read(r => r.Counter(default)))!.AcceptedBoot);
+    }
+
+    // P1, the retention pass (T-5; decision 68, as the lead ruled it): "the first write it can stamp".
+    // A pass of a job that finds nothing to do is not a write, as the check that opens an expunge is
+    // not. At the site with no peer owing its acceptance, its flag not set, a pass with nothing to
+    // purge logs nothing and accepts no time, and the next local write commits the acceptance's
+    // event first.
+    [Fact]
+    public async Task Finding_P1_a_retention_pass_with_nothing_to_purge_is_not_a_write_and_the_next_write_writes_the_event_first()
+    {
+        var (a, b, held) = await NoPeerOwingItsAcceptance();
+        await using var siteA = a;
+        await using var siteB = b;
+        var log = await a.Read(r => r.Changes(default));
+        var before = (await a.Read(r => r.Counter(default)))!;
+
+        var pass = await a.Site.RunRetention(Cancel);
+
+        Assert.Null(pass.StoppedBy);
+        Assert.Empty(pass.Purged);
+        Assert.Empty(pass.Changes);
+        Assert.Equal(log, await a.Read(r => r.Changes(default)));
+        Assert.Empty(await AcceptedWithoutPeer(a));
+        var counter = (await a.Read(r => r.Counter(default)))!;
+        Assert.Equal((before.AcceptedWallClock, before.AcceptedBoot), (counter.AcceptedWallClock, counter.AcceptedBoot));
+        Assert.NotEqual(a.Clock.CurrentBoot, counter.AcceptedBoot);
+
+        var next = await a.Site.CreateProject(held.Admin, "after", "After", Cancel);
+
+        Assert.Equal(new[] { EntityKind.AuditEvent, EntityKind.Project }, next.Changes.Select(c => c.EntityType));
+        Assert.Equal(Assert.Single(await AcceptedWithoutPeer(a)).Id, next.Changes[0].EntityId);
+        Assert.Equal(a.Clock.CurrentBoot, (await a.Read(r => r.Counter(default)))!.AcceptedBoot);
+    }
+
+    // P1, a retention pass that has something to purge (T-5; decision 68): its purge is a write, the
+    // first A can stamp, and carries the acceptance's event first, in its transaction; the time is
+    // accepted there. A's page, deleted and aged past the minimum age before the rest of the setup,
+    // is what it purges.
+    [Fact]
+    public async Task Finding_P1_a_retention_pass_that_purges_at_a_site_with_no_peer_owing_its_acceptance_writes_the_event_first_in_its_purge()
+    {
+        var (a, b, held) = await NoPeerOwingItsAcceptance(deleteAndAgeTheRoot: true);
+        await using var siteA = a;
+        await using var siteB = b;
+
+        var pass = await a.Site.RunRetention(Cancel);
+
+        Assert.Null(pass.StoppedBy);
+        Assert.Equal(new[] { held.Root }, pass.Purged);
+        var accepted = Assert.Single(await AcceptedWithoutPeer(a));
+        var (first, purge) = (pass.Changes[0], pass.Changes[1]);
+        Assert.Equal((EntityKind.AuditEvent, accepted.Id), (first.EntityType, first.EntityId));
+        Assert.Equal(OperationKind.Purge, purge.Operation);
+        Assert.Equal(held.Root, new EntityRef(purge.EntityType, purge.EntityId));
         Assert.Equal(first.Hlc, purge.Hlc);
         Assert.Equal(a.Clock.CurrentBoot, (await a.Read(r => r.Counter(default)))!.AcceptedBoot);
     }
@@ -261,17 +320,26 @@ public sealed class FuzzerRound17Tests
     }
 
     // A, initialised, holding what the writes find there; B seeded from A, so that A holds no peer row
-    // and B holds A. B's next stamp takes the largest logical counter of the millisecond eighty
-    // seconds after the start, and A, thirty seconds after the start, pulls it. A reboots forty
-    // seconds later, seventy seconds past its own last stamp, its flag not set: its time awaits, it
-    // has no peer, and its counter is exhausted, so it starts refusing writes for the counter. Eleven
-    // seconds later its clock has passed that millisecond, and a write can be stamped.
-    private static async Task<(DirectSite A, DirectSite B, Held Held)> NoPeerOwingItsAcceptance()
+    // and B holds A. B's next stamp takes the largest logical counter of the millisecond fifty seconds
+    // ahead of A's clock, and A, thirty seconds after B was seeded, pulls it. A reboots forty seconds
+    // later, seventy seconds past its own last stamp, its flag not set: its time awaits, it has no
+    // peer, and its counter is exhausted, so it starts refusing writes for the counter. Eleven seconds
+    // later its clock has passed that millisecond, and a write can be stamped. Where asked, A first
+    // deletes the page it holds, and both clocks then run past the minimum age of retention, so that
+    // A's retention has that page to purge.
+    private static async Task<(DirectSite A, DirectSite B, Held Held)> NoPeerOwingItsAcceptance(bool deleteAndAgeTheRoot = false)
     {
         var a = await DirectSite.Create(DirectSite.SiteA, "A", machine: 1);
         var b = await DirectSite.Create(DirectSite.SiteB, "B", machine: 2);
         var bootstrap = await a.Site.Initialise(Cancel);
         var held = await Hold(a, bootstrap.Administrator, bootstrap.Jobs);
+        if (deleteAndAgeTheRoot)
+        {
+            (await a.Site.Delete(held.Admin, held.Root, Cancel)).AssertCommitted();
+            a.Clock.Advance(PastTheMinimumAge);
+            b.Clock.Advance(PastTheMinimumAge);
+        }
+
         await b.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
         AssertSetup((await b.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "B, seeded from A, to open");
         AssertSetup((await a.Read(r => r.Peers(default))).Count == 0, "A to hold no peer row");
@@ -279,7 +347,7 @@ public sealed class FuzzerRound17Tests
         a.Clock.Advance(TimeSpan.FromSeconds(30));
         b.Clock.Advance(TimeSpan.FromSeconds(30));
         var incarnationB = (await b.Read(r => r.Counter(default)))!.Incarnation!.Value;
-        var ahead = DirectSite.Start.AddSeconds(80).ToUnixTimeMilliseconds();
+        var ahead = a.Clock.GetUtcNow().AddSeconds(50).ToUnixTimeMilliseconds();
         await b.Store.Transactions.Run(new SetClock(new Hlc(ahead, uint.MaxValue - 1, DirectSite.SiteB, incarnationB)), Cancel);
         var full = (await b.Site.CreateProject(bootstrap.Administrator, "b2", "At B", Cancel)).AssertCommittedHlc();
         AssertSetup(full.Logical == uint.MaxValue, "B's write to take the largest logical counter");
