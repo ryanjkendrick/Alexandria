@@ -27,7 +27,7 @@ public sealed record PurgeStep(EntityRef Purged, bool TargetDone);
 internal sealed class ExpungeCheck(SiteEnvironment environment, Func<RunningTime> runTime, IReadOnlyList<EntityRef> targets, string reason)
     : LocalWrite<bool>(environment, runTime)
 {
-    protected override bool IsCheck => true;
+    protected override bool IsWrite => false;
 
     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
     {

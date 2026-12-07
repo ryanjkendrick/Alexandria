@@ -80,7 +80,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         }
 
         await stamped.Settle(Build);
-        if (IsCheck || (!stamped.AcceptsWithoutPeer && !ShouldCommit(stamped)))
+        if (!IsWrite || (!stamped.AcceptsWithoutPeer && !ShouldCommit(stamped)))
         {
             return TransactionEnd<LocalWriteOutcome<T>>.RolledBack(new LocalWriteOutcome<T>(result, null, [], null) { KeptNothing = true });
         }
@@ -142,20 +142,23 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
     /// Whether what the write's own part did, a change logged or an unstamped row kept, is to be
     /// kept; one that kept nothing rolls back (K-2; decision 58), and its time is not accepted. The
     /// event of a time a site with no peer accepts is a change of its own, logged before the write's
-    /// (<see cref="StampedWriter.AcceptsWithoutPeer"/>): a transaction that carries it commits
-    /// whatever this says, the event its only change where the write changed nothing else, and the
-    /// time is accepted there (T-5; decision 68).
+    /// (<see cref="StampedWriter.AcceptsWithoutPeer"/>): a write that carries it commits whatever
+    /// this says, the event its only change where the write changed nothing else, and the time is
+    /// accepted there (T-5; decision 68).
     /// </summary>
     protected virtual bool ShouldCommit(StampedWriter writer) => true;
 
     /// <summary>
-    /// Whether this is the check that opens a write of several transactions (an expunge, a request
-    /// on a principal's conversations): it judges that write's refusals, the guard among them, under
-    /// the exclusion, and keeps nothing whatever it finds, so that a write refused before its first
-    /// transaction commits keeps nothing. A time a site with no peer accepts is accepted, with its
-    /// event first, in that write's first transaction that commits.
+    /// Whether this transaction, as it found things under the exclusion, is a write: read once it has
+    /// written. One that is not keeps nothing whatever it found, the event of a time a site with no
+    /// peer accepts included; that time is accepted, with its event first, in the first write that
+    /// follows (T-5; decision 68, "the first write it can stamp"). Two are not: the check that opens a
+    /// write of several transactions (an expunge, a request on a principal's conversations), which
+    /// judges that write's refusals, the guard among them, so that a write refused before its first
+    /// transaction commits keeps nothing; and a step of a job that finds nothing to do, as a pass of
+    /// retention that finds nothing to purge.
     /// </summary>
-    protected virtual bool IsCheck => false;
+    protected virtual bool IsWrite => true;
 
     private static TransactionEnd<LocalWriteOutcome<T>> Refuse(WriteRefusal refusal) =>
         TransactionEnd<LocalWriteOutcome<T>>.RolledBack(LocalWriteOutcome<T>.Refused(refusal));
