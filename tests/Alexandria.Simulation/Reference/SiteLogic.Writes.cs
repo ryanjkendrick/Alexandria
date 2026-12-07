@@ -31,6 +31,9 @@ internal sealed partial class SiteLogic
 
         public IReadOnlyList<ChangeRef> Changes => _changes;
 
+        /// <summary>T-5, decisions 65 and 66: a write whose first change settles a time accepted without a peer that is still owed (<see cref="PayAcceptanceOwed"/>).</summary>
+        public bool PaysAcceptance { get; init; }
+
         public ChangeRef Add(
             EntityKind kind,
             EntityId id,
@@ -42,6 +45,11 @@ internal sealed partial class SiteLogic
             PurgeFields? purge = null,
             bool noActor = false)
         {
+            if (PaysAcceptance && _changes.Count == 0)
+            {
+                logic.PayAcceptanceOwed(this); // its own audit event, where it writes one, is this transaction's first change; it clears what is owed first.
+            }
+
             var change = logic.Append(Hlc, kind, id, operation, body, dependencies ?? [], scope ?? [], noActor || NoActor ? null : actor.Id, graph, purge);
             _changes.Add(change);
             return change;
@@ -107,12 +115,8 @@ internal sealed partial class SiteLogic
         return (WriteOutcome<T>)outcome;
     }
 
-    private Transaction Begin(EntityRef actor)
-    {
-        var tx = new Transaction(this, Stamp(), actor);
-        PayAcceptanceOwed(tx); // T-5, decision 65: the acceptance owed comes first in the first write that can stamp.
-        return tx;
-    }
+    // T-5, decisions 65 and 66: the acceptance owed comes first in the first write that stamps.
+    private Transaction Begin(EntityRef actor) => new(this, Stamp(), actor) { PaysAcceptance = true };
 
     private static bool ValidKey(string key) => key.Length != 0 && s_projectKey.IsMatch(key);
 

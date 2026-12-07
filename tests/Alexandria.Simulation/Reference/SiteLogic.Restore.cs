@@ -143,10 +143,16 @@ internal sealed partial class SiteLogic
     /// </summary>
     private RestoreReport? Adopt(PeerAnswer? peer, Hlc? lastLoaded, bool seeded, SiteId? exporter, bool running = false)
     {
+        // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
+        // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
+        // of an adoption refused as uncorroborated; it is attempted again at each completion.
+        var stampAbove = new[] { Store.LastHlc, lastLoaded }
+            .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
+            .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
         var withoutPeer = false;
         if (running)
         {
-            LookAgainAtTheTime(); // T-5: while a time awaits corroboration, the site looks again at every write.
+            LookAgainAtTheTime(stampAbove); // T-5: while a time awaits corroboration, the site looks again at every write; decision 66: not at one refused for the counter.
             switch (Guard())
             {
                 case GuardState.Jumped:
@@ -168,12 +174,6 @@ internal sealed partial class SiteLogic
             }
         }
 
-        // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
-        // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
-        // of an adoption refused as uncorroborated; it is attempted again at each completion.
-        var stampAbove = new[] { Store.LastHlc, lastLoaded }
-            .Concat(peer?.Entries.Where(e => e.Site == Site).Select(e => e.Hlc) ?? [])
-            .Where(h => h is not null).Select(h => h!.Value).DefaultIfEmpty().Max();
         if (!CanStampAbove(stampAbove))
         {
             return RefuseAdoption(ReadOnlyReason.LogicalCounterExhausted);
@@ -388,12 +388,9 @@ internal sealed partial class SiteLogic
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
-        if (restore.Rejoin && peer is not null && peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        if (restore.Rejoin && peer is not null && PrunedBeyond(peer))
         {
-            Store.RestoreStep = RestoreStep.PrunedHistory;
-            Store.PrunedFrom = peer.Peer;
-            Store.NotAdopted = true; // decision 51 (86), decision 52 (102, 105): refused by the check, the instance has adopted no incarnation and takes part in no exchange.
-            return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
+            return StopAtThePrunedHistoryCheck(peer);
         }
 
         var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
@@ -453,6 +450,18 @@ internal sealed partial class SiteLogic
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = incarnation };
     }
 
+    /// <summary>I-7: a peer that serves a stream only from above what this site holds, while it holds more than this site, no longer has the history the replay needs.</summary>
+    private bool PrunedBeyond(PeerAnswer peer) => peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1);
+
+    /// <summary>I-7, I-9: a rejoining restore refused by the pruned-history check before its adoption stops there, having adopted no incarnation.</summary>
+    private RestoreReport StopAtThePrunedHistoryCheck(PeerAnswer peer)
+    {
+        Store.RestoreStep = RestoreStep.PrunedHistory;
+        Store.PrunedFrom = peer.Peer;
+        Store.NotAdopted = true; // decision 51 (86), decision 52 (102, 105): refused by the check, the instance has adopted no incarnation and takes part in no exchange.
+        return new RestoreReport(Context.Instance, RestoreStep.PrunedHistory);
+    }
+
     /// <summary>
     /// <c>replication enable</c> after an isolated restore (or degraded): maintenance again, the read-only
     /// incarnation call, a fresh adoption if the peer holds an incarnation of this site with a higher adoption
@@ -474,7 +483,7 @@ internal sealed partial class SiteLogic
         }
 
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
-        if (peer.Entries.Any(e => e.Head > Received(e.Stream) && e.Low.Value > Received(e.Stream).Value + 1))
+        if (PrunedBeyond(peer))
         {
             Store.EnableRefusedAsPruned = true;
             Store.PrunedFrom = peer.Peer;
@@ -545,6 +554,15 @@ internal sealed partial class SiteLogic
 
             var peer = askedAgain ? answer : pending.Peer;
             var deregistered = pending.Deregistered || (askedAgain && refusedAsDeregistered);
+            if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
+            {
+                // T-5, I-7, K-1, I-9 (round sixteen, M25): an adoption attempted again is the whole adoption: it asks the peer again and makes the pruned-history check on
+                // what the peer answers then, before it adopts. Refused by the check, the restore stops there, having adopted no incarnation, as at its start.
+                Store.AdoptionRefused = false;
+                Store.PendingAdoption = null;
+                return StopAtThePrunedHistoryCheck(peer);
+            }
+
             if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
             {
                 Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
@@ -663,8 +681,7 @@ internal sealed partial class SiteLogic
             return;
         }
 
-        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true };
-        PayAcceptanceOwed(tx); // T-5, decision 65.
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = true }; // T-5, decisions 65 and 66.
         tx.Add(
             EntityKind.Site,
             new EntityId(Site.Value),

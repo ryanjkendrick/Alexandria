@@ -119,8 +119,9 @@ internal sealed partial class SiteLogic
     /// fifteen, M23): that acceptance is a write; where its audit event cannot be stamped (the logical
     /// counter of the last HLC's millisecond exhausted, the wall clock not yet past it) the site refuses
     /// writes for the exhausted counter, not as uncorroborated, and accepts the time, with that event
-    /// first, in the first write it can stamp (<see cref="PayAcceptanceOwed"/>). The time does not await
-    /// corroboration meanwhile, so the operating system's flag is not read again until the next start.
+    /// first, in the first write it can stamp (<see cref="PayAcceptanceOwed"/>). Decision 66 (round
+    /// sixteen, M24): that write is judged as any write is, on the operating system's flag as it stands
+    /// then; the writes refused before it read nothing.
     /// </summary>
     public void OnStart()
     {
@@ -166,7 +167,12 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// T-5, decision 65: a site with no peer whose acceptance could not be stamped at its start accepts the time in the first write it can stamp, the audit event first in
-    /// that write, in its HLC. Every write that stamps calls this as it begins; the guard has refused the writes before it (<see cref="GuardState.CounterExhausted"/>).
+    /// that write, in its HLC. Every write that stamps calls this before its first change (<see cref="Transaction.PaysAcceptance"/>); the guard has refused the writes before
+    /// it (<see cref="GuardState.CounterExhausted"/>), and a write that appends nothing, refused after it began or writing nothing, accepts nothing.
+    /// Decision 66 (round sixteen, M24): until then the time still awaits, and that write is judged as any write is, on what it finds then: where the operating system
+    /// reports its clock synchronised then, the time is accepted on that report and no event is written. The flag is read here, at the write, and not at the refused
+    /// writes before it. The other way a write accepts an awaiting time, a wall clock back within the bound of the last stamped HLC, cannot hold here: the start found
+    /// the wall clock beyond that bound and behind the exhausted millisecond, and this write is stamped past that millisecond (and this write's own stamp is taken by now).
     /// </summary>
     private void PayAcceptanceOwed(Transaction tx)
     {
@@ -175,14 +181,24 @@ internal sealed partial class SiteLogic
             return;
         }
 
-        AddClockAcceptedWithoutPeer(tx);
+        var onTheFlag = Context.Sources.Synchronisation.IsSynchronised;
         Accept();
+        if (!onTheFlag)
+        {
+            AddClockAcceptedWithoutPeer(tx);
+        }
     }
 
-    /// <summary>T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag.</summary>
-    private void LookAgainAtTheTime()
+    /// <summary>
+    /// T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag. Decision 66 (round sixteen, M26): "A
+    /// write refused for the exhausted counter accepts no time, at a site with a peer as at one without, whatever the flag reported when it was judged: a refused write
+    /// changes nothing." A time accepted at a write is the guard's newest reference, so the write would then be refused only where it cannot stamp above
+    /// <paramref name="stampAbove"/> (the last HLC, or for an adoption every HLC it must be stamped above): there the look accepts nothing, neither the time nor a
+    /// corroboration reading, and the time goes on awaiting, to be judged afresh at the next write. The judgement of a start and an exchange's corroboration are not writes.
+    /// </summary>
+    private void LookAgainAtTheTime(Hlc? stampAbove = null)
     {
-        if (Store.Awaiting && WouldAcceptTheTimeNow())
+        if (Store.Awaiting && WouldAcceptTheTimeNow() && CanStampAbove(stampAbove ?? Store.LastHlc))
         {
             Accept();
         }

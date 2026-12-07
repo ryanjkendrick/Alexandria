@@ -1,6 +1,6 @@
 # P0-17, sixteenth part: the fuzzer's fifteenth round, the first against decision 62's fixes
 
-**State: open (pull request 92).** A fresh engineer (Opus, high) merged round fourteen's fixes into
+**State: merged (pull request 92).** A fresh engineer (Opus, high) merged round fourteen's fixes into
 the fuzzer and ran it. Every difference of round fourteen was gone at its history. Three surveys of
 150 histories ran 446 clean and compared to their ends; the four that differed were one race. The
 engineer then built 23 shapes the earlier rulings had asked for, 22 of which agreed, and reduced the
