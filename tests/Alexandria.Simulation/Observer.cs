@@ -69,9 +69,10 @@ public sealed record TextOccurrences(ValueList<TextOccurrence> Found)
 }
 
 /// <summary>
-/// One place a marker was found: a table and column, with the row or the change. The place is named
-/// by the data model's table and column, <c>Table.Column</c>: <c>Chunk.Text</c> for the text of a chunk
-/// row a site holds, <c>Change.Payload</c> for a change's payload (decision 73).
+/// One place a marker was found: a table and column, with the row or the change. The text of a chunk
+/// row a site holds is found at <c>Chunk.Text</c>, and a change's payload at <c>Change.Payload</c>
+/// (decision 73). How any other place is named is not fixed: an implementation names it after its
+/// own store, and a test reads only that a marker is found there or is not.
 /// </summary>
 public sealed record TextOccurrence(string Place)
 {
