@@ -308,7 +308,9 @@ the restore holds a row for it (K-4) and whether or not that instance is the pee
 incarnation: whoever answers is a holder in reach (I-7), and the restore takes its mark from that
 answer and does not wait for a pull. An exchange gives no mark: what a pull brings while the mark is
 pending is applied, and the next completion still asks. A completion whose call is not answered
-leaves the mark pending, whatever an exchange has brought since. A
+leaves the mark pending, whatever an exchange has brought since. A restore that a pull has told,
+before a completion of its own is answered, that its incarnation is retired does not adopt afresh:
+it stays retired (I-8), and the remedy is another restore. A
 peer that refuses the request as not registered (K-4), or that a transport failure keeps out
 of reach, is one it cannot reach. A restore that cannot reach its peer opens degraded, and only on
 the operator's acknowledgement, because it may lack its own site's later writes, which the peer
