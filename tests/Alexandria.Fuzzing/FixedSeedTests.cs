@@ -23,9 +23,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// that reach between them every counter a clean history reaches (every step of D-4, every case of D-7,
     /// every reason for buffering, every branch of X-2, every alert of the gate but one), every mode of
     /// restore, seeds, backups of every age and the jobs after them. docs/implementation/fuzzer.md says
-    /// which holds what.
+    /// which holds what. Round seventeen took out 21 and 125, the first finders of no seeded fault, whose only
+    /// counters held alone are now held by the fixed histories <c>g8-chunks</c> and <c>d4-stub</c>, and what they gave
+    /// toward floors above 1 by <c>floors17</c>.
     /// </summary>
-    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 72, 124, 132, 107, 63, 16, 21, 125];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 72, 124, 132, 107, 63, 16];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
@@ -68,6 +70,26 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>l62-probe</c> (T-5, I-7, decision 66): round fifteen's probe of l62, reduced: a restore whose adoption
     /// was refused for the counter is completed after 91 days and its peer's pruning; the adoption attempted again
     /// makes the pruned-history check and stops there.</item>
+    /// <item><c>d4-stub</c> (the counter <c>D-4 stub</c>, held by seed 125 until round seventeen): a page at A, a
+    /// generation and an embedding set for it, the page expunged before B has any of it; B receives the set's change
+    /// as a stub.</item>
+    /// <item><c>g8-chunks</c> (the counter <c>G-8 chunk set obtained</c>, held by seed 21 until round seventeen): a
+    /// generation at A, settled; a newer revision; its chunks collected at A after 91 days; the revision expunged, so
+    /// the older is current again; A derives the generation again with other text, stores nothing and obtains the
+    /// recorded chunks from B.</item>
+    /// <item><c>floors17</c> (what 21 and 125 gave toward floors above 1: <c>Alert GenerationOutputDiffers</c>,
+    /// <c>D-7 Merged</c>, <c>G-7 queued for local embedding</c>, <c>Mode OpenDegraded</c>, <c>Restore OpenDegraded</c>,
+    /// <c>Restore mode rejoining, through, replacing</c>, <c>X-3 retention purged</c>): one generation published at
+    /// both sites with differing text; another superseded after B embedded it, so B embeds locally after the grace
+    /// period; one page expunged at both; one deleted and purged by retention after 91 days; A restored rejoining
+    /// with B out of reach, opened degraded, and written at while degraded.</item>
+    /// <item><c>awaiting-invalid-peer</c> (T-5, decision 67): a site with a peer out of reach, its time awaiting after
+    /// a reboot, the flag set, a write refused as invalid, the flag cleared, an ordinary write.</item>
+    /// <item><c>empty-update-peer</c> (T-5, decision 68): the same with an update of a project that changes
+    /// nothing in place of the invalid write.</item>
+    /// <item><c>empty-update-nopeer</c> (T-5, decision 68): a site with no peer whose acceptance is owed after a
+    /// forgery at the largest counter and a reboot; an update that changes nothing writes the acceptance's event
+    /// alone.</item>
     /// </list>
     /// </summary>
     public static readonly (string Name, History History)[] Histories =
@@ -281,6 +303,131 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(113, "A#2", "l113", "urgent"),
             new ConfigurePeerStep(114, "B", "A", PeerAction.Deregister),
         ])),
+        ("d4-stub", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreateEmbeddingSpaceStep(5, "A", "s5", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(6, "A", "f6", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s5"),
+            new SetEmbeddingRoleStep(7, "A", "s5", "f6", EmbeddingSpaceRole.Active),
+            new CreatePageStep(8, "A", "g8", "r8", "p2", null, "shape 8"),
+            new PublishGenerationStep(9, "A", "n9", "r8", "g8", 1, 1, "k3", ["chunk one", "chunk two"]),
+            new PublishEmbeddingsStep(10, "A", "r8", "g8", "n9", "s5", false, 0),
+            new ExpungeStep(11, "A", ["g8"]),
+            new SettleStep(12, 20),
+        ])),
+        ("g8-chunks", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "shape 5"),
+            new SettleStep(6, 20),
+            new PublishGenerationStep(7, "A", "n7", "r5", "g5", 1, 1, "k3", ["chunk ex"]),
+            new SettleStep(8, 20),
+            new AddRevisionStep(9, "A", "r9", "g5", "r5", [], true, "at the origin 9"),
+            new ClockChangeStep(10, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(11, "A", SiteJob.ChunkCollection),
+            new ExpungeStep(12, "A", ["r9"]),
+            new PublishGenerationStep(13, "A", "n13", "r5", "g5", 1, 1, "k3", ["chunk zed"]),
+            new SettleStep(14, 20),
+        ])),
+        ("floors17", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreateEmbeddingSpaceStep(5, "A", "s5", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(6, "A", "f6", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s5"),
+            new SetEmbeddingRoleStep(7, "A", "s5", "f6", EmbeddingSpaceRole.Active),
+            new CreatePageStep(8, "A", "g8", "r8", "p2", null, "text 8"),
+            new CreatePageStep(9, "A", "g9", "r9", "p2", null, "text 9"),
+            new CreatePageStep(10, "A", "g10", "r10", "p2", null, "text 10"),
+            new CreatePageStep(11, "A", "g11", "r11", "p2", null, "text 11"),
+            new SettleStep(12, 20),
+            new SetEmbeddingRoleStep(13, "B", "s5", "f6", EmbeddingSpaceRole.Active),
+            new PublishGenerationStep(14, "A", "n14", "r8", "g8", 1, 1, "k3", ["chunk one"]),
+            new PublishGenerationStep(15, "B", "n15", "r8", "g8", 1, 1, "k3", ["chunk other"]),
+            new PublishGenerationStep(16, "A", "n16", "r9", "g9", 1, 1, "k3", ["chunk one"]),
+            new DeleteStep(17, "A", "g10"),
+            new SettleStep(18, 20),
+            new PublishEmbeddingsStep(19, "B", "r9", "g9", "n16", "s5", false, 1),
+            new PublishGenerationStep(20, "A", "n20", "r9", "g9", 2, 1, "k3", ["chunk two"]),
+            new ExpungeStep(21, "A", ["g11"]),
+            new ExpungeStep(22, "B", ["g11"]),
+            new SettleStep(23, 20),
+            new ClockChangeStep(24, null, "Elapse", 91 * 86400, false, 0),
+            new SettleStep(25, 20),
+            new RunJobStep(26, "B", SiteJob.EmbeddingReconciler),
+            new RunJobStep(27, "A", SiteJob.Retention),
+            new TakeBackupStep(28, "A", "b28"),
+            new LinkStep(29, "A", "B", false),
+            new RestoreBackupStep(30, "b28", true, false, true, true, null),
+            new CreateLabelStep(31, "A", "l31", "degraded 31"),
+            new CreateLabelStep(32, "B", "l32", "beside 32"),
+            new ClockChangeStep(33, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(34, "A", "l34", "degraded 34"),
+            new ClockChangeStep(35, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(36, "A", "l36", "degraded 36"),
+            new ClockChangeStep(37, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(38, "A", "l38", "degraded 38"),
+            new ClockChangeStep(39, null, "Elapse", 60, false, 0),
+            new ConvergeStep(40),
+        ])),
+        ("awaiting-invalid-peer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new LinkStep(6, "A", "B", false),
+            new ClockChangeStep(7, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(8, "A", "l8", "after the reboot"),
+            new ClockChangeStep(9, "A", "OsFlag", 0, true, 0),
+            new CreateProjectStep(10, "A", "p10", "Not a key!"),
+            new ClockChangeStep(11, "A", "OsFlag", 0, false, 0),
+            new CreateLabelStep(12, "A", "l12", "an ordinary write"),
+            new ConvergeStep(13),
+        ])),
+        ("empty-update-peer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new LinkStep(6, "A", "B", false),
+            new ClockChangeStep(7, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(8, "A", "l8", "after the reboot"),
+            new ClockChangeStep(9, "A", "OsFlag", 0, true, 0),
+            new UpdateProjectStep(10, "A", "p3", null, null, null, null),
+            new ClockChangeStep(11, "A", "OsFlag", 0, false, 0),
+            new CreateLabelStep(12, "A", "l12", "an ordinary write"),
+            new ConvergeStep(13),
+        ])),
+        ("empty-update-nopeer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new UpdateProjectStep(13, "A", "p3", null, null, null, null),
+            new CreateLabelStep(14, "A", "l14", "an ordinary write"),
+            new ConvergeStep(15),
+        ]) { Unregistered = true }),
     ];
 
     public Dictionary<ulong, RunReport> Reports { get; } = [];
