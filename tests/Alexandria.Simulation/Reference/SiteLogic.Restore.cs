@@ -670,13 +670,15 @@ internal sealed partial class SiteLogic
     /// </summary>
     private void WriteOwnRowIfStale()
     {
-        if (ReadOnlyRefusal(true, true) is not null)
+        // T-5, R-7 (round seventeen, M31): the site looks at the clock "at every write", and an opening that writes nothing is not one: where the row is fresh nothing is
+        // looked at and nothing is kept. Where it is stale, the write of the row is judged as any write is.
+        var served = Store.Spaces.Values.Where(Serves).Select(x => x.Space).ToHashSet();
+        if (Rows().SiteRows.TryGetValue(Site, out var row) && row.CurrentIncarnation == Store.Incarnation && row.ServedEmbeddingSpaces.Value.ToHashSet().SetEquals(served))
         {
             return;
         }
 
-        var served = Store.Spaces.Values.Where(Serves).Select(x => x.Space).ToHashSet();
-        if (Rows().SiteRows.TryGetValue(Site, out var row) && row.CurrentIncarnation == Store.Incarnation && row.ServedEmbeddingSpaces.Value.ToHashSet().SetEquals(served))
+        if (ReadOnlyRefusal(true, true) is not null)
         {
             return;
         }
