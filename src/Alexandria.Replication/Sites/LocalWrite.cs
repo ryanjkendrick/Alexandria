@@ -80,7 +80,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
         }
 
         await stamped.Settle(Build);
-        if (!ShouldCommit(stamped))
+        if (IsCheck || (!stamped.AcceptsWithoutPeer && !ShouldCommit(stamped)))
         {
             return TransactionEnd<LocalWriteOutcome<T>>.RolledBack(new LocalWriteOutcome<T>(result, null, [], null) { KeptNothing = true });
         }
@@ -138,8 +138,24 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
     /// <summary>The handler's stamped rows and changes.</summary>
     protected abstract Task<T> Write(StampedWriter writer, CancellationToken cancellationToken);
 
-    /// <summary>Whether a write that reached its stamped part commits; one that wrote nothing may roll back.</summary>
+    /// <summary>
+    /// Whether what the write's own part did, a change logged or an unstamped row kept, is to be
+    /// kept; one that kept nothing rolls back (K-2; decision 58), and its time is not accepted. The
+    /// event of a time a site with no peer accepts is a change of its own, logged before the write's
+    /// (<see cref="StampedWriter.AcceptsWithoutPeer"/>): a transaction that carries it commits
+    /// whatever this says, the event its only change where the write changed nothing else, and the
+    /// time is accepted there (T-5; decision 68).
+    /// </summary>
     protected virtual bool ShouldCommit(StampedWriter writer) => true;
+
+    /// <summary>
+    /// Whether this is the check that opens a write of several transactions (an expunge, a request
+    /// on a principal's conversations): it judges that write's refusals, the guard among them, under
+    /// the exclusion, and keeps nothing whatever it finds, so that a write refused before its first
+    /// transaction commits keeps nothing. A time a site with no peer accepts is accepted, with its
+    /// event first, in that write's first transaction that commits.
+    /// </summary>
+    protected virtual bool IsCheck => false;
 
     private static TransactionEnd<LocalWriteOutcome<T>> Refuse(WriteRefusal refusal) =>
         TransactionEnd<LocalWriteOutcome<T>>.RolledBack(LocalWriteOutcome<T>.Refused(refusal));

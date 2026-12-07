@@ -13,9 +13,10 @@ public sealed partial class SiteService
     /// Runs a local write. K-2 (decision 58): only a write that is refused commits nothing and stores
     /// nothing. One that found nothing to keep rolls its own transaction back, since what it did must
     /// not persist (an idempotent creation of what is held, a derivation storing nothing), and the
-    /// counter is then stored in a transaction of its own. The check an expunge or a request on a
-    /// principal's conversations runs before its purges is not run so: it is a step of a write whose
-    /// purges and audit event commit and store the counter.
+    /// counter is then stored in a transaction of its own; at a site with no peer whose time it
+    /// accepts, the event of that acceptance is a change, which it commits (T-5; decision 68). The
+    /// check an expunge or a request on a principal's conversations runs before its purges is not run
+    /// so: it is a step of a write whose purges and audit event commit and store the counter.
     /// </summary>
     private async Task<LocalWriteOutcome<T>> Run<T>(LocalWrite<T> write, CancellationToken cancellationToken)
     {

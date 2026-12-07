@@ -10,8 +10,9 @@ namespace Alexandria.Replication.Sites;
 public sealed record PruningResult(IReadOnlyList<ChangeKey> Pruned);
 
 /// <summary>
-/// What one pass of retention did: the purges it issued, in order (X-3, X-4), with the changes they
-/// logged, and how many activity audit events it removed (K-3). A pass the site stopped part way,
+/// What one pass of retention did: the purges it issued, in order (X-3, X-4), with the changes its
+/// transactions committed, the event of a time accepted without a peer among them where one carried
+/// it (T-5), and how many activity audit events it removed (K-3). A pass the site stopped part way,
 /// having turned read-only between two of its transactions, keeps what it committed and says why.
 /// </summary>
 public sealed record RetentionResult(IReadOnlyList<EntityRef> Purged, IReadOnlyList<ChangeEnvelope> Changes, int ActivityEventsRemoved)
@@ -87,13 +88,15 @@ public sealed partial class SiteService
                 break;
             }
 
+            // A step that purges nothing commits a change only where it carries the event of a time
+            // the site, having no peer, accepts there (T-5; decision 68): the pass reports it too.
+            changes.AddRange(step.Changes);
             if (step.Result is not { } entity)
             {
                 break;
             }
 
             purged.Add(entity);
-            changes.AddRange(step.Changes);
         }
 
         var removed = 0;
