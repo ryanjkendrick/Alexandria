@@ -192,19 +192,21 @@ internal sealed class DirectLink(SiteService peer, SiteId caller) : IPeerLink
     public async Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => await peer.Respond(caller, request, cancellationToken);
 }
 
-/// <summary>A wall clock, one boot's monotonic readings and the flag of one machine, moved only by the test.</summary>
+/// <summary>A wall clock, the current boot's monotonic readings and the flag of one machine, moved only by the test.</summary>
 internal sealed class TestClock(int machine) : TimeProvider, IMonotonicClock, IClockSynchronisation
 {
     private DateTimeOffset _wall = DirectSite.Start;
     private TimeSpan _sinceBoot;
+    private int _boots;
 
-    public BootId CurrentBoot { get; } = new(new Guid(machine, 0, 1, [0xb0, 0, 0, 0, 0, 0, 0, 0xea]));
+    public BootId CurrentBoot => new(new Guid(machine, (short)_boots, 1, [0xb0, 0, 0, 0, 0, 0, 0, 0xea]));
 
     public TimeSpan SinceBootIncludingSuspend => _sinceBoot;
 
     public TimeSpan SinceBootAwake => _sinceBoot;
 
-    public bool IsSynchronised => true;
+    /// <summary>The operating system's flag (T-5): set unless the test clears it.</summary>
+    public bool IsSynchronised { get; set; } = true;
 
     public override DateTimeOffset GetUtcNow() => _wall;
 
@@ -215,6 +217,14 @@ internal sealed class TestClock(int machine) : TimeProvider, IMonotonicClock, IC
     }
 
     public void JumpWall(TimeSpan offset) => _wall += offset;
+
+    /// <summary>The machine reboots: a new boot whose readings start at zero, the wall clock <paramref name="downtime"/> later.</summary>
+    public void Reboot(TimeSpan downtime)
+    {
+        _wall += downtime;
+        _sinceBoot = TimeSpan.Zero;
+        _boots++;
+    }
 }
 
 internal sealed class TestRandom(int seed) : IRandomSource

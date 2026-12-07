@@ -218,13 +218,15 @@ internal sealed partial class SiteLogic
                 return NothingWritten(); // an update that sets no field; a policy write with no field on a project with no policy row creates the row with its defaults.
             }
 
+            // D-1 (round seventeen, M30): the project is the row's own key, listed by the creation alone; a default profile the write names is listed by either.
+            var policyExists = rows.ProjectModelPolicies.ContainsKey(project.Project.Id);
             var tx = Begin(write.Actor);
             tx.Add(
                 EntityKind.ProjectModelPolicy,
                 project.Project.Id,
-                rows.ProjectModelPolicies.ContainsKey(project.Project.Id) ? OperationKind.Update : OperationKind.Create,
+                policyExists ? OperationKind.Update : OperationKind.Create,
                 body,
-                [project.Project, .. project.DefaultProfile is { IsSet: true, Value: { } p } ? [p] : Array.Empty<EntityRef>()],
+                [.. policyExists ? Array.Empty<EntityRef>() : [project.Project], .. project.DefaultProfile is { IsSet: true, Value: { } p } ? [p] : Array.Empty<EntityRef>()],
                 [project.Project]);
             AddAudit(tx, AuditClass.Administrative, AuditActions.PermissionChanged, new EntityRef(EntityKind.ProjectModelPolicy, project.Project.Id)); // the policy row.
             return tx.Done(default(Done));
@@ -236,13 +238,15 @@ internal sealed partial class SiteLogic
             return Refused<Done>(RefusalKind.Invalid);
         }
 
+        // D-1 (round seventeen, M30): the profile is the row's own key, listed by the creation alone.
+        var accessExists = rows.ModelProfileAccess.ContainsKey(access.Profile.Id);
         var accessTx = Begin(write.Actor);
         accessTx.Add(
             EntityKind.ModelProfileAccess,
             access.Profile.Id,
-            rows.ModelProfileAccess.ContainsKey(access.Profile.Id) ? OperationKind.Update : OperationKind.Create,
+            accessExists ? OperationKind.Update : OperationKind.Create,
             new JsonObject { ["Profile"] = Payload.Ref(access.Profile), ["IsRestricted"] = access.IsRestricted },
-            [access.Profile]);
+            accessExists ? [] : [access.Profile]);
         AddAudit(accessTx, AuditClass.Administrative, AuditActions.PermissionChanged, new EntityRef(EntityKind.ModelProfileAccess, access.Profile.Id)); // the policy row.
         return accessTx.Done(default(Done));
     }

@@ -160,7 +160,10 @@ or forbidden), at a site with a peer as at one without, and whatever the flag re
 judged: a refused write changes nothing. Nor does a write that changes nothing accept a time: in a
 write, a time is accepted only where the write commits a change. The event of an acceptance without
 a peer is itself a change, so a site with no peer writes it in the first write it can stamp even
-where that write would change nothing else, and accepts the time there.
+where that write would change nothing else, and accepts the time there. A site with no peer that
+may not write when it starts, its restore unfinished, accepts nothing at that start: the acceptance
+waits, as it does for the exhausted counter, for the first write the site makes, with the event
+first in it.
 While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
@@ -570,7 +573,11 @@ generation, the conversation of a message. The applier buffers a change whose de
 absent; it never fails the change and never applies it against a placeholder. The list holds those
 entities and no others. The row a change updates, deletes or restores is required without being
 listed: such a change at a site that does not hold the row waits for it, with the row named as
-missing. Waiting is for received changes. A local write that names an entity the site does not hold
+missing. Nor does an update list again what the row's creation listed, the principal of a
+credential, the project of a project's policy, the profile of a profile's access restriction or
+what a relation row relates: it lists only what it newly names, a requested parent, the project a
+move names or a default profile. A later write to a relation row is such an update (D-7). Waiting
+is for received changes. A local write that names an entity the site does not hold
 is refused as invalid, a model profile that names an embedding space the site does not hold among
 them. An entity in the purge set is not one the site does not hold: a message's prompt sources and
 citations, and the page or document one belongs to, may be purged, and the message is then stored as
