@@ -739,6 +739,71 @@ public sealed class FuzzRoundFifteenModelTests
         Assert.Equal(audit.AuditEvent.Id, (await w.StoredChange(a2, accepted.Changes[0]))!.Envelope.EntityId);
     }
 
+    // ---- M34: the contract's outcome, T-5 (decisions 65, 69) ---------------------------------------------------------------------------
+
+    // As M32: a site with no peer, its acceptance owed since it rebooted in maintenance, opened isolated; the flag is clear. The first write is an expunge, of a project or of
+    // a principal's conversations. The acceptance's event comes first in the expunge's first transaction, and the outcome lists every change the write logged, in order: the
+    // event, the purge where there is one, then the expunge's audit event. The model left the event out of the outcome where a purge's transaction carried it.
+    [RuleTheory("T-5", "X-7")]
+    [InlineData("a project")]
+    [InlineData("conversations")]
+    public async Task M34_an_expunges_outcome_lists_every_change_it_logged(string target)
+    {
+        await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p34", "Before"))).Value!;
+        var backup = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        await w.Elapse(a2, TimeSpan.FromSeconds(300));
+        await w.Clock(a2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+        AssertSetup((await w.Act(new CompleteRestore(a2))).Step == RestoreStep.OpenIsolated, "the completion to open isolated");
+        var logged = (await w.Log(a2)).Changes.Select(c => c.Ref.Id).ToHashSet();
+
+        var expunged = await w.ActAssertCommitted(new Expunge(a2, w.Admin, target == "a project" ? ExpungeTarget.Of(project) : new ExpungeTarget.ConversationsOf(w.Admin), "removed"));
+
+        var log = (await w.Log(a2)).Changes.Where(c => !logged.Contains(c.Ref.Id)).OrderBy(c => c.Envelope.Coordinates.Sequence.Value).Select(c => c.Ref.Id).ToList();
+        Assert.Equal(log, expunged.Changes.Select(c => c.Id).ToList());
+        Assert.Equal(target == "a project" ? 3 : 2, expunged.Changes.Count);
+        var audit = Assert.Single((await w.Registers(a2)).AuditEvents.Values, e => e.Action == AuditActions.ClockAcceptedWithoutPeer);
+        Assert.Equal(audit.AuditEvent.Id, (await w.StoredChange(a2, expunged.Changes[0]))!.Envelope.EntityId);
+    }
+
+    // ---- M35: decision 66, I-6, I-7 ------------------------------------------------------------------------------------------------------
+
+    // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. Restored isolated, its
+    // adoption is refused for the exhausted counter; the instance reboots and 60 s pass; the completion attempts the adoption again, adopts and opens isolated. "An
+    // adoption attempted again at a completion is the whole adoption" (decision 66), and an isolated restore asks for no mark and captures none (I-6, I-7): the mark is
+    // empty, as at an isolated restore adopted at its first attempt. The model captured the loaded rows' streams at the second attempt. On the model alone: the contract
+    // forges no change at that counter.
+    [RuleTheory("I-6", "I-7")]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task M35_an_isolated_restore_adopted_at_a_second_attempt_captures_no_mark(bool refusedFirst)
+    {
+        var databases = new DatabaseKeepingProvider();
+        await using var w = SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), databases).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+        await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p35", "Before"));
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        if (refusedFirst)
+        {
+            ReferenceDatabaseProvider.SetLastHlcAtLargestCounter(databases.LastBackup!, (await w.Replication(w.B)).Clocks.WallClock);
+        }
+
+        var restored = await w.Restore(new RestoreBackup(backup) { ReplaceInstance = true });
+        var b2 = restored.Instance;
+        if (refusedFirst)
+        {
+            AssertSetup(restored.Step == RestoreStep.Replaying && restored.Incarnation is null && (await w.Replication(b2)).HighWaterMark.Count == 0, "the adoption refused, no mark");
+            await w.Clock(b2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false));
+            await w.Elapse(b2, TimeSpan.FromSeconds(60));
+            restored = await w.Act(new CompleteRestore(b2));
+        }
+
+        Assert.Equal(RestoreStep.OpenIsolated, restored.Step);
+        Assert.NotNull(restored.Incarnation);
+        Assert.Empty((await w.Replication(b2)).HighWaterMark);
+    }
+
     // ---- M25: T-5, I-7, I-9, K-1 ---------------------------------------------------------------------------------------------------------
 
     // B's backup holds an HLC at the largest logical counter of the millisecond of its wall clock, as a forged change at that counter leaves it. The backup is restored
