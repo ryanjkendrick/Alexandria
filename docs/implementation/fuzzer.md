@@ -409,6 +409,50 @@ scratch directory.
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
 
+## Round seventeen
+
+Against the model's change of round seventeen (decision 67: a write that ends refused, for whatever
+reason, accepts no time; the model rolls such a write, and an expunge step that ends refused, back
+whole). The product did not change. Timings possibly under load.
+
+**Checked:** the build with warnings as errors (no warning); the core tests (182); the fuzzing suite
+(69, 300 s). **Replayed:** `awaiting-invalid-peer` and `awaiting-invalid-nopeer`, clean and compared to
+the end. `awaiting-invalid-peer` is not yet a fixed history: it costs under 2 s, but the fixed seeds and
+histories have no room until the budget below is settled.
+
+**Three shapes not ruled**, both worlds side by side:
+
+- **An update of a project that sets no field, at a site with a peer out of reach whose time awaits**
+  (`empty-update-peer`): after the reboot both are read-only `ClockUncorroborated` and refuse a write
+  so; with the flag set both lift it; the empty update commits with no change in both, and there they
+  differ: the model takes it as corroboration (its last corroboration becomes the update's wall clock,
+  00:05:01), the product records nothing (it stays at 00:00:01). With the flag cleared the product is
+  `ClockUncorroborated` again, the model is not; **the next write**: the product refuses it,
+  `ReadOnly ClockUncorroborated`; the model commits the label (one change, no event). **Differs.**
+- **The same update at a site with no peer whose acceptance is owed** (`empty-update-nopeer`; T-5's
+  point, the clock moved past the forged stamp; the flag never set): **the product's empty update
+  commits one change, `ClockAcceptedWithoutPeer`**, and accepts the time there; the next write is the
+  label alone. **The model's empty update commits nothing** and accepts nothing; the next write commits
+  the event first, then the label. **Differs.** With the flag set at the empty update and cleared after
+  (`empty-update-nopeer-flag`) the worlds agree: neither empty update writes or accepts anything, and the
+  next write commits the event first, then the label, in both.
+- **An expunge whose later step is refused after an earlier one committed, at a site with a peer out of
+  reach, its time awaiting and its flag set**: the contract gives no route with the peer out of reach.
+  Clearing the flag in a race against the expunge (`expunge-flag-race`) refuses no later step in either
+  world: every purge and the audit event commit. The only route to a later step refused is an exchange
+  that retires the instance mid-expunge (`x7`'s race), which reaches the peer. That nearest form
+  (`expunge-retired-race`: `x7` with 300 s, a reboot of A#1 and its flag set before the race, the flag
+  cleared after) agrees to the end: two purges commit, then the expunge is refused `IncarnationRetired`,
+  and a later write at A#1 is refused so in both.
+
+**The fixed seeds' budget.** None of the three slowest seeds can leave without a floor falling: each
+alone holds a counter whose floor is 1 (125 `D-4 stub`, 19 s; 148 `Restore mode isolated, through,
+replacing`, 19 s, and 148 is also the finder of eight seeded faults; 21 `G-8 chunk set obtained`,
+18 s). Nothing was moved. Every other core seed but 20 and 56 likewise holds some floor alone, and 20
+and 56 are the finders of R2 and K2.
+
+The surveys, faults and floors were not run: two shapes differ.
+
 ## Round sixteen
 
 Against the model's changes of round sixteen (decision 66: the first write a site with no peer can
