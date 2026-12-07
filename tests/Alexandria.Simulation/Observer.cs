@@ -68,7 +68,11 @@ public sealed record TextOccurrences(ValueList<TextOccurrence> Found)
     public bool IsEmpty => Found.Count == 0;
 }
 
-/// <summary>One place a marker was found: a table and column, with the row or the change.</summary>
+/// <summary>
+/// One place a marker was found: a table and column, with the row or the change. The place is named
+/// by the data model's table and column, <c>Table.Column</c>: <c>Chunk.Text</c> for the text of a chunk
+/// row a site holds, <c>Change.Payload</c> for a change's payload (decision 73).
+/// </summary>
 public sealed record TextOccurrence(string Place)
 {
     public EntityRef? Row { get; init; }

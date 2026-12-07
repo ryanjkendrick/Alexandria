@@ -462,6 +462,14 @@ internal sealed partial class SiteLogic
                 return new WriteOutcome<ExpungeResult>(default, readOnly, ValueList<ChangeRef>.Empty);
             }
 
+            // X-7, X-8 (decision 73): an expunge carries a reason, and one that is empty or blank is none: the expunge, or the request for a principal's conversations,
+            // is refused as invalid at its check and keeps nothing. So is a request whose period ends before it begins.
+            if (string.IsNullOrWhiteSpace(write.Reason)
+                || (write.Target is ExpungeTarget.ConversationsOf { ActiveFrom: { } begins, ActiveTo: { } ends } && ends < begins))
+            {
+                return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
+            }
+
             var rows = Rows();
             var set = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
             if (write.Target is ExpungeTarget.Entities entities)
@@ -487,22 +495,28 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty); // D-1: it names an entity the site does not hold.
                 }
 
-                var times = ConversationTimes(Counted(), rows);
-                state.Targets = new Queue<EntityRef>(rows.Conversations.Values
-                    .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
-                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
-                    .Select(c => c.Conversation));
+                state.Targets = ConversationsToPurge(of, rows);
             }
 
             state.Started = true;
         }
-        else if (state.Stopped is null && state.Targets.Count > 0 && ReadOnlyRefusal() is { } stopped)
+        else
         {
-            // X-7: the site began to refuse writes meanwhile: the purges that committed are kept and the rest are not issued.
-            state.Stopped = stopped;
-            state.StoppedHere = true;
-            state.Targets.Clear();
-            return null;
+            if (write.Target is ExpungeTarget.ConversationsOf again && state.Stopped is null)
+            {
+                // X-8 (decision 73): the request looks again after each purge, until it finds none, so that a conversation created at the issuing site while its purges
+                // ran is purged with the rest. Only what it still did not find is left for its audit event's flag.
+                state.Targets = ConversationsToPurge(again, Rows());
+            }
+
+            if (state.Stopped is null && state.Targets.Count > 0 && ReadOnlyRefusal() is { } stopped)
+            {
+                // X-7: the site began to refuse writes meanwhile: the purges that committed are kept and the rest are not issued.
+                state.Stopped = stopped;
+                state.StoppedHere = true;
+                state.Targets.Clear();
+                return null;
+            }
         }
 
         var current = Rows();
@@ -601,6 +615,19 @@ internal sealed partial class SiteLogic
     }
 
     // ---- Conversations (X-8) -----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// X-8, X-4: the conversations of a request's principal the site holds now and that fall within its limits, in the order the request purges them: by their CreatedHlc,
+    /// then by identifier. Read again before each purge (decision 73).
+    /// </summary>
+    private Queue<EntityRef> ConversationsToPurge(ExpungeTarget.ConversationsOf of, RegisterState rows)
+    {
+        var times = ConversationTimes(Counted(), rows);
+        return new Queue<EntityRef>(rows.Conversations.Values
+            .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
+            .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
+            .Select(c => c.Conversation));
+    }
 
     private WriteOutcome<Done> DeleteConversation(DeleteConversation write)
     {
@@ -763,13 +790,34 @@ internal sealed partial class SiteLogic
             }
         }
 
+        ScanChunks(store.Chunks, marker, found);
         return new TextOccurrences(new ValueList<TextOccurrence>(found));
     }
 
-    public static TextOccurrences FindText(RegisterState rows, string marker)
+    /// <summary>
+    /// The contract (FindText; decision 73, M53): the chunk rows a site holds are a place text is stored, named by the data model's table and column, <c>Chunk.Text</c>, each
+    /// with the chunk's row.
+    /// </summary>
+    private static void ScanChunks(IEnumerable<KeyValuePair<EntityId, HeldChunks>> chunks, string marker, List<TextOccurrence> found)
+    {
+        foreach (var (generation, held) in chunks.OrderBy(c => c.Key))
+        {
+            for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+            {
+                if (held.Texts[ordinal].Contains(marker, StringComparison.Ordinal))
+                {
+                    found.Add(new TextOccurrence("Chunk.Text") { Row = new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)) });
+                }
+            }
+        }
+    }
+
+    /// <summary>A seed export: the rows it carries, and the chunk sets it carries (G-6), which are a place text is stored as at a site.</summary>
+    public static TextOccurrences FindText(SeedPayload seed, string marker)
     {
         var found = new List<TextOccurrence>();
-        Scan(rows, "Seed", marker, found);
+        Scan(seed.Rows, "Seed", marker, found);
+        ScanChunks(seed.Chunks, marker, found);
         return new TextOccurrences(new ValueList<TextOccurrence>(found));
     }
 
