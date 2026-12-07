@@ -544,6 +544,72 @@ ordinary write). No opening wrote anything in either world.
 The surveys and the seeded faults were not run: two empty writes differ. The floors were checked with
 the fixed set above.
 
+### Round seventeen, against decision 69
+
+Decision 69 rules what the second turn found. The product changed: a transaction that carries the event
+of an acceptance without a peer commits whatever the write decides for itself (the check that begins an
+expunge, the check of a conversations request and a retention pass that purges nothing are not writes
+and write no event; the first purge writes it first). The model changed: an opening that writes
+nothing looks at no clock; a no-peer instance started in maintenance accepts nothing at that start; and
+D-1: an update does not list again what the row's creation listed (a credential's update, a project
+policy's, which lists only a default profile it names, a profile access restriction's, and every later
+write to a relation row), and a later relation write that arrives where the row is absent waits for it.
+Timings possibly under load.
+
+**Checked:** the build with warnings as errors (no warning); the core tests (182); the fuzzing suite
+(73, 265 s). **Replayed, each clean and compared to its end:** `nopeer-label`, `nopeer-gen`,
+`nopeer-page`, `nopeer-policy2`, `cred-same`, `cred-other`, `cred-settled`, the three `many-peer` runs,
+`completion`, `degraded`, `isolated`, `completion-nopeer`, `isolated-nopeer`, and the five shapes of the
+first turn. The openings now keep no acceptance in either world: with a peer out of reach both refuse
+the write after the flag is cleared; with no peer both write the event first in that write.
+
+**New shapes**, both worlds side by side:
+
+- **A retention pass at the no-peer site, its acceptance owed and its flag clear.** With nothing to purge
+  (`a1-retention-none`) neither world writes or accepts anything; the next write commits the event
+  first, then the label, in both. With a page deleted 91 days before (`a2-retention-purge`) the purge's
+  transaction commits three changes in both, the event among them, and the time is accepted there in
+  both. Both follow the sentence.
+- **An expunge as the first thing done there** (`b1-expunge-first`, a page) **and a conversations
+  request** (`b2-conversations`, a principal's one conversation): both worlds write the same
+  transactions, the event and the purge in the first, the audit event of the expunge in the second, and
+  accept the time at the purge. **They differ in the expunge's outcome**: the product lists the event
+  among the changes the expunge logged (three), the model lists the purge and the audit event (two).
+  What is written follows decision 69 in both; the outcome's list, "the changes it logged in order"
+  (the contract's `WriteOutcome`), is followed by the product.
+- **A second write to each relation row** (`c-relations`: a membership, a group membership, a label
+  assignment, a role, a policy entry and an access entry each created at A, settled, then written again
+  at B; a project's policy and a profile's access restriction written twice): clean and compared to the
+  end. With a scratch build that traces each logged row's dependencies (not committed): each relation's
+  creation lists the entities it relates, each later write lists nothing; a policy's update lists the
+  default profile it names and nothing without one; an access restriction's update and a credential's
+  update list nothing. The same in both worlds.
+- **A later relation write arriving where the row is absent** (`d-absent-row`): a membership created at A
+  after a backup and written again at B; A restored rejoining pulls B's write alone: both buffer it for
+  `MissingDependencies` naming the membership's row; the pull of everything brings the creation and
+  releases it, applied, in both.
+- **A no-peer instance in maintenance whose first write is an adoption** (`e-adoption-first`: A's backup
+  after the forgery restored isolated, the adoption refused for the counter; a reboot; 60 s; the
+  completion attempts the adoption again): the adoption's transaction writes the site row and
+  `IncarnationAdopted` in both worlds, no `ClockAcceptedWithoutPeer` in either, and the time is accepted
+  there in both; with 600 s in place of 60 (`e2-adoption-owed`) the same. **The worlds differ at the
+  completion in its high-water mark**: the product's is empty, the model's names both streams
+  (`siteA/#1` 7, `siteB/#3` 6), for a restore that is isolated. The build before this merge differs the
+  same way: it is not of decision 69. Not judged here.
+
+**Fixed histories added** (their time in the fixture): `nopeer-label` (1.3 s), `credential-update`
+(0.6 s), `relation-absent-row` (1.8 s), `completion` (1.6 s), `completion-nopeer` (1.6 s). The fixture took
+257 s with 18 seeds and 20 histories; every floor holds.
+
+**What the generator reaches** (drawn, seeds 1 to 150, not changed): no second `SetCredential` on one
+user, and no second write to a membership, group membership, label assignment or role, in any of the
+three surveys. Second writes drawn: survey c, a project's policy in 3 seeds (38, 78, 122), an access
+restriction in 1 (37), a policy entry in 2 (123, 126), an access entry in 1 (107, a core seed); survey e,
+a policy in 5, an access restriction in 1, a policy entry in 6; survey n, a policy in 1, an access
+restriction in 2, a policy entry in 4. Drawn is not performed: a write may be refused or skipped.
+
+The surveys and the seeded faults were not run: the new shapes differ.
+
 ## Round sixteen
 
 Against the model's changes of round sixteen (decision 66: the first write a site with no peer can
