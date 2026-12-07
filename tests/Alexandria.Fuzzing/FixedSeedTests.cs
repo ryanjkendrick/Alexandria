@@ -25,18 +25,21 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// restore, seeds, backups of every age and the jobs after them. docs/implementation/fuzzer.md says
     /// which holds what. Round seventeen took out 21 and 125, the first finders of no seeded fault, whose only
     /// counters held alone are now held by the fixed histories <c>g8-chunks</c> and <c>d4-stub</c>, and what they gave
-    /// toward floors above 1 by <c>floors17</c>.
+    /// toward floors above 1 by <c>floors17</c>. The second review (ruling V8) took out 72, the first finder of no
+    /// seeded fault, which alone held the floor of <c>Refusal ReadOnly/Stopped</c>, now also held by <c>floors17</c>
+    /// (two writes at a stopped instance), to keep the fixture within its target.
     /// </summary>
-    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 72, 124, 132, 107, 63, 16];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 124, 132, 107, 63, 16];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
     /// the suite: histories that find a seeded fault the core does not, kept out of the suite's time budget.
-    /// 22 finds C1 and 198 (from a search of 151 to 300) finds G3; nothing else finds either. D2, which 3 found
-    /// once, is found first by the fixed history <c>x7b</c> (product against model), and by <c>relation-absent-row</c>
-    /// through the product's own check (ruling V4 of the second review).
+    /// 22 finds C1 and 198 (from a search of 151 to 300) finds G3; nothing the suite runs finds either. Ruling V4 of
+    /// the second review: D2, which 3 found once, is found first by the fixed history <c>x7b</c> (product against
+    /// model), and also by <c>relation-absent-row</c> through the product's own check; 3 was the first finder of no
+    /// seeded fault and left.
     /// </summary>
-    public static readonly ulong[] ExtendedSeeds = [3, 22, 198];
+    public static readonly ulong[] ExtendedSeeds = [22, 198];
 
     public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
 
@@ -84,7 +87,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <c>Restore mode rejoining, through, replacing</c>, <c>X-3 retention purged</c>): one generation published at
     /// both sites with differing text; another superseded after B embedded it, so B embeds locally after the grace
     /// period; one page expunged at both; one deleted and purged by retention after 91 days; A restored rejoining
-    /// with B out of reach, opened degraded, and written at while degraded.</item>
+    /// with B out of reach, opened degraded, and written at while degraded; then B stopped and written at twice
+    /// (<c>Refusal ReadOnly/Stopped</c>, what 72 gave; ruling V8 of the second review).</item>
     /// <item><c>awaiting-invalid-peer</c> (T-5, decision 67): a site with a peer out of reach, its time awaiting after
     /// a reboot, the flag set, a write refused as invalid, the flag cleared, an ordinary write.</item>
     /// <item><c>empty-update-peer</c> (T-5, decision 68): the same with an update of a project that changes
@@ -408,7 +412,10 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ClockChangeStep(37, null, "Elapse", 60, false, 0),
             new CreateLabelStep(38, "A", "l38", "degraded 38"),
             new ClockChangeStep(39, null, "Elapse", 60, false, 0),
-            new ConvergeStep(40),
+            new StopInstanceStep(40, "B"),
+            new CreateLabelStep(41, "B", "l41", "stopped 41"),
+            new CreateLabelStep(42, "B", "l42", "stopped 42"),
+            new ConvergeStep(43),
         ])),
         ("awaiting-invalid-peer", new History(1UL, true,
         [
@@ -653,7 +660,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["n61"] = new(62, 10) { Counters = ["D-7 Merged (from the buffer)"] },
         ["d4-stub"] = new(12, 0) { Counters = ["D-4 stub"] },
         ["g8-chunks"] = new(14, 0) { Counters = ["G-8 chunk set obtained"] },
-        ["floors17"] = new(40, 0)
+        ["floors17"] = new(43, 0)
         {
             Counters = ["Alert GenerationOutputDiffers", "D-7 Merged", "G-7 queued for local embedding", "Mode OpenDegraded", "Restore OpenDegraded",
                 "Restore mode rejoining, through, replacing", "X-3 retention purged"],
