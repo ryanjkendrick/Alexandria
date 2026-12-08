@@ -290,10 +290,12 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again. Decision 74: that
-            // follows the build the site runs now, so a purge issued or applied while the site runs a build that cannot read a waiting message neither redacts it
-            // nor blanks its quoted text, whatever build last judged it.
-            if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build))
+            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again. Decision 74: what
+            // the site does to a waiting change follows the build it runs now, so a purge issued or applied while the site runs a build that cannot read a waiting
+            // message neither redacts it nor blanks its quoted text, whatever build last judged it, and nor does one after that until a build that reads it judges it.
+            var waits = !record.Own && record.Disposition is null;
+            if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build)
+                && !(waits && (record.FormHeld || Recomputation.IsUnknown(change, Build))))
             {
                 var body = record.Body;
 

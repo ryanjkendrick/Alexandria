@@ -686,6 +686,7 @@ internal sealed partial class SiteLogic
                 // D-9 (decision 74), D-5: the set is judged again under the build the site runs now. A build older than the one that buffered it cannot read it: it
                 // judges it again as unknown, and the set holds the watermark from then. It is not judged by D-4.
                 record.JudgedUnder = Build;
+                record.FormHeld = false;
                 continue;
             }
 

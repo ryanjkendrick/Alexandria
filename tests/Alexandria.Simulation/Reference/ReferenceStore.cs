@@ -180,13 +180,19 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public StoredForm Form { get; set; } = StoredForm.Whole;
 
     /// <summary>
-    /// The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9); or, for a change that waits, the build
-    /// its site was given meanwhile, where that build cannot read it (D-9, decision 74: it waits as unknown until a build that reads it judges it again).
-    /// This is the one place the model is not a pure function of the set of changes: a build is not part of the set, and nothing waiting is released
-    /// when the build changes (Semantics.cs: the buffer is judged again in an exchange, never when a build changes). Whether a change waits as unknown
-    /// also follows the build the site runs now (Recomputation.IsUnknown).
+    /// The build this change was last judged under: at its arrival, at the arrival of what it waited for, at every exchange of its site and at the override
+    /// of skew (T-4, D-9, decision 74). This is the one place the model is not a pure function of the set of changes: a build is not part of the set, and a
+    /// change of build judges nothing (Semantics.cs: the buffer is judged again in an exchange, never when a build changes), so what a waiting change is shown
+    /// as waiting for stays as it was until it is next judged.
     /// </summary>
     public SiteBuild? JudgedUnder { get; set; }
+
+    /// <summary>
+    /// D-9 (decision 74): the site ran a build that cannot read this waiting change since it was last judged. A purge issued or applied meanwhile neither
+    /// redacts it nor blanks its quoted text, and it is given its form only when a build that reads it judges it; until then it keeps the form it has.
+    /// Cleared whenever it is judged.
+    /// </summary>
+    public bool FormHeld { get; set; }
 
     /// <summary>A change turned away by its own rule or a no-op never counts in the set.</summary>
     public bool Excluded => Form == StoredForm.Stub || Disposition is { Kind: DispositionKind.Rejected or DispositionKind.NoOpStub or DispositionKind.NoOpPurged or DispositionKind.Discarded };
@@ -216,6 +222,7 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Disposition = Disposition,
         Form = Form,
         JudgedUnder = JudgedUnder,
+        FormHeld = FormHeld,
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,

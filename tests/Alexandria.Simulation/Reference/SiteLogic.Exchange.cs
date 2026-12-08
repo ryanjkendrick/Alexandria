@@ -477,6 +477,7 @@ internal sealed partial class SiteLogic
         foreach (var record in Store.Records)
         {
             record.JudgedUnder = Build;
+            record.FormHeld = false; // D-9 (decision 74): judged, under a build that reads it or not; Scrub reads the rest from JudgedUnder.
         }
 
         var released = ReleaseDeferred(fromBuffer);
