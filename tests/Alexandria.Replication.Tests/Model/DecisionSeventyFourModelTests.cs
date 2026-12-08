@@ -44,11 +44,24 @@ public sealed class DecisionSeventyFourModelTests
 
     // ---- M55: D-9 (decision 74) -----------------------------------------------------------------------------------------------------------------
 
-    // "Where a site runs an older build than it did, a change that waits for a dependency and that the build cannot now read is as one that waits as unknown: a purge
-    // issued or applied meanwhile neither redacts it nor blanks its quoted text" (D-9, decision 74). A writes a message m drawing on its page p; B holds p and not the
-    // conversation, and is given m (a forged copy at other coordinates), which waits for the conversation. B's build is then lowered to one that cannot read messages, and
-    // p is expunged: by B itself, or at A with the purge given to B outside an exchange. m stays whole at B, waiting as unknown, with the alert of an unknown change. The
-    // model stored it redacted at once, judging it under the build it arrived with.
+    // Form 1. A change of build judges nothing by itself: what a waiting change is recorded as waiting for, and what is reported of it, stay as they were until it is next
+    // judged (D-9, decision 74; the contract on SetBuild). A writes a message m drawing on its page p; B holds p and not the conversation, and is given m (a forged copy at
+    // other coordinates), which waits for the conversation. B's build is then lowered to one that cannot read messages: m still shows as waiting for the conversation, and
+    // no alert of an unknown change is raised. The model showed m as unknown from the moment the build was lowered.
+    [RuleFact("D-9")]
+    public async Task M55_lowering_the_build_leaves_a_waiting_message_shown_as_waiting_for_its_dependency()
+    {
+        await using var w = await ModelWorld();
+        var m = await MessageWaitingAtB(w, Marker.Of("m55-shown"));
+
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+
+        await AssertShownWaitingForConversation(w, m);
+    }
+
+    // Form 2. "A purge issued or applied meanwhile neither redacts it nor blanks its quoted text" (D-9, decision 74), and a purge is not a judgement of it. The same start,
+    // and p is expunged while B's build is low: by B itself, or at A with the purge given to B outside an exchange. m stays whole at B and still shows as waiting for the
+    // conversation. The model stored it redacted at once, judging it under the build it arrived with.
     [RuleTheory("D-9", "X-7")]
     [InlineData("issued at B")]
     [InlineData("received at B")]
@@ -72,16 +85,39 @@ public sealed class DecisionSeventyFourModelTests
         AssertSetup((await w.Registers(w.B)).PurgeSet.ContainsKey(m.Page.Id), "p purged at B");
         Assert.Equal(StoredForm.Whole, (await w.StoredChange(w.B, waiting))?.Form);
         Assert.Null(await w.Disposition(w.B, waiting));
-        (await w.Replication(w.B)).AssertBufferHolds(waiting, BufferReason.UnknownOperation);
-        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes), c => c.Id == waiting.Id);
+        await AssertShownWaitingForConversation(w, m);
         Assert.False((await w.Registers(w.B)).Messages.ContainsKey(m.Message.Id));
     }
 
-    // "... and a dependency that arrives meanwhile leaves it waiting, as unknown. It is given its form, and applied, when a build that reads it judges it again" (D-9,
-    // decision 74). The same start, and B expunges p; the conversation's creation then reaches B outside an exchange (a forged copy at other coordinates), while B's build
-    // still cannot read messages. m stays waiting as unknown, whole, and no row of it is held. B's build is raised: nothing is judged again, so m still waits. In the next
-    // exchange, a handshake, B judges m again under a build that reads it: m is applied, in the redacted form the purge set gives it then. The model applied m when its
-    // dependency arrived, under the build it was last judged under.
+    // Form 3. The same start, and B expunges p while its build is low; B's build is then raised, and the conversation's creation reaches B outside an exchange (a forged
+    // copy at other coordinates). The arrival of what m waits for judges m, under the build B runs then, which reads it: m is applied, in the redacted form the purge set
+    // gives it. Nothing that happened while the build was low holds it back. The model, which had marked m unknown when the build was lowered, kept it waiting.
+    [RuleFact("D-9", "X-7")]
+    public async Task M55_a_dependency_that_arrives_after_the_build_is_raised_again_applies_the_waiting_message_redacted()
+    {
+        await using var w = await ModelWorld();
+        var text = Marker.Of("m55-raised");
+        var m = await MessageWaitingAtB(w, text);
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Page), Reason));
+        await w.SetBuild(w.B, SiteBuild.Current);
+        await AssertShownWaitingForConversation(w, m);
+
+        var delivery = await w.DeliverForged(w.B, m.ConversationCreation, new Forgery.OtherCoordinates());
+
+        AssertSetup((await w.Registers(w.B)).Conversations.ContainsKey(m.Conversation.Id), "the conversation created at B");
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(w.B, m.Waiting));
+        Assert.Contains(delivery.FromBuffer, d => d.Change.Id == m.Waiting.Id && d.Disposition == ChangeDisposition.Applied);
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.B, m.Waiting))?.Form);
+        Assert.True((await w.Registers(w.B)).Messages[m.Message.Id].IsRedacted);
+        Assert.True((await w.FindText(w.B, text)).IsEmpty, "X-7: no copy of the redacted message's content at B");
+    }
+
+    // Form 4. "... and a dependency that arrives meanwhile leaves it waiting, as unknown. It is given its form, and applied, when a build that reads it judges it again"
+    // (D-9, decision 74). The same start, and B expunges p; the conversation's creation then reaches B outside an exchange (a forged copy at other coordinates), while B's
+    // build still cannot read messages. That arrival judges m, under the low build: from then m waits as unknown, whole, and no row of it is held. B's build is raised:
+    // nothing is judged again, so m still waits as unknown. In the next exchange, a handshake, B judges m again under a build that reads it: m is applied, in the redacted
+    // form the purge set gives it then. The model applied m when its dependency arrived, under the build it was last judged under.
     [RuleFact("D-9", "X-7")]
     public async Task M55_a_dependency_that_arrives_while_the_build_cannot_read_the_waiting_message_leaves_it_waiting_as_unknown()
     {
@@ -213,6 +249,14 @@ public sealed class DecisionSeventyFourModelTests
         waiting.AssertBuffered(BufferReason.MissingDependencies, "m at B, before the conversation");
         AssertSetup(!(await w.Registers(w.B)).Conversations.ContainsKey(conversation.Value.Id), "the conversation not held at B");
         return new WaitingMessage(page, conversation.Value, conversation.Changes[0], message.Value, waiting.Change);
+    }
+
+    /// <summary>m still shows at B as waiting for its conversation, as it was last judged, and no alert of an unknown change stands for it.</summary>
+    private static async Task AssertShownWaitingForConversation(SpecWorld w, WaitingMessage m)
+    {
+        var entry = (await w.Replication(w.B)).AssertBufferHolds(m.Waiting, BufferReason.MissingDependencies);
+        Assert.Equal(m.Conversation, Assert.Single(entry.MissingDependencies));
+        Assert.DoesNotContain((await w.Report(w.B)).Alerts, a => a.Kind == AlertKind.BufferedUnknown && a.IsActive);
     }
 
     private sealed record WaitingMessage(EntityRef Page, EntityRef Conversation, ChangeRef ConversationCreation, EntityRef Message, ChangeRef Waiting);
