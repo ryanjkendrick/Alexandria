@@ -764,8 +764,10 @@ What a site does to a change that waits follows the build it runs now, not the b
 the change arrived or was last judged. Where a site runs an older build than it did, a change that
 waits for a dependency and that the build cannot now read is as one that waits as unknown: a purge
 issued or applied meanwhile neither redacts it nor blanks its quoted text, and a dependency that
-arrives meanwhile leaves it waiting, as unknown. It is given its form, and applied, when a build
-that reads it judges it again.
+arrives meanwhile leaves it waiting, as unknown from then. A change of build judges nothing by
+itself: what such a change is recorded as waiting for, and what is reported of it, stay as they
+were until it is next judged, under the build the site runs then. It is given its form, and
+applied, when a build that reads it judges it again.
 
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. One
