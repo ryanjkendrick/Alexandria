@@ -290,44 +290,59 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again.
-            if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build))
+            if (change.EntityType != EntityKind.Message || change.Payload is null)
             {
-                var body = record.Body;
+                continue;
+            }
 
-                var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
-                var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-                var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
-                var redact = sources.Concat(cited).Any(expunged.Contains) || redactedMessages.Contains(change.EntityId);
-                var blank = cited.Any(purged.Contains);
-                if (redact && record.Form != StoredForm.Redacted)
+            // D-9, X-7 (decision 74): a purge acts on a waiting change in the purge's own transaction, under the build the site runs then. While that build cannot
+            // read the change, the purge passes it by: it neither redacts it nor blanks its quoted text, and it is not made up for by a change of build nor by a
+            // later purge of another entity; the change gets the form of the whole purge set only when a build that reads it next judges it (ChangeRecord.Judged).
+            // A build that reads it gives it the form of the purges that have not passed it by, whatever build last judged it.
+            var waits = !record.Own && record.Disposition is null;
+            if (waits && Recomputation.IsUnknown(change, Build))
+            {
+                record.PassedPurged = record.PassedPurged.Union(purged);
+                record.PassedExpunged = record.PassedExpunged.Union(expunged);
+                continue;
+            }
+
+            var acting = waits ? purged.Except(record.PassedPurged).ToHashSet() : purged;
+            var actingExpunged = waits ? expunged.Except(record.PassedExpunged).ToHashSet() : expunged;
+            var body = record.Body;
+
+            var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
+            var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+            var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
+            var redact = sources.Concat(cited).Any(actingExpunged.Contains) || redactedMessages.Contains(change.EntityId);
+            var blank = cited.Any(acting.Contains);
+            if (redact && record.Form != StoredForm.Redacted)
+            {
+                var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                copy.Remove("Content");
+                copy["Redacted"] = true;
+                foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
                 {
-                    var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
-                    copy.Remove("Content");
-                    copy["Redacted"] = true;
-                    foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
+                    citation["QuotedText"] = string.Empty;
+                }
+
+                record.Envelope = WithPayload(change, copy.ToJsonString());
+                record.Form = StoredForm.Redacted;
+            }
+            else if (!redact && blank && record.Form == StoredForm.Whole)
+            {
+                var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                copy["Blanked"] = true;
+                foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
+                {
+                    if (acting.Contains(Payload.Reference(citation, "Source")) || acting.Contains(Payload.Reference(citation, "Root")))
                     {
                         citation["QuotedText"] = string.Empty;
                     }
-
-                    record.Envelope = WithPayload(change, copy.ToJsonString());
-                    record.Form = StoredForm.Redacted;
                 }
-                else if (!redact && blank && record.Form == StoredForm.Whole)
-                {
-                    var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
-                    copy["Blanked"] = true;
-                    foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
-                    {
-                        if (purged.Contains(Payload.Reference(citation, "Source")) || purged.Contains(Payload.Reference(citation, "Root")))
-                        {
-                            citation["QuotedText"] = string.Empty;
-                        }
-                    }
 
-                    record.Envelope = WithPayload(change, copy.ToJsonString());
-                    record.Form = StoredForm.QuotedTextBlanked;
-                }
+                record.Envelope = WithPayload(change, copy.ToJsonString());
+                record.Form = StoredForm.QuotedTextBlanked;
             }
         }
 
@@ -476,7 +491,10 @@ internal sealed partial class SiteLogic
             {
                 bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e)
                     || ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) && HeldFacts(e, rows, set) is not null)); // X-6: a row gone with its page is still known by what the site recorded.
-                if (entities.Targets.Any(t => !Known(t)))
+
+                // X-7 (decision 74): an expunge that names no entity has nothing to purge, and its audit event would record an expunge that was none: it is refused as
+                // invalid at its check and keeps nothing.
+                if (entities.Targets.Count == 0 || entities.Targets.Any(t => !Known(t)))
                 {
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
                 }

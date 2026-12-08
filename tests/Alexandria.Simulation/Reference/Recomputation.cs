@@ -21,8 +21,10 @@ internal static class Recomputation
         build.RemovalVersions.TryGetValue(kind, out var version) ? version : new RemovalVersion(1);
 
     /// <summary>
-    /// D-9: whether a change is held back as unknown. Judgement happens at arrival and in every exchange,
-    /// under the build of that moment (T-4); a change that has joined stays joined when the build changes.
+    /// D-9: whether a change that waits is held back as unknown, as it was last judged. Judgement happens at its arrival, at the arrival of what it waits for
+    /// (<see cref="Counted"/>), at the start of every exchange and at the override of skew, each under the build the site runs then (T-4, decision 74); a change
+    /// of build judges nothing by itself, so what a waiting change is shown as waiting for, and what it does to the watermark, stay as they were until it is
+    /// next judged. A change that has joined stays joined when the build changes.
     /// </summary>
     public static bool IsUnknown(ChangeRecord record, SiteBuild current) =>
         !record.Own && record.Disposition is null && IsUnknown(record.Envelope, record.JudgedUnder ?? current);
@@ -32,7 +34,13 @@ internal static class Recomputation
     /// entity it depends on exists in the rows of the seed or is created by a change that counts.
     /// The rest wait. The result is the least fixed point, so it does not depend on arrival order.
     /// </summary>
-    public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current, bool includeScopeHits = false)
+    /// <remarks>
+    /// D-9 (decision 74): the arrival of what a waiting change waits for judges it, under the build the site runs then (<paramref name="current"/>). A received
+    /// change whose dependencies have all arrived and which that build cannot read does not count: it waits as unknown from then, and is added to
+    /// <paramref name="judgedUnknown"/> so that the site records the judgement (<see cref="SiteLogic.JudgeArrived"/>).
+    /// </remarks>
+    public static List<ChangeRecord> Counted(
+        IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current, bool includeScopeHits = false, List<ChangeRecord>? judgedUnknown = null)
     {
         var existing = ExistingInRows(baseRows);
         var waiting = records.Where(r => !r.Excluded && !r.Deferred && !r.Awaiting && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
@@ -52,6 +60,13 @@ internal static class Recomputation
                 var change = remaining[i];
                 if (MissingDependencies(change.Envelope, existing).Count == 0)
                 {
+                    if (!change.Own && change.Disposition is null && IsUnknown(change.Envelope, current))
+                    {
+                        judgedUnknown?.Add(change); // D-9 (decision 74): judged at the arrival of what it waited for, under a build that cannot read it.
+                        remaining.RemoveAt(i--);
+                        continue;
+                    }
+
                     counted.Add(change);
                     existing.UnionWith(Creates(change.Envelope));
                     remaining.RemoveAt(i--);

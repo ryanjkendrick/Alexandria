@@ -681,6 +681,14 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         foreach (var record in waiting)
         {
+            if (Recomputation.IsUnknown(record.Envelope, Build))
+            {
+                // D-9 (decision 74), D-5: the set is judged again under the build the site runs now. A build older than the one that buffered it cannot read it: it
+                // judges it again as unknown, and the set holds the watermark from then. It is not judged by D-4.
+                record.Judged(Build);
+                continue;
+            }
+
             var outcome = JudgeSet(record, rows);
             if (outcome is not null)
             {

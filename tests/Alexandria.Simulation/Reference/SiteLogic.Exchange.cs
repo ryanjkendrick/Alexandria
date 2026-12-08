@@ -476,7 +476,7 @@ internal sealed partial class SiteLogic
         // T-4: the buffer is judged again in every exchange, under the build as it is now.
         foreach (var record in Store.Records)
         {
-            record.JudgedUnder = Build;
+            record.Judged(Build); // D-9 (decision 74): judged, so its form is next derived from the whole purge set, where the build reads it.
         }
 
         var released = ReleaseDeferred(fromBuffer);

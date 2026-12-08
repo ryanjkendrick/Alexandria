@@ -24,6 +24,28 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     public SiteBuild Build => Store.Build ?? Context.Build;
 
+    /// <summary>
+    /// D-9 (decision 74): the site runs <paramref name="build"/> from now on. A change of build judges nothing (the contract on SetBuild): what a waiting change
+    /// is shown as waiting for, its alerts and what it does to the watermark stay as they were until it is next judged, and its form is not given by it either.
+    /// What the site does to a waiting change follows the build it runs at each purge (<see cref="Scrub"/>, <see cref="ChangeRecord.PassedPurged"/>).
+    /// </summary>
+    public void SetBuild(SiteBuild build) => Store.Build = build;
+
+    /// <summary>
+    /// D-9 (decision 74): records the judgement that the arrival of what a waiting change waited for made of it, under the build the site runs now: where that
+    /// build cannot read it, it waits as unknown from then (<see cref="Recomputation.Counted"/>). Run at every judging of the buffer and at the end of every
+    /// transaction.
+    /// </summary>
+    public void JudgeArrived()
+    {
+        var judged = new List<ChangeRecord>();
+        Recomputation.Counted(Store.Records, Store.BaseRows, Build, judgedUnknown: judged);
+        foreach (var record in judged)
+        {
+            record.Judged(Build);
+        }
+    }
+
     public OriginStream CurrentStream => new(Site, Store.Incarnation ?? throw new InvalidOperationException("The site has no incarnation yet."));
 
     /// <summary>K-2: the running-time counter: persisted, advances with the awake reading only while the service runs.</summary>
@@ -338,6 +360,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// </summary>
     public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null)
     {
+        JudgeArrived(); // D-9 (decision 74): a change whose dependencies have arrived is judged under the build the site runs now.
         var counted = Counted();
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
         var rows = Recomputation.Registers(prefix, Store.BaseRows);

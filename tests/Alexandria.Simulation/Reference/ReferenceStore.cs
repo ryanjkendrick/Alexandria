@@ -180,12 +180,37 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public StoredForm Form { get; set; } = StoredForm.Whole;
 
     /// <summary>
-    /// The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9).
-    /// This is the one place the model is not a pure function of the set of changes: a build is not part of
-    /// the set, and a change that has joined stays joined when the build changes (Semantics.cs: the buffer is
-    /// judged again in an exchange, never when a build changes).
+    /// The build this change was last judged under: at its arrival, at the arrival of what it waited for, at every exchange of its site and at the override
+    /// of skew (T-4, D-9, decision 74). This is the one place the model is not a pure function of the set of changes: a build is not part of the set, and a
+    /// change of build judges nothing (Semantics.cs: the buffer is judged again in an exchange, never when a build changes), so what a waiting change is shown
+    /// as waiting for stays as it was until it is next judged.
     /// </summary>
     public SiteBuild? JudgedUnder { get; set; }
+
+    /// <summary>
+    /// D-9 (decision 74), X-7: the purges that passed this waiting change by: the entities in the purge set at a transaction whose build could not read it.
+    /// A purge acts on a waiting change in its own transaction, under the build the site runs then; one that passed it by is not made up for by a change of
+    /// build or by a later purge of another entity, only by a judgement of the change under a build that reads it, which gives it the form of the whole purge
+    /// set. Cleared by such a judgement (<see cref="Judged"/>).
+    /// </summary>
+    public ImmutableHashSet<EntityRef> PassedPurged { get; set; } = [];
+
+    /// <summary>The entities among <see cref="PassedPurged"/> whose purge row carried the expunged flag when they passed this change by (X-7).</summary>
+    public ImmutableHashSet<EntityRef> PassedExpunged { get; set; } = [];
+
+    /// <summary>
+    /// D-9 (decision 74): the change is judged under <paramref name="build"/>. If that build reads it, the purges that passed it by are forgotten and its form
+    /// is that of the whole purge set; a judgement under a build that cannot read it gives it no form, so the whole purge set has passed it by (Scrub adds it).
+    /// </summary>
+    public void Judged(SiteBuild build)
+    {
+        JudgedUnder = build;
+        if (!Recomputation.IsUnknown(Envelope, build))
+        {
+            PassedPurged = [];
+            PassedExpunged = [];
+        }
+    }
 
     /// <summary>A change turned away by its own rule or a no-op never counts in the set.</summary>
     public bool Excluded => Form == StoredForm.Stub || Disposition is { Kind: DispositionKind.Rejected or DispositionKind.NoOpStub or DispositionKind.NoOpPurged or DispositionKind.Discarded };
@@ -215,6 +240,8 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Disposition = Disposition,
         Form = Form,
         JudgedUnder = JudgedUnder,
+        PassedPurged = PassedPurged,
+        PassedExpunged = PassedExpunged,
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,
@@ -478,7 +505,10 @@ internal sealed class ReferenceStore
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
-    /// <summary>Decision 49: forgeries delivered here, so that each is given coordinates of its own.</summary>
+    /// <summary>
+    /// Decision 49: forgeries delivered here, so that each is given coordinates of its own: its sequence is drawn from this count. A backup carries it, so a restored
+    /// instance never gives a new forgery the coordinates of one it holds.
+    /// </summary>
     public long Forgeries { get; set; }
 
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>

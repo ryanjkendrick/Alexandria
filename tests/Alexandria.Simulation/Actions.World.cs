@@ -69,7 +69,15 @@ public enum SiteJob
 /// change types it does not know and its removal versions (P-9, D-9). A raised rule version runs
 /// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9),
 /// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
-/// or by <see cref="AcceptSkew"/>. A build is set for a site: an instance restored or seeded for that
+/// or by <see cref="AcceptSkew"/>. A change of build judges nothing (D-9, decision 74): what a waiting
+/// change is shown as waiting for, its missing dependencies, its alerts and what it does to the
+/// watermark stay as they were until it is next judged (at the arrival of what it waits for, at the
+/// start of an exchange, or by the override), under the build the site runs then. A purge acts on a
+/// waiting change in the purge's own transaction, under the build the site runs then: if that build
+/// reads the change, the change is given the form that purge gives; if not, the purge leaves it as it
+/// is, and is made up for neither by a change of build nor by a later purge of another entity, only
+/// when the change is next judged under a build that reads it, which gives it the form of the whole
+/// purge set. A build is set for a site: an instance restored or seeded for that
 /// site runs the build last set for it (ruling of P0-17, finding 78).
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;
