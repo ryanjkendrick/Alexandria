@@ -610,6 +610,35 @@ then), the product only at an exchange. Decision 74's added sentence says a wait
 next judged; it does not say whether a local write is such a moment. Not excused; neither history is a fixed one.
 
 
+**Surveys after the merge** (survey mode, nothing excused, one at a time, under load):
+
+| Survey | Weights | Clean | Compared to the end | Time | Excluded |
+|--------|---------|------:|--------------------:|-----:|----------|
+| c | the default, with the shapes, seeds 1 to 150 | 150 (100 %) | 150 (100 %) | 2239 s | F63 9; decision 57's limit 8 |
+| e | no shapes, seeds 1 to 150 | 150 (100 %) | 150 (100 %) | 1466 s | F63 9; F73 2 |
+| n | round nine's generator, seeds 1 to 150 | 150 (100 %) | 150 (100 %) | 2336 s | F63 12; F73 3; decision 57's limit 10 |
+| long | the long run's weights, seeds 1000 to 1059 | 57 of 60 (95 %) | 57 of 60 (95 %) | 1546 s | F63 5; F73 1; a P-8 tie decided by configuration identifiers 6 |
+
+The convergence of ruling F7 (a newest instance replayed from an older instance of its peer) ran 1, 1, 7 and 2
+times. **Three long-run seeds differ**, each the same against the build before the merge (so not the merge's), each
+reduced with every comparison; none is excused:
+
+- **1049** (reduced to six steps: a project, an embedding space and profile, a policy entry naming the profile at
+  A, settled; a copy of the policy entry's change forged to B at other coordinates): B judges the copy, whose HLC
+  equals the original's. **The product records it `Replayed`, the model `Superseded`**; both move the clock. D-7's
+  case of an update with an equal HLC, for a relation row's write that arrives a second time under other
+  coordinates.
+- **1052** (reduced to eleven steps: B restored beside and degraded, so B#1 and B#2 both run; a page and a
+  revision at B, the revision expunged; 91 days; A's clock stepped back an hour; an audit event at B; a
+  convergence; a copy of the expunge's purge forged to the old instance B#1 with a dependency that never arrives):
+  **the product buffers it `MissingDependencies` (on the page that never arrives) and moves the clock; the model
+  buffers it `ClockSkew` and does not**, and B#1's `ClockSkewDeferred` alert differs accordingly. Which check comes
+  first for a change that is both ahead and missing a dependency (T-4 against D-1).
+- **1031** (reduced from 189 to 128 steps in 1164 s): at step 164 B's `ClockSkewDeferred` alert for origin A
+  lists, **in the model, one change more than in the product**: a change of B's own stream (`siteB/#158#10`)
+  waiting at B. Decision 73's M47 has a waiting change join the report of skew of the purge it waits on; the two
+  disagree on whether this one does.
+
 ## The second review of the fuzzer (rulings V1 to V8)
 
 An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
@@ -2642,10 +2671,13 @@ What this package did not reach, said plainly:
 
 - **After round eighteen:** the generator cannot draw an expunge that names no entity (it draws only target lists
   that are not empty) nor a reversed period (it draws the end after the start); each is held only by a history
-  built by hand (`m41-period`; the expunge naming nothing waits on decision 74's merge). R1 hides order inside a
+  built by hand (`m41-period`, `n1-empty`). R1 hides order inside a
   race: its search compares outcomes without order or places, so the request that does not look again (M42, the
   fault X5) is reported in two race seeds of five; `m42-race` is one of the two. The fixture is over its budget
-  (about 342 s alone expected; "Round eighteen"). What the contract cannot express gained five rows.
+  (about 344 s alone expected; "Round eighteen"). What the contract cannot express gained five rows. Three
+  long-run seeds (1031, 1049, 1052) differ after decision 74's merge and before it, unruled; a local write that
+  supplies what a waiting change waits for is judged at once by the model and only at the next exchange by the
+  product (the lead's shape, unruled).
 - **After round seven:** every seeded fault is found and the faults script exits zero; the counters
   the fixed seeds missed in round six are reached. Still not reached: two shapes no clean history of
   seeds 1 to 301 holds (one source's generations under two configurations with the active one changed
