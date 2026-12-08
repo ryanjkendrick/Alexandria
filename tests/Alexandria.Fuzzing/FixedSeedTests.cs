@@ -27,9 +27,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// counters held alone are now held by the fixed histories <c>g8-chunks</c> and <c>d4-stub</c>, and what they gave
     /// toward floors above 1 by <c>floors17</c>. The second review (ruling V8) took out 72, the first finder of no
     /// seeded fault, which alone held the floor of <c>Refusal ReadOnly/Stopped</c>, now also held by <c>floors17</c>
-    /// (two writes at a stopped instance), to keep the fixture within its target.
+    /// (two writes at a stopped instance), to keep the fixture within its target. Round eighteen (ruling V8 again) took
+    /// out 26, 63 and 150, the first finders of no seeded fault, after the histories of decisions 70 to 73 joined: what
+    /// they gave toward the floors is held by <c>floors18</c> and by the second completion of
+    /// <c>fresh-adoption-pull-first</c>.
     /// </summary>
-    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 26, 56, 150, 136, 124, 132, 107, 63, 16];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 107, 16];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
@@ -763,6 +766,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ("fresh-adoption", new History(7UL, false, FreshAdoption(false))),
 
         // The same with a pull answered first: it tells A#3 it is retired, and the completion makes no fresh adoption (I-8).
+        // Completed again, refused again (what 26 gave toward the floor of the refused completion; ruling V8).
         ("fresh-adoption-pull-first", new History(7UL, false, FreshAdoption(true))),
 
         // Round eighteen, decision 73 (the product's tests run against the model). M41: a conversations request whose
@@ -951,6 +955,37 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RunJobStep(18, "B", SiteJob.EmbeddingReconciler),
             new RunJobStep(19, "B", SiteJob.ChunkCollection),
         ])),
+
+        // Round eighteen, ruling V8: what core seeds 26, 63 and 150 gave toward the floors, now they have left. Two writes
+        // to an expunged page, refused as purged; eight pulls from B stopped; B deregistered at A and refused three times; A
+        // restored isolated, through, beside, and written at while isolated.
+        ("floors18", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new SettleStep(4, 20),
+            new ExpungeStep(5, "A", ["g3"]),
+            new AddRevisionStep(6, "A", "r6", "g3", "r3", [], false, "after 6"),
+            new AddRevisionStep(7, "A", "r7", "g3", "r3", [], false, "after 7"),
+            new StopInstanceStep(8, "B"),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(14, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(15, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(16, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new StartInstanceStep(17, "B"),
+            new ConfigurePeerStep(18, "A", "B", PeerAction.Deregister),
+            new PullStep(19, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new PullStep(20, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new PullStep(21, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new TakeBackupStep(22, "A", "b22"),
+            new RestoreBackupStep(23, "b22", false, false, false, false, null),
+            new CreateLabelStep(24, "A", "l24", "isolated 24"),
+        ])),
     ];
 
     /// <summary>
@@ -974,7 +1009,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <summary>
     /// Decision 72's fresh adoption (I-6): A#2 adopts a day ahead and B hears of it; A#3 is restored beside, rejoining,
     /// stopped before its replay while B is stopped, so that it adopts below A#2 with its mark pending; B is started; then
-    /// A#3 is completed, with a pull answered before the completion where asked.
+    /// A#3 is completed, with a pull answered before the completion, and a second completion, where asked.
     /// </summary>
     private static Step[] FreshAdoption(bool pullFirst) =>
     [
@@ -987,7 +1022,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new RestoreBackupStep(7, "b3", true, true, false, false, null),
         new StartInstanceStep(8, "B"),
         .. pullFirst
-            ? [new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null), new CompleteRestoreStep(10, "A")]
+            ? [new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null), new CompleteRestoreStep(10, "A"), new CompleteRestoreStep(11, "A")]
             : new Step[] { new CompleteRestoreStep(9, "A") },
     ];
 
@@ -1136,8 +1171,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Restore("A")),
                 "restore Replaying; own incarnations 1 current, 3 retired, writes under the current one; mode Maintenance, restore Replaying, high-water mark of 4 streams")],
         },
-        ["fresh-adoption-pull-first"] = new(10, 0)
+        ["fresh-adoption-pull-first"] = new(11, 0)
         {
+            Counters = ["Restore Replaying refused ReadOnly/IncarnationRetired"],
             Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Restore("A")),
                 "restore Replaying, refused ReadOnly/IncarnationRetired; own incarnations 1 current, 2 retired, writes under a retired one; mode Maintenance, restore Replaying, high-water mark of 3 streams")],
         },
@@ -1172,6 +1208,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m52"] = new(19, 0)
         {
             Facts = [(19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n1", "n2")), "job ChunkCollection: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n1 held, n2 held")],
+        },
+        ["floors18"] = new(24, 0)
+        {
+            Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",
+                "X-2 local write refused as purged"],
         },
     };
 
