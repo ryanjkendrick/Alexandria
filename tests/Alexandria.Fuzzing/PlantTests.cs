@@ -465,16 +465,16 @@ public sealed class PlantTests(ITestOutputHelper output)
             new CompleteRestoreStep(8, "B"),
             new CreatePageStep(9, "B", "g9", "r9", "p1", null, "text 9"),
             new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null)), new Plant
-        {
-            Outcome = (action, result) => action is Pull { Puller.Name: "A" } && result is DeliveryReport report
-                && report.Delivered.Select(d => d.Change.Coordinates.Incarnation).Distinct().Count() > 1
-                    ? report with
-                    {
-                        Delivered = new ValueList<DeliveredChange>([.. report.Delivered.SkipLast(1),
+            {
+                Outcome = (action, result) => action is Pull { Puller.Name: "A" } && result is DeliveryReport report
+                    && report.Delivered.Select(d => d.Change.Coordinates.Incarnation).Distinct().Count() > 1
+                        ? report with
+                        {
+                            Delivered = new ValueList<DeliveredChange>([.. report.Delivered.SkipLast(1),
                             report.Delivered[^1] with { Disposition = new ChangeDisposition(DispositionKind.Superseded) }]),
-                    }
-                    : result,
-            Armed = true,
-        },
+                        }
+                        : result,
+                Armed = true,
+            },
             "product-model", "outcome differs at");
 }
