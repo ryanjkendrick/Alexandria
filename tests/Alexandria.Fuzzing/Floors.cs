@@ -14,6 +14,7 @@ public static class Floors
 {
     public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
     {
+        ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
         ["Alert BufferedUnknown"] = 4,
         ["Alert ChangeRejected"] = 6,
         ["Alert ClockJumped"] = 2,

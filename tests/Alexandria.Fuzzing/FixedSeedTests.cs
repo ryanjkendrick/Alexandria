@@ -123,6 +123,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>d1-second-writes</c> (D-1, decision 69; ruling V2): a label assignment, a role assignment and a group
     /// membership created at A, settled, and written again at B; a project's policy and a profile's access
     /// restriction each written twice. Each later write lists nothing its row's creation listed.</item>
+    /// <item>Round eighteen's histories, from <c>replays-waiting-older-peer-open</c> on (ruling F7 and decisions 70 to 73),
+    /// are each described where they stand.</item>
     /// </list>
     /// Identifier order (ruling V1): a history draws it from its seed unless it names it. <c>x4-one-ms</c> names falling;
     /// <c>x7</c> and <c>x7b</c> name rising, the order under which they were found to catch OF7b and D2; every other
@@ -639,6 +641,354 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new AddRevisionStep(66, "B#2", "r66", "g7", "r7", [], false, "edit 66"),
             new ConvergeStep(69),
         ])),
+
+        // Round eighteen, decision 70 (seed 1001 of the long run): a generation published with no chunks for a revision
+        // already superseded, and one with a chunk beside it; 91 days; a chunk collection takes the second and keeps the
+        // first, whose empty set stays held.
+        ("empty-generation-kept", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "before 4"),
+            new AddRevisionStep(5, "A", "r5", "g4", "r4", [], true, "stale 5"),
+            new PublishGenerationStep(6, "A", "n6", "r4", "g4", 1, 1, "k3", []),
+            new CreatePageStep(7, "A", "g7", "r7", "p2", null, "before 7"),
+            new AddRevisionStep(8, "A", "r8", "g7", "r7", [], true, "stale 8"),
+            new PublishGenerationStep(9, "A", "n9", "r7", "g7", 1, 1, "k3", ["chunk nine"]),
+            new ClockChangeStep(10, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(11, "A", SiteJob.ChunkCollection),
+        ])),
+
+        // Round eighteen, decision 71: three generations of one revision, the lexically active one with a chunk, one with
+        // no chunks and one with a chunk below it; B seeded from A holds the active set and the empty one, not the third.
+        ("seed-holds-empty-sets", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "text 5"),
+            new PublishGenerationStep(6, "A", "n6", "r5", "g5", 3, 1, "k3", ["chunk six"]),
+            new PublishGenerationStep(7, "A", "n7", "r5", "g5", 1, 1, "k3", []),
+            new PublishGenerationStep(8, "A", "n8", "r5", "g5", 2, 1, "k3", ["chunk eight"]),
+            new ExportSeedStep(9, "A", "e9"),
+            new SeedSiteStep(10, "e9", "B", false, null),
+        ])),
+
+        // Round eighteen, decision 72 (the pending mark, taken at a completion's answer and nowhere else). q5: e139
+        // reduced to nine steps; A#3, its mark pending, pulls everything from the retired, open B#1 and is completed.
+        ("mark-q5", new History(139UL, false,
+        [
+            new TakeBackupStep(43, "A", "b43"),
+            new RestoreBackupStep(52, "b43", true, false, false, true, 86400),
+            new TakeBackupStep(53, "A", "b53"),
+            new TakeBackupStep(70, "B", "b70"),
+            new RestoreBackupStep(72, "b70", true, false, false, true, null),
+            new SettleStep(83, 20),
+            new RestoreBackupStep(84, "b53", true, true, false, true, 86400),
+            new PullStep(88, "A", "B#1", "Everything", [], 0, 0, null, false, null),
+            new CompleteRestoreStep(89, "A"),
+        ])),
+
+        // q4: the same with B#1 writing first and the pull a handshake only.
+        ("mark-q4", new History(139UL, false,
+        [
+            new TakeBackupStep(43, "A", "b43"),
+            new RestoreBackupStep(52, "b43", true, false, false, true, 86400),
+            new TakeBackupStep(53, "A", "b53"),
+            new CreateProjectStep(60, "B#1", "p60", "ops"),
+            new TakeBackupStep(70, "B", "b70"),
+            new RestoreBackupStep(72, "b70", true, false, false, true, null),
+            new SettleStep(83, 20),
+            new RestoreBackupStep(84, "b53", true, true, false, true, 86400),
+            new PullStep(88, "A", "B#1", "Handshake", [], 0, 0, null, false, null),
+            new CompleteRestoreStep(89, "A"),
+        ])),
+
+        // Residual shape 1 without the acknowledgement: A restored while B was stopped pulls everything from B, B stops,
+        // A is completed with its call unanswered and stays replaying, its mark still pending.
+        ("mark-s1-unanswered", new History(7UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(6, "B", "g6", "r6", "p1", null, "text 6"),
+            new SettleStep(7, 20),
+            new StopInstanceStep(8, "B"),
+            new RestoreBackupStep(9, "b3", true, true, true, false, null),
+            new StartInstanceStep(10, "B"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new StopInstanceStep(12, "B"),
+            new CompleteRestoreStep(13, "A"),
+        ])),
+
+        // Residual shape 2 with the acknowledgement: the pull a handshake only; the completion unanswered opens degraded.
+        ("mark-s2-degraded", new History(7UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(6, "B", "g6", "r6", "p1", null, "text 6"),
+            new SettleStep(7, 20),
+            new StopInstanceStep(8, "B"),
+            new RestoreBackupStep(9, "b3", true, true, true, true, null),
+            new StartInstanceStep(10, "B"),
+            new PullStep(11, "A", "B", "Handshake", [], 0, 0, null, false, null),
+            new StopInstanceStep(12, "B"),
+            new CompleteRestoreStep(13, "A"),
+        ])),
+
+        // Residual shape 4: the older B#1 answers A's pull; B#2 is completed; A's completion asks B#1, which answered last.
+        ("mark-s4", new History(7UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreatePageStep(6, "B", "g6", "r6", "p1", null, "text 6"),
+            new TakeBackupStep(7, "B", "bB"),
+            new CreatePageStep(8, "B", "g8", "r8", "p1", null, "text 8"),
+            new RestoreBackupStep(9, "bB", true, true, false, false, null),
+            new PullStep(10, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new PullStep(11, "B#1", "A", "Handshake", [], 0, 0, null, false, null),
+            new RestoreBackupStep(14, "bA", true, true, true, true, null),
+            new PullStep(15, "A", "B#1", "Everything", [], 0, 0, null, false, null),
+            new CompleteRestoreStep(16, "B"),
+            new CompleteRestoreStep(17, "A"),
+        ])),
+
+        // The fresh adoption (I-6, decision 72): A#2 adopts a day ahead and B hears of it; A#3, restored beside while B
+        // was stopped, adopts lower with its mark pending; the completion's answer shows A#2's incarnation above its own,
+        // and A#3 adopts afresh.
+        ("fresh-adoption", new History(7UL, false, FreshAdoption(false))),
+
+        // The same with a pull answered first: it tells A#3 it is retired, and the completion makes no fresh adoption (I-8).
+        ("fresh-adoption-pull-first", new History(7UL, false, FreshAdoption(true))),
+
+        // Round eighteen, decision 73 (the product's tests run against the model). M41: a conversations request whose
+        // period ends before it begins is refused as invalid; one whose period is whole commits.
+        ("m41-period", new History(7UL, false,
+        [
+            new CreatePrincipalStep(2, "A", "u1", "LocalUser", "Pat", null),
+            new CreateConversationStep(3, "A", "c1", ConversationKind.General, "u1"),
+            new ExpungeConversationsOfStep(5, "A", "u1", null, 10, 5),
+            new ExpungeConversationsOfStep(6, "A", "u1", null, 0, 1),
+        ])),
+
+        // M42: a conversation created at the issuing site raced against a request for every conversation of its owner,
+        // under the race seed at which the old model was reported; the request looks again and purges it too.
+        ("m42-race", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreatePrincipalStep(2, "A", "u1", "LocalUser", "Pat", null),
+            new SettleStep(3, 20),
+            new CreateConversationStep(4, "A", "c1", ConversationKind.Documents, "u1"),
+            new CreateConversationStep(5, "A", "c2", ConversationKind.General, "u1"),
+            new RaceStep(8, new CreateConversationStep(6, "A", "c3", ConversationKind.Documents, "u1"), new ExpungeConversationsOfStep(7, "A", "u1", null, null, null), 3, 12),
+            new SettleStep(9, 20),
+        ])),
+
+        // M44: A deregisters B, is backed up and restored isolated; replication enabled, it opens; a write commits.
+        ("m44", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new TakeBackupStep(4, "A", "b1"),
+            new RestoreBackupStep(5, "b1", false, false, true, false, null),
+            new EnableReplicationStep(6, "A", false),
+            new CompleteRestoreStep(7, "A"),
+            new CreateProjectStep(8, "A", "p2", "after"),
+        ])),
+
+        // M45: a rejoining restore of a backup older than B's seed point, its mark pending; the peer back in reach, the
+        // completion takes the mark and makes the pruned-history check, which stops it there.
+        ("m45", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b1"),
+            new UpdatePageStep(6, "A", "g1", "after the backup", null, null),
+            new SettleStep(7, 20),
+            new ExportSeedStep(8, "A", "e1"),
+            new SeedSiteStep(9, "e1", "B", false, null),
+            new LinkStep(10, "A", "B", false),
+            new RestoreBackupStep(11, "b1", true, false, true, false, null),
+            new LinkStep(12, "A", "B", true),
+            new CompleteRestoreStep(13, "A"),
+            new CompleteRestoreStep(14, "A"),
+            new CreateProjectStep(15, "A", "p2", "refused"),
+        ])),
+
+        // M46 (excuse E11 narrowed): a rejoin from a backup older than the peer's seed point, stopped by the pruned-history
+        // check; the instance has adopted no incarnation and shows none, in both worlds, which the oracle now compares.
+        ("m46-pruned", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b1"),
+            new UpdatePageStep(6, "A", "g1", "after the backup 1", null, null),
+            new SettleStep(8, 20),
+            new ExportSeedStep(9, "A", "e1"),
+            new SeedSiteStep(10, "e1", "B", false, null),
+            new RestoreBackupStep(11, "b1", true, false, true, false, null),
+            new CompleteRestoreStep(12, "A"),
+            new CreateProjectStep(13, "A", "p2", "refused"),
+        ])),
+
+        // M47: r3 waits at B for r2, whose purge (A's expunge, A two hours ahead) is deferred for skew; past the bound the
+        // waiting change joins that purge's report of skew, and no report of lost history's shape is made.
+        ("m47", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new LinkStep(5, "A", "B", false),
+            new AddRevisionStep(6, "A", "r2", "g1", "r1", [], false, "rev 2"),
+            new AddRevisionStep(7, "A", "r3", "g1", "r2", [], false, "rev 3"),
+            new ClockChangeStep(8, "A", "Reboot", 0, true, 7200),
+            new ExpungeStep(9, "A", ["r2"]),
+            new LinkStep(10, "A", "B", true),
+            new PullStep(11, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new ClockChangeStep(12, "B", "Elapse", 86399, false, 0),
+            new ClockChangeStep(13, "B", "Elapse", 2, false, 0),
+        ])),
+
+        // M48: a message from B, 90 s ahead, waits at A for skew under a build that cannot read it; its source is expunged;
+        // the build made current, the override judges it under that build and applies it redacted.
+        ("m48", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new CreateConversationStep(4, "A", "c1", ConversationKind.Documents, null),
+            new SettleStep(5, 20),
+            new SetBuildStep(6, "A", "Unknown:Message.Create"),
+            new ClockChangeStep(7, "B", "Reboot", 0, true, 90),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "override-unread", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new ExpungeStep(10, "A", ["g1"]),
+            new SetBuildStep(11, "A", "Current"),
+            new AcceptSkewStep(12, "A", "B"),
+        ])),
+
+        // M49: cut off, B moves the page into a project A expunges meanwhile and embeds it there; A's pull discards B's
+        // set at step 4 of D-4, its source orphaned.
+        ("m49", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new CreateProjectStep(12, "A", "p2", "other"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new SettleStep(14, 20),
+            new LinkStep(15, "A", "B", false),
+            new PublishEmbeddingsStep(16, "A", "r1", "g1", "n1", "s1", false, 0),
+            new MoveStep(17, "B", "g1", "p2", null, true),
+            new PublishEmbeddingsStep(18, "B", "r1", "g1", "n1", "s1", false, 1),
+            new ExpungeStep(19, "A", ["p2"]),
+            new LinkStep(20, "A", "B", true),
+            new PullStep(21, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // M50: three generations of r1 at A, collected after 91 days with r2 current; gx derived again; r2 expunged, so r1
+        // is current again; another configuration made active; a collection at once takes gx alone, its minimum age
+        // running from when it last was active, not from when its chunks were stored again.
+        ("m50", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new CreateChunkingConfigurationStep(12, "A", "k2", 1),
+            new PublishGenerationStep(13, "A", "nx", "r1", "g1", 1, 1, "k1", ["x"]),
+            new PublishGenerationStep(14, "A", "ng", "r1", "g1", 2, 1, "k1", ["g"]),
+            new PublishGenerationStep(15, "A", "nc", "r1", "g1", 1, 1, "k2", ["c"]),
+            new SettleStep(16, 20),
+            new PublishEmbeddingsStep(17, "B", "r1", "g1", "ng", "s1", false, 0),
+            new LinkStep(18, "A", "B", false),
+            new AddRevisionStep(19, "A", "r2", "g1", "r1", [], false, "second"),
+            new ClockChangeStep(20, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(21, "A", SiteJob.ChunkCollection),
+            new PublishGenerationStep(22, "A", "nx2", "r1", "g1", 1, 1, "k1", ["x"]),
+            new ExpungeStep(23, "A", ["r2"]),
+            new SetActiveConfigurationStep(25, "A", "k2"),
+            new RunJobStep(26, "A", SiteJob.ChunkCollection),
+        ])),
+
+        // M51: g's chunks collected at both sites, B's set of g waiting at A under step 9 of D-4; A's build then cannot
+        // read a set, and a handshake judges the buffer again: the set shows as unknown.
+        ("m51", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new PublishGenerationStep(12, "A", "n1", "r1", "g1", 1, 1, "k1", ["X"]),
+            new SettleStep(13, 20),
+            new PublishEmbeddingsStep(14, "B", "r1", "g1", "n1", "s1", false, 0),
+            new LinkStep(15, "A", "B", false),
+            new AddRevisionStep(16, "A", "r2", "g1", "r1", [], false, "at A"),
+            new AddRevisionStep(17, "B", "r3", "g1", "r1", [], false, "at B"),
+            new RunJobStep(18, "B", SiteJob.EmbeddingReconciler),
+            new ClockChangeStep(19, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(20, "A", SiteJob.ChunkCollection),
+            new RunJobStep(21, "B", SiteJob.ChunkCollection),
+            new ExpungeStep(22, "A", ["r2"]),
+            new ExpungeStep(23, "B", ["r3"]),
+            new LinkStep(24, "A", "B", true),
+            new SettleStep(25, 20),
+            new SetBuildStep(26, "A", "Unknown:EmbeddingSet.PublishEmbeddings"),
+            new PullStep(27, "A", "B", "Handshake", [], 0, 0, null, false, null),
+            new AddRevisionStep(28, "B", "r4", "g1", "r1", [], false, "B moves its stream"),
+            new SettleStep(29, 20),
+        ])),
+
+        // M52: only A serves the space; B seeded from A; 91 days; at B, not yet told what it serves, a collection keeps the
+        // chunks under the vectors its seed carried.
+        ("m52", new History(7UL, false,
+        [
+            .. DerivedSetup(false),
+            new PublishGenerationStep(11, "A", "n1", "r1", "g1", 1, 1, "k1", ["chunk one", "chunk two"]),
+            new PublishEmbeddingsStep(12, "A", "r1", "g1", "n1", "s1", false, 0),
+            new ExportSeedStep(13, "A", "e1"),
+            new SeedSiteStep(14, "e1", "B", false, null),
+            new PublishGenerationStep(15, "A", "n2", "r1", "g1", 2, 1, "k1", ["chunk one", "chunk three"]),
+            new PullStep(16, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new ClockChangeStep(17, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(18, "B", SiteJob.EmbeddingReconciler),
+            new RunJobStep(19, "B", SiteJob.ChunkCollection),
+        ])),
+    ];
+
+    /// <summary>
+    /// As the product's tests' derived setup: a space and profile, an active configuration, a project with a page (g1,
+    /// revision r1) at A, and the space served at A, and at B where asked. Steps 1 to 11 (to 10 where B serves nothing).
+    /// </summary>
+    private static Step[] DerivedSetup(bool servedAtB) =>
+    [
+        new SettleStep(1, 20),
+        new CreateEmbeddingSpaceStep(2, "A", "s1", ModelBackend.Builtin, "model-0", 8),
+        new CreateModelProfileStep(3, "A", "f1", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s1"),
+        new CreateChunkingConfigurationStep(4, "A", "k1", 0),
+        new SetActiveConfigurationStep(5, "A", "k1"),
+        new CreateProjectStep(6, "A", "p1", "ops"),
+        new CreatePageStep(7, "A", "g1", "r1", "p1", null, "page text"),
+        new SettleStep(8, 20),
+        new SetEmbeddingRoleStep(9, "A", "s1", "f1", EmbeddingSpaceRole.Active),
+        .. servedAtB ? [new SetEmbeddingRoleStep(10, "B", "s1", "f1", EmbeddingSpaceRole.Active), new SettleStep(11, 20)] : new Step[] { new SettleStep(10, 20) },
+    ];
+
+    /// <summary>
+    /// Decision 72's fresh adoption (I-6): A#2 adopts a day ahead and B hears of it; A#3 is restored beside, rejoining,
+    /// stopped before its replay while B is stopped, so that it adopts below A#2 with its mark pending; B is started; then
+    /// A#3 is completed, with a pull answered before the completion where asked.
+    /// </summary>
+    private static Step[] FreshAdoption(bool pullFirst) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new RestoreBackupStep(4, "b3", true, false, false, false, 86400),
+        new SettleStep(5, 20),
+        new StopInstanceStep(6, "B"),
+        new RestoreBackupStep(7, "b3", true, true, false, false, null),
+        new StartInstanceStep(8, "B"),
+        .. pullFirst
+            ? [new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null), new CompleteRestoreStep(10, "A")]
+            : new Step[] { new CompleteRestoreStep(9, "A") },
     ];
 
     /// <summary>
@@ -755,6 +1105,73 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(69, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.RevisionHeld("r66")),
                 "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded, read-only IncarnationRetired, B#3 Open; "
                 + "r66 held at A#2, B, B#2, B#3")],
+        },
+        ["empty-generation-kept"] = new(11, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.ChunksHeld("A", "n6", "n9")), "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; n6 held, n9 absent")],
+        },
+        ["seed-holds-empty-sets"] = new(10, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n6", "n7", "n8")), "restore Open; n6 held, n7 held, n8 absent")] },
+        ["mark-q5"] = new(9, 0)
+        {
+            Facts = [(89, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 4 streams")],
+        },
+        ["mark-q4"] = new(10, 0)
+        {
+            Facts = [(89, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 4 streams")],
+        },
+        ["mark-s1-unanswered"] = new(11, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 0 streams")],
+        },
+        ["mark-s2-degraded"] = new(11, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams")],
+        },
+        ["mark-s4"] = new(13, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["fresh-adoption"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Restore("A")),
+                "restore Replaying; own incarnations 1 current, 3 retired, writes under the current one; mode Maintenance, restore Replaying, high-water mark of 4 streams")],
+        },
+        ["fresh-adoption-pull-first"] = new(10, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Restore("A")),
+                "restore Replaying, refused ReadOnly/IncarnationRetired; own incarnations 1 current, 2 retired, writes under a retired one; mode Maintenance, restore Replaying, high-water mark of 3 streams")],
+        },
+        ["m41-period"] = new(4, 0) { Facts = [(5, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged"), (6, Fuzzing.Facts.Outcome("A"), "committed: ConversationsOfExpunged")] },
+        ["m42-race"] = new(7, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.RacePurges(), "run 1: 3 purged, the created one among them; run 2: 1 purged, the created one among them; run 3: 0 purged, not the created one")],
+        },
+        ["m44"] = new(7, 0)
+        {
+            Facts = [(6, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 1 streams"), (8, Fuzzing.Facts.Outcome("A"), "committed: Project Create")],
+        },
+        ["m45"] = new(14, 0) { Facts = [(13, Fuzzing.Facts.Outcome("A"), "restore PrunedHistory"), (15, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/Maintenance, nothing logged")] },
+        ["m46-pruned"] = new(11, 0)
+        {
+            Counters = ["E11 current incarnation compared"],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore PrunedHistory; own incarnations 1 current, 0 retired, writes under none")],
+        },
+        ["m47"] = new(12, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Buffer("B")),
+                "alerts ClockSkewDeferred of 4; buffer PageRevision.AddRevision MissingDependencies, PageRevision.Purge ClockSkew, AuditEvent.Create ClockSkew")],
+        },
+        ["m48"] = new(11, 0) { Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0")), "committed: SkewAccepted; c8.0 stored Redacted")] },
+        ["m49"] = new(21, 0) { Facts = [(21, Fuzzing.Facts.Outcome("A"), "pull Completed: Page.Move Applied, EmbeddingSet.PublishEmbeddings Discarded(step 4)")] },
+        ["m50"] = new(25, 0)
+        {
+            Facts = [(26, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.ChunksHeld("A", "nx", "ng", "nc", "nx2")),
+                "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; nx absent, ng absent, nc absent, nx2 absent")],
+        },
+        ["m51"] = new(29, 0) { Facts = [(27, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")), "pull Completed: ; buffer EmbeddingSet.PublishEmbeddings UnknownOperation")] },
+        ["m52"] = new(19, 0)
+        {
+            Facts = [(19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n1", "n2")), "job ChunkCollection: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n1 held, n2 held")],
         },
     };
 

@@ -102,6 +102,69 @@ public static class Facts
         return $"{symbol} held at " + (holders.Count == 0 ? "no open instance" : string.Join(", ", holders));
     };
 
+    /// <summary>
+    /// Whether the site holds each generation's chunk set (G-6, G-8), by symbol: an empty set is held as well as one with
+    /// chunks. Decisions 70 and 71 (round eighteen).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> ChunksHeld(string site, params string[] generations) => async (world, _) =>
+    {
+        var derived = await world.Observe.Derived(world.Site(site)!);
+        return string.Join(", ", generations.Select(g => world.Entity(g) is { } e && derived.Generations.TryGetValue(e.Id, out var held)
+            ? $"{g} {(held.ChunksPresent ? "held" : "absent")}"
+            : $"{g} no row"));
+    };
+
+    /// <summary>
+    /// The incarnations of its own site an instance knows, current and retired, whether it writes under the current one,
+    /// and whether it has none (decision 73: an instance that has adopted no incarnation shows none). Decision 72 (round
+    /// eighteen): a fresh adoption at a completion's answer adds one.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Incarnations(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        var own = state.Incarnations.Where(i => i.Site == state.Site).ToList();
+        var writes = state.CurrentIncarnation == default ? "none"
+            : own.Any(i => i.IsCurrent && i.Incarnation == state.CurrentIncarnation) ? "the current one" : "a retired one";
+        return $"own incarnations {own.Count(i => i.IsCurrent)} current, {own.Count(i => !i.IsCurrent)} retired, writes under {writes}";
+    };
+
+    /// <summary>Whether the site's purge set holds each entity, by symbol (X-2). Round eighteen.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> InPurgeSet(string site, params string[] symbols) => async (world, _) =>
+    {
+        var state = await world.Observe.State(world.Site(site)!);
+        return string.Join(", ", symbols.Select(s => world.Entity(s) is { } e && state.Registers.PurgeSet.ContainsKey(e.Id) ? $"{s} purged" : $"{s} not purged"));
+    };
+
+    /// <summary>The form the site stores a change in (X-2, X-5, X-7), by its symbol. Decision 74 (round eighteen).</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Stored(string site, string change) => async (world, _) =>
+    {
+        var id = world.Change(change)?.Id;
+        var stored = (await world.Observe.Log(world.Site(site)!)).Changes.FirstOrDefault(c => c.Envelope.Id == id);
+        return $"{change} stored " + (stored is null ? "nowhere" : stored.Form.ToString());
+    };
+
+    /// <summary>
+    /// A race of a creation against a purge, run by run in the order the race ran them: how many entities the second
+    /// step purged, and whether the entity the first created was among them (X-8, decision 73: a request for a principal's
+    /// conversations looks again after each purge, so one created between its purges is purged with the rest).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> RacePurges() => (_, result) => Task.FromResult(result.Outcome is RaceOutcome race
+        ? string.Join("; ", race.Runs.Select((run, i) =>
+        {
+            var created = Property(run.First, "Result");
+            var purged = (Property(Property(run.Second, "Result"), "Purged") as System.Collections.IEnumerable)?.Cast<object>().ToList() ?? [];
+            return $"run {i + 1}: {purged.Count} purged, " + (created is not null && purged.Contains(created) ? "the created one among them" : "not the created one");
+        }))
+        : "no race");
+
+    /// <summary>What the site's report alerts, by kind, each with the number of changes it names. Round eighteen.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Alerts(string site) => async (world, _) =>
+    {
+        var report = await world.Observe.Report(world.Site(site)!);
+        return report.Alerts.Count == 0 ? "no alert"
+            : "alerts " + string.Join(", ", report.Alerts.Select(a => $"{a.Kind} of {a.Changes.Count}").Order(StringComparer.Ordinal));
+    };
+
     /// <summary>Several facts of one step, in order.</summary>
     public static Func<WorldRun, StepResult, Task<string>> All(params Func<WorldRun, StepResult, Task<string>>[] facts) => async (world, result) =>
     {
@@ -165,6 +228,8 @@ public static class Facts
         var log = (await world.Observe.Log(world.Site(site)!)).Changes.ToDictionary(c => c.Envelope.Id, c => c.Envelope);
         return [.. changes.Where(c => log.ContainsKey(c.Id)).Select(c => log[c.Id])];
     }
+
+    private static object? Property(object? value, string name) => value?.GetType().GetProperty(name)?.GetValue(value);
 
     private static string Delivered(IEnumerable<DeliveredChange> changes) =>
         string.Join(", ", changes.Select(c => c.Buffered is { } reason ? $"{c.Type} buffered {reason}" : $"{c.Type} {c.Disposition?.ToString() ?? "-"}"));

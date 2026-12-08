@@ -236,6 +236,21 @@ public sealed class PlantTests(ITestOutputHelper output)
             && f.Detail.Contains("B only:", StringComparison.Ordinal));
     }
 
+    /// <summary>
+    /// Round eighteen (decision 73, excuse E11 narrowed): an instance that has adopted no incarnation shows none as its
+    /// current one, and that alone of its replication state is compared beside its restore step. The fixed history
+    /// <c>m46-pruned</c> leaves A#2 stopped by the pruned-history check; in the model's world it is planted as showing an
+    /// incarnation. Without the comparison E11 leaves the plant out and the history runs clean.
+    /// </summary>
+    [Fact]
+    public Task An_incarnation_planted_at_an_instance_that_adopted_none_is_reported_by_the_comparison_of_replication() =>
+        AssertReported(FixedSeedRuns.Histories.Single(h => h.Name == "m46-pruned").History, new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => state.RestoreStep == RestoreStep.PrunedHistory ? state with { CurrentIncarnation = ElsewhereIncarnation } : state,
+        },
+            "product-model", "Replication differs at");
+
     [Fact]
     public Task A_change_planted_in_the_buffer_at_rest_is_reported_by_the_invariant() =>
         AssertReported(Plain(), new Plant

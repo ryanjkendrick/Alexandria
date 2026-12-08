@@ -1659,8 +1659,12 @@ public static partial class Oracle
                 {
                     // Exclusion E11 (decision 51, finding 86): an instance refused by the pruned-history check, or
                     // loaded and not adopted, shows nothing defined but its restore step and its alert; that it
-                    // refuses every write and takes part in no exchange is compared in the outcomes.
-                    CompareLines(step.Id, site, "Replication", new { productReplication.RestoreStep }, new { modelReplication.RestoreStep });
+                    // refuses every write and takes part in no exchange is compared in the outcomes. Decision 73 (round
+                    // eighteen): such an instance shows no current incarnation, so that is compared too, and nothing more.
+                    CompareLines(step.Id, site, "Replication",
+                        new { productReplication.RestoreStep, CurrentIncarnation = Shown(productReplication.CurrentIncarnation) },
+                        new { modelReplication.RestoreStep, CurrentIncarnation = Shown(modelReplication.CurrentIncarnation) });
+                    report.Coverage.Count("E11 current incarnation compared");
                     CompareLines(step.Id, site, "Report", PrunedHistoryAlerts(await product.Observe.Report(site)), PrunedHistoryAlerts(await model.Observe.Report(site)));
                     continue;
                 }
@@ -1790,10 +1794,17 @@ public static partial class Oracle
 
         /// <summary>
         /// Exclusion E11 (decision 51, finding 86; it replaces E10): an instance refused by the pruned-history
-        /// check, or loaded and not adopted, can only be seeded or restored again.
+        /// check, or loaded and not adopted, can only be seeded or restored again. Of it only its restore step, its alert
+        /// of pruned history and, since decision 73, its current incarnation (none) are compared.
         /// </summary>
         private static bool NoIncarnation(WorldRun world, SiteRef site, ReplicationState state) =>
             !world.HasAdopted(site) || state.RestoreStep == RestoreStep.PrunedHistory;
+
+        /// <summary>
+        /// What E11 compares of an instance's current incarnation (decision 73): none, or the incarnation it names, which is
+        /// not paired at such an instance and so prints through the pairing as whatever it is.
+        /// </summary>
+        private static object Shown(IncarnationId incarnation) => incarnation == default ? "none" : incarnation;
 
         /// <summary>What E11 leaves of the report: the alert of pruned history.</summary>
         private static List<Alert> PrunedHistoryAlerts(SiteReport report) =>
