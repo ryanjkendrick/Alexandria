@@ -26,18 +26,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     /// <summary>
     /// D-9 (decision 74): the site runs <paramref name="build"/> from now on. A change of build judges nothing (the contract on SetBuild): what a waiting change
-    /// is shown as waiting for, its alerts and what it does to the watermark stay as they were until it is next judged. What the site does to it meanwhile
-    /// follows the build it runs now: a waiting change this build cannot read keeps its form (<see cref="ChangeRecord.FormHeld"/>) until a build that reads it
-    /// judges it, whatever purge is issued or applied meanwhile.
+    /// is shown as waiting for, its alerts and what it does to the watermark stay as they were until it is next judged, and its form is not given by it either.
+    /// What the site does to a waiting change follows the build it runs at each purge (<see cref="Scrub"/>, <see cref="ChangeRecord.PassedPurged"/>).
     /// </summary>
-    public void SetBuild(SiteBuild build)
-    {
-        Store.Build = build;
-        foreach (var record in Store.Records.Where(r => !r.Own && r.Disposition is null && !r.Excluded && Recomputation.IsUnknown(r.Envelope, build)))
-        {
-            record.FormHeld = true;
-        }
-    }
+    public void SetBuild(SiteBuild build) => Store.Build = build;
 
     /// <summary>
     /// D-9 (decision 74): records the judgement that the arrival of what a waiting change waited for made of it, under the build the site runs now: where that
@@ -50,8 +42,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         Recomputation.Counted(Store.Records, Store.BaseRows, Build, judgedUnknown: judged);
         foreach (var record in judged)
         {
-            record.JudgedUnder = Build;
-            record.FormHeld = false;
+            record.Judged(Build);
         }
     }
 

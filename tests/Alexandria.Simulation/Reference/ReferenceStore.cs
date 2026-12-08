@@ -188,11 +188,29 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public SiteBuild? JudgedUnder { get; set; }
 
     /// <summary>
-    /// D-9 (decision 74): the site ran a build that cannot read this waiting change since it was last judged. A purge issued or applied meanwhile neither
-    /// redacts it nor blanks its quoted text, and it is given its form only when a build that reads it judges it; until then it keeps the form it has.
-    /// Cleared whenever it is judged.
+    /// D-9 (decision 74), X-7: the purges that passed this waiting change by: the entities in the purge set at a transaction whose build could not read it.
+    /// A purge acts on a waiting change in its own transaction, under the build the site runs then; one that passed it by is not made up for by a change of
+    /// build or by a later purge of another entity, only by a judgement of the change under a build that reads it, which gives it the form of the whole purge
+    /// set. Cleared by such a judgement (<see cref="Judged"/>).
     /// </summary>
-    public bool FormHeld { get; set; }
+    public ImmutableHashSet<EntityRef> PassedPurged { get; set; } = [];
+
+    /// <summary>The entities among <see cref="PassedPurged"/> whose purge row carried the expunged flag when they passed this change by (X-7).</summary>
+    public ImmutableHashSet<EntityRef> PassedExpunged { get; set; } = [];
+
+    /// <summary>
+    /// D-9 (decision 74): the change is judged under <paramref name="build"/>. If that build reads it, the purges that passed it by are forgotten and its form
+    /// is that of the whole purge set; a judgement under a build that cannot read it gives it no form, so the whole purge set has passed it by (Scrub adds it).
+    /// </summary>
+    public void Judged(SiteBuild build)
+    {
+        JudgedUnder = build;
+        if (!Recomputation.IsUnknown(Envelope, build))
+        {
+            PassedPurged = [];
+            PassedExpunged = [];
+        }
+    }
 
     /// <summary>A change turned away by its own rule or a no-op never counts in the set.</summary>
     public bool Excluded => Form == StoredForm.Stub || Disposition is { Kind: DispositionKind.Rejected or DispositionKind.NoOpStub or DispositionKind.NoOpPurged or DispositionKind.Discarded };
@@ -222,7 +240,8 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Disposition = Disposition,
         Form = Form,
         JudgedUnder = JudgedUnder,
-        FormHeld = FormHeld,
+        PassedPurged = PassedPurged,
+        PassedExpunged = PassedExpunged,
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,

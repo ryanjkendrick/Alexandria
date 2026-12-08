@@ -72,10 +72,12 @@ public enum SiteJob
 /// or by <see cref="AcceptSkew"/>. A change of build judges nothing (D-9, decision 74): what a waiting
 /// change is shown as waiting for, its missing dependencies, its alerts and what it does to the
 /// watermark stay as they were until it is next judged (at the arrival of what it waits for, at the
-/// start of an exchange, or by the override), under the build the site runs then. What the site does
-/// to it meanwhile follows the build it runs now: while that build cannot read it, a purge issued or
-/// applied neither redacts it nor blanks its quoted text, and it is given its form when a build that
-/// reads it judges it. A build is set for a site: an instance restored or seeded for that
+/// start of an exchange, or by the override), under the build the site runs then. A purge acts on a
+/// waiting change in the purge's own transaction, under the build the site runs then: if that build
+/// reads the change, the change is given the form that purge gives; if not, the purge leaves it as it
+/// is, and is made up for neither by a change of build nor by a later purge of another entity, only
+/// when the change is next judged under a build that reads it, which gives it the form of the whole
+/// purge set. A build is set for a site: an instance restored or seeded for that
 /// site runs the build last set for it (ruling of P0-17, finding 78).
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;

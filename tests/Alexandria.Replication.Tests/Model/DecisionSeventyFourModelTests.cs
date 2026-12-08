@@ -150,6 +150,77 @@ public sealed class DecisionSeventyFourModelTests
         Assert.True((await w.FindText(w.B, text)).IsEmpty, "X-7: no copy of the redacted message's content at B");
     }
 
+    // A purge acts on a waiting change in the purge's own transaction, under the build the site runs then: if that build reads the change, the change is given the form
+    // that purge gives (D-9, X-7, decision 74, as ruled for round eighteen). The same start; B's build is lowered and raised again, which judges nothing, and B then expunges
+    // p. The build B runs reads m, so the expunge redacts m at once; m is not judged by it, so it still shows as waiting for the conversation. The model held m's form from
+    // the moment the build was lowered until m was next judged, and kept it whole.
+    [RuleFact("D-9", "X-7")]
+    public async Task M55_an_expunge_after_the_build_is_raised_again_redacts_the_waiting_message_at_once()
+    {
+        await using var w = await ModelWorld();
+        var text = Marker.Of("m55-after");
+        var m = await MessageWaitingAtB(w, text);
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        await w.SetBuild(w.B, SiteBuild.Current);
+
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Page), Reason));
+
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.B, m.Waiting))?.Form);
+        Assert.True((await w.FindText(w.B, text)).IsEmpty, "X-7: no copy of the redacted message's content at B");
+        Assert.Null(await w.Disposition(w.B, m.Waiting));
+        await AssertShownWaitingForConversation(w, m);
+    }
+
+    // The same rule, for a second purge. B's build is lowered, B expunges p, which passes m by, and the build is raised again. B then expunges a second page q that m also
+    // draws on: the build B runs reads m, so that expunge redacts m at once. The model kept m whole.
+    [RuleFact("D-9", "X-7")]
+    public async Task M55_an_expunge_of_a_second_entity_the_waiting_message_draws_on_after_the_raise_redacts_it()
+    {
+        await using var w = await ModelWorld();
+        var text = Marker.Of("m55-second");
+        var m = await MessageWaitingAtB(w, text, withOtherPages: true);
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Page), Reason));
+        AssertSetup((await w.StoredChange(w.B, m.Waiting))?.Form == StoredForm.Whole, "m left whole by the expunge of p");
+        await w.SetBuild(w.B, SiteBuild.Current);
+
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.SecondPage!.Value), Reason));
+
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.B, m.Waiting))?.Form);
+        Assert.True((await w.FindText(w.B, text)).IsEmpty, "X-7: no copy of the redacted message's content at B");
+        Assert.Null(await w.Disposition(w.B, m.Waiting));
+        await AssertShownWaitingForConversation(w, m);
+    }
+
+    // "A purge that passed while the build could not read the change is not made up for by a change of build, nor by a later purge of some other entity: the change gets
+    // the form of the whole purge set only when it is next judged" (decision 74, as ruled for round eighteen). B's build is lowered, B expunges p, which passes m by, and the
+    // build is raised again. B then expunges a page that m does not name: m stays whole, and still shows as waiting for the conversation. When the conversation's creation
+    // reaches B (a forged copy at other coordinates), that arrival judges m under a build that reads it, and m is applied in the form of the whole purge set: redacted.
+    [RuleFact("D-9", "X-7")]
+    public async Task M55_a_purge_of_an_entity_the_waiting_message_does_not_name_does_not_make_up_for_one_that_passed_it_by()
+    {
+        await using var w = await ModelWorld();
+        var text = Marker.Of("m55-unrelated");
+        var m = await MessageWaitingAtB(w, text, withOtherPages: true);
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.Page), Reason));
+        await w.SetBuild(w.B, SiteBuild.Current);
+
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(m.UnnamedPage!.Value), Reason));
+
+        AssertSetup((await w.Registers(w.B)).PurgeSet.ContainsKey(m.UnnamedPage!.Value.Id), "the unnamed page purged at B");
+        Assert.Equal(StoredForm.Whole, (await w.StoredChange(w.B, m.Waiting))?.Form);
+        Assert.Null(await w.Disposition(w.B, m.Waiting));
+        await AssertShownWaitingForConversation(w, m);
+
+        await w.DeliverForged(w.B, m.ConversationCreation, new Forgery.OtherCoordinates());
+
+        AssertSetup((await w.Registers(w.B)).Conversations.ContainsKey(m.Conversation.Id), "the conversation created at B");
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(w.B, m.Waiting));
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(w.B, m.Waiting))?.Form);
+        Assert.True((await w.FindText(w.B, text)).IsEmpty, "X-7: no copy of the redacted message's content at B");
+    }
+
     // D-5: "a build older than the one that buffered a set under step 9 of D-4 judges the set again as unknown (D-9), and the set holds the watermark from then"; and D-9
     // (decision 74): what a site does to a change that waits follows the build it runs now. As in M51 of decision 73, B's set waits at A under step 9 for g, whose chunks
     // nobody holds, and A's build is then lowered to one that cannot read an embedding set. A derives g again, storing its chunks, which judges the set again (D-4): the
@@ -231,24 +302,35 @@ public sealed class DecisionSeventyFourModelTests
 
     /// <summary>
     /// A writes a page p and a conversation, which B takes, and then a message m drawing on p as a prompt source and citing it; B is given a copy of m at other coordinates
-    /// before it holds the conversation, and the copy waits for it.
+    /// before it holds the conversation, and the copy waits for it. With <paramref name="withOtherPages"/>, A also writes a second page q, which m draws on as a second
+    /// prompt source, and a page that m does not name; B holds both.
     /// </summary>
-    private static async Task<WaitingMessage> MessageWaitingAtB(SpecWorld w, string text)
+    private static async Task<WaitingMessage> MessageWaitingAtB(SpecWorld w, string text, bool withOtherPages = false)
     {
         await w.Settle();
-        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var (project, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var sources = new List<PromptSource> { new(revision, page) };
+        EntityRef? second = null, unnamed = null;
+        if (withOtherPages)
+        {
+            var q = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Second", "second text"))).Value;
+            sources.Add(new PromptSource(q.Revision, q.Page));
+            second = q.Page;
+            unnamed = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Unnamed", "unnamed text"))).Value.Page;
+        }
+
         await w.Settle();
         var conversation = await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.Documents));
         var unheldGeneration = new EntityRef(EntityKind.DerivationGeneration, new EntityId(Guid.Parse("0193a5c0-0000-7000-8000-000000000074")));
         var message = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation.Value, MessageRole.Assistant, text)
         {
-            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+            PromptSources = new ValueList<PromptSource>([.. sources]),
             Citations = new ValueList<CitationSpec>([new CitationSpec(revision, page, unheldGeneration, 0, "quoted " + text)]),
         });
         var waiting = Assert.Single((await w.DeliverForged(w.B, message.Last(), new Forgery.OtherCoordinates())).Delivered);
         waiting.AssertBuffered(BufferReason.MissingDependencies, "m at B, before the conversation");
         AssertSetup(!(await w.Registers(w.B)).Conversations.ContainsKey(conversation.Value.Id), "the conversation not held at B");
-        return new WaitingMessage(page, conversation.Value, conversation.Changes[0], message.Value, waiting.Change);
+        return new WaitingMessage(page, conversation.Value, conversation.Changes[0], message.Value, waiting.Change) { SecondPage = second, UnnamedPage = unnamed };
     }
 
     /// <summary>m still shows at B as waiting for its conversation, as it was last judged, and no alert of an unknown change stands for it.</summary>
@@ -259,7 +341,12 @@ public sealed class DecisionSeventyFourModelTests
         Assert.DoesNotContain((await w.Report(w.B)).Alerts, a => a.Kind == AlertKind.BufferedUnknown && a.IsActive);
     }
 
-    private sealed record WaitingMessage(EntityRef Page, EntityRef Conversation, ChangeRef ConversationCreation, EntityRef Message, ChangeRef Waiting);
+    private sealed record WaitingMessage(EntityRef Page, EntityRef Conversation, ChangeRef ConversationCreation, EntityRef Message, ChangeRef Waiting)
+    {
+        public EntityRef? SecondPage { get; init; }
+
+        public EntityRef? UnnamedPage { get; init; }
+    }
 
     /// <summary>Two changes at consecutive sequences of A's stream, both held at B.</summary>
     private static async Task<(ChangeRef First, ChangeRef Second)> TwoChangesOfOneStream(SpecWorld w)

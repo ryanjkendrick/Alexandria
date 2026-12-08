@@ -401,8 +401,7 @@ internal sealed partial class SiteLogic
     {
         // D-9, T-6: a change released from the skew buffer is judged again under the build the site now runs, whichever route releases it (an exchange, which has judged the
         // whole buffer under that build already, or the override), so its form is derived from the purge set as that build reads it.
-        record.JudgedUnder = Build;
-        record.FormHeld = false;
+        record.Judged(Build);
         var batch = BatchJudging;
         BatchJudging = true;
         try
