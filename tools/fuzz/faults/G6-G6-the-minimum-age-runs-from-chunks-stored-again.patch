@@ -1,0 +1,15 @@
+--- a/src/Alexandria.Replication/Sites/Writes.Derived.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+@@ -290,7 +290,11 @@
+                 });
+             }
+ 
+-            await context.Hold(record with { ChunksPresent = true, DerivedHash = null, PeerLacksChunks = false });
++            await context.Hold(record with
++            {
++                ChunksPresent = true, DerivedHash = null, PeerLacksChunks = false,
++                InactiveSince = record.InactiveSince is null ? null : context.Now, InactiveSinceRunTime = record.InactiveSince is null ? null : context.RunTime,
++            });
+             context.GenerationEvents.Add(held.Source);
+             _stored = true;
+         }

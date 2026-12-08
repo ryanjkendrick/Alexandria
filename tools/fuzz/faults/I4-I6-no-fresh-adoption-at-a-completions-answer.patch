@@ -1,0 +1,15 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -727,12 +727,6 @@
+                 return TransactionEnd<bool>.Committed(false, null);
+             }
+ 
+-            if (await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken))
+-            {
+-                var adopted = await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
+-                return new TransactionEnd<bool>(adopted.Result.Refusal is null, adopted.Commit, adopted.Counter);
+-            }
+-
+             var mark = await CaptureMark(writer, call.Incarnations, stream, cancellationToken);
+             await writer.Put(state with { MarkPending = false, PrunedHistory = false, HighWaterMark = mark }, cancellationToken);
+             return TransactionEnd<bool>.Committed(true, null);

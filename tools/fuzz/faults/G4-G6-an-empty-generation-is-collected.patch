@@ -1,0 +1,12 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Derived.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
+@@ -343,8 +343,7 @@
+                 if (!record.ChunksPresent || cited.Contains(record.GenerationId)
+                     || record.InactiveSince is not { } since || record.InactiveSinceRunTime is not { } sinceRunTime
+                     || !RemovalAge.HasPassed(minimum, RecordTimes.LocalEvent(since, sinceRunTime), now, runTime)
+-                    || await writer.Find<DerivationGenerationRow>(record.GenerationId, cancellationToken) is not { } row
+-                    || !GenerationOutput.HasChunks(row.OutputHash))
++                    || await writer.Find<DerivationGenerationRow>(record.GenerationId, cancellationToken) is not { } row)
+                 {
+                     continue;
+                 }

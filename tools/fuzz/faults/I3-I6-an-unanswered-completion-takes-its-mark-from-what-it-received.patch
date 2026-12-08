@@ -1,0 +1,14 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -123,6 +123,11 @@
+             {
+                 await _transactions.Run(new CaptureMarkTransaction(this, call), cancellationToken);
+             }
++            else
++            {
++                var now = _environment.WallClock.GetUtcNow();
++                await _transactions.Run(new CaptureMarkTransaction(this, new IncarnationCall([], now, now)), cancellationToken);
++            }
+         }
+ 
+         return await _transactions.Run(new OpenCheckTransaction(this), cancellationToken);

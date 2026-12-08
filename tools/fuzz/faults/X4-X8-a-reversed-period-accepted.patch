@@ -1,0 +1,10 @@
+--- a/src/Alexandria.Replication/Sites/Writes.Conversations.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Conversations.cs
+@@ -211,7 +211,6 @@
+ 
+     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken) =>
+         string.IsNullOrWhiteSpace(reason)
+-        || (request.ActiveFrom is { } from && request.ActiveTo is { } to && from > to)
+         || await reader.Find<PrincipalRow>(request.Principal, cancellationToken) is null
+             ? WriteRefusal.Invalid
+             : null;
