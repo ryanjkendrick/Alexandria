@@ -28,11 +28,11 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// toward floors above 1 by <c>floors17</c>. The second review (ruling V8) took out 72, the first finder of no
     /// seeded fault, which alone held the floor of <c>Refusal ReadOnly/Stopped</c>, now also held by <c>floors17</c>
     /// (two writes at a stopped instance), to keep the fixture within its target. Round eighteen (ruling V8 again) took
-    /// out 26, 63 and 150, the first finders of no seeded fault, after the histories of decisions 70 to 73 joined: what
-    /// they gave toward the floors is held by <c>floors18</c> and by the second completion of
+    /// out 26, 63, 107 and 150, the first finders of no seeded fault, after the histories of decisions 70 to 74 joined:
+    /// what they gave toward the floors is held by <c>floors18</c>, <c>floors18-derived</c> and the second completion of
     /// <c>fresh-adoption-pull-first</c>.
     /// </summary>
-    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 107, 16];
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 16];
 
     /// <summary>
     /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
@@ -126,7 +126,8 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     /// <item><c>d1-second-writes</c> (D-1, decision 69; ruling V2): a label assignment, a role assignment and a group
     /// membership created at A, settled, and written again at B; a project's policy and a profile's access
     /// restriction each written twice. Each later write lists nothing its row's creation listed.</item>
-    /// <item>Round eighteen's histories, from <c>replays-waiting-older-peer-open</c> on (ruling F7 and decisions 70 to 73),
+    /// <item>Round eighteen's histories, from <c>replays-waiting-older-peer-open</c> on (ruling F7, decisions 70 to 74 and
+    /// ruling V8),
     /// are each described where they stand.</item>
     /// </list>
     /// Identifier order (ruling V1): a history draws it from its seed unless it names it. <c>x4-one-ms</c> names falling;
@@ -986,6 +987,88 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(23, "b22", false, false, false, false, null),
             new CreateLabelStep(24, "A", "l24", "isolated 24"),
         ])),
+
+        // Round eighteen, ruling V8: what core seed 107 gave toward the floors (D-4's rejection of reused coordinates). Two generations and their embedding sets at
+        // A, pulled by B; a copy of the first set delivered to B again at its own coordinates; B stopped and written at
+        // three times.
+        ("floors18-derived", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new PublishGenerationStep(12, "A", "n1", "r1", "g1", 1, 1, "k1", ["chunk one"]),
+            new PublishEmbeddingsStep(13, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PublishGenerationStep(14, "A", "n2", "r1", "g1", 2, 1, "k1", ["chunk two"]),
+            new PublishEmbeddingsStep(15, "A", "r1", "g1", "n2", "s1", false, 1),
+            new PullStep(16, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new ForgeStep(17, "B", "c13.0", "Reused"),
+            new StopInstanceStep(18, "B"),
+            new CreateLabelStep(19, "B", "l19", "stopped 19"),
+            new CreateLabelStep(20, "B", "l20", "stopped 20"),
+            new CreateLabelStep(21, "B", "l21", "stopped 21"),
+        ])),
+
+        // Round eighteen, decision 74 (X-7): an expunge that names no entity is refused as invalid and keeps nothing.
+        ("n1-empty", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new SettleStep(3, 20),
+            new ExpungeStep(4, "A", []),
+            new SettleStep(5, 20),
+        ])),
+
+        // Decision 74 (D-9): a message waits at A for its conversation's creation; A's build is lowered to one that cannot
+        // read messages; the message's source is expunged there. The waiting change is neither redacted nor blanked.
+        ("n2-oracle", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new CreateConversationStep(5, "B", "c1", ConversationKind.Documents, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "waits-for-c", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Unknown:Message.Create"),
+            new ExpungeStep(11, "A", ["g1"]),
+        ])),
+
+        // The same with the build raised again before the expunge (the lead's history): redacted at once.
+        ("n2-raised-then-expunge", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new CreateConversationStep(5, "B", "c1", ConversationKind.Documents, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "waits-for-c", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Unknown:Message.Create"),
+            new SetBuildStep(12, "A", "Current"),
+            new ExpungeStep(11, "A", ["g1"]),
+        ])),
+
+        // The same with the source expunged while the build is low, then the build raised and an unrelated page expunged (the
+        // lead's history): a change of build judges nothing, and the unrelated purge leaves the waiting change whole.
+        ("n2-unrelated-purge", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new CreatePageStep(20, "A", "g2", "r2", "p1", null, "second page"),
+            new SettleStep(4, 20),
+            new CreateConversationStep(5, "B", "c1", ConversationKind.Documents, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "waits-for-c", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Unknown:Message.Create"),
+            new ExpungeStep(11, "A", ["g1"]),
+            new SetBuildStep(21, "A", "Current"),
+            new ExpungeStep(22, "A", ["g2"]),
+        ])),
     ];
 
     /// <summary>
@@ -1208,6 +1291,26 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m52"] = new(19, 0)
         {
             Facts = [(19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n1", "n2")), "job ChunkCollection: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n1 held, n2 held")],
+        },
+        ["n1-empty"] = new(5, 0) { Facts = [(4, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["n2-oracle"] = new(11, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
+                "committed: Page Purge, Expunge; c8.0 stored Whole; buffer Message.Create MissingDependencies")],
+        },
+        ["n2-raised-then-expunge"] = new(12, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
+                "committed: Page Purge, Expunge; c8.0 stored Redacted; buffer Message.Create MissingDependencies")],
+        },
+        ["n2-unrelated-purge"] = new(14, 0)
+        {
+            Facts = [(22, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
+                "committed: Page Purge, Expunge; c8.0 stored Whole; buffer Message.Create MissingDependencies")],
+        },
+        ["floors18-derived"] = new(21, 0)
+        {
+            Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
         },
         ["floors18"] = new(24, 0)
         {
