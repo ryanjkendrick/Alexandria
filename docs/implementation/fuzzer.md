@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 17 core fixed seeds of `FixedSeedRuns.Seeds` and the 26 fixed histories of `FixedSeedRuns.Histories` (since the second review of the fuzzer; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 53 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 26 fixed histories first without any fault (they must find nothing), then each of the 35 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 53 fixed histories first without any fault (they must find nothing), then each of the 47 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -223,7 +223,7 @@ comparison of lines returns nothing) nine of them fail.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 37 patches, and `faults.txt` lists the 35 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 49 patches, and `faults.txt` lists the 47 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -236,8 +236,9 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest run is the second review's (under "The second review of the fuzzer"): all 35 found, each by what
-its line names. Before it, round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
+The latest runs are round eighteen's (under "Round eighteen"): the twelve new faults, each found by what its line
+names, by `-Only` (not the whole script). Before them, the second review's (under "The second review of the
+fuzzer"): all 35 found, each by what its line names. Before it, round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
 outcome and the second adoption"): all 28. The table below is round fourteen's.
 
 Round fourteen's run (`pwsh tools/fuzz/run-seeded-faults.ps1 -Limit 900`, nothing excused, `-Out` outside every checkout; the 20 core seeds of round fourteen and extended seed 3, then 22 added): the baseline found nothing (21 histories, 261 s; 22 histories, 280 s with seed 22). A fault counts only when the first finding is the comparison or check its line names (R3). **25 of the 28 are caught that way; G3, OF2 and OF7 are not, and the script exits non-zero.** Twenty-two were caught at commit `2a27e47`; OF1, C1 and D2 again at the next commit, after a pairing conflict was moved behind its step's comparisons (OF1 had been caught first by the `pairing` finding its difference brought) and seed 22 joined the extended set. Only extended seeds catch D2 (seed 3) and C1 (seed 22).
@@ -320,6 +321,12 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds and histories (round eighteen), under load:** one run of the 17 core seeds and 47 histories took
+  604 s (the seeds 306 s, the histories 298 s; the twenty new histories 90 s). The faults script's baseline over
+  14 core seeds, 2 extended and 48 histories (64 runs) took 405 s, and after decision 74's merge over 13 core
+  seeds, 2 extended and 53 histories (68 runs) 323 s, both under load. Expected alone, by the per-item
+  proportions of the first run, with 13 seeds and 53 histories: about 344 s, over the budget of 300 s (see "Round
+  eighteen"). Not measured alone.
 - **Fixed seeds and histories (the second review):** the 17 core seeds and 26 fixed histories took 257 s in
   the suite's fixture alone (with 18 seeds, 273 s, so 72 left; see the review's V8); the whole fuzzing
   project, 115 tests, 271 s. The budget is 300 s alone; the target for room is 270 s. The faults script's
@@ -408,6 +415,10 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   share of histories, four fixed histories and seven seeded faults joined, every hand-built history asserts
   what it reaches, the site comparison leaves out only the pairs with an instance holding skew, the exclusions
   have ceilings, and 72 and extended seed 3 left. Its record is "The second review of the fuzzer" below.
+- **Round eighteen** (decisions 70 to 74, ruling F7): twenty-four fixed histories and twelve seeded faults joined,
+  one of each for every difference ruled; E11 compares the current incarnation of an instance that adopted none;
+  26, 63, 107 and 150 left the core under V8, their floors held by `floors18` and `floors18-derived`; the model's
+  fixes for decision 74 were merged and the surveys run again. Its record is "Round eighteen" below.
 
 ## Round six: what still differs
 
@@ -440,6 +451,164 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round eighteen
+
+Against decisions 70 to 73 and ruling F7, with the model's fixes M38 to M52 merged; the product did not change.
+Nothing under `src`, `Reference`, `Product` or the replication tests changed, and the generator did not change:
+what it cannot draw is recorded below, not added. **Every timing in this section was taken under load**
+(another engineer's test suites ran on the machine throughout); none judges a budget.
+
+**Fixed histories.** Twenty joined, each short, each asserting the steps it performs and skips and a fact of its
+situation, the same text in both worlds (ruling V3):
+
+| History | Decision | What it asserts |
+|---------|----------|-----------------|
+| `empty-generation-kept` | 70 (seed 1001 of the long run) | a chunk collection after 91 days takes the superseded generation with a chunk and keeps the one with none, whose empty set stays held |
+| `seed-holds-empty-sets` | 71 | B seeded from A holds the lexically active set and the empty one, not the third |
+| `mark-q5`, `mark-q4` | 72 | e139 reduced: the completion of A#3, its mark pending, after a pull from the retired, open B#1 (q5) or after a handshake only (q4); the mode, restore step and the high-water mark's streams |
+| `mark-s1-unanswered`, `mark-s2-degraded`, `mark-s4` | 72 | the residual shapes: a completion unanswered stays replaying with no mark (s1); with the acknowledgement it opens degraded (s2); the older B#1 answers last and is asked (s4) |
+| `fresh-adoption`, `fresh-adoption-pull-first` | 72 (I-6, I-8) | a completion's answer showing a newer incarnation of its own site adopts afresh (one current, three retired); with a pull answered first, the completion is refused `IncarnationRetired` and adopts nothing |
+| `m41-period` | 73 (M41) | a reversed period refused as invalid, nothing logged; a whole one commits |
+| `m42-race` | 73 (M42) | the race of a creation against a conversations request, at the race seed where the old model was reported; the purges of each run |
+| `m44` to `m52` | 73 (M44 to M52) | one for each of the model's fixes the oracle can reach (`m46-pruned` is E11's, below) |
+
+Against the model as it was before M41 to M52 (the build of round eighteen's first part), every history of
+decision 73 is still reported, each at its step: `m41-period` 5, `m42-race` 8 (a race outcome), `m44` 6,
+`m45` 13, `m47` 13 (alerts), `m48` 12, `m49` 21, `m50` 26, `m51` 26 (lag), `m52` 19. The histories of
+decision 72 are clean on that build, which already holds M38 to M40. The twenty cost about 90 s of the
+fixture's 604 s under load (15 per cent).
+
+**E11 narrowed** (M46, decision 73: an instance that has adopted no incarnation shows none as its current one).
+At such an instance the oracle now compares `CurrentIncarnation` beside the restore step, as "none" where there
+is none, and nothing more. A planted incarnation at an instance refused by the pruned-history check is reported
+by the comparison of replication (`PlantTests`); `m46-pruned` holds the counter `E11 current incarnation
+compared` (floor 1; it gives 3). Over the whole fixed set the comparison found no difference.
+
+**Seeded faults.** Ten joined, one for each history built for decisions 70 to 73. Each was first run against its
+history alone with every comparison (each reported there; I4's first patch left a parameter unread and did not
+build with warnings as errors, and now asks the superseded check about no incarnation instead), then through the
+faults script with `-Only`:
+
+| Fault | Rule | First found by | Runs | Seconds | Found by |
+|-------|------|----------------|-----:|--------:|----------|
+| G4-G6-an-empty-generation-is-collected | G-6, decision 70 | `empty-generation-kept` | 44 | 699 | product against model |
+| G5-G6-a-seed-holds-no-empty-set-of-a-generation-not-lexically-active | G-6, decision 71 | `seed-holds-empty-sets` | 45 | 293 | product against model |
+| I3-I6-an-unanswered-completion-takes-its-mark-from-what-it-received | I-6, decision 72 | `floors17`, step 30 (its rejoining restore with B out of reach), before `mark-s1-unanswered` | 28 | 223 | product against model |
+| I4-I6-no-fresh-adoption-at-a-completions-answer | I-6, decision 72 | `fresh-adoption` | 51 | 236 | product against model |
+| X4-X8-a-reversed-period-accepted | X-8, decision 73 | `m41-period` | 53 | 279 | product against model |
+| X5-X8-a-conversations-request-does-not-look-again | X-8, decision 73 | the race of `m42-race` (24 schedules of the model) | 54 | 766 | a race outcome the model did not produce |
+| G6-G6-the-minimum-age-runs-from-chunks-stored-again | G-6, decision 73 | `m50` | 61 | 310 | product against model |
+| G7-G5-a-set-for-an-orphaned-source-passes-step-4 | G-5, D-4, decision 73 | `m49` | 60 | 289 | product against model |
+| G8-G6-no-space-counts-for-keeping-at-a-site-not-told | G-6, decision 73 | `m52`, step 18 (the reconciler, before the collection) | 63 | 256 | product against model |
+| D3-D10-a-wait-on-a-skew-deferred-purge-reported-as-unknown | D-10, decision 73 | `m47` | 58 | 255 | product against model |
+| X6-X7-an-expunge-naming-nothing-accepted | X-7, decision 74 | `n1-empty` | 65 | 262 | product against model |
+| D4-D9-an-expunge-redacts-a-waiting-change-the-build-cannot-read | D-9, decision 74 | `n2-oracle` | 66 | 263 | product against model |
+Times under load. G4 to D3 ran before decision 74's merge: the baseline (14 core seeds, 2 extended, 48 histories:
+64 runs) found nothing in 405 s, and the ten took 4091 s in all. X6 and D4 ran after it, with 13 core seeds and 53
+histories: the baseline (68 runs) found nothing in 323 s, and the two took 862 s. Both runs exited zero. **No core seed finds any of the new faults first**: each is found by a history, which is
+why each history was built.
+
+The first finders of the faults that were there before are those of the last whole run (the second review's),
+unchanged: 148 finds T, T2, R, K, X3, OF3, OF5 and OF6; 135 I and I2; 110 P, P2 and G; 31 D and C3; 79 X;
+20 R2; 56 K2; 50 G2; 132 OF1; 16 OF4 and OF9; 66 OF8. Outside the core: D2 at `x7b`, C1 at extended seed 22,
+G3 at extended seed 198, OF2b at `of2b`, OF7b by the race of `x7`, MA by the race of `n61`, and PF1, PF2,
+PF2b, PF4, PF5 and MX7 at their histories. 26, 150, 136, 124, 107 and 63 found none first
+(26, 63, 107 and 150 have since left the core, below).
+
+**Shapes owed, reported and not fixed.** Each was built by hand and replayed with every comparison, before the
+merge of decision 74's model and after it; every one is clean and compared to its end both times, the two worlds
+alike at every step:
+
+- a seed taken from a site that was itself seeded and holds empty sets (`a`: B seeded from A, whose revision has
+  the active generation with a chunk, an empty one and one with a chunk below it; then A seeded from B's seed;
+  `a2`: the same with the active generation the empty one);
+- out-of-order publications of one generation from both sites while cut off: the origin A's empty output wins
+  (`b1`: B's publication superseded at A, A's applied at B, `GenerationOutputDiffers` raised in both worlds), and
+  A's output with a chunk wins over B's empty one (`b2`, the same dispositions); a G-3 replacement, B publishing
+  first and A, the origin, publishing again, empty over B's chunk (`b3`, the empty output wins) or with a chunk
+  over B's empty one (`b4`, the empty output loses): applied at both sites in both worlds;
+- a re-derivation at B, not the origin, against A's empty row, with a chunk (`c1`) or empty again (`c2`), then
+  91 days, a collection at B and a convergence;
+- an expunge that makes an older revision with an empty generation current again (`d`: the empty generation was
+  kept by the collection), and the same with B seeded between the collection and the expunge (`d2`).
+
+**The fixed seeds' budget (ruling V8).** The last measure with the machine quiet was 314 s for 17 seeds and 27
+histories, over the budget of 300 s alone. In one run under load (604 s in all) the twenty histories of decisions
+70 to 73 took 90 s; by that run's own proportions the fixture would take about 369 s quiet with them. 26, 63, 107
+and 150 left: each is the first finder of no seeded fault, and what each gave toward a floor is now held by a
+short history:
+
+| Seed | Time under load | What it gave toward the floors | Held now by |
+|-----:|----------------:|--------------------------------|-------------|
+| 63 | 28.3 s | `Refusal Purged` and `X-2 local write refused as purged` (each 1 of 7) | `floors18`: two writes to an expunged page |
+| 107 | 13.2 s | `D-4 Rejected(CoordinatesReused)` (alone), `D-4 step 6 applied` 2 of 11, `D-7 Rejected(CoordinatesReused)` 1 of 2, `Refusal ReadOnly/Stopped` 3 of 15 | `floors18-derived`: two embedding sets pulled by B, a copy of the first delivered again at its own coordinates, three writes at B stopped |
+| 26 | 11.5 s | `Restore Replaying refused ReadOnly/IncarnationRetired` 1 of 2, `Exchange Unreachable` 3 of 20 | a second, refused completion in `fresh-adoption-pull-first`; `floors18` |
+| 150 | 10.4 s | `Restore mode isolated, through, beside` (alone), `Exchange RefusedDeregistered` 3 of 6, `Exchange Unreachable` 5 of 20, `Mode OpenIsolated`, `Refusal Purged`, `X-2 local write refused as purged` | `floors18`: eight pulls from B stopped, three refused as deregistered, a restore isolated, through, beside, written at |
+
+Every floor was checked over the 13 seeds left and every fixed history. **The expected total is about 344 s
+alone** (by the same run's proportions: 563 s of its 604 s, times 314 over 513.5), still over the budget: the
+round's histories cost more than four seeds saved. Of the first finders of nothing, 124 and 136 remain, each
+alone holding a floor that needs a history built for it (`Alert RedactionWithoutExpunge`; `Restore Adopted
+refused Invalid`); leaving both would save about 14 s more. The rest needs a ruling: which of the new histories
+the suite runs, or a budget that counts them.
+
+### Round eighteen, after decision 74
+
+Decision 74: an expunge naming no entity is refused as invalid and keeps nothing (X-7); a waiting change the
+site's current build cannot read is waiting as unknown, and a purge neither redacts it nor blanks its quoted text
+(D-9); a change of build judges nothing by itself, what a waiting change is recorded as waiting for and what is
+reported of it staying as they were until it is next judged, under the build then, and a purge acting on a waiting
+change in its own transaction under the build then. The model's fixes (M54 to M56) were merged at `1d6ee4b`, a
+merge commit.
+
+**Replayed** with every comparison after the merge: `n1-empty`, `n2-oracle`, the lead's five histories for D-9's
+sentence and the 36 of the round's earlier replay list (the 30 restore shapes, `fa-norow`, `fa-deg`, `fa-again`
+and long-run seeds 1001 and 1013): **all 43 clean and compared to their end**. Before the merge, the seven seeds
+named (66, 99, 21, 49, 140, 146 and 149 of survey c) were run against the old build: clean and compared to the end,
+seven of seven; no survey history meets `m50`'s or `m52`'s shape in them.
+
+**Fixed histories** joined: `n1-empty` (the expunge refused `Invalid`, nothing logged), `n2-oracle` (after the
+expunge at the lowered build the waiting message is stored whole and waits for its conversation), and two of the
+lead's: `n2-raised-then-expunge` (the build raised before the expunge: stored redacted at once) and
+`n2-unrelated-purge` (the source expunged at the lowered build, the build raised, an unrelated page expunged:
+still whole). Each asserts its fact, the same in both worlds. The generator cannot draw `n1-empty`'s expunge (it
+draws only target lists that are not empty); a history can hold it, so no contract change was needed.
+
+**Seeded faults** joined: X6 (an expunge naming no entity accepted) and D4 (a purge redacts a waiting change the
+build cannot read; the patch keeps the build check and drops its skip, so the tree still builds with warnings as
+errors). Their rows are in the table above.
+
+**The forgery collision (M56).** Forged copies at other coordinates of two neighbouring changes of A's stream,
+delivered to B, the later first (`forge-k1-k-held`: the page's creation, then the project's; `forge-k1-k-page`: the
+revision, then the page). Against the build before the merge: **the model rejected the second as
+`CoordinatesReused`, the product as `Fault`**, reported at step 6. After M56 both reject both as `Fault`, clean.
+In the other order (`forge-k-k1-held`) and with B not yet holding the originals (`forge-k1-k-unheld`, both
+forgeries skipped) both builds are clean. No survey drew it: before M56 the model's forged sequence was the
+original's plus 10^9 plus the receiver's count of forgeries, so two forgeries collide only when the second is the
+next forgery at that receiver and its original is exactly one below the first's in the same stream. The generator
+draws a forgery as one of four kinds, from any change of the history, in the exchange family's last branch, so two
+consecutive `Other` forgeries of adjacent changes of one stream, the later first, are too rare to meet in 150
+histories.
+
+**One shape more, reported and not fixed** (the lead's): a change waiting for a dependency that a local write at
+the receiving site then supplies. B creates a membership of a user in a project (B#1's stream), is backed up and
+restored replacing, and B#2 changes the membership's role; A pulls only that change, which waits at A for the
+membership row (`MissingDependencies`), since B#1's creation is in another stream; A then creates the same
+membership itself (the row's identifier is derived from the project and the user, so both sites mint the same
+one); then a label at A; then a pull of everything.
+
+| Moment | `local-supplies` (the build as it was): product | model | `local-supplies-lowered` (A's build lowered to one that cannot read membership changes before the local write): product | model |
+|---|---|---|---|---|
+| after the local write | still waiting, `MissingDependencies` on the row (cursor applied 2 of 3) | released in the local write's transaction, with no disposition recorded (cursor applied 3 of 3) | still waiting, `MissingDependencies`, no alert | judged again: waiting as `UnknownOperation`, nothing missing, `BufferedUnknown` raised |
+| after one more local write | the same | the same | the same | the same |
+| after the next exchange | released at the handshake, `Superseded` | (released before) | judged again at the handshake: `UnknownOperation`, `BufferedUnknown`; B#1's creation then waits `UnknownOperation` too | the same as the product |
+
+**Both differ at the local write** (step 11), and agree again after the next exchange. The question is whether a
+local write that supplies what a waiting change waits for judges it: the model judges it there (under the build
+then), the product only at an exchange. Decision 74's added sentence says a waiting change is judged when it is
+next judged; it does not say whether a local write is such a moment. Not excused; neither history is a fixed one.
+
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
@@ -2461,11 +2630,22 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 | What a stopped instance evaluates (X-3, `PeerView.IsCurrent`) | disagreement 9 | a sentence in Semantics.cs |
 | The subjects and origins of the alerts of T-6 and the rejections | disagreements 12 and 17 | a sentence per alert kind |
 | A received change at the largest logical counter (T-3, `LogicalCounterExhausted`) | the alert is never raised: the clock steps cannot hold one millisecond for the counter's whole range | `Forgery.MaximalCounter`: deliver a copy of a change whose HLC carries the largest counter |
+| A blank reason (X-7, decision 73; round eighteen) | an expunge or a conversations request whose reason is empty or blank, refused as invalid: neither step carries a reason (the executor gives one), so the refusal is never generated; only the product's own tests run against the model found the model's fault | a `Reason` on `ExpungeStep` and `ExpungeConversationsOfStep` |
+| What an instance has adopted beyond its current incarnation (I-6, M46; round eighteen) | E11 now compares the current incarnation of an instance that has adopted none (shown as none), and nothing more: the incarnations it adopted and retired are not in the replication state, so a fault that records an adoption there and leaves the current incarnation alone is not seen | `ReplicationState.Adopted`: the incarnations the instance has adopted, current or retired |
+| The model's handler names and removal declarations (M43; round eighteen) | the oracle never reads them: removals are compared by cause and row with the table left out (E5), and a declaration the model lacks shows only as the model's own exception | the handler's name on `RowRemoval` |
+| A search for a marker (`FindText`; round eighteen) | the contract defines it (whether content survives anywhere, rows or payloads) and the oracle never calls it, so text left in chunk rows or in a seed's chunk sets after an expunge is not looked for | none in the contract: a `FindText` of each expunged page's markers after each expunge and collection, in the oracle |
+| Delivery outside an exchange (D-9, decision 74; round eighteen) | a change reaches a site only in a pull, and every pull opens with a handshake that judges the whole buffer again; a forgery of a change the receiver lacks is skipped, so a waiting change judged again by a lone arrival is never generated | a `Deliver` step: one change, delivered with no handshake |
 
 ## Not reached, and next
 
 What this package did not reach, said plainly:
 
+- **After round eighteen:** the generator cannot draw an expunge that names no entity (it draws only target lists
+  that are not empty) nor a reversed period (it draws the end after the start); each is held only by a history
+  built by hand (`m41-period`; the expunge naming nothing waits on decision 74's merge). R1 hides order inside a
+  race: its search compares outcomes without order or places, so the request that does not look again (M42, the
+  fault X5) is reported in two race seeds of five; `m42-race` is one of the two. The fixture is over its budget
+  (about 342 s alone expected; "Round eighteen"). What the contract cannot express gained five rows.
 - **After round seven:** every seeded fault is found and the faults script exits zero; the counters
   the fixed seeds missed in round six are reached. Still not reached: two shapes no clean history of
   seeds 1 to 301 holds (one source's generations under two configurations with the active one changed
