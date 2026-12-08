@@ -21,11 +21,18 @@ internal static class Recomputation
         build.RemovalVersions.TryGetValue(kind, out var version) ? version : new RemovalVersion(1);
 
     /// <summary>
-    /// D-9: whether a change is held back as unknown. Judgement happens at arrival and in every exchange,
+    /// D-9: whether a change that waits is held back as unknown. Judgement happens at arrival and in every exchange,
     /// under the build of that moment (T-4); a change that has joined stays joined when the build changes.
+    /// What a site does to a change that waits follows the build it runs now (decision 74): one that build cannot
+    /// read waits as unknown, whatever build it was last judged under; and one that a build which could not read
+    /// it last judged (or that waited while the site ran such a build, <see cref="SiteLogic.SetBuild"/>) waits as
+    /// unknown until a build that reads it judges it again. An embedding set waiting under step 9 of D-4 is read
+    /// as the build it was last judged under reads it: D-5 has it wait as unknown, and hold the watermark, from
+    /// the moment an older build judges it again, not from the moment the build changes.
     /// </summary>
     public static bool IsUnknown(ChangeRecord record, SiteBuild current) =>
-        !record.Own && record.Disposition is null && IsUnknown(record.Envelope, record.JudgedUnder ?? current);
+        !record.Own && record.Disposition is null
+        && (IsUnknown(record.Envelope, record.JudgedUnder ?? current) || (!record.Awaiting && IsUnknown(record.Envelope, current)));
 
     /// <summary>
     /// D-1, D-2: the changes that count, in the order they came to count. A change counts once every

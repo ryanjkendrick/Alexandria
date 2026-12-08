@@ -24,6 +24,21 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     public SiteBuild Build => Store.Build ?? Context.Build;
 
+    /// <summary>
+    /// D-9 (decision 74): the site runs <paramref name="build"/> from now on. Nothing is judged again and nothing waiting is released (the contract on SetBuild).
+    /// What the site does to a change that waits follows the build it runs now: a change waiting for a dependency, or deferred for skew, that this build cannot
+    /// read waits as unknown, its form kept, until a build that reads it judges it again, so a later raise of the build does not release it by itself. An
+    /// embedding set waiting under step 9 of D-4 is left as last judged: D-5 has an older build's judgement of it, not the change of build, make it unknown.
+    /// </summary>
+    public void SetBuild(SiteBuild build)
+    {
+        Store.Build = build;
+        foreach (var record in Store.Records.Where(r => !r.Own && r.Disposition is null && !r.Awaiting && Recomputation.IsUnknown(r.Envelope, build)))
+        {
+            record.JudgedUnder = build;
+        }
+    }
+
     public OriginStream CurrentStream => new(Site, Store.Incarnation ?? throw new InvalidOperationException("The site has no incarnation yet."));
 
     /// <summary>K-2: the running-time counter: persisted, advances with the awake reading only while the service runs.</summary>

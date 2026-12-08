@@ -124,10 +124,19 @@ internal sealed partial class SiteLogic
     {
         const long Beyond = 1_000_000_000;
 
-        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose.
-        var coordinates = forgery is Forgery.ReusedCoordinates
-            ? original.Coordinates
-            : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond + ++Store.Forgeries) };
+        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose (the contract on Forgery). The sequence is drawn from a count of the
+        // forgeries this instance was ever given, beyond any sequence an origin reaches, and not from the original's sequence, so that forgeries of two changes of one
+        // stream never meet. The count is part of the store, so an instance restored from a backup goes on from the count its backup holds; a sequence the log already
+        // holds in that stream is passed over all the same.
+        var coordinates = original.Coordinates;
+        if (forgery is not Forgery.ReusedCoordinates)
+        {
+            do
+            {
+                coordinates = original.Coordinates with { Sequence = new Sequence(Beyond + ++Store.Forgeries) };
+            }
+            while (Store.Records.Any(r => r.Envelope.Coordinates == coordinates));
+        }
         // A second write is an update of a row that has one, a stub included (decision 55, finding 127: it forges an operation that is not a creation); a kind with no update stays what it was.
         var operation = forgery is Forgery.SecondWrite && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
         var sameOperation = operation == original.Operation;

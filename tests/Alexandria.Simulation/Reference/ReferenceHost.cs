@@ -194,7 +194,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public Task SetBuild(SiteBuild build) => Transact(
         l =>
         {
-            l.Store.Build = build;
+            l.SetBuild(build); // D-9 (decision 74): what waits follows the build the site runs now.
             return 0;
         },
         storesWhen: _ => false); // a build replaced, as at a start: its re-projection is not a job.
@@ -385,7 +385,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
     {
         StartService();
-        _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
+        Observe(l =>
+        {
+            l.SetBuild(context.Build); // a build is set for a site: the instance restored for it runs the build last set for it, and what waits follows it (D-9, decision 74).
+            return 0;
+        });
         var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
         _pointedAt = peer;
         return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered), storesWhen: StoresStep);

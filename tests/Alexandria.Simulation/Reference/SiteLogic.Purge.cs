@@ -290,7 +290,9 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again.
+            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again. Decision 74: that
+            // follows the build the site runs now, so a purge issued or applied while the site runs a build that cannot read a waiting message neither redacts it
+            // nor blanks its quoted text, whatever build last judged it.
             if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build))
             {
                 var body = record.Body;
@@ -476,7 +478,10 @@ internal sealed partial class SiteLogic
             {
                 bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e)
                     || ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) && HeldFacts(e, rows, set) is not null)); // X-6: a row gone with its page is still known by what the site recorded.
-                if (entities.Targets.Any(t => !Known(t)))
+
+                // X-7 (decision 74): an expunge that names no entity has nothing to purge, and its audit event would record an expunge that was none: it is refused as
+                // invalid at its check and keeps nothing.
+                if (entities.Targets.Count == 0 || entities.Targets.Any(t => !Known(t)))
                 {
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
                 }

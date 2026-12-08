@@ -180,10 +180,11 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public StoredForm Form { get; set; } = StoredForm.Whole;
 
     /// <summary>
-    /// The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9).
-    /// This is the one place the model is not a pure function of the set of changes: a build is not part of
-    /// the set, and a change that has joined stays joined when the build changes (Semantics.cs: the buffer is
-    /// judged again in an exchange, never when a build changes).
+    /// The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9); or, for a change that waits, the build
+    /// its site was given meanwhile, where that build cannot read it (D-9, decision 74: it waits as unknown until a build that reads it judges it again).
+    /// This is the one place the model is not a pure function of the set of changes: a build is not part of the set, and nothing waiting is released
+    /// when the build changes (Semantics.cs: the buffer is judged again in an exchange, never when a build changes). Whether a change waits as unknown
+    /// also follows the build the site runs now (Recomputation.IsUnknown).
     /// </summary>
     public SiteBuild? JudgedUnder { get; set; }
 
@@ -478,7 +479,10 @@ internal sealed class ReferenceStore
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
-    /// <summary>Decision 49: forgeries delivered here, so that each is given coordinates of its own.</summary>
+    /// <summary>
+    /// Decision 49: forgeries delivered here, so that each is given coordinates of its own: its sequence is drawn from this count. A backup carries it, so a restored
+    /// instance never gives a new forgery the coordinates of one it holds.
+    /// </summary>
     public long Forgeries { get; set; }
 
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
