@@ -60,3 +60,6 @@ G6-G6-the-minimum-age-runs-from-chunks-stored-again | ProductAgainstModel | fixe
 G7-G5-a-set-for-an-orphaned-source-passes-step-4 | ProductAgainstModel | fixed | [product-model] | G-5, D-4, decision 73: a received embedding set for an orphaned source is not discarded at step 4; caught by m49
 G8-G6-no-space-counts-for-keeping-at-a-site-not-told | ProductAgainstModel | fixed | [product-model] | G-6, decision 73: a site not yet told what it serves keeps no generation on the ground of its vectors; caught by m52
 D3-D10-a-wait-on-a-skew-deferred-purge-reported-as-unknown | ProductAgainstModel | fixed | [product-model] | D-10, decision 73: a change waiting past the bound on an entity whose purge is deferred for skew raises WaitingForUnknownPurge instead of joining the purge's report of skew; caught by m47
+# Decision 74: faults for the two differences it ruled, each held by the fixed history built for it.
+X6-X7-an-expunge-naming-nothing-accepted | ProductAgainstModel | fixed | [product-model] | X-7, decision 74: an expunge that names no entity is accepted (an audit event of an expunge that purged nothing); caught by n1-empty
+D4-D9-an-expunge-redacts-a-waiting-change-the-build-cannot-read | ProductAgainstModel | fixed | [product-model] | D-9, decision 74: a purge redacts a waiting change the site's build cannot read; caught by n2-oracle
