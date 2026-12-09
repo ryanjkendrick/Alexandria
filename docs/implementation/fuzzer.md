@@ -635,9 +635,55 @@ reduced with every comparison; none is excused:
   buffers it `ClockSkew` and does not**, and B#1's `ClockSkewDeferred` alert differs accordingly. Which check comes
   first for a change that is both ahead and missing a dependency (T-4 against D-1).
 - **1031** (reduced from 189 to 128 steps in 1164 s): at step 164 B's `ClockSkewDeferred` alert for origin A
-  lists, **in the model, one change more than in the product**: a change of B's own stream (`siteB/#158#10`)
-  waiting at B. Decision 73's M47 has a waiting change join the report of skew of the purge it waits on; the two
-  disagree on whether this one does.
+  lists, **in the model, one change more than in the product**: a change of B's own stream (`siteB/#158#10`).
+  It is not a waiting change, as first said here, but a stub B holds; see "Round eighteen, part four".
+
+### Round eighteen, part four
+
+Rulings: 1049 is the model's (D-7, M57); 1052 the product's (T-4: the skew check reads the change's own time and
+nothing of its stream; decision 75, M59); the local write's shape the product's (D-5: a write of the site's own
+judges nothing in the buffer; decision 75, M58). Timings under load, as before.
+
+**Seed 1031, the cause on each side.** From the reduction's trace (the change the long run numbered `#183
+siteB/#158#10` is `#128 siteB/#103#10` there, made at the same step):
+
+- step 124: B#3 (incarnation #103, made by the restore of step 104) adds revision `r124` to page `g118`: a
+  `PageRevision.AddRevision`, scope (X-9) the revision and its page;
+- step 130: B#3 expunges `r124`; the purge (`siteB/#103#11`) stubs the revision's change in B#3's log;
+- step 152 (a convergence): B#1 and B#2 receive B#3's stream; the revision's change arrives as a stub,
+  `NoOpStub`, stored, the cursor past it. **It never enters the buffer.** The purge and what follows it wait
+  `ClockSkew` (an hour past B's wall clock);
+- step 155/156: A's expunge of the project (the race's second action) purges every page of it, `g118` among
+  them; B#1 and B#2 receive the purges, which wait `ClockSkew`;
+- step 164: 90000 s pass; the stub has been stored more than the bound of D-10 (24 h of running time, counted
+  from step 152). Both add it to the alert of origin B (whose purge names the revision); **the model adds it to
+  the alert of origin A too** (whose purge names the page), the product does not.
+
+| | Product (`LostHistory.Report`, `Retention.cs`) | Model (`ClockAlerts` and `StubsNaming`, `SiteLogic.Clock.cs`) |
+|---|---|---|
+| what is reported | every stub row (`IsStub`), own included, with no entity of its scope in the purge set | every record not the site's own that was received as a stub (`NoOpStub`); the purge set is not read |
+| the bound | running time since the stub was stored, past the bound | the same |
+| the purges | those waiting in this instance's buffer as unknown or for skew | for each origin, its changes deferred for skew that are purges |
+| naming | a purge names the stub when the entity it purges is in the stub's scope | the same |
+| which alert | **the first such purge in the buffer's order** (by coordinates, so the origin with the lower site identifier first): that one purge's alert alone (line 461, `FirstOrDefault`) | **every origin** whose deferred purges name it (lines 511 to 520) |
+
+They part at `Retention.cs` line 461 against `SiteLogic.Clock.cs` lines 511 to 520: one alert against every
+origin's. The same split stands in the code, not met yet, for a change waiting on a missing dependency
+(`Retention.cs` line 344, skew-deferred purges, the first; the model's `WaitingNaming`, per origin) and for a
+message held redacted (line 400; `RedactedNaming`).
+
+**The shortest history** (built by hand, twelve steps, the same difference): a project and a page at A,
+settled; B backed up and restored beside (rejoining, degraded), so B#1 and B#2 both run; B#2 adds a revision to
+the page; B#1's clock stepped back an hour; 120 s; B#2 expunges the revision and A the page; a settle (B#1 receives
+the revision's change as a stub through A, and both purges, which wait for skew); 90000 s. At the last step the
+model's alert for origin A at B#1 holds the stub, the product's does not. With A given the lower identifier the
+product puts the stub in A's alert alone and the difference moves to B's; with A's purge received first the
+product still picks B's (the buffer is read in coordinate order, not in order of receipt). **Why no survey of 40
+steps met it**: it needs two origins whose purges are deferred for skew at one instance at once, which in a world
+of two sites only an instance beside a restore can have (it receives its own site's newer incarnation); a revision
+written and expunged there before anything carries it, so that it travels as a stub; that instance behind both
+purges by more than the skew bound; and a day of running time with both still deferred. In 1031 these took steps
+104 to 164; the generator draws them from separate families, with no shape that puts them together.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
