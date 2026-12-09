@@ -417,10 +417,6 @@ internal sealed partial class SiteLogic
         }
     }
 
-    /// <summary>T-4, D-7: a change is deferred while an earlier change of its stream is held by the skew check.</summary>
-    private bool EarlierDeferred(ChangeEnvelope change) =>
-        Store.Records.Any(r => r.Deferred && r.Stream == change.Coordinates.Stream && r.Envelope.Coordinates.Sequence < change.Coordinates.Sequence);
-
     /// <summary>T-6: the override passes the changes of one origin deferred for skew through the check as they are, moves the clock to each, and does nothing else.</summary>
     private WriteOutcome<Done> AcceptSkew(AcceptSkew write)
     {
