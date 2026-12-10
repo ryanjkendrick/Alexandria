@@ -1342,6 +1342,30 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         new ConvergeStep(16),
     ];
 
+    /// <summary>
+    /// How many runs the fixture makes at once (round eighteen): two lanes, each taking the next seed or history
+    /// in the set's order. Every run builds its own worlds, product and model, and what the simulation keeps for the
+    /// whole process (the names of its in-memory databases and stores, the model's vault of seeds) is a set of keys
+    /// taken by atomic increments, which no comparison reads; so a run's result does not depend on what runs beside
+    /// it, as it does not when the test classes of this assembly run beside each other. The results are gathered,
+    /// and the counters summed, in the set's order whichever lane ran them. A fixed number, not the machine's.
+    /// </summary>
+    public const int Lanes = 2;
+
+    private readonly int _lanes;
+
+    public FixedSeedRuns()
+        : this(Lanes)
+    {
+    }
+
+    /// <summary>The fixture with another number of lanes: one runs the set one item at a time, in its order.</summary>
+    internal FixedSeedRuns(int lanes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(lanes, 1);
+        _lanes = lanes;
+    }
+
     public Dictionary<ulong, RunReport> Reports { get; } = [];
 
     public Dictionary<string, RunReport> HistoryReports { get; } = [];
@@ -1355,24 +1379,42 @@ public sealed class FixedSeedRuns : IAsyncLifetime
     public async ValueTask InitializeAsync()
     {
         var clock = Stopwatch.StartNew();
-        foreach (var seed in Seeds)
+        var runs = Seeds.Select(seed => (Func<Task<RunReport>>)(() => Oracle.Run(Generator.Draw(seed, Weights))))
+            .Concat(Histories.Select(h => (Func<Task<RunReport>>)(() => Oracle.Run(h.History, new OracleOptions { Watch = WatchOf(h.Name) }))))
+            .ToArray();
+        var reports = new RunReport[runs.Length];
+        var next = -1;
+        async Task Lane()
         {
-            var report = await Oracle.Run(Generator.Draw(seed, Weights));
-            Reports[seed] = report;
-            Coverage.Add(report.Coverage);
-            ModelCoverage.Add(report.ModelCoverage);
+            for (var i = Interlocked.Increment(ref next); i < runs.Length; i = Interlocked.Increment(ref next))
+            {
+                reports[i] = await runs[i]();
+            }
         }
 
-        foreach (var (name, history) in Histories)
+        await Task.WhenAll(Enumerable.Range(0, _lanes).Select(_ => Task.Run(Lane)));
+
+        for (var i = 0; i < Seeds.Length; i++)
         {
-            var watch = Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
-            var report = await Oracle.Run(history, new OracleOptions { Watch = watch });
-            HistoryReports[name] = report;
-            Coverage.Add(report.Coverage);
-            ModelCoverage.Add(report.ModelCoverage);
+            Reports[Seeds[i]] = Gathered(reports[i]);
+        }
+
+        for (var i = 0; i < Histories.Length; i++)
+        {
+            HistoryReports[Histories[i].Name] = Gathered(reports[Seeds.Length + i]);
         }
 
         Elapsed = clock.Elapsed;
+    }
+
+    private static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
+        Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
+
+    private RunReport Gathered(RunReport report)
+    {
+        Coverage.Add(report.Coverage);
+        ModelCoverage.Add(report.ModelCoverage);
+        return report;
     }
 
     public ValueTask DisposeAsync() => ValueTask.CompletedTask;

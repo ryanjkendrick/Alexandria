@@ -321,6 +321,10 @@ restored X2, which stays out of the run for the reason above.
 
 Measured on the development machine (Windows, SQLite in memory), each world built afresh per history:
 
+- **Fixed seeds and histories in two lanes (round eighteen, part four):** 13 core seeds and 53 histories took 270 s
+  in one lane and 159 s in two, back to back with the machine otherwise idle as far as could be seen (166 s to
+  200 s for two lanes and 280 s to 721 s for one while another engineer's suites ran). Within the budget of 300 s
+  alone and the target of 270 s, in two lanes; the machine has more than two cores (CI's may not).
 - **Fixed seeds and histories (round eighteen), under load:** one run of the 17 core seeds and 47 histories took
   604 s (the seeds 306 s, the histories 298 s; the twenty new histories 90 s). The faults script's baseline over
   14 core seeds, 2 extended and 48 histories (64 runs) took 405 s, and after decision 74's merge over 13 core
@@ -684,6 +688,24 @@ of two sites only an instance beside a restore can have (it receives its own sit
 written and expunged there before anything carries it, so that it travels as a stub; that instance behind both
 purges by more than the skew bound; and a day of running time with both still deferred. In 1031 these took steps
 104 to 164; the generator draws them from separate families, with no shape that puts them together.
+
+**Two lanes in the fixture.** What a run shares with another in the same process was read in the fuzzer, the
+simulation and the product: every run builds its own worlds, product, model and oracle, and its own counters;
+the fuzzer's project holds no mutable static state. What the simulation keeps for the whole process is a set of
+keys taken by atomic increments (the names of the in-memory SQLite databases, of the model's stores, and the
+tokens of the model's vault of seeds), held in concurrent dictionaries, which no comparison reads; the product's
+static state is caches built once or per asynchronous flow. The environment read during a run names only what is
+off in the suite (the trace, the race log, the statement inventory, the faults' mutations). The `Expected` checks
+read each item's own report. The test classes of this assembly already run beside each other, each running the
+oracle. So nothing shared needed a change: `FixedSeedRuns` now runs the set in **two lanes** (`Lanes = 2`, fixed),
+each taking the next seed or history in the set's order, and gathers the reports and sums the counters in the set's
+order whichever lane ran them; with one lane it is the old fixture. **Proof**: a scratch test wrote every item's
+verdict, performed, skipped and compared counts, races, facts, its product, model and uncompared counters, the
+summed counters in the order first counted and the floors' description, from three runs of one lane and four of
+two: all seven identical (4902 lines). **Times**, one run at a time: one lane 721 s and 280 s, two lanes 200 s and
+173 s, while another engineer's suites ran; then, back to back with the machine otherwise idle as far as could be
+seen, **one lane 270 s, two lanes 159 s** (and 166 s just before). The cooperative race's watchdog (10 s of wall
+time per turn) is the one wall-clock bound a run holds; no run came near it.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
