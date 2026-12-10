@@ -832,8 +832,9 @@ creation is `Superseded` with A the lower site and `Applied` with B the lower. E
 
 **Long-run seeds** (the long run's weights, survey mode, nothing excused). **1000 to 1059 at `4a8efb6`: 60 of 60
 clean and compared to their end** (1498 s); 1031 is clean. **1060 to 1119** (never drawn before), at `e9444ac`
-(before M63; the product is the same at both heads): **57 of 60 clean** (1411 s); 1089, 1091 and 1097 differ, and
-differ the same at `4a8efb6`. Each was reduced and traced at `4a8efb6`; nothing is ruled, nothing proposed.
+(before M63; the product is the same at both heads): **55 clean, 57 compared to the end** (1411 s; corrected in part
+eight: this line first read "57 of 60 clean"); 1089, 1091 and 1097 differ, and differ the same at `4a8efb6`; 1073
+and 1085 fail in both worlds alike (the survey's own file names them; this account first left them out). Each was reduced and traced at `4a8efb6`; nothing is ruled, nothing proposed.
 
 - **1097** (7 steps: 91 days pass; a settle; A's build set to rules `2:1`; 10 s; A's build set back to the current
   one; A backed up; restored replacing, stopped). A#2's running time after the restore: **product 91 days 10 s,
@@ -956,7 +957,7 @@ narrows when the comparison of a race's state runs, 1089 and 1165 give the same 
 - **1161** (61 steps after reduction; at the last step, `Removals` at A). Both worlds record the same removals; the
   two chunk removals of the purge of revision #58 are listed in opposite orders (the product first lists the chunk
   removed once already as derived rows, the model the other). A chunk's identifier is each implementation's and
-  unpaired, so the oracle names chunks by first appearance and compares the record by place. The contract says of
+  unpaired. (Corrected in part eight: the record is not compared by place; see part eight.) The contract says of
   the record "every removal of a replicated row at the site so far, with its cause (K-3)", and fixes no order among
   the removals of one transaction.
 - **1073** (6 steps) and **1085** (6 steps) fail in **both worlds alike** (no difference between product and model):
@@ -967,9 +968,8 @@ narrows when the comparison of a race's state runs, 1089 and 1165 give the same 
   run at every instance not fenced. In 1085 (B backed up and restored, B stopped, A backed up and restored
   rejoining, then the convergence point), both worlds report "A#2 left Replaying" after settling; I did not trace
   why the convergence point leaves it so. Both look like the instrument's matter, not a difference of the two
-  implementations. Part six recorded
-  both seeds clean at `e9444ac`; every build I ran them on now reports them, part six's own builds included, and I
-  could not find what changed.
+  implementations. Part six's own survey file names both as failed at `e9444ac` (55 clean, 57 compared to the
+  end); its account read "57 of 60 clean". Nothing changed between the two parts (corrected in part eight).
 
 **The whole seeded-faults script.** At `cf1cf64` (8635 s): the baseline found nothing (81 histories, 298 s) and
 58 of 59 faults were found by what each names; MA-X4 was found by `n61` at step 98 as before, but as `[race] a race
