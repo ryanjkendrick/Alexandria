@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/StampedWriter.cs
++++ b/src/Alexandria.Replication/Sites/StampedWriter.cs
+@@ -102,7 +102,7 @@
+             _apply.Activity.Note(source);
+         }
+ 
+-        if (build is not null && _apply.GenerationEvents.Count != 0)
++        if (build is not null)
+         {
+             await Data.Flush(_apply.CancellationToken);
+             var receiver = new Receiver(_apply, build, Environment.SkewBound, Stamp.WallClock, RunTime);

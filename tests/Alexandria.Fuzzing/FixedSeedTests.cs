@@ -1069,6 +1069,55 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SetBuildStep(21, "A", "Current"),
             new ExpungeStep(22, "A", ["g2"]),
         ])),
+
+        // Decision 75 (M57; long-run seed 1049 reduced): a copy of a policy entry's write, forged to B at other coordinates
+        // with the HLC the row holds, is replayed (D-7, R-1), as for every kind of row.
+        ("m57", new History(1049UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateEmbeddingSpaceStep(13, "A", "s13", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(14, "A", "f14", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s13"),
+            new SetMemberStep(15, "A", "m15", "ProjectModelPolicyEntry", "p2", "f14", null, true, null),
+            new SettleStep(17, 20),
+            new ForgeStep(22, "B", "c15.0", "Other"),
+        ])),
+
+        // Decision 75 (M58; the lead's local-write shape): B#2's change of a membership waits at A for the row, which A
+        // then creates itself; a write of the site's own judges nothing in the buffer (D-5), so the change waits on until
+        // the next exchange judges it superseded.
+        ("m58", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePrincipalStep(3, "A", "u3", "LocalUser", "Sam", null),
+            new SettleStep(4, 20),
+            new SetMemberStep(5, "B", "m5", "ProjectMembership", "p2", "u3", ProjectRole.Viewer, false, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new SetMemberStep(8, "B", "m8", "ProjectMembership", "p2", "u3", ProjectRole.Editor, false, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetMemberStep(11, "A", "m11", "ProjectMembership", "p2", "u3", ProjectRole.Viewer, false, null),
+            new CreateLabelStep(12, "A", "l12", "local 12"),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // Decision 75 (M59; long-run seed 1052 reduced): B restored beside, B#1 holds B#2's later changes for skew; a copy
+        // of an earlier purge forged to B#1 at a later sequence, missing a dependency, is judged on its own time (T-4):
+        // it passes the skew check, moves the clock and waits for the dependency.
+        ("m59", new History(1052UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(6, "b4", true, false, false, true, null),
+            new CreatePageStep(28, "B", "g28", "r28", "p2", null, "shape 28"),
+            new AddRevisionStep(34, "B", "r34", "g28", "r28", [], true, "at the origin 34"),
+            new ExpungeStep(40, "B", ["r34"]),
+            new ClockChangeStep(71, null, "Elapse", 7862400, false, 0),
+            new ClockChangeStep(87, "A", "Jump", -3600, false, 0),
+            new WriteAuditEventStep(102, "B", "a102", AuditClass.Administrative, "Viewed", null),
+            new ConvergeStep(103),
+            new ForgeStep(105, "B#1", "c40.0", "Extra"),
+        ])),
     ];
 
     /// <summary>
@@ -1307,6 +1356,27 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(22, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
                 "committed: Page Purge, Expunge; c8.0 stored Whole; buffer Message.Create MissingDependencies")],
+        },
+        ["m57"] = new(6, 0)
+        {
+            Facts = [(22, Fuzzing.Facts.Outcome("B"), "pull Completed: ProjectModelPolicyEntry.SetMember Replayed")],
+        },
+        ["m58"] = new(12, 0)
+        {
+            Facts =
+            [
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "committed: ProjectMembership SetMember listing 2, PermissionChanged; buffer ProjectMembership.SetMember MissingDependencies"),
+                (12, Fuzzing.Facts.Buffer("A"), "buffer ProjectMembership.SetMember MissingDependencies"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "pull Completed: AuditEvent.Create Applied, ProjectMembership.SetMember Superseded, AuditEvent.Create Applied; "
+                    + "from the buffer ProjectMembership.SetMember Superseded; buffer empty"),
+            ],
+        },
+        ["m59"] = new(11, 0)
+        {
+            Facts = [(105, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.Alerts("B#1")),
+                "pull Completed: PageRevision.Purge buffered MissingDependencies; alerts ClockSkewDeferred of 1, ClockSkewDeferred of 1, SelfFenced of 0")],
         },
         ["floors18-derived"] = new(21, 0)
         {
