@@ -1305,6 +1305,44 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SettleStep(53, 20),
             new RaceStep(56, new PullStep(54, "A", "B", "Everything", [], 0, 0L, 3, true, 1), new ExpungeStep(55, "B", ["p2"]), 2, 146L),
         ])),
+
+        // Decision 77 (M66; seed 1148 reduced): B#1, a retired instance beside B's restore, holds A#2's creation of page g78
+        // and its revision buffered for the project; A expunges g78, and at a settle the purge applies at B#1 and releases
+        // both as no-ops for a purged entity. B#1 never held a row of the revision, so the purge removes none (X-5, K-3).
+        ("m66", new History(1148UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateLabelStep(5, "A", "l5", "Urgent "),
+            new TakeBackupStep(6, "B", "b6"),
+            new CreatePageStep(7, "B", "g7", "r7", "p2", null, "before 7"),
+            new RestoreBackupStep(8, "b6", true, false, false, true, null),
+            new ClockChangeStep(13, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(14, 20),
+            new RunJobStep(17, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(18, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(57, "A", "b57"),
+            new CreateProjectStep(58, "A", "p58", "ops"),
+            new SettleStep(59, 20),
+            new CreatePageStep(60, "B", "g60", "r60", "p58", null, "late 60"),
+            new SettleStep(61, 20),
+            new RestoreBackupStep(62, "b57", true, true, true, false, null),
+            new SettleStep(73, 20),
+            new ConvergeStep(74),
+            new DeleteStep(75, "A#2", "g4"),
+            new ClockChangeStep(76, "A", "Elapse", 30L, false, 0L),
+            new AddRevisionStep(77, "B", "r77", "g60", "r60", [], false, "edit 77"),
+            new CreatePageStep(78, "A", "g78", "r78", "p2", null, "shape 78"),
+            new CreateConversationStep(79, "A", "c79", ConversationKind.General, null),
+            new SettleStep(80, 20),
+            new AddMessageStep(81, "A", "x81", "c79", MessageRole.User, "draws 81", ["r78|g78"], [], null, null),
+            new ExpungeStep(82, "A", ["g78"]),
+            new PullStep(83, "B", "A", "InOrder", ["c81.0"], 0, 0L, null, false, null),
+            new ClockChangeStep(84, null, "Elapse", 2678400L, false, 0L),
+            new SettleStep(85, 20),
+            new AddRevisionStep(86, "B", "r86", "g4", "r4", [], false, "edit 86"),
+            new PullStep(87, "B#2", "A", "Batch", ["c56.1"], 2, 0L, null, false, null),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>
@@ -1587,6 +1625,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m64"] = new(7, 0) { Facts = [(59, Fuzzing.Facts.RunningTime("A"), "running time 91.00:00:10")] },
         ["m65"] = new(15, 0) { Facts = [(113, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
         ["race-1089"] = new(12, 0) { Facts = [(56, Fuzzing.Facts.ReportedHeads("A", "B"), "heads reported 2, 5, 5, 10")] },
+        ["m66"] = new(27, 4) { Facts = [(85, Fuzzing.Facts.Removals("B#1"), "no removal")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],

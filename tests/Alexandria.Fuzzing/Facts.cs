@@ -185,6 +185,18 @@ public static class Facts
             : "no record of the peer";
     };
 
+    /// <summary>
+    /// The site's record of removals (K-3), each as its cause, the kind of the entity purged and the kind of the row
+    /// removed, in the record's order. Round eighteen, part eight: seed 1148, where a revision that only waited in the
+    /// buffer left no row to remove (M66).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Removals(string site) => async (world, _) =>
+    {
+        var removals = await world.Observe.Removals(world.Site(site)!);
+        return removals.Count == 0 ? "no removal"
+            : "removals " + string.Join(", ", removals.Select(r => $"{r.Cause} of {r.PurgedEntity?.Kind.ToString() ?? "nothing"} {r.Row?.Kind.ToString() ?? "-"}"));
+    };
+
     /// <summary>Several facts of one step, in order.</summary>
     public static Func<WorldRun, StepResult, Task<string>> All(params Func<WorldRun, StepResult, Task<string>>[] facts) => async (world, result) =>
     {
