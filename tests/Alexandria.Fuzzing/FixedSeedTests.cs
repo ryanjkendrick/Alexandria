@@ -1234,6 +1234,22 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SettleStep(15, 20),
             new ClockChangeStep(16, null, "Elapse", 90000, false, 0),
         ])),
+
+        // Decision 75 (M63; the lead's principal shape, A the lower site): B#2's renaming of a directory principal waits at A
+        // for the row, which A then creates itself (the same directory key) at a later HLC; released, the update loses both
+        // registers to the creation and is superseded (D-7, N-3).
+        ("m63", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreatePrincipalStep(2, "B", "u2", "DirectoryUser", "Pat", "ext0"),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, true, false, null),
+            new UpdatePrincipalStep(5, "B", "u2", "Renamed", null),
+            new PullStep(6, "A", "B", "InOrder", ["c5.0"], 0, 0, null, false, null),
+            new CreatePrincipalStep(7, "A", "u7", "DirectoryUser", "Sam", "ext0"),
+            new CreateLabelStep(8, "A", "l8", "local 8"),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
     ];
 
     /// <summary>
@@ -1506,6 +1522,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m62-waiting"] = new(16, 0)
         {
             Facts = [(16, Fuzzing.Facts.Alerts("B#1"), "alerts BufferedUnknown of 3, ClockSkewDeferred of 2, SelfFenced of 0, WaitingForUnknownPurge of 2, WallClockParted of 0")],
+        },
+        ["m63"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.Outcome("A"),
+                "pull Completed: Site.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied, Principal.Create Superseded; "
+                + "from the buffer Principal.Update Superseded, Site.Update Applied")],
         },
         ["floors18-derived"] = new(21, 0)
         {
