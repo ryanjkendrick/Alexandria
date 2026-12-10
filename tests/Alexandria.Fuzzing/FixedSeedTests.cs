@@ -1306,6 +1306,26 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RaceStep(56, new PullStep(54, "A", "B", "Everything", [], 0, 0L, 3, true, 1), new ExpungeStep(55, "B", ["p2"]), 2, 146L),
         ])),
 
+        // Decision 77 (M67; seed 1216 reduced): A serves space s6 with profile f7, which it retires; B adds another embedding
+        // profile, f40, for s6, and publishes a generation of a page. A then publishes the generation's embeddings in s6: the
+        // source is embeddable there through f40, but A may not compute them, since the profile it runs for s6 is retired
+        // (G-5). The publication is refused as invalid and logs nothing.
+        ("m67", new History(1216UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SetEmbeddingRoleStep(9, "A", "s6", "f7", EmbeddingSpaceRole.Active),
+            new UpdateModelProfileStep(30, "A", "f7", true, null),
+            new SettleStep(39, 20),
+            new CreateModelProfileStep(40, "B", "f40", "profile 40", ModelRole.Embedding, ModelBackend.External, "https://endpoint", "s6"),
+            new CreatePageStep(112, "B", "g112", "r112", "p2", null, "shape 112"),
+            new PublishGenerationStep(114, "B", "n114", "r112", "g112", 1, 1, "k4", ["chunk ex"]),
+            new SettleStep(115, 20),
+            new PublishEmbeddingsStep(116, "A", "r112", "g112", "n114", "s6", false, 2),
+        ])),
+
         // Decision 77 (M66; seed 1148 reduced): B#1, a retired instance beside B's restore, holds A#2's creation of page g78
         // and its revision buffered for the project; A expunges g78, and at a settle the purge applies at B#1 and releases
         // both as no-ops for a purged entity. B#1 never held a row of the revision, so the purge removes none (X-5, K-3).
@@ -1626,6 +1646,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m65"] = new(15, 0) { Facts = [(113, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
         ["race-1089"] = new(12, 0) { Facts = [(56, Fuzzing.Facts.ReportedHeads("A", "B"), "heads reported 2, 5, 5, 10")] },
         ["m66"] = new(27, 4) { Facts = [(85, Fuzzing.Facts.Removals("B#1"), "no removal")] },
+        ["m67"] = new(12, 0) { Facts = [(116, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
