@@ -165,6 +165,26 @@ public static class Facts
             : "alerts " + string.Join(", ", report.Alerts.Select(a => $"{a.Kind} of {a.Changes.Count}").Order(StringComparer.Ordinal));
     };
 
+    /// <summary>The site's running time (K-2) as its clocks show it. Round eighteen, part seven.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> RunningTime(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        return "running time " + state.Clocks.RunningTime.Elapsed.ToString("c", CultureInfo.InvariantCulture);
+    };
+
+    /// <summary>
+    /// The heads the site's record of a peer shows that peer reported, one per stream, in ascending order (identifiers
+    /// left out). Round eighteen, part seven: seed 1089's race, where the head reported follows the interleaving.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> ReportedHeads(string site, string peer) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        var peerId = (await world.Observe.Replication(world.Site(peer)!)).Site;
+        return state.Peers.FirstOrDefault(p => p.Peer == peerId) is { } record
+            ? "heads reported " + string.Join(", ", record.ReportedHeads.Values.Select(h => h.Value).Order())
+            : "no record of the peer";
+    };
+
     /// <summary>Several facts of one step, in order.</summary>
     public static Func<WorldRun, StepResult, Task<string>> All(params Func<WorldRun, StepResult, Task<string>>[] facts) => async (world, result) =>
     {

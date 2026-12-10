@@ -1250,6 +1250,61 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreateLabelStep(8, "A", "l8", "local 8"),
             new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
         ])),
+
+        // Decision 76 (M64; seed 1097 reduced): a build of another rule version carries the re-projection step (P-9), a
+        // transaction the site commits, which stores the running-time counter (K-2); the backup taken after the build is set
+        // back holds the ten seconds that passed between the two re-projections.
+        ("m64", new History(1097UL, true,
+        [
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(5, 20),
+            new SetBuildStep(11, "A", "Rules:2:1"),
+            new ClockChangeStep(49, null, "Elapse", 10L, false, 0L),
+            new SetBuildStep(50, "A", "Current"),
+            new TakeBackupStep(54, "A", "b54"),
+            new RestoreBackupStep(59, "b54", true, true, true, false, null),
+        ])),
+
+        // Decision 76 (M65; seed 1091 reduced): B#2 writes a message in one conversation as the answer to a message the site
+        // holds in another; the write is refused as invalid and logs nothing (D-1).
+        ("m65", new History(1091UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateConversationStep(15, "B", "c15", ConversationKind.General, null),
+            new CreatePageStep(37, "A", "g37", "r37", "p2", null, "derived 37"),
+            new PublishGenerationStep(41, "A", "n41", "r37", "g37", 2, 1, "k4", ["chunk one", "chunk three"]),
+            new SettleStep(42, 20),
+            new TakeBackupStep(45, "B", "b45"),
+            new CreatePageStep(46, "B", "g46", "r46", "p2", null, "before 46"),
+            new RestoreBackupStep(47, "b45", false, true, false, true, null),
+            new AddRevisionStep(48, "B#2", "r48", "g46", "r46", [], true, "stale 48"),
+            new SettleStep(51, 20),
+            new AddMessageStep(52, "A", "x52", "c15", MessageRole.User, "message 52", ["r46|g46"], ["r37|g37|n41|0"], null, null),
+            new CreateConversationStep(54, "A", "c54", ConversationKind.General, null),
+            new ConvergeStep(72),
+            new AddMessageStep(113, "B", "x113", "c54", MessageRole.User, "message 113", [], [], "x52", null),
+        ])),
+
+        // Round eighteen, part seven (seed 1089 reduced): a race of A#2's pull of B#2, in batches of 3, delivered twice and
+        // stopped after one batch, against B#2's expunge of the project, run twice. The outcomes agree at the race's seed and
+        // the head A#2 records for B#2's stream does not (5 in the product, 6 in the model): the two worlds yield at their own
+        // transactions. The comparison of a race's state settles it with another schedule of the model.
+        ("race-1089", new History(1089UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "purged 4"),
+            new CreatePageStep(22, "B", "g22", "r22", "p2", null, "shape 22"),
+            new SettleStep(23, 20),
+            new TakeBackupStep(24, "B", "b24"),
+            new RestoreBackupStep(33, "b24", true, true, true, false, null),
+            new CompleteRestoreStep(35, "B"),
+            new TakeBackupStep(40, "A", "b40"),
+            new RestoreBackupStep(41, "b40", true, false, true, false, null),
+            new SettleStep(53, 20),
+            new RaceStep(56, new PullStep(54, "A", "B", "Everything", [], 0, 0L, 3, true, 1), new ExpungeStep(55, "B", ["p2"]), 2, 146L),
+        ])),
     ];
 
     /// <summary>
@@ -1529,6 +1584,9 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 "pull Completed: Site.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied, Principal.Create Superseded; "
                 + "from the buffer Principal.Update Superseded, Site.Update Applied")],
         },
+        ["m64"] = new(7, 0) { Facts = [(59, Fuzzing.Facts.RunningTime("A"), "running time 91.00:00:10")] },
+        ["m65"] = new(15, 0) { Facts = [(113, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
+        ["race-1089"] = new(12, 0) { Facts = [(56, Fuzzing.Facts.ReportedHeads("A", "B"), "heads reported 2, 5, 5, 10")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],

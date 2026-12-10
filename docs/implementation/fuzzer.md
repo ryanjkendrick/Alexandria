@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 63 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 66 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 63 fixed histories first without any fault (they must find nothing), then each of the 57 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 66 fixed histories first without any fault (they must find nothing), then each of the 59 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -114,7 +114,12 @@ What is left out, and why. None was added to make a run pass; each is listed her
   the model's world becomes that one and the history goes on compared; where none does, the history
   ends with the finding "a race outcome the model did not produce in N schedules". A summary says how
   many histories were compared to their end. A refused outcome carries no `Hlc`, checked in each world
-  at every step.
+  at every step. Since round eighteen's part seven, a race whose outcomes agree and whose compared state
+  differs at the step's seed is treated the same way: the race is run again under up to 24 other seeds
+  until one gives the product's outcome and a state with no difference, and where none does the history
+  ends with the finding "a race state the model did not produce in N schedules", which shows the difference
+  met at the step's seed. Each candidate is compared in a trial that leaves no mark unless it is taken;
+  the summary counts these races apart from R1's.
 - E1, E2 and the SiteInitialised part of E3 (the build's extra row, HLCs in the build's millisecond):
   lifted in the second round, once findings 1, 2 and 30 were fixed; they remain in code, off, as
   `OracleOptions.ExcludeBuildDetails`.
@@ -219,11 +224,15 @@ planted in what the model's world reports (`PlantedWorld`, through `OracleOption
 `src` or `Reference` is touched), one per comparison and invariant, and checks that the named
 comparison reports it by kind and signature and that the history is clean without it. `CanonTests` and
 `ReducerTests` test the canonical form, the pairing and `SameFinding`. With the reviewer's mutant (the
-comparison of lines returns nothing) nine of them fail.
+comparison of lines returns nothing) nine of them failed in round fourteen; the latest figure is in the last
+section of round eighteen. Since part seven of round eighteen two of them plant a difference of state after a
+race whose outcomes agree, through `PlantedWorld.Raced` (the seed of each race a world runs): one that only the
+step's own seed gives, which another schedule of the model settles, and one that every schedule gives, which is
+still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 59 patches, and `faults.txt` lists the 57 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 61 patches, and `faults.txt` lists the 59 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -851,6 +860,41 @@ differ the same at `4a8efb6`. Each was reduced and traced at `4a8efb6`; nothing 
 The whole faults script at `f8e8d01` (the final head's code): the baseline, 78 runs (13 core seeds, 2 extended, 63 histories), found
 nothing in 290 s; **every one of the 57 faults was found by what its line names**; 7993 s in all. With the
 reviewer's mutant, 11 of the 23 planted tests fail, as before.
+
+### Round eighteen, part seven
+
+Decision 76 ruled seeds 1089, 1091 and 1097 of the long run. Two were for the model (M64: the re-projection a build
+of another rule version carries is a transaction the site commits and stores the running-time counter, K-2 and P-9;
+M65: a message naming as its question a message of another conversation is refused as invalid, D-1). The third,
+1089, was for the fuzzer: the comparison of a race. Every timing here was taken while another engineer's suites
+ran; none judges a budget.
+
+**The comparison of a race's state** (`Oracle.cs`, `TrialCompare` and `SearchModelRaceState`). R1 gave the model
+another schedule only where the two worlds' outcomes of a race differed. Each implementation yields at its own
+transactions, so one seed does not give the two worlds one interleaving, and a field that follows the interleaving
+can differ while every outcome agrees. Now, where the outcomes agree and the state compared after the race differs
+at the step's seed, the model's world is replayed to the step and the race run under up to 24 other seeds: the
+n-th candidate runs every repetition under the n-th seed R1 would try for it (the step's own being the 0th). The
+first candidate that gives the product's outcome and a state with no difference becomes the model's world; the
+step is then compared once, against it. Where none does, the history ends with the finding `[race] a race state
+the model did not produce in N schedules`, which shows every difference met at the step's seed and keeps their
+lines for the reducer. A difference here is a finding of the comparison of product and model, or a conflict of the
+pairing. Each candidate, and the step's own seed, is compared in a trial that pairs into a copy of the pairing
+(`Pairing.Copy`) and puts back the findings, the excuses, the coverage and the state of the comparison as they
+were, so a candidate not taken leaves no mark. The summary counts these races apart from R1's ("k of n race
+state(s) settled by another schedule of the model (m schedules)"). R1 itself is unchanged: where the outcomes
+differ, it still takes the first schedule that gives the product's outcome, and a state difference after it is a
+finding of the comparison of product and model as before.
+
+Two planted tests sit beside the oracle's others. A race of a revision at B against an expunge at A, whose outcomes
+do not depend on the schedule; the model's pages are hidden in its state once a race has run in its world under
+the seeds a function names (`PlantedWorld.Raced`). Hidden under the step's own seed only, the race's state is
+settled by the first other schedule and the history is clean and compared to its end; hidden under every seed, it
+is reported by the new finding, after 24 schedules. With the reviewer's mutant (the comparison of lines returns
+nothing), **13 of the 25 planted tests fail**: the eleven of before and both new ones (the trial finds no
+difference, so nothing is searched and nothing reported).
+
+<!-- part seven figures follow -->
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
