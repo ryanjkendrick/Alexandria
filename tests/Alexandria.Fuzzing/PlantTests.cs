@@ -449,6 +449,78 @@ public sealed class PlantTests(ITestOutputHelper output)
             "product-model", "outcome differs at");
 
     /// <summary>
+    /// Round eighteen, part seven: a race of two writes at two sites (a revision at B, an expunge of a page at A), whose
+    /// outcomes do not depend on the schedule. The plant hides the model's pages in its state once a race has run in its
+    /// world under a seed <paramref name="plantedFor"/> names: a difference of state after a race whose outcomes agree.
+    /// </summary>
+    private async Task<RunReport> RunRacePlanted(Func<ulong, bool>? plantedFor)
+    {
+        var history = Plain(new RaceStep(7, new AddRevisionStep(5, "B", "r5", "g2", "r2", [], false, "raced 5"), new ExpungeStep(6, "A", ["g3"]), 1, 307L));
+        Func<Implementation, ISimulation, ISimulation>? plant = plantedFor is null ? null : (implementation, inner) =>
+        {
+            if (implementation != Implementation.Model)
+            {
+                return inner;
+            }
+
+            ulong? raced = null;
+            return new PlantedWorld(inner)
+            {
+                Raced = seed => raced = seed,
+                State = (site, state) => raced is { } seed && plantedFor(seed)
+                    ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } }
+                    : state,
+            };
+        };
+        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    /// <summary>
+    /// Round eighteen, part seven: a state after a race that differs at the step's seed, where the outcomes agree, and that
+    /// another schedule of the model does not give, is settled: the model's world is replayed and the history goes on
+    /// compared to its end. The plant follows the step's own seed only.
+    /// </summary>
+    [Fact]
+    public async Task A_race_state_planted_at_the_steps_seed_only_is_settled_by_another_schedule()
+    {
+        var clean = await RunRacePlanted(null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        Assert.Equal(0, clean.RaceStatesReplayed);
+        Assert.Equal(0, clean.RacesReplayed);
+        var planted = await RunRacePlanted(seed => seed == 307UL);
+        Assert.False(planted.Failed, "A state another schedule gives must be settled: " + planted.Summary());
+        Assert.Null(planted.CrossStopped);
+        Assert.Equal(1, planted.RaceStatesReplayed);
+        Assert.Equal(1, planted.RaceStatesSettled);
+        Assert.Equal(0, planted.RacesReplayed);
+    }
+
+    /// <summary>
+    /// Round eighteen, part seven: a state after a race that differs under every schedule of the model is still reported, by
+    /// a finding of its own kind that shows the difference met at the step's seed, and the history ends there.
+    /// </summary>
+    [Fact]
+    public async Task A_race_state_planted_under_every_schedule_is_reported()
+    {
+        var planted = await RunRacePlanted(_ => true);
+        var finding = Assert.Single(planted.Findings);
+        Assert.Equal("race", finding.Comparison);
+        Assert.Equal("a race state the model did not produce in 24 schedules", finding.Signature);
+        Assert.Contains("State differs at", finding.Detail, StringComparison.Ordinal);
+        Assert.NotEmpty(finding.Product);
+        Assert.Equal(1, planted.RaceStatesReplayed);
+        Assert.Equal(0, planted.RaceStatesSettled);
+        Assert.Equal(24, planted.RaceStateSchedulesTried);
+    }
+
+    /// <summary>
     /// Round fifteen (ruling F5): R5's exception is gone. A pull that brings two incarnations of one site, B#1's page from
     /// the backup B#2 was restored from and B#2's own, is compared on what became of every change, as any exchange is;
     /// here the model's outcome records the last change it delivered as superseded. The exception compared such an

@@ -81,6 +81,38 @@ public sealed class Names
 
     public long Shift(Guid? incarnation, long sequence) =>
         incarnation is { } i && Shifts.TryGetValue(i, out var shift) && sequence >= shift.From ? sequence + shift.Delta : sequence;
+
+    /// <summary>Everything this table holds, copied into another (round eighteen, part seven: a trial comparison pairs into a copy).</summary>
+    internal void CopyTo(Names other)
+    {
+        foreach (var (id, name) in _names)
+        {
+            other._names[id] = name;
+        }
+
+        foreach (var (id, kind) in OrderKinds)
+        {
+            other.OrderKinds[id] = kind;
+        }
+
+        foreach (var (id, shift) in Shifts)
+        {
+            other.Shifts[id] = shift;
+        }
+
+        foreach (var (coordinates, token) in BlurredCoordinates)
+        {
+            other.BlurredCoordinates[coordinates] = token;
+        }
+
+        foreach (var (hlc, token) in BlurredHlcs)
+        {
+            other.BlurredHlcs[hlc] = token;
+        }
+
+        other.BuildMilliseconds = BuildMilliseconds;
+        other.MarkUnpaired = MarkUnpaired;
+    }
 }
 
 /// <summary>
@@ -136,6 +168,19 @@ public sealed class Pairing
         var label = name ?? "#" + (++_next).ToString(CultureInfo.InvariantCulture);
         Product.Set(product, label);
         Model.Set(model, label);
+    }
+
+    /// <summary>
+    /// A copy of this pairing that shares nothing with it (round eighteen, part seven): a comparison made against a
+    /// candidate schedule of a race pairs into the copy, so that one not taken leaves no mark on the pairing.
+    /// </summary>
+    public Pairing Copy()
+    {
+        var copy = new Pairing { _next = _next, ConflictCount = ConflictCount, Context = Context };
+        copy.Conflicts.AddRange(Conflicts);
+        Product.CopyTo(copy.Product);
+        Model.CopyTo(copy.Model);
+        return copy;
     }
 
     private void Conflict(string what)

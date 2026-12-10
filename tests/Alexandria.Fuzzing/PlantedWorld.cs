@@ -45,7 +45,14 @@ public sealed class PlantedWorld(ISimulation inner) : ISimulation, ISimulationOb
         return Outcome is null ? result : (TResult)Outcome(action, result)!;
     }
 
-    public Task<RaceReport<TFirst, TSecond>> Race<TFirst, TSecond>(RaceSpec<TFirst, TSecond> spec) => Inner.Race(spec);
+    /// <summary>Told the seed of every race run through this world (round eighteen, part seven: a plant that follows the schedule).</summary>
+    public Action<ulong>? Raced { get; init; }
+
+    public Task<RaceReport<TFirst, TSecond>> Race<TFirst, TSecond>(RaceSpec<TFirst, TSecond> spec)
+    {
+        Raced?.Invoke(spec.Seed);
+        return Inner.Race(spec);
+    }
 
     public ValueTask DisposeAsync() => Inner.DisposeAsync();
 

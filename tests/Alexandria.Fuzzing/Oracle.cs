@@ -67,6 +67,16 @@ public sealed class RunReport
 
     public int RaceSchedulesTried { get; set; }
 
+    /// <summary>
+    /// Round eighteen, part seven: races whose outcomes agreed at the step's seed and whose compared state differed, so
+    /// that the model's world was replayed; those of them settled by another schedule; and the schedules tried.
+    /// </summary>
+    public int RaceStatesReplayed { get; set; }
+
+    public int RaceStatesSettled { get; set; }
+
+    public int RaceStateSchedulesTried { get; set; }
+
     /// <summary>Findings excluded by a named known disagreement, by its name.</summary>
     public Dictionary<string, int> Excused { get; } = [];
 
@@ -110,6 +120,11 @@ public sealed class RunReport
         if (RacesReplayed > 0)
         {
             text.Append(CultureInfo.InvariantCulture, $"; {RacesReplayed} race(s) replayed for the model ({RaceSchedulesTried} schedules)");
+        }
+
+        if (RaceStatesReplayed > 0)
+        {
+            text.Append(CultureInfo.InvariantCulture, $"; {RaceStatesSettled} of {RaceStatesReplayed} race state(s) settled by another schedule of the model ({RaceStateSchedulesTried} schedules)");
         }
 
         foreach (var (name, count) in Excused)
@@ -242,7 +257,8 @@ public static partial class Oracle
     /// <summary>The two worlds stepping together.</summary>
     private sealed partial class Lockstep(WorldRun product, WorldRun? model, OracleOptions options, RunReport report)
     {
-        private readonly Pairing _pairing = new();
+        /// <summary>The pairing of the two worlds; a trial comparison of a candidate schedule (part seven) pairs into a copy for its while.</summary>
+        private Pairing _pairing = new();
         private readonly Dictionary<(string World, SiteRef Site), ValueList<BufferEntry>> _buffers = [];
         private bool _cross = model is not null;
         private Coordinates? _initialisedAt;
@@ -380,10 +396,12 @@ public static partial class Oracle
             // differ at the step's seed, the model's world is replayed to this step and the race run again under
             // other seeds until one gives the product's outcome; then both worlds are in the same state and the
             // history goes on compared. Where none does, that is a finding of its own kind and the history ends.
+            var outcomesAgree = true;
             if (_cross && model is not null && step is RaceStep race && p.Error is null && m!.Error is null
                 && p.Outcome is RaceOutcome productRace && m.Outcome is RaceOutcome modelRace
                 && RaceText(productRace, _pairing.Product) != RaceText(modelRace, _pairing.Model))
             {
+                outcomesAgree = false;
                 var (found, tries) = await SearchModelRace(race, productRace);
                 report.RacesReplayed++;
                 report.RaceSchedulesTried += tries;
@@ -413,6 +431,57 @@ public static partial class Oracle
                 if (options.Trace)
                 {
                     report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: the model's world replayed; its race run with seeds {string.Join(", ", _modelRaceSeeds[step.Id])} after {tries} schedule(s)");
+                }
+            }
+
+            // Round eighteen, part seven (the lead's ruling on seed 1089): where the outcomes of a race agree and the state
+            // compared after it differs at the step's seed, the race is treated as R1 treats a difference of outcome. Each
+            // implementation yields at its own transactions, so one seed does not give the two worlds the same interleaving,
+            // and a field that follows the interleaving (a head a responder reported) may differ while every outcome agrees.
+            // The model's world is replayed to this step and the race run under up to 24 other seeds; the first whose outcome
+            // is the product's and whose state compares with no difference becomes the model's world. Where none does, the
+            // history ends with a finding that shows the difference met at the step's seed. Each candidate is compared in a
+            // trial that leaves no mark (pairing, findings, excuses, coverage) unless it is taken; the comparison of the step
+            // below is then made once, against the world taken.
+            if (outcomesAgree && _cross && model is not null && step is RaceStep stateRace && p.Error is null && m!.Error is null
+                && p.Outcome is RaceOutcome productOutcome && m.Outcome is RaceOutcome
+                && await TrialCompare(step, p, m, model) is { Count: > 0 } met)
+            {
+                var (found, tries) = await SearchModelRaceState(stateRace, p, productOutcome);
+                report.RaceStatesReplayed++;
+                report.RaceStateSchedulesTried += tries;
+                if (found is null)
+                {
+                    Add(new Finding("race", $"a race state the model did not produce in {tries} schedules", step.Id,
+                        $"the outcomes agree; the state compared after the race at the step's seed differs:{Environment.NewLine}{string.Join(Environment.NewLine, met)}")
+                    {
+                        Product = [.. met.SelectMany(f => f.Product)],
+                        Model = [.. met.SelectMany(f => f.Model)],
+                    });
+                    _cross = false;
+                    _stepCompared = false;
+                    report.CrossStopped ??= $"step {step.Id} (a race state the model did not produce)";
+                    if (options.Trace)
+                    {
+                        await TraceStep(step, p.Outcome, m.Outcome);
+                    }
+
+                    return false;
+                }
+
+                report.RaceStatesSettled++;
+                m = new StepResult(found);
+                if (Compare(Comparisons.Invariants))
+                {
+                    CheckRefusedWithoutHlc(model, step.Id, found);
+                }
+
+                modelCoverage.Clear();
+                modelCoverage.Count("Step Race");
+                CountOutcome(modelCoverage, found);
+                if (options.Trace)
+                {
+                    report.Trace.AppendLine(CultureInfo.InvariantCulture, $"== step {step.Id}: the race's state differed at the step's seed; the model's world replayed, its race run with seeds {string.Join(", ", _modelRaceSeeds[step.Id])} after {tries} schedule(s)");
                 }
             }
 
@@ -864,6 +933,122 @@ public static partial class Oracle
                     await world.DisposeAsync();
                 }
             }
+        }
+
+        /// <summary>
+        /// Round eighteen, part seven: the comparison of the step (the pairing it learns, the outcome, and what every
+        /// instance holds and says) made against <paramref name="world"/> as the model's, in a trial that leaves no lasting
+        /// mark: it pairs into a copy of the pairing, and the findings, excuses, coverage and the state of the comparison
+        /// it touched are put back as they were. Returns the differences it met: the comparison of product and model's
+        /// findings, and a conflict of the pairing as the step's comparison would report one.
+        /// </summary>
+        private async Task<List<Finding>> TrialCompare(Step step, StepResult p, StepResult m, WorldRun world)
+        {
+            var pairing = _pairing;
+            var modelWas = model;
+            var findings = report.Findings.Count;
+            var excused = new Dictionary<string, int>(report.Excused);
+            var coverage = new Coverage();
+            coverage.Add(report.Coverage);
+            var cross = _cross;
+            var stopped = report.CrossStopped;
+            var seen = _conflictsSeen;
+            _pairing = pairing.Copy();
+            model = world;
+            try
+            {
+                await PairExpunge(step, p, m);
+                await PairOutcomes(p, m);
+                await PairObservations();
+                await CompareWorlds(step, p, m);
+                var met = report.Findings.Skip(findings).Where(f => f.Comparison == "product-model").ToList();
+                if (_pairing.ConflictCount > seen)
+                {
+                    met.Add(new Finding("pairing", "an identifier met where it was paired otherwise", step.Id,
+                        string.Join(Environment.NewLine, _pairing.Conflicts.Skip(seen).Take(12))));
+                }
+
+                return met;
+            }
+            finally
+            {
+                report.Findings.RemoveRange(findings, report.Findings.Count - findings);
+                report.Excused.Clear();
+                foreach (var (name, count) in excused)
+                {
+                    report.Excused[name] = count;
+                }
+
+                report.Coverage.Clear();
+                report.Coverage.Add(coverage);
+                _cross = cross;
+                report.CrossStopped = stopped;
+                _conflictsSeen = seen;
+                _pairing = pairing;
+                model = modelWas;
+            }
+        }
+
+        /// <summary>
+        /// Round eighteen, part seven: for a race whose outcomes agreed at the step's seed and whose state differed, the
+        /// model's world replayed to this step and the race run again under each of up to 24 other seeds, every repetition
+        /// under the n-th seed R1 would try for it (<see cref="RaceSeeds"/>, the step's own being the 0th), until one gives
+        /// the product's outcome and a state the trial comparison finds no difference in. That world then replaces the
+        /// model's and its outcome is returned; otherwise null. The second value is the number of schedules tried.
+        /// </summary>
+        private async Task<(RaceOutcome? Outcome, int Tries)> SearchModelRaceState(RaceStep race, StepResult p, RaceOutcome productRace)
+        {
+            var wanted = RaceText(productRace, _pairing.Product);
+            var tries = 0;
+            for (var n = 1; n <= MaxRaceSchedules; n++)
+            {
+                var seeds = Enumerable.Range(0, productRace.Runs.Count).Select(r => RaceSeeds(race, r).ElementAt(n)).ToArray();
+                tries++;
+                WorldRun? world = await ReplayModel();
+                try
+                {
+                    var result = await Race(world, race, seeds);
+                    if (result.Outcome is not RaceOutcome tried)
+                    {
+                        continue;
+                    }
+
+                    var same = RaceText(tried, _pairing.Model) == wanted;
+                    var differences = same ? await TrialCompare(race, p, result, world) : [];
+                    if (options.Trace)
+                    {
+                        var verdict = !same ? "another outcome"
+                            : differences.Count == 0 ? "the product's outcome and state"
+                            : "the product's outcome; the state differs at " + string.Join("; ", differences.Select(f => f.Signature));
+                        report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  model race with seeds {string.Join(", ", seeds)}, schedules {string.Join(" / ", tried.Runs.Select(r => r.Schedule))}: {verdict}");
+                    }
+
+                    if (same && differences.Count == 0)
+                    {
+                        _modelRaceSeeds[race.Id] = seeds;
+                        var replaced = model!;
+                        model = world;
+                        world = null;
+                        await replaced.DisposeAsync();
+                        if (options.Trace)
+                        {
+                            _journalM = TransactionJournal.Attach(model);
+                            await (_journalM?.Settle() ?? Task.CompletedTask);
+                        }
+
+                        return (tried, tries);
+                    }
+                }
+                finally
+                {
+                    if (world is not null)
+                    {
+                        await world.DisposeAsync();
+                    }
+                }
+            }
+
+            return (null, tries);
         }
 
         private string? _modelBeforeRace;
