@@ -971,7 +971,19 @@ narrows when the comparison of a race's state runs, 1089 and 1165 give the same 
   both seeds clean at `e9444ac`; every build I ran them on now reports them, part six's own builds included, and I
   could not find what changed.
 
-<!-- part seven figures follow -->
+**The whole seeded-faults script.** At `cf1cf64` (8635 s): the baseline found nothing (81 histories, 298 s) and
+58 of 59 faults were found by what each names; MA-X4 was found by `n61` at step 98 as before, but as `[race] a race
+state the model did not produce in 24 schedules`: R1's text of the race's runs agreed, the outcome of its second
+operation did not, and the comparison of a race's state took the difference over. `32b695e` restricts that
+comparison to races whose outcomes agree in full (above). At `e7848bf` (code as `32b695e`; 8501 s): the baseline
+finds nothing (81 histories, 298 s) and **all 59 faults are found by what each names**, MA-X4 again as
+`[product-model] outcome differs at second` (history 24, seed 61), K3-K2 by `m64` and D10-D1 by `m65`. At
+`32b695e`, seeds 1089 and 1165 give the lines they gave at `cf1cf64`.
+
+**The checks** at `32b695e`, outside the repository: the whole solution builds with `-warnaserror`, 0 warnings;
+`dotnet format --verify-no-changes` finds nothing; the fuzzing suite passes 195 of 195 (182 s); `Alexandria.Core.Tests`
+passes 182 of 182; the reviewer's mutant fails 13 of the 25 planted tests, the same 13 as at `3a8f055`. No test process
+was left. Every time here was taken under another engineer's load.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
