@@ -46,6 +46,29 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
     }
 
+    /// <summary>
+    /// D-5 (decision 75): after a judging of the buffer, records what each received change that goes on waiting for a dependency was judged to wait for. A change
+    /// this judging did not judge (one judged to wait before, of which nothing it waited for has arrived, received, since) keeps what it was judged to wait for:
+    /// a write of the site's own judges nothing in the buffer, so what the site itself created since does not release it or change what it shows.
+    /// </summary>
+    private void NoteWaitedFor()
+    {
+        var counted = Counted();
+        var joined = counted.ToHashSet();
+        var existing = Recomputation.Existing(counted, Store.BaseRows);
+        var received = Recomputation.Existing(counted.Where(r => !r.Own), Store.BaseRows);
+        foreach (var record in Store.Records.Where(r => !r.Own && r.Disposition is null && !r.Excluded && !r.Deferred && !r.Awaiting && !joined.Contains(r) && !Recomputation.IsUnknown(r, Build)))
+        {
+            if (record.WaitedFor is { } waited && !waited.Any(received.Contains))
+            {
+                continue; // not judged now: nothing it waited for has arrived.
+            }
+
+            var missing = Recomputation.MissingDependencies(record.Envelope, existing);
+            record.WaitedFor = missing.Count == 0 ? null : [.. missing];
+        }
+    }
+
     public OriginStream CurrentStream => new(Site, Store.Incarnation ?? throw new InvalidOperationException("The site has no incarnation yet."));
 
     /// <summary>K-2: the running-time counter: persisted, advances with the awake reading only while the service runs.</summary>
@@ -277,8 +300,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         // D-7 step 2: the skew check (T-4). A deferred change is stored and not applied, does not move the clock,
-        // and does not pass the received cursor's applied watermark.
-        if (BeyondSkew(change.Hlc) || EarlierDeferred(change))
+        // and does not pass the received cursor's applied watermark. T-4 (decision 75, M59): the check reads the change's own physical time and nothing
+        // of its stream; that a later change of a stream never passes while an earlier one is held is a consequence for what an origin writes, not a
+        // second check, so a change claiming a later sequence and an earlier time than one held passes it and goes on to the checks that follow.
+        if (BeyondSkew(change.Hlc))
         {
             record.Deferred = true;
             return new DeliveredChange(reference, change.Type) { Buffered = BufferReason.ClockSkew };
@@ -432,6 +457,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         fromBuffer.AddRange(Scrub(movedOnRelease)); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
+        NoteWaitedFor();
         if (subject is not null && result is null)
         {
             var env = subject.Envelope;
@@ -615,7 +641,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         };
     }
 
-    /// <summary>R-1: the same write arriving again: a register or a record of the row already holds this change's HLC.</summary>
+    /// <summary>
+    /// R-1: the same write arriving again: a register or a record of the row already holds this change's HLC. Every kind of row a change can update is named
+    /// (decision 75, M57); the rows no change updates (revisions, versions, messages, audit events, labels, conversations, chunking configurations, embedding spaces,
+    /// generations) are judged as creations, by their coordinates (D-7).
+    /// </summary>
     private static bool HoldsHlc(RegisterState rows, ChangeEnvelope change)
     {
         var hlc = change.Hlc;
@@ -637,8 +667,12 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "ModelProfileAccess" => rows.ModelProfileAccess.TryGetValue(id, out var access) && access.IsRestricted.Hlc == hlc,
             "LocalCredential" => rows.Credentials.TryGetValue(id, out var c)
                 && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc),
-            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
+            // R-3, R-8: every relation row, the two entries of R-8 included (decision 75, M57: they were missing, and a copy of a write whose HLC their flag held was
+            // recorded as superseded).
+            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" =>
                 rows.Relations.TryGetValue(id, out var x) && (x.Role?.Hlc == hlc || x.Flag?.Hlc == hlc),
+            // R-1: a global setting's register, keyed by its name; its row's identifier is derived from the name (N-2). Missing before M57.
+            "Setting" => rows.Settings.Any(s => RowIds.Derived("Setting", s.Key) == id && s.Value.Hlc == hlc),
             _ => false,
         };
     }

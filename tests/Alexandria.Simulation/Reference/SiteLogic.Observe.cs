@@ -313,7 +313,11 @@ internal sealed partial class SiteLogic
                 r.WaitingSinceAt ?? r.StoredAt, // D-10: the time the bound runs from, the receipt or the start of a wait for a missing dependency.
                 r.WaitingSince ?? r.StoredRunTime)
             {
-                MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
+                // D-7: a change buffered for skew has not reached the dependency check. D-5 (decision 75): one judged to wait shows what it was judged to wait for until
+                // it is next judged, whatever the site's own writes created meanwhile.
+                MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty
+                    : r.WaitedFor is { } waited ? new ValueSet<EntityRef>(waited)
+                    : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))),
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,

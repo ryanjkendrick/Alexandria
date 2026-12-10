@@ -199,12 +199,21 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public ImmutableHashSet<EntityRef> PassedExpunged { get; set; } = [];
 
     /// <summary>
+    /// D-5 (decision 75): the dependencies this received change was missing when it was last judged and went on waiting; null while it has not been judged to
+    /// wait for any. A write of the site's own judges nothing in the buffer: where the site itself creates a row the change waits for, the change goes on
+    /// waiting, and shows as it did, until it is next judged: at the arrival, received, of something it waited for (<see cref="Recomputation.Counted"/>), or
+    /// at the start of an exchange or the override of skew (<see cref="Judged"/>).
+    /// </summary>
+    public ImmutableHashSet<EntityRef>? WaitedFor { get; set; }
+
+    /// <summary>
     /// D-9 (decision 74): the change is judged under <paramref name="build"/>. If that build reads it, the purges that passed it by are forgotten and its form
     /// is that of the whole purge set; a judgement under a build that cannot read it gives it no form, so the whole purge set has passed it by (Scrub adds it).
     /// </summary>
     public void Judged(SiteBuild build)
     {
         JudgedUnder = build;
+        WaitedFor = null;
         if (!Recomputation.IsUnknown(Envelope, build))
         {
             PassedPurged = [];
@@ -242,6 +251,7 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         JudgedUnder = JudgedUnder,
         PassedPurged = PassedPurged,
         PassedExpunged = PassedExpunged,
+        WaitedFor = WaitedFor,
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,

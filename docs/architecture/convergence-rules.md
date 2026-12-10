@@ -760,6 +760,15 @@ the stored form of a buffered change is derived from the purge set each time the
 again, whichever route releases it, and a receiver that reads the change stores it in the form its
 own purge set gives.
 
+What a site does to a change that waits follows the build it runs now, not the build it ran when
+the change arrived or was last judged. Where a site runs an older build than it did, a change that
+waits for a dependency and that the build cannot now read is as one that waits as unknown: a purge
+issued or applied meanwhile neither redacts it nor blanks its quoted text, and a dependency that
+arrives meanwhile leaves it waiting, as unknown from then. A change of build judges nothing by
+itself: what such a change is recorded as waiting for, and what is reported of it, stay as they
+were until it is next judged, under the build the site runs then. It is given its form, and
+applied, when a build that reads it judges it again.
+
 **D-10. A dependency that never arrives is lost history.** A change buffered **for a missing
 dependency** longer than a bound (default 24 hours) is reported with the missing identifiers. One
 report is made for each origin of the waiting changes: it names that origin and holds the changes
@@ -965,7 +974,9 @@ reaches it. A stub row is a replicated row, and travels in a seed as the purge s
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
 revision, version, attachment or project without waiting for X-3, and a conversation under X-8. It
 is named by entity id, never by key, carries a reason and is audited. A reason that is empty or
-blank is none: the expunge, or the request of X-8, is refused as invalid and keeps nothing.
+blank is none: the expunge, or the request of X-8, is refused as invalid and keeps nothing. So is
+an expunge that names no entity: it has nothing to purge, and its audit event would record an
+expunge that was none.
 
 A revision, version or attachment whose page or document is already purged may still be expunged:
 its purge adds it to the purge set and removes nothing (X-6), and carries the stub fields that the

@@ -37,7 +37,9 @@ internal static class Recomputation
     /// <remarks>
     /// D-9 (decision 74): the arrival of what a waiting change waits for judges it, under the build the site runs then (<paramref name="current"/>). A received
     /// change whose dependencies have all arrived and which that build cannot read does not count: it waits as unknown from then, and is added to
-    /// <paramref name="judgedUnknown"/> so that the site records the judgement (<see cref="SiteLogic.JudgeArrived"/>).
+    /// <paramref name="judgedUnknown"/> so that the site records the judgement (<see cref="SiteLogic.JudgeArrived"/>). D-5 (decision 75): a change judged to wait
+    /// (<see cref="ChangeRecord.WaitedFor"/>) is judged again only when something it waited for has arrived, received: a row the site's own write created judges
+    /// nothing, so the change goes on waiting until then or until the next exchange.
     /// </remarks>
     public static List<ChangeRecord> Counted(
         IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current, bool includeScopeHits = false, List<ChangeRecord>? judgedUnknown = null)
@@ -50,6 +52,11 @@ internal static class Recomputation
         var purged = PurgedEntities(waiting.Where(r => r.Envelope.Operation == OperationKind.Purge), baseRows);
         existing.UnionWith(purged);
         var remaining = waiting.Where(r => includeScopeHits || r.Envelope.Operation == OperationKind.Purge || !r.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToList();
+
+        // D-5 (decision 75): what has arrived, received, as against what the site's own writes made. A change judged to wait goes on waiting until something it
+        // waited for arrives this way; a row the site itself created judges nothing.
+        var received = ExistingInRows(baseRows);
+        received.UnionWith(PurgedEntities(waiting.Where(r => !r.Own && r.Envelope.Operation == OperationKind.Purge), baseRows));
         var counted = new List<ChangeRecord>();
         bool progress;
         do
@@ -58,7 +65,7 @@ internal static class Recomputation
             for (var i = 0; i < remaining.Count; i++)
             {
                 var change = remaining[i];
-                if (MissingDependencies(change.Envelope, existing).Count == 0)
+                if (MissingDependencies(change.Envelope, existing).Count == 0 && (change.WaitedFor is not { } waitedFor || waitedFor.Any(received.Contains)))
                 {
                     if (!change.Own && change.Disposition is null && IsUnknown(change.Envelope, current))
                     {
@@ -69,6 +76,11 @@ internal static class Recomputation
 
                     counted.Add(change);
                     existing.UnionWith(Creates(change.Envelope));
+                    if (!change.Own)
+                    {
+                        received.UnionWith(Creates(change.Envelope));
+                    }
+
                     remaining.RemoveAt(i--);
                     progress = true;
                 }
@@ -76,6 +88,23 @@ internal static class Recomputation
         }
         while (progress);
         return counted;
+    }
+
+    /// <summary>
+    /// D-1, D-2: the entities that exist for <paramref name="counted"/>: the rows a seed delivered, the purged entities and every row a change of
+    /// <paramref name="counted"/> created, as <see cref="Counted"/> reckons them.
+    /// </summary>
+    public static HashSet<EntityRef> Existing(IEnumerable<ChangeRecord> counted, RegisterState? baseRows)
+    {
+        var list = counted.ToList();
+        var existing = ExistingInRows(baseRows);
+        existing.UnionWith(PurgedEntities(list.Where(r => r.Envelope.Operation == OperationKind.Purge), baseRows));
+        foreach (var record in list)
+        {
+            existing.UnionWith(Creates(record.Envelope));
+        }
+
+        return existing;
     }
 
     /// <summary>X-1: the entities in the purge set: the purges that count, and the rows a seed delivered.</summary>
@@ -261,6 +290,7 @@ internal static class Recomputation
         var auditEvents = Copy<AuditEventView>(baseRows?.AuditEvents);
         var sites = new SiteRows(baseRows);
         var originHlc = new Dictionary<EntityRef, Hlc>();
+        var provisional = new HashSet<EntityRef>(); // N-3: relation rows a later write placed before any creation of them was joined (JoinRelation).
         var settings = baseRows is null ? [] : new Dictionary<string, Register<string>>(baseRows.Settings);
         var configurations = Copy<ChunkingConfigurationView>(baseRows?.ChunkingConfigurations);
         var spaces = Copy<EmbeddingSpaceView>(baseRows?.EmbeddingSpaces);
@@ -435,7 +465,7 @@ internal static class Recomputation
                 case ("LocalGroupMembership", "SetMember"):
                 case ("LabelAssignment", "SetMember"):
                 case ("RoleAssignment", "SetMember"):
-                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc);
+                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc, provisional);
                     break;
                 case ("Principal", "Create"):
                     var created = new PrincipalView(
@@ -862,7 +892,7 @@ internal static class Recomputation
             : [];
 
     /// <summary>R-3, N-2, R-8: one row per relation; its register holds the value with the highest HLC; its coordinates are the lowest site's creation.</summary>
-    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<EntityRef, Hlc> originHlc)
+    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<EntityRef, Hlc> originHlc, HashSet<EntityRef> provisional)
     {
         var hlc = change.Hlc;
         var creates = Payload.Flag(body, "Created");
@@ -873,14 +903,33 @@ internal static class Recomputation
             Role = Payload.Has(body, "Role") ? new Register<ProjectRole>(ProjectRole.None, default) : null,
             Flag = Payload.Has(body, "Flag") ? new Register<bool>(false, default) : null,
         };
+
+        // D-7, N-3 (decision 75, found with M58): only a creation sets or contests the row's coordinates. Changes are joined in HLC order, so a later write can be
+        // joined before the creation it follows where that creation has the higher HLC (the site's own creation of a row a received update waited for); its
+        // coordinates hold the row's place only until a creation is joined, which takes them whatever its site.
         if (held is not null && creates)
         {
-            view = view with { Origin = Contest(originHlc, change.Entity, view.Origin, change.Coordinates, hlc) };
+            if (provisional.Remove(change.Entity))
+            {
+                view = view with { Origin = change.Coordinates };
+                originHlc[change.Entity] = hlc;
+            }
+            else
+            {
+                view = view with { Origin = Contest(originHlc, change.Entity, view.Origin, change.Coordinates, hlc) };
+            }
         }
 
         if (held is null)
         {
-            originHlc[change.Entity] = hlc;
+            if (creates)
+            {
+                originHlc[change.Entity] = hlc;
+            }
+            else
+            {
+                provisional.Add(change.Entity);
+            }
         }
 
         if (Payload.Has(body, "Role"))
