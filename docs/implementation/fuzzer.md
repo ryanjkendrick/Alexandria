@@ -863,7 +863,8 @@ reviewer's mutant, 11 of the 23 planted tests fail, as before.
 
 ### Round eighteen, part seven
 
-Decision 76 ruled seeds 1089, 1091 and 1097 of the long run. Two were for the model (M64: the re-projection a build
+Decision 76 (open as pull request 105, not merged when this was written) ruled seeds 1089, 1091 and 1097 of the
+long run. Two were for the model (M64: the re-projection a build
 of another rule version carries is a transaction the site commits and stores the running-time counter, K-2 and P-9;
 M65: a message naming as its question a message of another conversation is refused as invalid, D-1). The third,
 1089, was for the fuzzer: the comparison of a race. Every timing here was taken while another engineer's suites
@@ -884,7 +885,10 @@ pairing. Each candidate, and the step's own seed, is compared in a trial that pa
 were, so a candidate not taken leaves no mark. The summary counts these races apart from R1's ("k of n race
 state(s) settled by another schedule of the model (m schedules)"). R1 itself is unchanged: where the outcomes
 differ, it still takes the first schedule that gives the product's outcome, and a state difference after it is a
-finding of the comparison of product and model as before.
+finding of the comparison of product and model as before. Where R1's text of the runs agrees but the comparison of
+the outcome itself differs (the outcome of one operation in the race), the outcomes do not agree, nothing is
+searched, and the step's comparison reports it (`32b695e`; the first version took these over, and the whole
+seeded-faults script showed it, below).
 
 Two planted tests sit beside the oracle's others. A race of a revision at B against an expunge at A, whose outcomes
 do not depend on the schedule; the model's pages are hidden in its state once a race has run in its world under
@@ -893,6 +897,79 @@ settled by the first other schedule and the history is clean and compared to its
 is reported by the new finding, after 24 schedules. With the reviewer's mutant (the comparison of lines returns
 nothing), **13 of the 25 planted tests fail**: the eleven of before and both new ones (the trial finds no
 difference, so nothing is searched and nothing reported).
+
+**Seed 1089** with the comparison (at `3a8f055`, before the model's fixes). The reduction (12 steps) and the whole seed
+(141 steps) are both clean and compared to their end: one race state settled by another schedule of the model, the
+fifth tried (seeds 12484112295958684125 and 18263469283141733790 for the two repetitions). The product's run
+strings are `F S S S S S F S F F F F` and `F S S S S`; the model's at the step's seed `F S S S S S F F F` and
+`F S S S`, and in the schedule taken `S F S S S F F F S` and `F S S S`. With it, A#2 records 5 as the head B#2
+reported for its own stream in both worlds (the product's 5, where the model's step's seed gave 6), and every
+outcome is the product's. So a schedule of the model gives the product's record, as the lead's reading of the
+trace expected: a responder may report its heads between the expunge's last purge and its audit event. Nothing else
+ends differently: the fixture in two lanes gives the same result for each of its 78 items, coverage included,
+before (`3180b16`) and after (`3a8f055`); the extended seeds 22 and 198 are clean with no race replayed for state;
+and of seeds 1000 to 1119 only 1089 meets the new comparison (seeds 1044, 1046, 1056 and 1104 meet R1, as before).
+Of those 120, 116 are clean; 1091 and 1097 fail as decision 76 expected before the model's fixes, and 1073 and 1085
+fail in both worlds alike, as they do on the build before the comparison and on part six's builds (below).
+The fixture took 262.0 s before and 185.9 s after, one run each under a load that changed between them: the two
+figures judge nothing.
+
+**The model's fixes** M64 and M65 (`3b370fd`, merged at `cf1cf64`). Replayed with every comparison at the merge:
+`red-1097`, `red2-1091` and `red-1089`, the whole seeds 1091, 1097 and 1089, and the 64 histories part six replayed:
+**all 70 clean and compared to their end** (1134 s in all; 1089 and its reduction each with one race state settled,
+five schedules).
+
+| History | Fix | Shape | What it asserts |
+|---------|-----|-------|-----------------|
+| `m64` | M64 | seed 1097 reduced (7 steps) | A#2's running time after the restore: `running time 91.00:00:10` |
+| `m65` | M65 | seed 1091 reduced (15 steps) | B#2's message answering another conversation's message: `refused Invalid, nothing logged` |
+| `race-1089` | the comparison of a race's state | seed 1089 reduced (12 steps) | after the race, the heads A#2 records B reported: `heads reported 2, 5, 5, 10` |
+
+`race-1089` holds the comparison steady: both implementations are deterministic for a history, so the product's
+schedule at the race's seed and the model's search give the same result each run; without the comparison of a race's
+state the history fails at its race. It has no seeded fault: what it holds is the oracle's, not a rule of `src`
+(the planted tests hold the comparison against a mutant of the oracle).
+
+| Fault | Rule | Found by |
+|-------|------|----------|
+| K3-K2-the-reprojection-stores-no-running-time | K-2, P-9 (M64) | `m64` (`m65` and `race-1089` do not) |
+| D10-D1-a-reply-to-another-conversations-message-accepted | D-1 (M65) | `m65` (`m64` and `race-1089` do not) |
+
+**Long-run seeds** at `cf1cf64` (the long run's weights, survey mode, every comparison, nothing excused): **1060 to
+1179, 116 of 120 clean, 118 compared to their end** (2811 s). 1089 and 1165 each settle one race state with another
+schedule of the model (5 and 11 schedules); 1104, 1124 and 1157 meet R1 as before. At `32b695e` (below), which only
+narrows when the comparison of a race's state runs, 1089 and 1165 give the same lines. Four fail; each was reduced
+(at `cf1cf64`) and the two of product against model traced; nothing is ruled, nothing proposed.
+
+- **1148** (31 steps after reduction; the difference is shown at the history's last step, where `Removals` is
+  compared). B#1, an instance left retired and self-fenced by B's restore beside, holds A#2's creation of page g78
+  and its revision buffered for the project. A expunges g78; at a settle B#1 receives the message that draws on r78
+  and then the purge: in both worlds the purge applies and releases the creation and the revision as `NoOpPurged`.
+  **The model records a removal of the revision's row** at B#1 (`Purge` of the page, table `Revision`, the
+  revision's row only, not the page's); **the product records none** there: B#1 never applied the creation of g78
+  or of r78, which left the buffer only as `NoOpPurged`. The model writes such a record in `RecordStubRowRemovals`
+  (X-6, X-5, K-3, decision 55: "a stub row held before a transaction and gone after it, because the purge of the
+  entity it belongs to applied, is a removal recorded under that purge"; and "the record of removals names rows the
+  instance held") and in the recomputation of the purge set (`Recomputation.cs`); I did not trace which of the two
+  wrote it, nor how the model's B#1 came to count a row of r78 as held. The product's reading rests on the same
+  words: the instance held no row of r78.
+- **1161** (61 steps after reduction; at the last step, `Removals` at A). Both worlds record the same removals; the
+  two chunk removals of the purge of revision #58 are listed in opposite orders (the product first lists the chunk
+  removed once already as derived rows, the model the other). A chunk's identifier is each implementation's and
+  unpaired, so the oracle names chunks by first appearance and compares the record by place. The contract says of
+  the record "every removal of a replicated row at the site so far, with its cause (K-3)", and fixes no order among
+  the removals of one transaction.
+- **1073** (6 steps) and **1085** (6 steps) fail in **both worlds alike** (no difference between product and model):
+  the comparison of sites and the invariants at rest. In 1073, A restarts after two hours' downtime and writes; B's
+  wall clock jumps 90 s forward, so B is read-only for the jump; the convergence point sets A's clock back to B's,
+  A's changes reach B deferred for skew, and the acceptance of the skew at B is refused (`ReadOnly/ClockJumped`):
+  the convergence point has no step that ends a jump's read-only state, and the invariant expects the override to
+  run at every instance not fenced. In 1085 (B backed up and restored, B stopped, A backed up and restored
+  rejoining, then the convergence point), both worlds report "A#2 left Replaying" after settling; I did not trace
+  why the convergence point leaves it so. Both look like the instrument's matter, not a difference of the two
+  implementations. Part six recorded
+  both seeds clean at `e9444ac`; every build I ran them on now reports them, part six's own builds included, and I
+  could not find what changed.
 
 <!-- part seven figures follow -->
 
