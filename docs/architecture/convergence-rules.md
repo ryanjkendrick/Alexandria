@@ -588,7 +588,9 @@ what a relation row relates: it lists only what it newly names, a requested pare
 move names or a default profile. A later write to a relation row is such an update (D-7). Waiting
 is for received changes. A local write that names an entity the site does not hold
 is refused as invalid, a model profile that names an embedding space the site does not hold among
-them. An entity in the purge set is not one the site does not hold: a message's prompt sources and
+them. So is a message that names, as the message it answers, a message of another conversation: an
+answer is of its question's conversation, and history is built within one (data model). An entity
+in the purge set is not one the site does not hold: a message's prompt sources and
 citations, and the page or document one belongs to, may be purged, and the message is then stored as
 X-5 and X-7 say; one the site never held and has not purged is refused like any other. An audit
 event may name any entity (X-9), and the generation a citation names is not checked: it is derived
@@ -1299,7 +1301,8 @@ K-3, G-6), the minimum age must have passed on both of these:
   clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
   stores the counter at that reading, so a backup never holds a reading that its restored site has
   yet to reach. The counter is stored with every transaction the site commits, the site-local ones
-  included (recording a peer's report when a pull is served is one), and when its service stops, and
+  included (recording a peer's report when a pull is served is one, and the re-projection step a
+  build carries another, P-9), and when its service stops, and
   a backup holds it as last stored: time a site ran without committing anything before a backup is
   not counted after a restore, which delays removals and hastens none. A job that runs to its end
   commits, whether it found anything to do or nothing, and so does each step of an exchange that
