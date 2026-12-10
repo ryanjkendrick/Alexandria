@@ -1,0 +1,19 @@
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -356,14 +356,14 @@ internal static class LostHistory
+         foreach (var stub in await reader.Stubs(cancellationToken))
+         {
+             var change = stub.ToEnvelope();
+-            if (!UnaccountedStub(change, purged) || !Past(stub.StoredRunTime))
++            if (!Past(stub.StoredRunTime))
+             {
+                 continue;
+             }
+ 
+             var scope = change.PurgeScope.Entities;
+             var key = new ChangeKey(stub.Id, stub.Coordinates, stub.Hlc);
+-            if (!WithWaitingPurge(alerts, waitingPurges, scope.Select(e => e.Id), key))
++            if (!WithWaitingPurge(alerts, waitingPurges, scope.Select(e => e.Id), key) && UnaccountedStub(change, purged))
+             {
+                 stubs.Add(stub.OriginSite, scope, [key]);
+             }

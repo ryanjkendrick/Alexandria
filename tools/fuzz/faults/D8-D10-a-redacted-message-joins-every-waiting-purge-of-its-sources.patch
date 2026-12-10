@@ -1,0 +1,17 @@
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -397,7 +397,13 @@ internal static class LostHistory
+             var accountable = message.PromptSources.SelectMany(s => new[] { s.Source.Id, s.Root.Id }).Distinct();
+             var sources = message.PromptSources.Select(s => s.Source).Distinct().ToList();
+             var key = row is null ? (ChangeKey?)null : new ChangeKey(row.Id, row.Coordinates, row.Hlc);
+-            if (!WithWaitingPurge(alerts, waitingPurges, accountable, key, message.Entity))
++            var joined = false;
++            foreach (var purge in waitingPurges.Where(p => accountable.Contains(p.Entity)))
++            {
++                joined |= WithWaitingPurge(alerts, [purge], [purge.Entity], key, message.Entity);
++            }
++
++            if (!joined)
+             {
+                 redactions.Add(message.OriginSite, [message.Entity, .. sources], key is { } change ? [change] : []);
+             }

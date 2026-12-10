@@ -1118,6 +1118,122 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConvergeStep(103),
             new ForgeStep(105, "B#1", "c40.0", "Extra"),
         ])),
+
+        // Decision 75 (M60; the policy shape, B the lower site): B#2's update of a project's model policy waits at A for the row,
+        // which A then creates itself at a later HLC; released, the update loses every register to the creation and is superseded
+        // (D-7, N-3): it holds no place of the row's.
+        ("m60", new History(1UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new SetProjectPolicyStep(4, "B", "p2", true, null),
+            new TakeBackupStep(5, "B", "b5"),
+            new RestoreBackupStep(6, "b5", true, false, true, false, null),
+            new SetProjectPolicyStep(7, "B", "p2", false, null),
+            new PullStep(8, "A", "B", "InOrder", ["c7.0"], 0, 0, null, false, null),
+            new SetProjectPolicyStep(9, "A", "p2", false, null),
+            new CreateLabelStep(10, "A", "l10", "local 10"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // Decision 75 (M61; the lead's variant of the 1031 shape): B#2's purge of its own revision is applied at B#1 before B#1's
+        // clock steps back, so only A's purge of the page waits for skew; the stub of the revision, accounted for by the purge set,
+        // joins no report (D-10).
+        ("m61", new History(1031UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new AddRevisionStep(6, "B", "r6", "g2", "r2", [], true, "rev 6"),
+            new ExpungeStep(7, "B", ["r6"]),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(10, null, "Elapse", 120, false, 0),
+            new ExpungeStep(11, "A", ["g2"]),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62; seed 1031's shape): a stub beside two purges deferred for skew, of different origins, each naming an
+        // entity of its scope: reported once, with the first of them in D-5's order (D-10).
+        ("m62-stub", new History(1031UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new AddRevisionStep(6, "B", "r6", "g2", "r2", [], true, "rev 6"),
+            new ClockChangeStep(7, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(8, null, "Elapse", 120, false, 0),
+            new ExpungeStep(9, "B", ["r6"]),
+            new ExpungeStep(10, "A", ["g2"]),
+            new SettleStep(11, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62): a stub beside a purge buffered as unknown (A's, under a removal version B#1 does not read) and one
+        // deferred for skew (B#2's), A the lower site: reported once, with the first, the unknown one (D-10).
+        ("m62-kinds", new History(1031UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new AddRevisionStep(6, "B", "r6", "g2", "r2", [], true, "rev 6"),
+            new SetBuildStep(7, "A", "Removal:Page:2"),
+            new ExpungeStep(8, "A", ["g2"]),
+            new ClockChangeStep(9, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(10, null, "Elapse", 120, false, 0),
+            new ExpungeStep(11, "B", ["r6"]),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62): a message held redacted (X-7) beside two purges deferred for skew, of different origins, each naming
+        // the page its prompt source belongs to: reported once, with the first (D-10).
+        ("m62-message", new History(1031UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new CreateConversationStep(6, "B", "c6", ConversationKind.Documents, null),
+            new AddMessageStep(7, "B", "x7", "c6", MessageRole.Assistant, "cites 7", ["r2|g2"], [], null, null),
+            new ClockChangeStep(8, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(9, null, "Elapse", 120, false, 0),
+            new ExpungeStep(10, "B", ["g2"]),
+            new ExpungeStep(11, "A", ["g2"]),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62): a change waiting for a dependency beside a purge buffered as unknown and one deferred for skew, both
+        // naming what it waits for: reported only beside the unknown purge, in the alert of its own (D-10).
+        ("m62-waiting", new History(1031UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, true, null),
+            new CreatePageStep(5, "A", "g5", "r5", "p1", null, "shape 5"),
+            new PullStep(6, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new AddRevisionStep(7, "B", "r7", "g5", "r5", [], true, "rev 7"),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(9, "B#1", "A", "InOrder", ["c7.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Removal:Page:2"),
+            new ExpungeStep(11, "A", ["g5"]),
+            new ClockChangeStep(12, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(13, null, "Elapse", 120, false, 0),
+            new ExpungeStep(14, "B", ["g5"]),
+            new SettleStep(15, 20),
+            new ClockChangeStep(16, null, "Elapse", 90000, false, 0),
+        ])),
     ];
 
     /// <summary>
@@ -1377,6 +1493,19 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         {
             Facts = [(105, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.Alerts("B#1")),
                 "pull Completed: PageRevision.Purge buffered MissingDependencies; alerts ClockSkewDeferred of 1, ClockSkewDeferred of 1, SelfFenced of 0")],
+        },
+        ["m60"] = new(11, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Outcome("A"),
+                "pull Completed: AuditEvent.Create Applied, ProjectModelPolicy.Create Applied, AuditEvent.Create Applied; from the buffer ProjectModelPolicy.Update Superseded")],
+        },
+        ["m61"] = new(13, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts ClockSkewDeferred of 2, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-stub"] = new(12, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts ClockSkewDeferred of 2, ClockSkewDeferred of 3, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-kinds"] = new(13, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts BufferedUnknown of 2, ClockSkewDeferred of 2, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-message"] = new(13, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts ClockSkewDeferred of 2, ClockSkewDeferred of 3, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-waiting"] = new(16, 0)
+        {
+            Facts = [(16, Fuzzing.Facts.Alerts("B#1"), "alerts BufferedUnknown of 3, ClockSkewDeferred of 2, SelfFenced of 0, WaitingForUnknownPurge of 2, WallClockParted of 0")],
         },
         ["floors18-derived"] = new(21, 0)
         {

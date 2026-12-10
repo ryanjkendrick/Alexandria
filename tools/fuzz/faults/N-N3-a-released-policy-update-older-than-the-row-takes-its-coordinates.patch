@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Apply/AssistantRules.cs
++++ b/src/Alexandria.Replication/Apply/AssistantRules.cs
+@@ -127,7 +127,7 @@ internal static class AssistantRules
+     private static Task<ChangeDisposition> UpdateProjectPolicy(IRuleContext context, ChangeEnvelope change)
+     {
+         var p = Payload<ProjectModelPolicyUpdatePayload>(change);
+-        return RowRules.Update<ProjectModelPolicyRow>(context, change.EntityId, change, held => MergePolicy(held, change.Hlc, p));
++        return RowRules.Update<ProjectModelPolicyRow>(context, change.EntityId, change, held => MergePolicy(change.Hlc < held.OriginHlc ? held with { Origin = change.Coordinates, OriginHlc = change.Hlc } : held, change.Hlc, p));
+     }
+ 
+     private static (ProjectModelPolicyRow, bool) MergePolicy(ProjectModelPolicyRow held, Hlc hlc, ProjectModelPolicyUpdatePayload p)
