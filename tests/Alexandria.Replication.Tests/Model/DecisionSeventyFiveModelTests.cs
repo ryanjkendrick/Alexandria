@@ -355,6 +355,96 @@ public sealed class DecisionSeventyFiveModelTests
         Assert.Contains(beside.Changes, c => c.Id == byA.Changes[0].Id);
     }
 
+    // ---- M63: D-7, the row of decision 75 (decision 75, second part) -----------------------------------------------------------------------------
+
+    // "An update released from the buffer whose HLC comes before that of the row's creation alters nothing and is recorded as superseded (D-7)" (decision 75), whatever the
+    // kind of row. B creates a row that a site can create for itself (N-2: a directory principal; a row keyed by what it belongs to: a principal's credential, a profile's
+    // access row, a global setting) and then updates it; A is given the update (a copy at other coordinates) before it holds the row, and it waits. A then creates the same
+    // row itself; the next exchange, a handshake, judges the update, whose HLC comes before that of every field A's creation wrote: it is superseded, and the row keeps A's
+    // values. For a directory principal the model looked the row up when it joined the update, first in HLC order, found none and threw. The other three kinds passed before
+    // the change; they are kept here as the rest of the list the sweep of M63 went through.
+    [RuleTheory("D-7", "N-2", "N-3", "D-5")]
+    [InlineData("Principal", "B")]
+    [InlineData("Principal", "A")]
+    [InlineData("LocalCredential", "B")]
+    [InlineData("LocalCredential", "A")]
+    [InlineData("ModelProfileAccess", "B")]
+    [InlineData("ModelProfileAccess", "A")]
+    [InlineData("Setting", "B")]
+    [InlineData("Setting", "A")]
+    public async Task M63_an_update_older_than_the_row_the_site_created_is_superseded_whatever_the_kind_of_row(string kind, string lowerSite)
+    {
+        await using var w = await ModelWorld(lowerSite);
+        var profile = (await w.ActAssertCommitted(new CreateModelProfile(w.A, w.Admin, new ModelProfileSpec("Chat", ModelRole.Chat, ModelBackend.Builtin, "chat")))).Value;
+        var user = (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, new PrincipalSpec.LocalUser("user")))).Value;
+        var first = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 200, 400, 20)))).Value;
+        var second = (await w.ActAssertCommitted(new CreateChunkingConfiguration(w.A, w.Admin, new ChunkingSettings("words", 300, 500, 30)))).Value;
+        await w.Settle();
+        var directory = new PrincipalSpec.DirectoryUser("idp", "realm", "m63", "at B");
+        var key = SettingKeys.ActiveChunkingConfigurationId;
+
+        // B creates the row and then updates it.
+        var (entityKind, created) = kind switch
+        {
+            "Principal" => (EntityKind.Principal, (await w.ActAssertCommitted(new CreatePrincipal(w.B, w.Admin, directory))).Changes),
+            "LocalCredential" => (EntityKind.LocalCredential, (await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, user))).Changes),
+            "ModelProfileAccess" => (EntityKind.ModelProfileAccess, (await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ModelProfileAccess(profile, true)))).Changes),
+            "Setting" => (EntityKind.Setting, (await w.ActAssertCommitted(new SetGlobalSetting(w.B, w.Admin, key, Text(first)))).Changes),
+            _ => throw new ArgumentOutOfRangeException(nameof(kind), kind, null),
+        };
+        var principal = kind == "Principal" ? (await w.Log(w.B)).Changes.Single(c => c.Envelope.EntityType == EntityKind.Principal && created.Any(o => o.Id == c.Envelope.Id)).Envelope.Entity : user;
+        var updated = kind switch
+        {
+            "Principal" => await w.ActAssertCommitted(new UpdatePrincipal(w.B, w.Admin, principal) { DisplayName = "renamed at B" }),
+            "LocalCredential" => await w.ActAssertCommitted(new SetCredential(w.B, w.Admin, user) { IsEnabled = false }),
+            "ModelProfileAccess" => await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ModelProfileAccess(profile, false))),
+            _ => await w.ActAssertCommitted(new SetGlobalSetting(w.B, w.Admin, key, Text(second))),
+        };
+        var update = (await w.Log(w.B)).Changes.Last(c => c.Envelope.EntityType == entityKind && updated.Changes.Any(o => o.Id == c.Envelope.Id));
+        AssertSetup(update.Envelope.Operation == OperationKind.Update, "B's second write to be an update");
+
+        // A is given the update before the row, and then creates the row itself.
+        var copy = Assert.Single((await w.DeliverForged(w.A, update.Ref, new Forgery.OtherCoordinates())).Delivered);
+        copy.AssertBuffered(BufferReason.MissingDependencies, "B's update at A, before the row");
+        var createdAtA = kind switch
+        {
+            "Principal" => (await w.ActAssertCommitted(new CreatePrincipal(w.A, w.Admin, directory with { DisplayName = "at A" }))).Changes,
+            "LocalCredential" => (await w.ActAssertCommitted(new SetCredential(w.A, w.Admin, user))).Changes,
+            "ModelProfileAccess" => (await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ModelProfileAccess(profile, true)))).Changes,
+            _ => (await w.ActAssertCommitted(new SetGlobalSetting(w.A, w.Admin, key, Text(first)))).Changes,
+        };
+        var creation = (await w.Log(w.A)).Changes.Single(c => c.Envelope.EntityType == entityKind && createdAtA.Any(o => o.Id == c.Envelope.Id)).Envelope;
+        AssertSetup(creation.Operation == OperationKind.Create && creation.EntityId == update.Envelope.EntityId && creation.Hlc > copy.Change.Hlc, "A's own creation of the row, after the update");
+        var before = await w.Registers(w.A);
+
+        await w.Handshake(w.A, w.B);
+
+        Assert.Equal(DispositionKind.Superseded, (await w.Disposition(w.A, copy.Change))?.Kind);
+        var after = await w.Registers(w.A);
+        switch (kind)
+        {
+            case "Principal":
+                Assert.Equal(before.Principals[principal.Id], after.Principals[principal.Id]);
+                Assert.Equal(creation.Coordinates, after.Principals[principal.Id].Origin);
+                Assert.Equal("at A", after.Principals[principal.Id].DisplayName.Value);
+                break;
+            case "LocalCredential":
+                Assert.Equal(before.Credentials[user.Id], after.Credentials[user.Id]);
+                Assert.True(after.Credentials[user.Id].IsEnabled.Value);
+                break;
+            case "ModelProfileAccess":
+                Assert.Equal(before.ModelProfileAccess[profile.Id], after.ModelProfileAccess[profile.Id]);
+                Assert.True(after.ModelProfileAccess[profile.Id].IsRestricted.Value);
+                break;
+            default:
+                Assert.Equal(before.Settings[key], after.Settings[key]);
+                Assert.Equal(Text(first), after.Settings[key].Value);
+                break;
+        }
+
+        static string Text(EntityRef configuration) => configuration.Id.Value.ToString("D");
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>B is backed up and restored beside its first instance, which goes on running degraded: the new instance, B#2.</summary>

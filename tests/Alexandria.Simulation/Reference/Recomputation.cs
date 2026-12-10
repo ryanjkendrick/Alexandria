@@ -291,6 +291,7 @@ internal static class Recomputation
         var sites = new SiteRows(baseRows);
         var originHlc = new Dictionary<EntityRef, Hlc>();
         var provisional = new HashSet<EntityRef>(); // N-3: relation and policy rows a later write placed before any creation of them was joined (JoinRelation, M60).
+        var earlyPrincipals = new Dictionary<EntityId, (Register<string> DisplayName, Register<bool> IsDisabled)>(); // the same for a directory principal (M63).
         var settings = baseRows is null ? [] : new Dictionary<string, Register<string>>(baseRows.Settings);
         var configurations = Copy<ChunkingConfigurationView>(baseRows?.ChunkingConfigurations);
         var spaces = Copy<EmbeddingSpaceView>(baseRows?.EmbeddingSpaces);
@@ -475,14 +476,27 @@ internal static class Recomputation
                         new(Payload.Str(body, "DisplayName"), hlc),
                         new(false, hlc));
                     var hadPrincipal = principals.TryGetValue(id, out var oldPrincipal);
-                    principals[id] = hadPrincipal
-                        ? oldPrincipal! with
+                    if (!hadPrincipal && earlyPrincipals.Remove(id, out var early))
+                    {
+                        // D-7, N-3 (M63): the registers updates joined before any creation of the row wrote; the creation takes the coordinates whatever its site.
+                        principals[id] = created with
                         {
-                            Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
-                            DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
-                            IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
-                        }
-                        : created;
+                            DisplayName = Put(early.DisplayName, created.DisplayName.Value, hlc),
+                            IsDisabled = Put(early.IsDisabled, false, hlc),
+                        };
+                    }
+                    else
+                    {
+                        principals[id] = hadPrincipal
+                            ? oldPrincipal! with
+                            {
+                                Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
+                                DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
+                                IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
+                            }
+                            : created;
+                    }
+
                     if (!hadPrincipal)
                     {
                         originHlc[change.Entity] = hlc;
@@ -490,13 +504,39 @@ internal static class Recomputation
 
                     break;
                 case ("Principal", "Update"):
-                    var principal = principals[id];
-                    principals[id] = principal with
                     {
-                        DisplayName = Payload.Has(body, "DisplayName") ? Put(principal.DisplayName, Payload.Str(body, "DisplayName"), hlc) : principal.DisplayName,
-                        IsDisabled = Payload.Has(body, "IsDisabled") ? Put(principal.IsDisabled, Payload.Flag(body, "IsDisabled"), hlc) : principal.IsDisabled,
-                    };
-                    break;
+                        // D-7, N-3 (decision 75, M63): changes are joined in HLC order, so an update can be joined before the creation it follows where that creation
+                        // has the higher HLC: the site's own creation of a directory principal (a derived identifier, N-2) that a received update waited for. Its
+                        // registers are held aside until a creation of the row is joined, which writes its own at its HLC (R-1); no row shows without a creation.
+                        var hasRow = principals.TryGetValue(id, out var principal);
+                        Register<string> displayName;
+                        Register<bool> isDisabled;
+                        if (hasRow)
+                        {
+                            (displayName, isDisabled) = (principal!.DisplayName, principal.IsDisabled);
+                        }
+                        else if (!earlyPrincipals.TryGetValue(id, out var waitingRegisters))
+                        {
+                            (displayName, isDisabled) = (new Register<string>(string.Empty, default), new Register<bool>(false, default));
+                        }
+                        else
+                        {
+                            (displayName, isDisabled) = waitingRegisters;
+                        }
+
+                        displayName = Payload.Has(body, "DisplayName") ? Put(displayName, Payload.Str(body, "DisplayName"), hlc) : displayName;
+                        isDisabled = Payload.Has(body, "IsDisabled") ? Put(isDisabled, Payload.Flag(body, "IsDisabled"), hlc) : isDisabled;
+                        if (hasRow)
+                        {
+                            principals[id] = principal! with { DisplayName = displayName, IsDisabled = isDisabled };
+                        }
+                        else
+                        {
+                            earlyPrincipals[id] = (displayName, isDisabled);
+                        }
+
+                        break;
+                    }
                 case ("LocalCredential", "Create"):
                 case ("LocalCredential", "Update"):
                     // R-2, N-2: one row per principal, however many sites created it; each field its own register.
