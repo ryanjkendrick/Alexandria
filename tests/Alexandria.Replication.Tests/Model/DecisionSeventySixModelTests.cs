@@ -92,6 +92,53 @@ public sealed class DecisionSeventySixModelTests
         Assert.Equal(question, held.InReplyTo);
     }
 
+    // ---- M66: X-5, X-6, the contract on Removals (round eighteen, part seven) ---------------------------------------------------------------------
+
+    // "A record of removals names rows the instance held" (the contract), and X-5: a change in the buffer that has a purged entity in its scope becomes a stub and leaves
+    // the buffer, recorded as a no-op for a purged entity; that stub is the change's payload in the log, not a row. B is restored beside its first instance, and B#2
+    // creates a project, which A takes. A writes a page with its first revision; B#1 is given them by a pull from A, without the project, and both wait for it. A
+    // expunges the page, and B#1 takes the purge: the two waiting changes are released as no-ops for a purged entity. B#1 never held a row of the page or of the
+    // revision, stub or whole, and records no removal. The model recorded the revision's row as removed under the page's purge.
+    [RuleFact("X-5", "X-6", "K-3")]
+    public async Task M66_a_page_and_revision_that_only_waited_in_the_buffer_leave_no_removal_when_the_page_is_purged()
+    {
+        await using var w = await ModelWorld();
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        AssertSetup(b2 != w.B, "B#2 beside B#1");
+        var project = (await w.ActAssertCommitted(new CreateProject(b2, w.Admin, "ops", "ops"))).Value;
+        await w.Pull(w.A, b2);
+        var created = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "m66"))).Value;
+        var revision = (await w.Log(w.A)).Changes.Single(c => c.Envelope.EntityType == EntityKind.PageRevision && c.Envelope.EntityId == created.Revision.Id).Ref;
+        var waiting = await w.PullInOrder(w.B, w.A, revision);
+        waiting.Got(revision).AssertBuffered(BufferReason.MissingDependencies, "the page's first revision at B#1, before the project");
+        AssertSetup(!(await w.Registers(w.B)).Projects.ContainsKey(project.Id), "B#1 to hold no project");
+        var purge = (await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(created.Page), "removed"))).Changes[0];
+
+        await w.PullInOrder(w.B, w.A, purge);
+
+        AssertSetup((await w.Disposition(w.B, revision))?.Kind == DispositionKind.NoOpPurged, "the revision released as a no-op for a purged entity");
+        Assert.Empty(await w.Removals(w.B));
+    }
+
+    // The control: a revision the instance did apply leaves a row, and the purge of its page removes it: A writes a page with its first revision, which B takes, and A
+    // expunges the page; B records the page's row and the revision's row as removed under the page's purge.
+    [RuleFact("X-5", "X-6", "K-3")]
+    public async Task M66_a_page_and_revision_that_were_applied_are_recorded_as_removed_when_the_page_is_purged()
+    {
+        await using var w = await ModelWorld();
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        AssertSetup((await w.Registers(w.B)).Revisions.ContainsKey(revision.Id), "B to hold the revision");
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"));
+
+        await w.Settle();
+
+        var removals = await w.Removals(w.B);
+        Assert.Contains(removals, r => r.Row == revision && r.PurgedEntity == page && r.Cause == RemovalKind.Purge);
+        Assert.Contains(removals, r => r.Row == page && r.PurgedEntity == page && r.Cause == RemovalKind.Purge);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>A conversation at A, and a user's message in it.</summary>
