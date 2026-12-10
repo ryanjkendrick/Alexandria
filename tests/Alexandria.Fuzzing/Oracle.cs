@@ -442,10 +442,12 @@ public static partial class Oracle
             // is the product's and whose state compares with no difference becomes the model's world. Where none does, the
             // history ends with a finding that shows the difference met at the step's seed. Each candidate is compared in a
             // trial that leaves no mark (pairing, findings, excuses, coverage) unless it is taken; the comparison of the step
-            // below is then made once, against the world taken.
+            // below is then made once, against the world taken. A difference of outcome that R1's text of the runs does not
+            // show (the outcome of one operation, say) means the outcomes do not agree: the step's comparison reports it.
             if (outcomesAgree && _cross && model is not null && step is RaceStep stateRace && p.Error is null && m!.Error is null
                 && p.Outcome is RaceOutcome productOutcome && m.Outcome is RaceOutcome
-                && await TrialCompare(step, p, m, model) is { Count: > 0 } met)
+                && await TrialCompare(step, p, m, model) is { Count: > 0 } met
+                && !met.Any(f => f.Signature.StartsWith("outcome differs", StringComparison.Ordinal)))
             {
                 var (found, tries) = await SearchModelRaceState(stateRace, p, productOutcome);
                 report.RaceStatesReplayed++;
