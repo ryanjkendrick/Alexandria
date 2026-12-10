@@ -251,6 +251,24 @@ public sealed partial class InstrumentTests(ITestOutputHelper output)
         }
     }
 
+    /// <summary>
+    /// Round eighteen, part nine (seed 1233): the search of R1 reads, without running it, the order a seed gives the
+    /// model's points, as the cooperative scheduler draws turns. Seeds the trace of seed 1233 ran the model's race under,
+    /// with its schedules there (a pull of four points first, an expunge of five second); and the number of orders.
+    /// </summary>
+    [Theory]
+    [InlineData(838UL, "SFSSFSSFF")]
+    [InlineData(18191216273989562255UL, "SSSSFSFFF")]
+    [InlineData(3991235372060557415UL, "FFSSSFSSF")]
+    [InlineData(67UL, "SSSSFFFSF")]
+    public void The_search_of_a_race_reads_the_order_a_seed_gives_the_models_points(ulong seed, string order)
+    {
+        Assert.Equal(order, Oracle.OrderOf(seed, 4, 5));
+        Assert.Equal(126, Oracle.Orders(4, 5));
+        Assert.Equal(252, Oracle.Orders(5, 5));
+        Assert.Equal(1, Oracle.Orders(0, 3));
+    }
+
     private sealed class FixedClock(DateTimeOffset now) : TimeProvider
     {
         public override DateTimeOffset GetUtcNow() => now;

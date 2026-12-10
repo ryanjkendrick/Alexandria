@@ -222,6 +222,16 @@ public sealed class WorldRun : IAsyncDisposable
             }
         }
 
+        // Round eighteen, part nine (seed 1213): the changes a forged second write delivered, whose held form is each
+        // adapter's (the product's forges a payload of its own, the model's the original's body with other content).
+        if (action is DeliverForged { Forgery: Forgery.SecondWrite } && result is DeliveryReport forgedReport)
+        {
+            foreach (var delivered in forgedReport.Delivered)
+            {
+                _forgedSecondWrites.Add(delivered.Change.Id);
+            }
+        }
+
         // Round fifteen (seed 91, M4, T-5): an acceptance of the skew whose audit event the logical counter cannot
         // stamp is refused read-only, and what waits for skew waits on until the instance's clock has moved.
         if (action is AcceptSkew accept && result is WriteOutcome<Done> accepted)
@@ -240,6 +250,11 @@ public sealed class WorldRun : IAsyncDisposable
     }
 
     private readonly Dictionary<SiteRef, DateTimeOffset> _skewRefusedForCounterAt = [];
+
+    private readonly HashSet<ChangeId> _forgedSecondWrites = [];
+
+    /// <summary>Whether a change was delivered by a forged second write (<see cref="Forgery.SecondWrite"/>) in this world.</summary>
+    public bool IsForgedSecondWrite(ChangeId change) => _forgedSecondWrites.Contains(change);
 
     /// <summary>
     /// The wall clock at which this instance last had an acceptance of the skew refused because the logical counter
@@ -266,6 +281,30 @@ public sealed class WorldRun : IAsyncDisposable
 
     /// <summary>Whether an instance was made by a restore or seed that was not rejoining (isolated).</summary>
     public bool IsIsolatedRestore(SiteRef site) => _isolated.GetValueOrDefault(site);
+
+    private readonly HashSet<SiteRef> _enableLeftIsolated = [];
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1085): whether the last convergence point's latest enable of this instance left it
+    /// opened isolated with no refusal, that is its call to the peer was not answered.
+    /// </summary>
+    public bool ConvergenceEnableLeftIsolated(SiteRef site) => _enableLeftIsolated.Contains(site);
+
+    /// <summary>Notes what a convergence point's enable of an instance left (<see cref="ConvergenceEnableLeftIsolated"/>).</summary>
+    public void NoteConvergenceEnable(SiteRef site, bool leftIsolated)
+    {
+        if (leftIsolated)
+        {
+            _enableLeftIsolated.Add(site);
+        }
+        else
+        {
+            _enableLeftIsolated.Remove(site);
+        }
+    }
+
+    /// <summary>Forgets the enables of the convergence point before, as a new one begins.</summary>
+    public void ClearConvergenceEnables() => _enableLeftIsolated.Clear();
 
     /// <summary>
     /// Exclusion F63 (decision 49): a restore that would leave two sites restored at once, one isolated and

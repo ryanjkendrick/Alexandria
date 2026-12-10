@@ -42,6 +42,16 @@ public sealed class Names
     /// </summary>
     public bool MarkUnpaired { get; set; }
 
+    /// <summary>
+    /// While set, the ordinal each unpaired identifier was given in the last rendering of the same lines (round
+    /// eighteen, part nine), by which items of an unordered list alike under "?" are ordered, in place of each world's
+    /// own identifiers (<see cref="Canon.Marked"/>).
+    /// </summary>
+    internal Dictionary<string, int>? UnpairedHints { get; set; }
+
+    /// <summary>Set by a rendering in which items of an unordered list alike under "?" were ordered by identifiers alone.</summary>
+    internal bool UnpairedTieMet { get; set; }
+
     public const char UnpairedOpen = '\u0001';
 
     public const char UnpairedClose = '\u0002';
@@ -484,13 +494,13 @@ public static partial class Canon
         if (IsMap(type))
         {
             var entries = Entries(value).Select(e => Render(e.Key, names, false, depth + 1, stream) + "=>" + Render(e.Value, names, false, depth + 1, StreamOf(e.Key) ?? stream)).ToList();
-            return "{" + string.Join(", ", SortUnordered(entries)) + "}";
+            return "{" + string.Join(", ", SortUnordered(entries, names)) + "}";
         }
 
         if (value is IEnumerable items)
         {
             var rendered = items.Cast<object?>().Select(i => Render(i, names, false, depth + 1, stream)).ToList();
-            return "[" + string.Join(", ", ordered ? rendered : SortUnordered(rendered)) + "]";
+            return "[" + string.Join(", ", ordered ? rendered : SortUnordered(rendered, names)) + "]";
         }
 
         if (type.Namespace is "Alexandria.Simulation" or "Alexandria.Core")
@@ -539,9 +549,12 @@ public static partial class Canon
     /// identifiers each world mints (round fourteen, after R4): by their text with every unpaired identifier read as
     /// "?", then the items that occur more often in the list first, and only then by the text itself. The last key
     /// orders only items alike in both, whose unpaired identifiers number alike whichever comes first unless they
-    /// appear elsewhere too.
+    /// appear elsewhere too. Since round eighteen, part nine (seeds 1161 and 1199), items alike under "?" are ordered
+    /// before that key by their text with each unpaired identifier read as the ordinal the last rendering gave it
+    /// (<see cref="Names.UnpairedHints"/>), so that the order, and so the ordinals, do not come from either world's raw
+    /// identifiers (<see cref="Marked"/>); a rendering without such ordinals notes that it met such a tie.
     /// </summary>
-    private static List<string> SortUnordered(List<string> items)
+    private static List<string> SortUnordered(List<string> items, Names names)
     {
         if (!items.Any(i => i.Contains(Names.UnpairedOpen, StringComparison.Ordinal)))
         {
@@ -550,9 +563,68 @@ public static partial class Canon
         }
 
         var counts = items.GroupBy(i => i, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
-        return [.. items.OrderBy(i => UnpairedMark().Replace(i, "?"), StringComparer.Ordinal)
+        var masked = items.Distinct(StringComparer.Ordinal).ToDictionary(i => i, i => UnpairedMark().Replace(i, "?"), StringComparer.Ordinal);
+        var hints = names.UnpairedHints;
+        string Named(string item) => hints is null ? string.Empty
+            : UnpairedMark().Replace(item, m => hints.TryGetValue(m.Groups[1].Value, out var n) ? "?" + n.ToString("D6", CultureInfo.InvariantCulture) : m.Value);
+        List<string> sorted = [.. items.OrderBy(i => masked[i], StringComparer.Ordinal)
             .ThenByDescending(i => counts[i])
+            .ThenBy(Named, StringComparer.Ordinal)
             .ThenBy(i => i, StringComparer.Ordinal)];
+        for (var i = 1; i < sorted.Count && hints is null; i++)
+        {
+            if (masked[sorted[i - 1]] == masked[sorted[i]] && counts[sorted[i - 1]] == counts[sorted[i]] && sorted[i - 1] != sorted[i])
+            {
+                names.UnpairedTieMet = true;
+            }
+        }
+
+        return sorted;
+    }
+
+    /// <summary>The most renderings again of <see cref="Marked"/> before it settles for the last.</summary>
+    public const int MostRenamings = 8;
+
+    /// <summary>
+    /// One world's lines rendered with every unpaired identifier as an ordinal (R4), with items of an unordered list
+    /// alike under "?" not ordered by either world's raw identifiers (round eighteen, part nine, seeds 1161 and 1199):
+    /// where a rendering met such a tie, the lines are rendered again with the items ordered by their text under the
+    /// ordinals the last rendering gave, and named again, until the ordinals no longer move (at most
+    /// <see cref="MostRenamings"/> times).
+    /// </summary>
+    public static List<string> Marked(Names names, Func<List<string>> render)
+    {
+        names.MarkUnpaired = true;
+        names.UnpairedHints = null;
+        names.UnpairedTieMet = false;
+        try
+        {
+            var lines = render();
+            if (names.UnpairedTieMet)
+            {
+                var map = OrdinalMap(lines);
+                for (var i = 0; i < MostRenamings; i++)
+                {
+                    names.UnpairedHints = map;
+                    lines = render();
+                    var next = OrdinalMap(lines);
+                    if (next.Count == map.Count && next.All(e => map.TryGetValue(e.Key, out var n) && n == e.Value))
+                    {
+                        break;
+                    }
+
+                    map = next;
+                }
+            }
+
+            return Ordinals(lines);
+        }
+        finally
+        {
+            names.MarkUnpaired = false;
+            names.UnpairedHints = null;
+            names.UnpairedTieMet = false;
+        }
     }
 
     /// <summary>
@@ -572,6 +644,13 @@ public static partial class Canon
             return list;
         }
 
+        var ordinals = OrdinalMap(list);
+        return [.. list.Select(l => UnpairedMark().Replace(l, m => "?" + ordinals[m.Groups[1].Value].ToString(CultureInfo.InvariantCulture)))];
+    }
+
+    /// <summary>The ordinal of each unpaired identifier in the lines, as <see cref="Ordinals"/> gives them.</summary>
+    private static Dictionary<string, int> OrdinalMap(List<string> list)
+    {
         string Masked(string line) => UnpairedMark().Replace(line, "?");
         var counts = list.GroupBy(l => l, StringComparer.Ordinal).ToDictionary(g => g.Key, g => g.Count(), StringComparer.Ordinal);
         var whereElse = new Dictionary<string, List<string>>(StringComparer.Ordinal);
@@ -610,7 +689,7 @@ public static partial class Canon
             }
         }
 
-        return [.. list.Select(l => UnpairedMark().Replace(l, m => "?" + ordinals[m.Groups[1].Value].ToString(CultureInfo.InvariantCulture)))];
+        return ordinals;
     }
 
     [GeneratedRegex("\\?\u0001([0-9a-f]{32})\u0002")]

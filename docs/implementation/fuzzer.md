@@ -83,7 +83,10 @@ coordinates and HLCs print as one token per expunge, and the order within a kind
 each world (the invariant X-4 below; finding 112). A retention run's `PurgesIssued` is a multiset: X-3
 fixes no order among what retention purges. An identifier nobody paired prints as `?` with an ordinal
 by its first appearance in that world's rendering (`?1`, `?2`), so two different unpaired identifiers
-never render alike. A pairing that meets an identifier already paired otherwise is a finding
+never render alike. Items of an unordered list that read alike with unpaired identifiers as `?` are not
+ordered by either world's raw identifiers: since round eighteen's part nine (seeds 1161 and 1199) the lines
+are rendered again with such items ordered by their text under the ordinals the last rendering gave, and
+named again, until the ordinals no longer move (`Canon.Marked`). A pairing that meets an identifier already paired otherwise is a finding
 (`pairing`), but for four conflicts benign by construction: the purges of one batch, paired by what
 each concerns; what an instance with no incarnation shows as current (E11); forged coordinates,
 which print alike (E4); and an item of a list whose identifiers are all named already, which adds
@@ -95,7 +98,9 @@ nothing to the pairing (a reconciler's removals or a collection's chunks, in an 
 - at every convergence point and at the end, besides: `Log` (each row's identifier, coordinates, HLC,
   creation time, entity, type, stub flag, purge scope, dependencies, actor, graph fields, removal
   version, purge root, purged stub, whether it holds a payload, form, stored time and running time,
-  disposition), `Derived`, and `Removals`.
+  disposition; the form of a change a forged second write delivered is left out, since round eighteen's part
+  nine: each adapter forges that change's payload its own way and the form follows the payload), `Derived`, and
+  `Removals`.
 
 What is left out, and why. None was added to make a run pass; each is listed here and named in code.
 
@@ -110,9 +115,13 @@ What is left out, and why. None was added to make a run pass; each is listed her
 - A change's payload, which is each implementation's encoding; whether it holds one is compared, and
   what it carries is compared where it lands, in `State`. Its blob hashes (blobs are phase 1A).
 - A race whose two worlds' outcomes differ at the step's seed is run again in a model world replayed to
-  that step, under up to 24 other seeds (round fourteen, R1): where one gives the product's outcome,
+  that step, under other seeds (round fourteen, R1): where one gives the product's outcome,
   the model's world becomes that one and the history goes on compared; where none does, the history
-  ends with the finding "a race outcome the model did not produce in N schedules". A summary says how
+  ends with the finding "a race outcome the model did not produce in N schedules (k distinct order(s) of
+  M[, all of them])". Since round eighteen's part nine (seed 1233) each seed tried gives an order of the
+  model's points not tried before (the points counted from the repetition's first schedule, the order read
+  from the seed as the cooperative scheduler draws); where the distinct orders are at most 252, every one is
+  tried before giving up, otherwise up to 24. A summary says how
   many histories were compared to their end. A refused outcome carries no `Hlc`, checked in each world
   at every step. Since round eighteen's part seven, a race whose outcomes agree and whose compared state
   differs at the step's seed is treated the same way: the race is run again under up to 24 other seeds
@@ -151,7 +160,14 @@ What is left out, and why. None was added to make a run pass; each is listed her
   while the other site's newest instance is in maintenance or open isolated (finding 63, a known
   limit kept for gate 0: completing a restore whose peer answers only later). The skip is counted as
   the coverage key `Excluded F63: two restores would wait on each other`: drawn 9 times in the 150
-  histories of round four's survey.
+  histories of round four's survey. The check reads the other site's newest instance as it stands when the
+  restore is drawn, so it does not see an isolated restore that was stopped before its replay and is started
+  only at the convergence point (seed 1085). Since round eighteen's part nine the invariant "a restore left
+  replaying" excuses the path seed 1085 took, no wider than the ruling: the instance is the newest of its
+  site, in maintenance, replaying, not retired nor stopped at pruned history; the newest instance of its peer
+  is opened isolated; and the convergence point's enable of that instance left it opened isolated with no
+  refusal (its call was not answered). Counted as `Excluded F63: a restore left replaying beside its peer's
+  isolated restore, whose enable was not answered`, ceiling 0.
 - Also skipped, as the contract defines them only so (rulings of round three): `ExportSeed` from an
   instance that has adopted no incarnation or was refused by the pruned-history check (59), and
   `Forgery.SecondWrite` of anything but a creation of a row of user history.
@@ -200,8 +216,9 @@ that names a project, in each world: its purges took the pages first, then the d
 ascending order of identifier as RFC 9562 byte strings, then the project (X-4, decision 50). At every convergence point: nothing is buffered as unknown, nor for skew at an
 instance that could run the override (one fenced as retired cannot, I-8), and no newest instance is
 left in maintenance unless refused (pruned history, uncorroborated, fenced), adoption refused by the
-counter with no step since (decision 61), or waiting on the other site's restore under decision 57's
-limit (both newest, both replaying, neither isolated).
+counter with no step since (decision 61), waiting on the other site's restore under decision 57's
+limit (both newest, both replaying, neither isolated), or waiting on the other site's isolated restore
+whose enable at the convergence point was not answered (finding 63's shape, round eighteen's part nine).
 
 Not checked, and why (R9): the order of retention's purges (X-3 fixes none), and of entities named
 together in one expunge or a principal's conversations (neither X-4 nor the contract fixes one); a lost suffix of a stream
@@ -397,7 +414,8 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   rulings, the executor exports a seed only from an instance that has adopted an incarnation and was
   not refused by the pruned-history check (59), forges a second write only from a creation of a row
   of user history (`Forgery.SecondWrite`), and leaves finding 63's shape out by name (below, under
-  "Exclusions"). 62 of the 150 survey histories are clean; what still differs is in "Round four: what
+  "Exclusions"; since round eighteen's part nine the invariant excuses the path past that check that seed
+  1085 took). 62 of the 150 survey histories are clean; what still differs is in "Round four: what
   still differs". It is more than eight shapes, so again no fixed seeds were chosen, no seeded fault
   was run, and the floors stand at round one's. Ruled as decision 50: `reviews/P0-17-findings-4.md`.
 - **Round five** merged the fixes of round four (decision 50), registered the peer at every running

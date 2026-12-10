@@ -187,6 +187,51 @@ public sealed record OracleOptions
 /// </summary>
 public static partial class Oracle
 {
+    /// <summary>
+    /// The coverage key of the excuse of finding 63's shape at rest (round eighteen, part nine, seed 1085): a restore
+    /// left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered.
+    /// </summary>
+    public const string F63AtRest = "Excluded F63: a restore left replaying beside its peer's isolated restore, whose enable was not answered";
+
+    /// <summary>
+    /// The order in which the cooperative scheduler (<c>RaceScheduler.Cooperative</c> of the simulation's engine) gives
+    /// turns to two actions of <paramref name="first"/> and <paramref name="second"/> points under a seed: while both
+    /// wait, each turn is drawn from the seed's source, the first at index 0; once one has ended the other takes every
+    /// turn left. It is the realised schedule wherever the actions take those numbers of points in that order.
+    /// </summary>
+    internal static string OrderOf(ulong seed, int first, int second)
+    {
+        var random = new Alexandria.Simulation.Engine.SeededRandom(seed);
+        var turns = new StringBuilder();
+        while (first > 0 || second > 0)
+        {
+            var pick = first > 0 && second > 0 ? random.Next(2) : first > 0 ? 0 : 1;
+            turns.Append(pick == 0 ? 'F' : 'S');
+            if (pick == 0)
+            {
+                first--;
+            }
+            else
+            {
+                second--;
+            }
+        }
+
+        return turns.ToString();
+    }
+
+    /// <summary>How many distinct orders two actions of <paramref name="first"/> and <paramref name="second"/> points have.</summary>
+    internal static long Orders(int first, int second)
+    {
+        long total = 1;
+        for (var i = 1; i <= Math.Min(first, second); i++)
+        {
+            total = total * (first + second - Math.Min(first, second) + i) / i;
+        }
+
+        return total;
+    }
+
     public static async Task<RunReport> Run(History history, OracleOptions? options = null)
     {
         options ??= new OracleOptions();
@@ -402,12 +447,12 @@ public static partial class Oracle
                 && RaceText(productRace, _pairing.Product) != RaceText(modelRace, _pairing.Model))
             {
                 outcomesAgree = false;
-                var (found, tries) = await SearchModelRace(race, productRace);
+                var (found, tries, orders) = await SearchModelRace(race, productRace);
                 report.RacesReplayed++;
                 report.RaceSchedulesTried += tries;
                 if (found is null)
                 {
-                    Add(new Finding("race", $"a race outcome the model did not produce in {tries} schedules", step.Id,
+                    Add(new Finding("race", $"a race outcome the model did not produce in {tries} schedules ({orders})", step.Id,
                         $"product: {RaceText(productRace, _pairing.Product)}{Environment.NewLine}model at the step's seed: {RaceText(modelRace, _pairing.Model)}"));
                     _cross = false;
                     _stepCompared = false;
@@ -833,52 +878,73 @@ public static partial class Oracle
             string.Join(" ; ", Marked(names, () => Canon.Lines(run.First, names, "first").Concat(Canon.Lines(run.Second, names, "second")).ToList())
                 .Select(l => Place().Replace(l, "[]")).Where(l => !l.Contains(" order = ", StringComparison.Ordinal)).Order(StringComparer.Ordinal));
 
-        /// <summary>Lines rendered with every unpaired identifier as an ordinal of this rendering (R4).</summary>
-        private static List<string> Marked(Names names, Func<List<string>> render)
-        {
-            names.MarkUnpaired = true;
-            try
-            {
-                return Canon.Ordinals(render());
-            }
-            finally
-            {
-                names.MarkUnpaired = false;
-            }
-        }
+        /// <summary>Lines rendered with every unpaired identifier as an ordinal of this rendering (R4; round eighteen, part nine: <see cref="Canon.Marked"/>).</summary>
+        private static List<string> Marked(Names names, Func<List<string>> render) => Canon.Marked(names, render);
 
         [System.Text.RegularExpressions.GeneratedRegex(@"\[\d+\]")]
         private static partial System.Text.RegularExpressions.Regex Place();
 
-        /// <summary>The most schedules tried for the model's race of one step (R1).</summary>
+        /// <summary>
+        /// The most schedules tried for one repetition of the model's race of one step (R1), where its distinct orders
+        /// are more than <see cref="MaxRaceOrdersCovered"/>; each is a distinct order since round eighteen, part nine.
+        /// </summary>
         public const int MaxRaceSchedules = 24;
+
+        /// <summary>
+        /// Round eighteen, part nine (seed 1233): where the distinct orders of the model's points in one repetition are at
+        /// most this many (126 for points four and five, 252 for five and five), each is tried once before giving up.
+        /// </summary>
+        public const int MaxRaceOrdersCovered = 252;
+
+        /// <summary>The most seeds read, without running them, in search of orders not yet tried (round eighteen, part nine).</summary>
+        public const int MaxRaceSeedsScanned = 200_000;
 
         /// <summary>
         /// R1 of the review: the model's world replayed from the start to this race step (every earlier race with the
         /// seeds it ran with), then each repetition of the race run alone under a seed, the step's own first and then
         /// others derived from it, until its outcome is the product's for that repetition. On success the replayed
         /// world replaces the model's and the outcome is returned; otherwise null. The second value is the number of
-        /// schedules tried.
+        /// schedules tried; the third says, for the last repetition searched, how many distinct orders of the model's
+        /// points were tried and whether that was all of them (round eighteen, part nine).
         /// </summary>
-        private async Task<(RaceOutcome? Outcome, int Tries)> SearchModelRace(RaceStep race, RaceOutcome productRace)
+        private async Task<(RaceOutcome? Outcome, int Tries, string Orders)> SearchModelRace(RaceStep race, RaceOutcome productRace)
         {
             var chosen = new List<ulong>();
             var runs = new List<RaceOutcomeRun>();
             WorldRun? world = null;
             var tries = 0;
+            var orders = string.Empty;
             try
             {
                 for (var repetition = 0; repetition < productRace.Runs.Count; repetition++)
                 {
                     var wanted = RunText(productRace.Runs[repetition], _pairing.Product);
                     var found = false;
+
+                    // Round eighteen, part nine (seed 1233): the orders of the model's points tried once each. The points of
+                    // each action are counted from the schedule its first candidate (the repetition's own seed) ran; a seed
+                    // whose order of those points, drawn as the cooperative scheduler draws, is one already tried is passed
+                    // over. Where the distinct orders are few (MaxRaceOrdersCovered), each is tried before giving up;
+                    // otherwise up to MaxRaceSchedules distinct ones.
+                    var tried = new HashSet<string>(StringComparer.Ordinal);
+                    (int First, int Second)? points = null;
+                    var limit = MaxRaceSchedules;
+                    long total = 0;
+                    var distinct = 0;
+                    var scanned = 0;
                     foreach (var candidate in RaceSeeds(race, repetition))
                     {
-                        if (tries >= MaxRaceSchedules)
+                        if (distinct >= limit || ++scanned > MaxRaceSeedsScanned)
                         {
                             break;
                         }
 
+                        if (points is { } counted && !tried.Add(OrderOf(candidate, counted.First, counted.Second)))
+                        {
+                            continue;
+                        }
+
+                        distinct++;
                         tries++;
                         if (world is null)
                         {
@@ -890,11 +956,24 @@ public static partial class Oracle
                         }
 
                         var outcome = await Race(world, race, [candidate], record: false);
-                        if (options.Trace && outcome.Outcome is RaceOutcome tried)
+                        if (options.Trace && outcome.Outcome is RaceOutcome ran)
                         {
-                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  model repetition {repetition} with seed {candidate}, schedule {tried.Runs[0].Schedule}: {RunText(tried.Runs[0], _pairing.Model)}");
+                            report.Trace.AppendLine(CultureInfo.InvariantCulture, $"  model repetition {repetition} with seed {candidate}, schedule {ran.Runs[0].Schedule}: {RunText(ran.Runs[0], _pairing.Model)}");
                         }
 
+                        if (points is null && outcome.Outcome is RaceOutcome { Runs.Count: 1 } first)
+                        {
+                            var turns = first.Runs[0].Schedule.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+                            points = (turns.Count(t => t == "F"), turns.Count(t => t == "S"));
+                            tried.Add(OrderOf(candidate, points.Value.First, points.Value.Second));
+                            total = Orders(points.Value.First, points.Value.Second);
+                            if (total <= MaxRaceOrdersCovered)
+                            {
+                                limit = (int)total;
+                            }
+                        }
+
+                        orders = $"{distinct} distinct order(s) of {total}{(distinct >= total ? ", all of them" : string.Empty)}";
                         if (outcome.Outcome is RaceOutcome { Runs.Count: 1 } one && one.Runs[0] is var run && RunText(run, _pairing.Model) == wanted)
                         {
                             chosen.Add(candidate);
@@ -909,7 +988,7 @@ public static partial class Oracle
 
                     if (!found)
                     {
-                        return (null, tries);
+                        return (null, tries, orders);
                     }
                 }
 
@@ -926,7 +1005,7 @@ public static partial class Oracle
                     await (_journalM?.Settle() ?? Task.CompletedTask);
                 }
 
-                return (new RaceOutcome(new ValueList<RaceOutcomeRun>(runs)), tries);
+                return (new RaceOutcome(new ValueList<RaceOutcomeRun>(runs)), tries, orders);
             }
             finally
             {
@@ -1243,6 +1322,7 @@ public static partial class Oracle
                 return list;
             }
 
+            world.ClearConvergenceEnables();
             foreach (var name in new[] { "A", "B" })
             {
                 if (world.Site(name) is { } newest && !await world.IsRunning(newest))
@@ -1305,6 +1385,7 @@ public static partial class Oracle
                     else if (state.Mode == SiteMode.OpenIsolated)
                     {
                         await Do(new EnableReplication(site));
+                        world.NoteConvergenceEnable(site, outcomes[^1] is RestoreReport { Refusal: null, Step: RestoreStep.OpenIsolated });
                     }
                 }
             }
@@ -1897,7 +1978,7 @@ public static partial class Oracle
                 {
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
-                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model)), preRendered: true);
+                    CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product, product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model, model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies), WithoutTies(await DerivedView(model, site), modelState, modelTies));
                     CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
                 }
@@ -2023,9 +2104,13 @@ public static partial class Oracle
         /// <summary>
         /// The log as compared: every row with its form, envelope and disposition. Since round fifteen (ruling F5) an
         /// exchange of several streams is compared like any other: R5's exception for streams whose order differed
-        /// between the worlds by construction is gone, the worlds' incarnations ordering as they were adopted.
+        /// between the worlds by construction is gone, the worlds' incarnations ordering as they were adopted. Since round
+        /// eighteen, part nine (seed 1213), the held form of a change a forged second write delivered prints as
+        /// "form-of-a-forgery": each world's adapter builds that change's payload its own way (the product's a payload of
+        /// its own, the model's the original's body with other content), and the form follows the payload; everything
+        /// else of its line is compared.
         /// </summary>
-        private List<string> LogView(ChangeLogState log, Names names) =>
+        private static List<string> LogView(ChangeLogState log, Names names, WorldRun world) =>
             [.. log.Changes.Select(c =>
             {
                 var id = Canon.Render(c.Envelope.Id, names);
@@ -2042,7 +2127,8 @@ public static partial class Oracle
                     "stub " + Canon.Render(e.IsStub, names), "scope " + Canon.Render(e.PurgeScope, names), "deps " + Canon.Render(e.Dependencies, names),
                     "actor " + Canon.Render(e.ActorId, names), "graph " + Canon.Render(e.RevisionGraph, names), "removal " + Canon.Render(e.RemovalVersion, names),
                     "root " + Canon.Render(e.PurgeRoot, names), "purged " + Canon.Render(e.PurgedRevision, names), "payload " + (e.Payload is null ? "none" : "held")]);
-                return $"{envelope} {c.Form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
+                var form = world.IsForgedSecondWrite(e.Id) ? "form-of-a-forgery" : c.Form.ToString();
+                return $"{envelope} {form} {Canon.Render(c.StoredAt, names)} {Canon.Render(c.StoredRunTime, names)} {disposition}";
             })];
 
         private void CompareOutcome(int step, string what, object? p, object? m)
@@ -2386,7 +2472,15 @@ public static partial class Oracle
                     // logical counter cannot stamp is attempted again at each completion and adopts once its clock
                     // has moved; where no step has moved its clock since that refusal, it is not a failure at rest.
                     var counterRefused = world.AdoptionRefusedForCounterAt(site) is { } refusedAt && state.Clocks.WallClock == refusedAt;
-                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && world.Site(site.Name) == site)
+                    // Round eighteen, part nine (seed 1085): finding 63's shape, reached by a path the executor's check
+                    // does not see, excused no wider than the ruling (WaitingOnIsolatedPeer).
+                    var waitingOnIsolated = !retired && !pruned && await WaitingOnIsolatedPeer(world, site, state);
+                    if (waitingOnIsolated && !waitingOnEachOther && !counterRefused)
+                    {
+                        coverage.Count(F63AtRest);
+                    }
+
+                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
@@ -2400,6 +2494,27 @@ public static partial class Oracle
                     }
                 }
             }
+        }
+
+        /// <summary>
+        /// Round eighteen, part nine (seed 1085): finding 63 of round three, two sites restored at once, one isolated and
+        /// one rejoining, waiting on each other (the backup document's known limit, with its way out). The executor leaves
+        /// the shape out of histories (<c>Excluded F63</c>), but not where the isolated restore was stopped before its
+        /// replay and is started only at the convergence point. An instance is excused, no wider than the ruling, when it
+        /// is the newest of its site, in maintenance, replaying (not retired nor stopped at pruned history, which the caller
+        /// checks), the newest instance of its peer is opened isolated, and the convergence point's enable of that instance
+        /// left it opened isolated with no refusal (its call was not answered).
+        /// </summary>
+        private static async Task<bool> WaitingOnIsolatedPeer(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site)
+            {
+                return false;
+            }
+
+            var peer = world.Site(site.Name == "A" ? "B" : "A");
+            return peer is not null && world.ConvergenceEnableLeftIsolated(peer) && await world.IsRunning(peer)
+                && (await world.Observe.Replication(peer)).Mode == SiteMode.OpenIsolated;
         }
 
         /// <summary>

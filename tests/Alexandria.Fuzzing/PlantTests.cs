@@ -1,3 +1,4 @@
+using System.Globalization;
 using Alexandria.Simulation;
 
 namespace Alexandria.Fuzzing;
@@ -269,6 +270,103 @@ public sealed class PlantTests(ITestOutputHelper output)
         AssertReported(Plain(), new Plant { Replication = (site, state) => site.Name == "A" ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state },
             "invariant", "Model a restore left replaying");
 
+    /// <summary>
+    /// Round eighteen, part nine: seed 1085 reduced. B is restored isolated and stopped before its replay, then stopped; A
+    /// is restored rejoining, which the executor's check of finding 63 lets through while B#2 is stopped; the convergence
+    /// point starts B#2, and A#2 and B#2 wait on each other (finding 63).
+    /// </summary>
+    private static History F63PastTheExecutor() => new(1085UL, true,
+    [
+        new TakeBackupStep(8, "B", "b8"),
+        new RestoreBackupStep(12, "b8", false, true, true, false, null),
+        new StopInstanceStep(36, "B"),
+        new TakeBackupStep(38, "A", "b38"),
+        new RestoreBackupStep(43, "b38", true, true, true, false, null),
+        new ConvergeStep(52),
+    ]);
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1085): a restore left replaying beside its peer's isolated restore, whose enable at
+    /// the convergence point was not answered, is excused by the invariant and counted under a key of its own, in both
+    /// worlds.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_left_replaying_beside_its_peers_unanswered_isolated_restore_is_excused()
+    {
+        var report = await Run(F63PastTheExecutor(), null);
+        Assert.False(report.Failed, "Finding 63's shape must be excused: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+        Assert.True(report.Coverage[Oracle.F63AtRest] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine: the same history with the model's B#2 shown open, not opened isolated: A#2 left replaying
+    /// beside an open peer is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_an_open_peer_is_still_reported_by_the_invariant() =>
+        AssertReported(F63PastTheExecutor(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 2) && state.Mode == SiteMode.OpenIsolated ? state with { Mode = SiteMode.Open } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Round eighteen, part nine: seed 1213 reduced. A project with a page is expunged at B; a message drawing on the page is
+    /// then written at B, stored redacted; a second write of the message's creation is forged to B and rejected in both
+    /// worlds, its held form the product's <c>Whole</c> and the model's <c>Redacted</c>, each from the payload its own
+    /// adapter forged.
+    /// </summary>
+    private static History ForgedSecondWriteOfARedactedMessage() => new(1213UL, false,
+    [
+        new CreatePrincipalStep(16, "B", "u16", "LocalUser", "Reader", null),
+        new ClockChangeStep(19, null, "Elapse", 2592000L, false, 0L),
+        new CreateConversationStep(20, "B", "c20", ConversationKind.General, "u16"),
+        new CreateProjectStep(25, "B", "p25", "docs"),
+        new CreatePageStep(27, "B", "g27", "r27", "p25", null, "shape 27"),
+        new ExpungeStep(32, "B", ["p25"]),
+        new AddMessageStep(36, "B", "x36", "c20", MessageRole.Assistant, "message 36", ["r27|g27"], [], null, "u16"),
+        new ForgeStep(46, "B", "c36.0", "Second"),
+    ]);
+
+    private static bool IsForgedMessage(StoredChange c) => c.Envelope.EntityType == EntityKind.Message && c.Envelope.Coordinates.Sequence.Value > 1_000_000;
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1213): the held form of a forged second write is left out of the comparison of its
+    /// log line, so the two adapters' forms compare equal.
+    /// </summary>
+    [Fact]
+    public async Task The_held_form_of_a_forged_second_write_is_not_compared()
+    {
+        var report = await Run(ForgedSecondWriteOfARedactedMessage(), null);
+        Assert.False(report.Failed, "The forged second write's form must not be compared: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>Round eighteen, part nine: anything else of a forged second write's log line (here its stored time) is still compared.</summary>
+    [Fact]
+    public Task Anything_else_of_a_forged_second_writes_log_line_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(ForgedSecondWriteOfARedactedMessage(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) => log with { Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => IsForgedMessage(c) ? c with { StoredAt = c.StoredAt.AddSeconds(1) } : c)]) },
+        },
+            "product-model", "Log differs at");
+
+    /// <summary>Round eighteen, part nine: the held form of a message's change that no forgery delivered is still compared.</summary>
+    [Fact]
+    public Task The_held_form_of_another_change_of_a_message_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(ForgedSecondWriteOfARedactedMessage(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) => log with
+            {
+                Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => c.Envelope.EntityType == EntityKind.Message && !IsForgedMessage(c) && c.Form == StoredForm.Redacted ? c with { Form = StoredForm.Whole } : c)]),
+            },
+        },
+            "product-model", "Log differs at");
+
     [Fact]
     public Task A_gap_planted_in_a_stream_is_reported_by_the_invariant() =>
         AssertReported(Plain(), new Plant
@@ -518,6 +616,70 @@ public sealed class PlantTests(ITestOutputHelper output)
         Assert.Equal(1, planted.RaceStatesReplayed);
         Assert.Equal(0, planted.RaceStatesSettled);
         Assert.Equal(24, planted.RaceStateSchedulesTried);
+    }
+
+    private static EntityRef Chunk(int n) => new(new EntityKind("Chunk"), new EntityId(Guid.Parse(string.Create(CultureInfo.InvariantCulture, $"019b76da-0000-7000-8000-0000000001{n:D2}"))));
+
+    private static RowRemoval Removal(RemovalKind cause, int chunk) => new("planted", cause) { Row = Chunk(chunk) };
+
+    /// <summary>
+    /// Round eighteen, part nine (seeds 1161 and 1199): items planted in both worlds' records of removals at A once each
+    /// world has created the label, the product's and the model's each of their own, with identifiers no step pairs.
+    /// </summary>
+    private async Task<RunReport> RunRemovalsPlanted(RowRemoval[] product, RowRemoval[] model)
+    {
+        Func<Implementation, ISimulation, ISimulation> plant = (implementation, inner) =>
+        {
+            var armed = false;
+            var planted = implementation == Implementation.Model ? model : product;
+            return new PlantedWorld(inner)
+            {
+                Outcome = (action, result) =>
+                {
+                    armed |= action is CreateLabel;
+                    return result;
+                },
+                Removals = (site, removals) => armed && site.Name == "A" ? new ValueList<RowRemoval>([.. removals, .. planted]) : removals,
+            };
+        };
+        var report = await Oracle.Run(Plain(), new OracleOptions { MaxFindings = 50, Plant = plant });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1199's shape): one chunk removed as a derived row and again under a purge, and a
+    /// second chunk removed under the purge. The two worlds hold the same multiset, and each world's identifiers sort
+    /// the two purges' chunks the other way (the product's first removed chunk sorts below its second, the model's
+    /// above), so ordering items alike under "?" by raw identifiers named them <c>?1, ?2</c> in one world and
+    /// <c>?2, ?1</c> in the other. They compare equal.
+    /// </summary>
+    [Fact]
+    public async Task One_record_of_removals_in_two_orders_of_unpaired_identifiers_compares_equal()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.Purge, 1), Removal(RemovalKind.Purge, 2)],
+            [Removal(RemovalKind.DerivedRows, 4), Removal(RemovalKind.Purge, 4), Removal(RemovalKind.Purge, 3)]);
+        Assert.False(report.Failed, "The same multiset must compare equal: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine: records that differ only in which unpaired identifier repeats (the derived row's chunk
+    /// purged again, against a chunk purged that was not removed before) are still reported.
+    /// </summary>
+    [Fact]
+    public async Task Records_of_removals_that_differ_in_which_unpaired_identifier_repeats_are_reported()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.Purge, 1), Removal(RemovalKind.Purge, 2)],
+            [Removal(RemovalKind.DerivedRows, 4), Removal(RemovalKind.Purge, 3), Removal(RemovalKind.Purge, 5)]);
+        Assert.Contains(report.Findings, f => f.Comparison == "product-model" && f.Signature.StartsWith("Removals differs at", StringComparison.Ordinal));
     }
 
     /// <summary>

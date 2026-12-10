@@ -166,6 +166,11 @@ public static class Floors
         // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
         // not reach it.
         ["Excluded: a restore left replaying under decision 57's limit"] = 0,
+
+        // Round eighteen, part nine (seed 1085): finding 63's shape reached past the executor's check, a rejoining restore
+        // left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered; the
+        // fixed set does not reach it.
+        [Oracle.F63AtRest] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>
