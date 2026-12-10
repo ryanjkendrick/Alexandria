@@ -126,7 +126,10 @@ changes of a stream that are deferred for skew are also judged again, in sequenc
 batch of that stream is judged: the reference time moves between the batches of one pull, and no
 later change of a stream passes the skew check while an earlier one is held by it (D-7). Within a
 stream HLCs rise with sequences (T-2), so whenever a later change would pass, the earlier one passes
-too. The reference time is the later of the receiver's wall clock and the physical component of the
+too. That is a consequence and not a second check: the skew check reads the change's own physical
+time and nothing of its stream, so a change that claims a later sequence and an earlier time than
+one held for skew, which no origin writes, passes it and goes on to the checks that follow. The
+reference time is the later of the receiver's wall clock and the physical component of the
 receiver's own last HLC: if the receiver's clock is already there, accepting the change costs
 nothing. The skew check comes after the purge check and before every other judgement (D-7), so a
 recorded no-op of X-2 and a stub are never buffered for skew.
@@ -669,6 +672,12 @@ waits for a change still in the buffer is judged again as any change that waits 
 is: at the end of that transaction, after every change the judging released, and not as soon as
 what it waits for has left the buffer.
 
+A write of the site's own judges nothing in the buffer, D-4's own case apart: a derivation at the
+site judges again the embedding sets that wait for a generation. Where the site itself creates the
+row a buffered change waits for, as it can a row with a derived identifier (N-2), the change goes
+on waiting, and shows as it did, until the next exchange judges the buffer (T-4) or something it
+waits for arrives.
+
 The applied watermark of a stream is recomputed in the transaction in which a change of it enters
 the buffer, leaves it or changes its reason there, since the reason decides whether the change holds
 it (D-4). It falls in one case only: a build older than the one that buffered a set under step 9 of
@@ -787,8 +796,11 @@ that purge, after the same bound, and not as lost history: the purge settles it 
 (D-2). Beside a purge buffered as unknown that report is one of its own, with the shape of lost
 history's, one for each origin, with the purge beside the waiting changes. Beside a purge deferred
 for skew it is that purge's own report of skew (T-4), which the waiting change joins at the bound,
-and no other report is made. Its buffer reason stays the missing dependency; that it waits on such a purge is
-worked out when it is reported, not stored.
+and no other report is made. Where purges of both kinds name what it waits for, the report beside
+the unknown ones is the one made; where more than one purge deferred for skew names it, it joins
+the report of one, the first in the order in which the buffer is taken (D-5). Its buffer reason
+stays the missing dependency; that it waits on such a purge is worked out when it is reported, not
+stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The site
@@ -796,7 +808,12 @@ was sent a no-op in place of content and no purge accounts for it, which happens
 purged the entity served the stubs and was lost before it served the purge. While a purge naming an
 entity of the scope waits in this site's buffer, as unknown or for skew, the stub is reported with
 that purge and not as unaccounted for. It joins the purge's report only once the bound has passed,
-as it would start a report of its own; until then nothing is owed about it. The remedy is an
+as it would start a report of its own; until then nothing is owed about it. Where more than one
+such purge waits, the stub is reported with one of them and with no other: the first in the order
+in which the buffer is taken (D-5), by site, then incarnation, then sequence, whether that purge
+waits as unknown or for skew. Nothing is reported twice: any one of those purges accounts for the
+stub once it applies. And a stub that a purge in the purge set accounts for is owed no report, so
+it joins none, though a purge that waits names another entity of its scope. The remedy is an
 administrator's: expunge the entity here too, or reseed.
 
 The same bound covers a redaction taken from a received change (X-7). A message held in the redacted
@@ -805,7 +822,8 @@ seeded site, since the import, K-2) and none of those sources, nor the page or d
 to, has a purge row with the expunged flag. The site was sent a redacted message and no expunge
 accounts for it, which happens when the site that expunged the source served the message and was
 lost before it served the purge. While a purge naming one of those entities waits in this site's
-buffer, the message is reported with that purge. The bound runs from when the message was applied
+buffer, the message is reported with that purge, and where more than one waits, with the first of
+them, as a stub is. The bound runs from when the message was applied
 (K-2): one that waits in the buffer, for skew or as unknown, is not held and is reported as what it
 waits for. The redaction stands, since it is never undone; the remedy is an administrator's: expunge
 the source here too, or accept the message as it is.
