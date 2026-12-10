@@ -28,8 +28,22 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// D-9 (decision 74): the site runs <paramref name="build"/> from now on. A change of build judges nothing (the contract on SetBuild): what a waiting change
     /// is shown as waiting for, its alerts and what it does to the watermark stay as they were until it is next judged, and its form is not given by it either.
     /// What the site does to a waiting change follows the build it runs at each purge (<see cref="Scrub"/>, <see cref="ChangeRecord.PassedPurged"/>).
+    /// P-9, K-2 (decision 76, M64): a build whose rule version is not the one the stored projections were computed under carries the re-projection step, which recomputes
+    /// and stores every projection and records the rule version they were computed under; that is a transaction the site commits. Returns whether it carried one: a
+    /// change of build that leaves that rule version as it is carries none and commits nothing.
     /// </summary>
-    public void SetBuild(SiteBuild build) => Store.Build = build;
+    public bool SetBuild(SiteBuild build)
+    {
+        var under = Store.ProjectedUnder ?? Store.Build?.Rules.Current ?? build.Rules.Current;
+        Store.Build = build;
+        if (under == build.Rules.Current)
+        {
+            return false;
+        }
+
+        Store.ProjectedUnder = build.Rules.Current; // the model computes projections when they are read; what it stores of the step is the rule version.
+        return true;
+    }
 
     /// <summary>
     /// D-9 (decision 74): records the judgement that the arrival of what a waiting change waited for made of it, under the build the site runs now: where that

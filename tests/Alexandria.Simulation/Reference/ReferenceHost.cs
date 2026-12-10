@@ -192,13 +192,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
     }
 
-    public Task SetBuild(SiteBuild build) => Transact(
-        l =>
-        {
-            l.SetBuild(build); // D-9 (decision 74): judges nothing; what the site does to what waits follows the build it runs now.
-            return 0;
-        },
-        storesWhen: _ => false); // a build replaced, as at a start: its re-projection is not a job.
+    // D-9 (decision 74): a change of build judges nothing; what the site does to what waits follows the build it runs now. K-2, P-9 (decision 76, M64): "The counter is
+    // stored with every transaction the site commits, the site-local ones included": a build whose rule version is not the one the stored projections were computed
+    // under carries the re-projection step, a transaction the site commits, which stores the counter; one that leaves that rule version as it is commits nothing.
+    public Task SetBuild(SiteBuild build) => Transact(l => l.SetBuild(build), storesWhen: reprojected => reprojected);
 
     // ---- One pull exchange, puller side ---------------------------------------------------------------------------
 

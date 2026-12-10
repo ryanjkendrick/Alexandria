@@ -581,6 +581,12 @@ internal sealed class ReferenceStore
 
     public SiteBuild? Build { get; set; }
 
+    /// <summary>
+    /// P-9: the rule version the stored projections were computed under, set by a re-projection step; null until the first, the projections being computed under the
+    /// build the site ran from its start.
+    /// </summary>
+    public RuleVersion? ProjectedUnder { get; set; }
+
     public ReferenceStore Clone() => new()
     {
         Records = [.. Records.Select(r => r.Copy())],
@@ -648,6 +654,7 @@ internal sealed class ReferenceStore
         AdmissionRejections = [.. AdmissionRejections],
         PrunedRejections = [.. PrunedRejections],
         Build = Build,
+        ProjectedUnder = ProjectedUnder,
     };
 
     /// <summary>Replaces this store's content by another's: the commit of a transaction that worked on a copy.</summary>
@@ -736,5 +743,6 @@ internal sealed class ReferenceStore
         AdmissionRejections = other.AdmissionRejections;
         PrunedRejections = other.PrunedRejections;
         Build = other.Build;
+        ProjectedUnder = other.ProjectedUnder;
     }
 }

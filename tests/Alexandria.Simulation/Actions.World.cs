@@ -66,8 +66,11 @@ public enum SiteJob
 
 /// <summary>
 /// Replaces the build an instance runs, as an upgrade or a downgrade does: its rule versions, the
-/// change types it does not know and its removal versions (P-9, D-9). A raised rule version runs
-/// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9),
+/// change types it does not know and its removal versions (P-9, D-9). A build whose rule version is
+/// not the one the stored projections were computed under, raised or lowered, runs the product's
+/// re-projection procedure: a transaction the site commits, which stores the running-time counter
+/// (K-2, decision 76). A change of build that leaves that rule version as it is carries no
+/// re-projection, commits nothing and stores nothing; it is not a stop of the service. The peer learns of it only at the next exchange (ruling N9),
 /// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
 /// or by <see cref="AcceptSkew"/>. A change of build judges nothing (D-9, decision 74): what a waiting
 /// change is shown as waiting for, its missing dependencies, its alerts and what it does to the
