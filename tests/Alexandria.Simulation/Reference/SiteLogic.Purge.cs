@@ -256,12 +256,15 @@ internal sealed partial class SiteLogic
 
         var purged = set.Values.Select(p => p.Entity).ToHashSet();
         var expunged = set.Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
-        // K-3: before a change is replaced by its stub, the rows it made and the purge removes are recorded, with their cause.
+        // K-3: before a change is replaced by its stub, the rows it made and the purge removes are recorded, with their cause. X-5, the contract on Removals (round
+        // eighteen, M66): "A record of removals names rows the instance held." Only a change that joined made a row: one that only ever waited in the buffer made none,
+        // stub or whole, though the purge, satisfying what it waited for (D-2), would let it count here; its stub is the change's payload in the log, not a row.
         if (Store.Records.Any(r => r.Envelope.Operation != OperationKind.Purge && !r.Envelope.IsStub && r.Envelope.PurgeScope.Entities.Any(purged.Contains)))
         {
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
-            Recomputation.Registers(Recomputation.Counted(Store.Records, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
+            var joined = Store.Records.Where(r => r.Own || r.Disposition is not null || r.Envelope.Operation == OperationKind.Purge);
+            Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
         }
