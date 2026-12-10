@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 66 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 67 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 66 fixed histories first without any fault (they must find nothing), then each of the 59 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 67 fixed histories first without any fault (they must find nothing), then each of the 59 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -984,6 +984,57 @@ finds nothing (81 histories, 298 s) and **all 59 faults are found by what each n
 `dotnet format --verify-no-changes` finds nothing; the fuzzing suite passes 195 of 195 (182 s); `Alexandria.Core.Tests`
 passes 182 of 182; the reviewer's mutant fails 13 of the 25 planted tests, the same 13 as at `3a8f055`. No test process
 was left. Every time here was taken under another engineer's load.
+
+### Round eighteen, part eight
+
+The lead's rulings on the four seeds part seven left (1148 for the model as M66, decision 77; 1161 and 1073 for the
+fuzzer; 1085 to be traced). Every timing here was taken under another engineer's load; none judges a budget. A
+survey is given in its own two figures, clean and compared to the end, with every seed that is not clean named.
+
+**Seed 1161: not changed, and why.** The ruling reads the record of removals as compared by place. It is not:
+`Canon.Render` renders the record as an unordered list (`SortUnordered`): its items are sorted by their text with
+unpaired identifiers read as `?`, then by how often each occurs, then by the text itself, which still holds each
+world's own identifier. The two chunk removals of one purge read alike under `?`, so their order falls to the last
+key, each world's identifiers, and the ordinals the line then gives (`?1`, `?2` by first appearance) follow that
+order. The 1161 lines show it: both lists run `DerivedRows` first, then purges of `Attachment`, `Page`,
+`PageRevision`, in the order of the text, not of the record. So the record is compared as a multiset already, paired
+items included (their order is not compared now, which the ruling assumed it was), and the difference comes from how
+ties among items alike under `?` are broken and numbered. The ruling's premise differs from the instrument's reason,
+so, as the ruling asks, nothing was changed. Seed 1199 (part eight's survey) fails the same way at a page's purge.
+
+**Seed 1073: the convergence point puts a jumped clock right** (`ba00225`, `Oracle.PutRight`). Built in the ruling's
+first form, since what it needs is shown by both worlds: `ClockReadings` gives the wall clock read at the last
+corroboration or acceptance and the suspend-counting clock read beside it, so the time the instance's own references
+give is that wall clock plus the suspend-counting clock's advance since. Before the wall clocks are set to the
+earliest, a running instance whose `ReadOnly` is `ClockJumped` has its wall clock set to it; where either reading is
+not shown, or the suspend-counting clock stands below the one read then (an earlier boot), nothing is done. In 1073,
+B (wall 00:01:31, corroborated 00:00:01 at 91.00:00:01, suspend-counting clock 91.00:00:01) is set to 00:00:01. The
+reduction (6 steps) and the whole seed (151 steps) are clean and compared to their end. The fixture in two lanes
+gives the same result for every one of its 81 items (verdicts, counters and coverage, so the floors and ceilings
+too) before (`1a3d02c`'s code, 220 s) and after (`ba00225`, 261 s): no fixed seed or history meets a jumped clock at
+a convergence point.
+
+**Seed 1085: traced, not ruled, nothing changed.** The convergence point starts B#2 (B restored isolated, stopped
+before its replay), heals every link, and in its two rounds: pulls B#2 into A#2 (`Unreachable`) and completes A#2
+(`Replaying`); pulls A#2 into B#2 (`Unreachable`) and completes B#2 (`OpenIsolated`); pulls into A#2 again
+(`Unreachable`), completes it (`Replaying`); enables B#2 (`OpenIsolated`, no refusal); then each settle is followed by
+one more pull and completion of A#2, `Unreachable` and `Replaying` each time. The same in both worlds. The simulation's
+semantics: an instance in maintenance "is unreachable as a responder", and an instance opened isolated "takes part in
+no exchange until `EnableReplication`", whose first step is the incarnation call to the peer. A#2 (in maintenance,
+replaying) needs B#2 to answer its replay; B#2 answers nothing until enabled; its enable needs an instance of A to
+answer, and the only running one is A#2, in maintenance; A#1 and B#1 are stopped, and the convergence point starts only
+the newest instance of each site. No order of the convergence point's present steps opens A#2: what would have to
+happen first is that some instance of A answers B#2's enable, or A#2 completes without its replay. That the enable
+stopped at the incarnation call is read from its outcome and the semantics; the trace does not show the call itself.
+
+**M66** (`09d1fda`, merged at `67298b6`): `red-1148` (31 steps) and the whole seed 1148 (146 steps) are clean and
+compared to their end. Fixed history `m66` (seed 1148 reduced, 27 steps performed, 4 skipped) asserts after the settle
+at step 85 that B#1 records `no removal`. No seeded fault was added: the product's path for a change released from the
+buffer as a no-op for a purged entity holds no row (`PurgeEffects.Apply`), and its record of removals is written only
+where a row is removed (`ISiteWriter.Remove`), so a slip of the product that records a removal there would have to make
+up a row; a fault that left the change buffered instead would be found first by many other histories, not by `m66`.
+
+<!-- part eight figures follow -->
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
