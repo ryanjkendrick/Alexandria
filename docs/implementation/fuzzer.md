@@ -324,7 +324,7 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Fixed seeds and histories in two lanes (round eighteen, part four):** 13 core seeds and 53 histories took 270 s
   in one lane and 159 s in two, back to back with the machine otherwise idle as far as could be seen (166 s to
   200 s for two lanes and 280 s to 721 s for one while another engineer's suites ran). Within the budget of 300 s
-  alone and the target of 270 s, in two lanes; the machine has more than two cores (CI's may not).
+  alone and the target of 270 s, in two lanes; this machine has 16 logical processors, and with fewer than two the lanes gain nothing.
 - **Fixed seeds and histories (round eighteen), under load:** one run of the 17 core seeds and 47 histories took
   604 s (the seeds 306 s, the histories 298 s; the twenty new histories 90 s). The faults script's baseline over
   14 core seeds, 2 extended and 48 histories (64 runs) took 405 s, and after decision 74's merge over 13 core
@@ -2741,8 +2741,8 @@ What this package did not reach, said plainly:
   that are not empty) nor a reversed period (it draws the end after the start); each is held only by a history
   built by hand (`m41-period`, `n1-empty`). R1 hides order inside a
   race: its search compares outcomes without order or places, so the request that does not look again (M42, the
-  fault X5) is reported in two race seeds of five; `m42-race` is one of the two. The fixture is over its budget
-  (about 344 s alone expected; "Round eighteen"). What the contract cannot express gained five rows. Three
+  fault X5) is reported in two race seeds of five; `m42-race` is one of the two. The fixture was over its budget
+  (about 344 s alone expected; "Round eighteen") until it ran in two lanes (159 s; "Round eighteen, part four"). What the contract cannot express gained five rows. Three
   long-run seeds (1031, 1049, 1052) differ after decision 74's merge and before it, unruled; a local write that
   supplies what a waiting change waits for is judged at once by the model and only at the next exchange by the
   product (the lead's shape, unruled).
