@@ -143,7 +143,246 @@ public sealed class DecisionSeventyFiveModelTests
         Assert.DoesNotContain(deferred, c => c.Id == copy.Change.Id);
     }
 
+    // ---- M60: D-7, the contract on DeliveredChange (decision 75, second part) ----------------------------------------------------------------
+
+    // "Superseded when it alters nothing and no field of the row holds its HLC" (the contract on DeliveredChange). B creates a project's model policy and then updates it;
+    // A is given the update (a copy at other coordinates) before it holds the row, and it waits. A then sets the policy itself, creating the row; the next exchange, a
+    // handshake, judges the update, whose HLC comes before that of every field A wrote: it is superseded, whichever site has the lower identifier. Where B had it, the
+    // model let the update, joined first in HLC order, set the row's coordinates, which A's creation then lost to it by site, and recorded the update as applied.
+    [RuleTheory("D-7", "N-3", "D-5")]
+    [InlineData("B")]
+    [InlineData("A")]
+    public async Task M60_an_update_older_than_the_row_the_site_created_is_superseded_when_judged(string lowerSite)
+    {
+        await using var w = await ModelWorld(lowerSite);
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = true }));
+        await w.ActAssertCommitted(new SetPolicy(w.B, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = false }));
+        var update = (await w.Log(w.B)).Changes.Last(c => c.Envelope.EntityType == EntityKind.ProjectModelPolicy && c.Envelope.Operation == OperationKind.Update).Ref;
+        var copy = Assert.Single((await w.DeliverForged(w.A, update, new Forgery.OtherCoordinates())).Delivered);
+        copy.AssertBuffered(BufferReason.MissingDependencies, "B's update of the policy at A");
+        var waiting = copy.Change;
+        await w.ActAssertCommitted(new SetPolicy(w.A, w.Admin, new Policy.ProjectModelPolicy(project) { IsRestricted = true }));
+        var origin = (await w.Registers(w.A)).ProjectModelPolicies[project.Id].Origin;
+        AssertSetup(origin.Origin == IdOf("A", lowerSite), "the row created at A");
+
+        await w.Handshake(w.A, w.B);
+
+        Assert.Equal(DispositionKind.Superseded, (await w.Disposition(w.A, waiting))?.Kind);
+        Assert.Equal(origin, (await w.Registers(w.A)).ProjectModelPolicies[project.Id].Origin);
+    }
+
+    // ---- M61: D-10 (decision 75, second part) -------------------------------------------------------------------------------------------------
+
+    // "And a stub that a purge in the purge set accounts for is owed no report, so it joins none, though a purge that waits names another entity of its scope" (D-10,
+    // decision 75). B#2 adds a revision and expunges it; B#1 takes the revision's change as a stub, and then its purge, which applies. B#1's wall clock is set back an
+    // hour, A expunges the page, and B#1 takes A's purges, which wait for skew. Past the bound, A's report of skew at B#1 holds A's deferred purges and not the stub, and
+    // no other report holds it. The model put the stub in A's report of skew, its purge of the page naming the stub's scope.
+    [RuleFact("D-10", "X-2")]
+    public async Task M61_a_stub_the_purge_set_accounts_for_joins_no_report()
+    {
+        await using var w = await ModelWorld("B");
+        var (b2, page, revision, added) = await RevisionAddedAtB2(w);
+        await w.ActAssertCommitted(new Expunge(b2, w.Admin, ExpungeTarget.Of(revision), Reason));
+        await w.Settle();
+        AssertSetup((await w.Disposition(w.B, added)) is { Kind: DispositionKind.NoOpStub }, "B#1 to hold the revision's change as a stub");
+        AssertSetup((await w.Registers(w.B)).PurgeSet.ContainsKey(revision.Id), "the revision in B#1's purge set");
+        await w.Clock(w.B, new ClockStep.JumpWallClock(TimeSpan.FromHours(-1)));
+        await w.Elapse(TimeSpan.FromSeconds(120));
+        var byA = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Settle();
+        (await w.Replication(w.B)).AssertBufferHolds(byA.Changes[0], BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromSeconds(90000));
+
+        var report = await w.Report(w.B);
+        var skew = await AlertChanges(w, w.B, AlertKind.ClockSkewDeferred);
+        Assert.Contains(skew[IdOf("A", "B")], c => c.Id == byA.Changes[0].Id);
+        Assert.DoesNotContain(report.Alerts.Where(a => a.IsActive).SelectMany(a => a.Changes), c => c.Id == added.Id);
+    }
+
+    // ---- M62: D-10 (decision 75, second part) -------------------------------------------------------------------------------------------------
+
+    // "Where more than one such purge waits, the stub is reported with one of them and with no other: the first in the order in which the buffer is taken (D-5), by site,
+    // then incarnation, then sequence, whether that purge waits as unknown or for skew. Nothing is reported twice" (D-10, decision 75). B#1 holds the revision B#2 added
+    // as a stub; B#2's purge of the revision and A's purge of the page then both wait for skew at B#1. Past the bound, the stub is in the report of skew of the origin
+    // with the lower identifier and in no other. The model listed it in both origins' reports.
+    [RuleTheory("D-10", "D-5", "X-2")]
+    [InlineData("B")]
+    [InlineData("A")]
+    public async Task M62_a_stub_two_waiting_purges_name_is_reported_with_the_first_of_them_only(string lowerSite)
+    {
+        await using var w = await ModelWorld(lowerSite);
+        var (b2, page, revision, added) = await RevisionAddedAtB2(w);
+        await w.Clock(w.B, new ClockStep.JumpWallClock(TimeSpan.FromHours(-1)));
+        await w.Elapse(TimeSpan.FromSeconds(120));
+        var byB = await w.ActAssertCommitted(new Expunge(b2, w.Admin, ExpungeTarget.Of(revision), Reason));
+        var byA = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Settle();
+        AssertSetup((await w.Disposition(w.B, added)) is { Kind: DispositionKind.NoOpStub }, "B#1 to hold the revision's change as a stub");
+        (await w.Replication(w.B)).AssertBufferHolds(byB.Changes[0], BufferReason.ClockSkew);
+        (await w.Replication(w.B)).AssertBufferHolds(byA.Changes[0], BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromSeconds(90000));
+
+        var (first, other) = (SpecWorld.LowSiteId, SpecWorld.HighSiteId);
+        var skew = await AlertChanges(w, w.B, AlertKind.ClockSkewDeferred);
+        Assert.Contains(skew[first], c => c.Id == added.Id);
+        Assert.DoesNotContain(skew[other], c => c.Id == added.Id);
+        Assert.Single((await w.Report(w.B)).Alerts, a => a.IsActive && a.Changes.Any(c => c.Id == added.Id));
+    }
+
+    // The same rule across the two kinds of waiting purge. A's build cannot read a purge of a revision. B adds a revision and expunges it, and then, its wall clock an
+    // hour ahead, expunges the page. A takes the revision's change as a stub, the purge of the revision, which waits as unknown, and the purge of the page, which waits
+    // for skew. Past the bound, the stub is reported with the purge of the revision, the first of the two in D-5's order (one stream, by sequence): in the report of
+    // buffered unknown changes and not in B's report of skew. The model listed it in both.
+    [RuleFact("D-10", "D-5", "X-2", "D-9")]
+    public async Task M62_a_stub_named_by_an_unknown_purge_and_a_later_one_deferred_for_skew_is_reported_with_the_first()
+    {
+        await using var w = await ModelWorld();
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        var added = await w.ActAssertCommitted(new AddRevision(w.B, w.Admin, page, first, "rev"));
+        var revision = added.Value;
+        var change = (await w.Log(w.B)).Changes.Single(c => c.Envelope.EntityType == EntityKind.PageRevision && added.Changes.Any(o => o.Id == c.Envelope.Id)).Ref;
+        var ofRevision = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(revision), Reason))).Changes[0];
+        await w.Skew(w.B, TimeSpan.FromHours(1));
+        var ofPage = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(page), Reason))).Changes[0];
+        await w.SetBuild(w.A, Builds.Unknown(EntityKind.PageRevision, OperationKind.Purge));
+        await w.Pull(w.A, w.B);
+        AssertSetup((await w.Disposition(w.A, change)) is { Kind: DispositionKind.NoOpStub }, "A to hold the revision's change as a stub");
+        (await w.Replication(w.A)).AssertBufferHolds(ofRevision, BufferReason.UnknownOperation);
+        (await w.Replication(w.A)).AssertBufferHolds(ofPage, BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromSeconds(90000));
+
+        var report = await w.Report(w.A);
+        Assert.Contains(report.AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes), c => c.Id == change.Id);
+        Assert.DoesNotContain(report.AssertAlertActive(AlertKind.ClockSkewDeferred).SelectMany(a => a.Changes), c => c.Id == change.Id);
+    }
+
+    // "[Of a message held redacted] While a purge naming one of those entities waits in this site's buffer, the message is reported with that purge, and where more than
+    // one waits, with the first of them, as a stub is" (D-10, decision 75; the lead's case c2). B#2 writes a message drawing on A's page; B#1's wall clock is set back an
+    // hour; B#2 and A each expunge the page, and B#1 takes the message redacted and both purges, which wait for skew. Past the bound, the message is in the report of skew
+    // of the origin with the lower identifier and in no other. The model listed it in both.
+    [RuleTheory("D-10", "D-5", "X-7")]
+    [InlineData("A")]
+    [InlineData("B")]
+    public async Task M62_a_message_held_redacted_that_two_waiting_purges_name_is_reported_with_the_first_of_them_only(string lowerSite)
+    {
+        await using var w = await ModelWorld(lowerSite);
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        var b2 = await B2(w);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(b2, w.Admin, ConversationKind.Documents))).Value;
+        var message = await w.ActAssertCommitted(new AddMessage(b2, w.Admin, conversation, MessageRole.Assistant, Marker.Of("m62-message"))
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(first, page)]),
+        });
+        var creation = message.Last();
+        await w.Clock(w.B, new ClockStep.JumpWallClock(TimeSpan.FromHours(-1)));
+        await w.Elapse(TimeSpan.FromSeconds(120));
+        var byB = await w.ActAssertCommitted(new Expunge(b2, w.Admin, ExpungeTarget.Of(page), Reason));
+        var byA = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Settle();
+        AssertSetup((await w.Registers(w.B)).Messages.TryGetValue(message.Value.Id, out var held) && held.IsRedacted, "B#1 to hold the message redacted");
+        (await w.Replication(w.B)).AssertBufferHolds(byB.Changes[0], BufferReason.ClockSkew);
+        (await w.Replication(w.B)).AssertBufferHolds(byA.Changes[0], BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromSeconds(90000));
+
+        var skew = await AlertChanges(w, w.B, AlertKind.ClockSkewDeferred);
+        Assert.Contains(skew[SpecWorld.LowSiteId], c => c.Id == creation.Id);
+        Assert.DoesNotContain(skew[SpecWorld.HighSiteId], c => c.Id == creation.Id);
+        Assert.Single((await w.Report(w.B)).Alerts, a => a.IsActive && a.Changes.Any(c => c.Id == creation.Id));
+    }
+
+    // "[Of a change that waits for a dependency] ... where more than one purge deferred for skew names it, it joins the report of one, the first in the order in which the
+    // buffer is taken (D-5)" (D-10, decision 75; the lead's case c3). A writes a page, B#2 adds a revision to it, and B#1 takes that revision alone, which waits for the
+    // page and its first revision. B#1's wall clock is set back an hour; B#2 and A each expunge the page, and both purges wait for skew at B#1. Past the bound, the
+    // revision is in the report of skew of the origin with the lower identifier and in no other. The model listed it in both.
+    [RuleTheory("D-10", "D-5", "D-1")]
+    [InlineData("A")]
+    [InlineData("B")]
+    public async Task M62_a_change_waiting_for_what_two_purges_deferred_for_skew_name_joins_the_report_of_the_first(string lowerSite)
+    {
+        await using var w = await ModelWorld(lowerSite);
+        var (b2, page, waiting) = await RevisionWaitingAtB1(w);
+        await w.Clock(w.B, new ClockStep.JumpWallClock(TimeSpan.FromHours(-1)));
+        await w.Elapse(TimeSpan.FromSeconds(120));
+        var byB = await w.ActAssertCommitted(new Expunge(b2, w.Admin, ExpungeTarget.Of(page), Reason));
+        var byA = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Settle();
+        (await w.Replication(w.B)).AssertBufferHolds(waiting, BufferReason.MissingDependencies);
+        (await w.Replication(w.B)).AssertBufferHolds(byB.Changes[0], BufferReason.ClockSkew);
+        (await w.Replication(w.B)).AssertBufferHolds(byA.Changes[0], BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromSeconds(90000));
+
+        var skew = await AlertChanges(w, w.B, AlertKind.ClockSkewDeferred);
+        Assert.Contains(skew[SpecWorld.LowSiteId], c => c.Id == waiting.Id);
+        Assert.DoesNotContain(skew[SpecWorld.HighSiteId], c => c.Id == waiting.Id);
+        Assert.Single((await w.Report(w.B)).Alerts, a => a.IsActive && a.Changes.Any(c => c.Id == waiting.Id));
+    }
+
+    // "Where purges of both kinds name what it waits for, the report beside the unknown ones is the one made" (D-10, decision 75; the lead's case c4). As before, but A's
+    // build implements a later removal version of a page, so its purge of the page waits at B#1 as unknown; B#2's waits for skew. Past the bound, whichever site has the
+    // lower identifier, the revision is in the report beside the unknown purge and in no other: not in the report of buffered unknown changes, not in a report of skew.
+    // The model listed it in B's report of skew as well.
+    [RuleTheory("D-10", "D-5", "D-9")]
+    [InlineData("A")]
+    [InlineData("B")]
+    public async Task M62_a_change_waiting_for_what_an_unknown_purge_and_one_deferred_for_skew_name_is_reported_beside_the_unknown_one(string lowerSite)
+    {
+        await using var w = await ModelWorld(lowerSite);
+        var (b2, page, waiting) = await RevisionWaitingAtB1(w);
+        await w.SetBuild(w.A, Builds.Removal(EntityKind.Page, 2));
+        var byA = await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Clock(w.B, new ClockStep.JumpWallClock(TimeSpan.FromHours(-1)));
+        await w.Elapse(TimeSpan.FromSeconds(120));
+        var byB = await w.ActAssertCommitted(new Expunge(b2, w.Admin, ExpungeTarget.Of(page), Reason));
+        await w.Settle();
+        (await w.Replication(w.B)).AssertBufferHolds(waiting, BufferReason.MissingDependencies);
+        (await w.Replication(w.B)).AssertBufferHolds(byA.Changes[0], BufferReason.UnknownOperation);
+        (await w.Replication(w.B)).AssertBufferHolds(byB.Changes[0], BufferReason.ClockSkew);
+
+        await w.Elapse(TimeSpan.FromSeconds(90000));
+
+        var report = await w.Report(w.B);
+        var beside = Assert.Single(report.Alerts, a => a.IsActive && a.Changes.Any(c => c.Id == waiting.Id));
+        Assert.Equal(AlertKind.WaitingForUnknownPurge, beside.Kind);
+        Assert.Contains(beside.Changes, c => c.Id == byA.Changes[0].Id);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>B is backed up and restored beside its first instance, which goes on running degraded: the new instance, B#2.</summary>
+    private static async Task<SiteRef> B2(SpecWorld w)
+    {
+        var backup = await w.TakeBackup(w.B);
+        var b2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        AssertSetup(b2 != w.B, "B#2 beside B#1");
+        return b2;
+    }
+
+    /// <summary>
+    /// A creates a project, which both sites take, and B#2 is restored beside B#1. A then writes a page, which B#2 takes, and B#2 adds a revision to it; A takes the
+    /// revision, and B#1 is given it alone, before the page, by a pull from A: it waits for the page and its first revision.
+    /// </summary>
+    private static async Task<(SiteRef B2, EntityRef Page, ChangeRef Waiting)> RevisionWaitingAtB1(SpecWorld w)
+    {
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "ops", "ops"))).Value;
+        await w.Settle();
+        var b2 = await B2(w);
+        var created = (await w.ActAssertCommitted(new CreatePage(w.A, w.Admin, project, "Page", "shape5"))).Value;
+        await w.Pull(b2, w.A);
+        var added = await w.ActAssertCommitted(new AddRevision(b2, w.Admin, created.Page, created.Revision, "rev7"));
+        var change = (await w.Log(b2)).Changes.Single(c => c.Envelope.EntityType == EntityKind.PageRevision && added.Changes.Any(o => o.Id == c.Envelope.Id)).Ref;
+        await w.Pull(w.A, b2);
+        (await w.PullInOrder(w.B, w.A, change)).Got(change).AssertBuffered(BufferReason.MissingDependencies, "B#2's revision at B#1, before the page");
+        return (b2, created.Page, change);
+    }
 
     /// <summary>A write at A of one row of the named kind, and the change of that kind it logs.</summary>
     private static async Task<ChangeRef> WriteAtA(SpecWorld w, string kind)
@@ -208,7 +447,40 @@ public sealed class DecisionSeventyFiveModelTests
 
     private sealed record WaitingUpdate(EntityRef Project, EntityRef Principal, EntityRef Row, ChangeRef Update);
 
-    /// <summary>Two sites on the model alone.</summary>
-    private static async Task<SpecWorld> ModelWorld() =>
-        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+    /// <summary>
+    /// A creates a project with a page, which both sites take. B is backed up and restored beside its first instance, which goes on running; the new instance B#2 adds a
+    /// revision to the page.
+    /// </summary>
+    private static async Task<(SiteRef B2, EntityRef Page, EntityRef Revision, ChangeRef Added)> RevisionAddedAtB2(SpecWorld w)
+    {
+        var (_, page, first) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true });
+        var b2 = restored.Instance;
+        AssertSetup(b2 != w.B, "B#2 beside B#1");
+        var added = await w.ActAssertCommitted(new AddRevision(b2, w.Admin, page, first, "rev 6"));
+        var log = (await w.Log(b2)).Changes;
+        var change = log.Single(c => c.Envelope.EntityType == EntityKind.PageRevision && added.Changes.Any(o => o.Id == c.Envelope.Id)).Ref;
+        return (b2, page, added.Value, change);
+    }
+
+    private static SiteId IdOf(string site, string lowerSite) => site == lowerSite ? SpecWorld.LowSiteId : SpecWorld.HighSiteId;
+
+    /// <summary>The changes of every alert of a kind that <paramref name="site"/> shows, by the origin each names.</summary>
+    private static async Task<Dictionary<SiteId, List<ChangeRef>>> AlertChanges(SpecWorld w, SiteRef site, AlertKind kind) =>
+        (await w.Report(site)).Alerts.Where(a => a.Kind == kind && a.IsActive && a.Origin is not null)
+            .GroupBy(a => a.Origin!.Value).ToDictionary(g => g.Key, g => g.SelectMany(a => a.Changes).ToList());
+
+    /// <summary>Two sites on the model alone; with <paramref name="lowerSite"/>, the one ("A" or "B") with the lower identifier.</summary>
+    private static async Task<SpecWorld> ModelWorld(string? lowerSite = null)
+    {
+        var spec = lowerSite is null ? WorldSpec.TwoSites : WorldSpec.TwoSites with
+        {
+            Sites = new ValueList<SiteSpec>([
+                new SiteSpec("A") { Id = lowerSite == "A" ? SpecWorld.LowSiteId : SpecWorld.HighSiteId },
+                new SiteSpec("B") { Id = lowerSite == "B" ? SpecWorld.LowSiteId : SpecWorld.HighSiteId }]),
+        };
+        return SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec, TestContext.Current.CancellationToken));
+    }
 }
