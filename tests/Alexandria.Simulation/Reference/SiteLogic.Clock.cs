@@ -453,12 +453,33 @@ internal sealed partial class SiteLogic
         return tx.Done(default(Done));
     }
 
-    /// <summary>X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer, once the bound of D-10 has passed since they were stored (a stub is never deferred itself; ruling of P0-17, finding 95).</summary>
-    private IEnumerable<ChangeRecord> StubsNaming(IEnumerable<ChangeRecord> purges)
+    /// <summary>
+    /// D-10 (decision 75): the purges that wait in the buffer as unknown or for skew, in the order in which the buffer is taken (D-5): by site, then incarnation, then
+    /// sequence.
+    /// </summary>
+    private List<ChangeRecord> PurgesWaitingInOrder(IEnumerable<ChangeRecord> buffered) =>
+        [.. buffered.Where(r => r.Envelope.Operation == OperationKind.Purge && (r.Deferred || Recomputation.IsUnknown(r, Build))).OrderBy(r => r, BufferOrder)];
+
+    /// <summary>D-10 (decision 75): of <paramref name="ordered"/>, the first that names one of <paramref name="entities"/>: the one purge a stub or a message is reported with.</summary>
+    private static ChangeRecord? FirstNaming(IEnumerable<ChangeRecord> ordered, IEnumerable<EntityRef> entities)
     {
-        var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
-        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && r.Envelope.PurgeScope.Entities.Any(named.Contains)
-            && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound);
+        var named = entities.ToHashSet();
+        return ordered.FirstOrDefault(p => named.Contains(p.Envelope.Entity));
+    }
+
+    /// <summary>
+    /// X-2, D-10: the stubs held whose purge scope names an entity of the given purges, which wait in the buffer, once the bound of D-10 has passed since they were stored
+    /// (a stub is never deferred itself; ruling of P0-17, finding 95). Decision 75: a stub that a purge in the purge set accounts for is owed no report and joins none
+    /// (M61); where more than one waiting purge names its scope, it is reported with the first of them in D-5's order and with no other (M62).
+    /// </summary>
+    private IEnumerable<ChangeRecord> StubsNaming(IEnumerable<ChangeRecord> purges, IEnumerable<ChangeRecord> buffered)
+    {
+        var taking = purges.ToHashSet();
+        var ordered = PurgesWaitingInOrder(buffered);
+        var purged = PurgedNow();
+        return Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub } && !r.Envelope.PurgeScope.Entities.Any(purged.Contains)
+            && RunTime - r.StoredRunTime > Context.Settings.LostHistoryBound
+            && FirstNaming(ordered, r.Envelope.PurgeScope.Entities) is { } first && taking.Contains(first));
     }
 
     /// <summary>
@@ -475,11 +496,18 @@ internal sealed partial class SiteLogic
                 && Recomputation.MissingDependencies(r.Envelope, existing).Any(named.Contains));
     }
 
-    /// <summary>D-10: the creations of messages held redacted, with a prompt source or its page or document named by one of these purges: reported with the purge that waits.</summary>
-    private IEnumerable<RedactedMessage> RedactedNaming(IEnumerable<ChangeRecord> purges)
+    /// <summary>
+    /// D-10: the creations of messages held redacted, with a prompt source or its page or document named by one of these purges: reported with the purge that waits.
+    /// Decision 75: one that an expunge in the purge set accounts for joins no report (M61), and where more than one waiting purge names one of those entities, it is
+    /// reported with the first of them in D-5's order, as a stub is (M62).
+    /// </summary>
+    private IEnumerable<RedactedMessage> RedactedNaming(IEnumerable<ChangeRecord> purges, IEnumerable<ChangeRecord> buffered)
     {
-        var named = purges.Select(p => p.Envelope.Entity).ToHashSet();
-        return RedactedMessages().Where(m => m.Sources.Concat(m.Roots).Any(named.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound);
+        var taking = purges.ToHashSet();
+        var ordered = PurgesWaitingInOrder(buffered);
+        var expunged = ExpungedNow();
+        return RedactedMessages().Where(m => !m.Sources.Concat(m.Roots).Any(expunged.Contains) && RunTime - m.Since > Context.Settings.LostHistoryBound
+            && FirstNaming(ordered, m.Sources.Concat(m.Roots)) is { } first && taking.Contains(first));
     }
 
     // ---- Alerts and figures (T-4, T-5, T-8) -----------------------------------------------------------
@@ -504,19 +532,30 @@ internal sealed partial class SiteLogic
         var deferred = Store.Records.Where(r => r.Deferred).ToList();
         var buffered = deferred.Any(r => r.Envelope.Operation == OperationKind.Purge) ? Buffered() : [];
         var existing = buffered.Count == 0 ? [] : Recomputation.ExistingInRows(rows);
+
+        // D-10 (decision 75): a change that waits for a dependency named by purges of both kinds goes to the report beside the unknown ones (PurgeAlerts); one named
+        // by purges deferred for skew only joins the report of one, the first in the order in which the buffer is taken (D-5).
+        var namedByUnknown = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge && !r.Deferred).Select(r => r.Envelope.Entity).ToHashSet();
+        var deferredPurges = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge && r.Deferred).OrderBy(r => r, BufferOrder).ToList();
         foreach (var origin in deferred.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key))
         {
             // D-10 (decision 73): a change waiting past the bound for an entity a purge deferred for skew names joins that purge's report of skew.
             var purges = origin.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
+            var waiters = WaitingNaming(purges, buffered, existing).Where(r =>
+            {
+                var missing = Recomputation.MissingDependencies(r.Envelope, existing);
+                return !missing.Any(namedByUnknown.Contains) && FirstNaming(deferredPurges, missing) is { } first && purges.Contains(first);
+            });
+            var redacted = RedactedNaming(purges, buffered).ToList();
             yield return new Alert(AlertKind.ClockSkewDeferred, true)
             {
                 Origin = origin.Key,
                 Changes = new ValueSet<ChangeRef>(origin
-                    .Concat(WaitingNaming(purges, buffered, existing))
-                    .Concat(StubsNaming(purges))
-                    .Concat(RedactedNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)).Where(m => m.Creation is not null).Select(m => m.Creation!))
+                    .Concat(waiters)
+                    .Concat(StubsNaming(purges, buffered))
+                    .Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!))
                     .Select(r => new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc))),
-                Subjects = new ValueSet<EntityRef>(RedactedNaming(origin.Where(r => r.Envelope.Operation == OperationKind.Purge)).Where(m => m.Creation is null).Select(m => new EntityRef(EntityKind.Message, m.Message))),
+                Subjects = new ValueSet<EntityRef>(redacted.Where(m => m.Creation is null).Select(m => new EntityRef(EntityKind.Message, m.Message))),
             };
         }
 

@@ -366,8 +366,8 @@ internal sealed partial class SiteLogic
             // X-2, D-10, decision 56 (136): a stub whose scope a purge buffered as unknown names, and a message held redacted that drew on an entity it names, join that purge's
             // alert only once the bound has passed, as they would start their own alert; until then nothing is owed about them.
             var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
-            var stubs = StubsNaming(purgesWaiting);
-            var redacted = RedactedNaming(purgesWaiting).ToList();
+            var stubs = StubsNaming(purgesWaiting, buffered);
+            var redacted = RedactedNaming(purgesWaiting, buffered).ToList();
             alerts.Add(new Alert(AlertKind.BufferedUnknown, true)
             {
                 Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!)).Select(Ref)),

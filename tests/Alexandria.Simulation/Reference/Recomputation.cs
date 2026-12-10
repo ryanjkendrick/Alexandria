@@ -290,7 +290,7 @@ internal static class Recomputation
         var auditEvents = Copy<AuditEventView>(baseRows?.AuditEvents);
         var sites = new SiteRows(baseRows);
         var originHlc = new Dictionary<EntityRef, Hlc>();
-        var provisional = new HashSet<EntityRef>(); // N-3: relation rows a later write placed before any creation of them was joined (JoinRelation).
+        var provisional = new HashSet<EntityRef>(); // N-3: relation and policy rows a later write placed before any creation of them was joined (JoinRelation, M60).
         var settings = baseRows is null ? [] : new Dictionary<string, Register<string>>(baseRows.Settings);
         var configurations = Copy<ChunkingConfigurationView>(baseRows?.ChunkingConfigurations);
         var spaces = Copy<EmbeddingSpaceView>(baseRows?.EmbeddingSpaces);
@@ -643,13 +643,27 @@ internal static class Recomputation
                         // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
                         var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
-                        if (isNew)
+                        if (isNew && change.Operation == OperationKind.Create)
                         {
                             originHlc[change.Entity] = hlc;
                         }
+                        else if (isNew)
+                        {
+                            // D-7, N-3 (M60): an update joined before the creation it follows (HLC order: the site's own creation of a row a received update
+                            // waited for) holds the row's place until a creation is joined, which takes the coordinates whatever its site, as for a relation row.
+                            provisional.Add(change.Entity);
+                        }
                         else if (change.Operation == OperationKind.Create)
                         {
-                            policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
+                            if (provisional.Remove(change.Entity))
+                            {
+                                policy = policy with { Origin = change.Coordinates };
+                                originHlc[change.Entity] = hlc;
+                            }
+                            else
+                            {
+                                policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
+                            }
                         }
 
                         policies[id] = policy with
