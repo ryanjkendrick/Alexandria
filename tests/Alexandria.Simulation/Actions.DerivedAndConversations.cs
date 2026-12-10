@@ -79,7 +79,10 @@ public sealed record PublishGeneration(
 /// space and output hash, held vectors that this set would not replace under G-4: the origin's own set over
 /// a received one replaces it and is committed; decision 58, finding n33), the source is not embeddable in the space (not current, not live, orphaned, its
 /// project's policy forbids the space: G-5), or D-4's judgement would discard the set (D-4; findings 85
-/// and 104).
+/// and 104). It is refused as invalid where the site may not compute the vectors, though the source is
+/// embeddable in the space through another profile: the profile the site runs for the space is retired,
+/// or the project's policy does not allow it (for a restricted project, an unverified identity or no
+/// entry allowing it) (G-5, decision 77).
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
 public sealed record PublishEmbeddings(
