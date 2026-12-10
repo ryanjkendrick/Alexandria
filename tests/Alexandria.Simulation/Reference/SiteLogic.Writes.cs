@@ -829,6 +829,14 @@ internal sealed partial class SiteLogic
             return Refused<EntityRef>(RefusalKind.Invalid); // a local write that names an entity the site does not hold is refused as invalid.
         }
 
+        // D-1 (decision 76, M65): "So is a message that names, as the message it answers, a message of another conversation: an answer is of its question's conversation,
+        // and history is built within one (data model)." The check is the writer's; nothing is checked of the two messages' roles, and a received message is applied as
+        // it is. A message the site holds only in the purge set shows no conversation to compare, and is not refused on this account.
+        if (write.InReplyTo is { } answered && Rows().Messages.TryGetValue(answered.Id, out var question) && question.Conversation != write.Conversation)
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
+        }
+
         // The source of every citation is a prompt source too (data model).
         var sources = write.PromptSources.Concat(write.Citations.Select(c => new PromptSource(c.Source, c.Root))).Distinct().ToList();
         var body = new JsonObject

@@ -140,7 +140,10 @@ public sealed record CreateConversation(SiteRef Site, EntityRef Actor, Conversat
 public sealed record AddMessage(SiteRef Site, EntityRef Actor, EntityRef Conversation, MessageRole Role, string Content)
     : SiteWrite<EntityRef>(Site, Actor)
 {
-    /// <summary>For an assistant message: the user message it answers.</summary>
+    /// <summary>
+    /// For an assistant message: the user message it answers. A message of the same conversation: a local write that names, as the message it answers, a message the
+    /// site holds in another conversation is refused as invalid (D-1, decision 76); nothing is checked of the two messages' roles.
+    /// </summary>
     public EntityRef? InReplyTo { get; init; }
 
     public ValueList<PromptSource> PromptSources { get; init; } = ValueList<PromptSource>.Empty;
