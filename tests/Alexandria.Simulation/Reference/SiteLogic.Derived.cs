@@ -389,7 +389,16 @@ internal sealed partial class SiteLogic
 
         // G-5, D-4 steps 4 and 5, decision 52 (104): a publication that writes no vector is refused as invalid, whatever the reason: the source is not embeddable
         // in the space (not current, not live, orphaned, its project's policy forbids the space), or D-4's judgement would discard the set.
-        if (!Projections.Of(rows).Sources.TryGetValue(write.Source.Id, out var sourceView) || !sourceView.EmbeddableIn.Contains(write.Space))
+        var projections = Projections.Of(rows);
+        if (!projections.Sources.TryGetValue(write.Source.Id, out var sourceView) || !sourceView.EmbeddableIn.Contains(write.Space))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        // G-5 (decision 77, M67): "a site sends a source's text only to the exact profile it runs for the space, and only if the project's policy allows that profile.
+        // Where it does not, the site embeds nothing for the source." A publication is refused as invalid where the site may not compute, though the source is
+        // embeddable in the space through another site's profile.
+        if (!MayCompute(rows, projections, write.Source, write.Space))
         {
             return Refused<Done>(RefusalKind.Invalid);
         }
@@ -823,6 +832,27 @@ internal sealed partial class SiteLogic
             ? RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation
             : null;
 
+    /// <summary>
+    /// G-5 (decision 77, M67): whether this site may compute vectors of a source in a space, which is narrower than the source being embeddable there: "a site sends a
+    /// source's text only to the exact profile it runs for the space, and only if the project's policy allows that profile". The profile it runs for the space is not
+    /// retired, and for a restricted project it has a verified identity and an entry of the project's policy allows it. The source's being embeddable through another
+    /// site's profile of the space lets this site hold vectors of it, not compute them.
+    /// </summary>
+    private bool MayCompute(RegisterState rows, ProjectionState projections, EntityRef source, EntityRef space)
+    {
+        if (!Store.Spaces.TryGetValue(space.Id, out var at) || !projections.Sources.TryGetValue(source.Id, out var view))
+        {
+            return false;
+        }
+
+        var profile = at.Profile;
+        var project = rows.Pages.TryGetValue(view.Root.Id, out var page) ? page.ProjectId.Value
+            : rows.Documents.TryGetValue(view.Root.Id, out var document) ? document.ProjectId.Value : default;
+        return rows.ModelProfiles.TryGetValue(profile.Id, out var runs) && !runs.IsRetired.Value
+            && (!(rows.ProjectModelPolicies.TryGetValue(project.Id, out var policy) && policy.IsRestricted.Value)
+                || (runs.IdentityVerified.Value && rows.Relations.TryGetValue(RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(project), Payload.Ref(profile)), out var entry) && entry.Flag is { Value: true }));
+    }
+
     /// <summary>G-5, G-7: embeddable sources in spaces served here that lack vectors, whose chunks are held.</summary>
     private HashSet<SourceInSpace> LackingNow(RegisterState rows, ProjectionState projections)
     {
@@ -969,13 +999,7 @@ internal sealed partial class SiteLogic
         {
             var since = Store.Lacking[key];
             var origin = OriginSiteOf(rows, key.Source);
-            var profile = Store.Spaces[key.Space.Id].Profile;
-            var project = rows.Pages.TryGetValue(projections.Sources[key.Source.Id].Root.Id, out var page) ? page.ProjectId.Value
-                : rows.Documents.TryGetValue(projections.Sources[key.Source.Id].Root.Id, out var document) ? document.ProjectId.Value : default;
-            var mayCompute = rows.ModelProfiles.TryGetValue(profile.Id, out var runs) && !runs.IsRetired.Value
-                && (!(rows.ProjectModelPolicies.TryGetValue(project.Id, out var policy) && policy.IsRestricted.Value)
-                    || (runs.IdentityVerified.Value && rows.Relations.TryGetValue(RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(project), Payload.Ref(profile)), out var entry) && entry.Flag is { Value: true }));
-            if (!mayCompute)
+            if (!MayCompute(rows, projections, key.Source, key.Space))
             {
                 continue;
             }
