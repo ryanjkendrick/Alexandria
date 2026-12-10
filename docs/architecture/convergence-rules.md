@@ -1150,12 +1150,15 @@ for embeddable sources.
 
 The predicate says whether a site may **hold** vectors of a source in a space, whoever computed
 them. Whether a site may **compute** them is narrower and is decided where the text would be sent:
-a site sends a source's text only to the exact profile it runs for the space, and only if the
-project's policy allows that profile. Where it does not, the site embeds nothing for the source,
-waits for another site's vectors, and finds the source lexically meanwhile. An external profile
-never shares a space with a built-in one: its space is derived from its endpoint identity, because
-its file cannot be verified, so text allowed to a verified profile is never sent to an unverified
-one on the strength of a shared space.
+a site sends a source's text only to the exact profile it runs for the space, and only if that
+profile is itself eligible and the project's policy allows it. Another eligible profile of the
+space, which makes the source embeddable there, lets the site hold vectors and not compute them: a
+site whose own profile for the space is retired computes nothing in it. Where it may not compute,
+the site embeds nothing for the source, publishes no vectors of its own for it (a publication is
+refused as invalid), waits for another site's vectors, and finds the source lexically meanwhile. An
+external profile never shares a space with a built-in one: its space is derived from its endpoint
+identity, because its file cannot be verified, so text allowed to a verified profile is never sent
+to an unverified one on the strength of a shared space.
 
 Orphaned content (X-2) is embeddable in no space. It has no project, and so no policy that could
 allow a profile, whatever the policy of the project it was last in: a received set for it is

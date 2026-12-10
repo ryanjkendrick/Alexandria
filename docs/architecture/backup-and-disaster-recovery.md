@@ -304,7 +304,9 @@ against a high-water mark captured at that moment. It puts the site back into **
 mode** first and reopens it at step 5, as `--rejoin` does: step 4 is where the revocations,
 disabled accounts, changed passwords and removals made at the peer since the backup arrive, and
 users admitted before it finishes would be using access the peer has since withdrawn. It is
-refused while step 3 fails.
+refused while step 3 fails. A refused enable changes nothing and says where the restore stands: for
+a restore that the check of step 3 has stopped, and that is not open isolated, it reports pruned
+history, as completing that restore does.
 
 While the peer cannot be reached, `alexandria replication enable` changes nothing and writes
 nothing: the site stays open isolated and the command says so. It is not a refusal, since the
