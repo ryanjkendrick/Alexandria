@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 56 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 63 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 56 fixed histories first without any fault (they must find nothing), then each of the 50 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 63 fixed histories first without any fault (they must find nothing), then each of the 57 patches of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -223,7 +223,7 @@ comparison of lines returns nothing) nine of them fail.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 52 patches, and `faults.txt` lists the 50 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 59 patches, and `faults.txt` lists the 57 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -755,6 +755,102 @@ excused; not a fixed history.
 clean and 59 compared to their end**, in 1669 s; 1049 and 1052 are now clean; **1031 differs as before**, at step
 164 (unruled; the cause on each side is above). Excluded: F63 5, F73 1, a P-8 tie decided by configuration
 identifiers 6; the convergence of ruling F7 ran twice.
+
+### Round eighteen, decision 75's second and third parts
+
+Decision 75 (merged on `develop` in pull request 104) ruled the product's side of five more shapes, and the model
+followed in two heads: M60 to M62 (`1d27470`, merged here at `e9444ac`) and M63 (`f5a7f97`, merged at `4a8efb6`).
+M60: an update of a project's model policy that joins before the row's creation in HLC order holds no place of the
+row's, and is superseded. M61: a stub the purge set accounts for, and a message held redacted an expunge accounts for,
+join no report. M62: nothing is reported twice; a stub, a message held redacted or a waiting change goes with the
+first waiting purge in D-5's order, and a waiting change named by purges of both kinds only to the report beside the
+unknown ones. M63: the same as M60 for a directory principal (the model threw there). All timings below were taken
+while another engineer's suites ran; none judges a budget.
+
+**Replayed** with every comparison after the first merge: the 47 of part four, 1031's twelve-step history and its
+lead variant, the shapes `s5a`, `s6`, `pol1`, `pol1b`, `pol2`, `pol2b`, part five's eight (`c1a` to `c4b`) and the
+128-step reduction of 1031: **all 64 clean and compared to their end** (1746 s in all).
+
+**Fixed histories** joined, each asserting its facts, the same text in both worlds:
+
+| History | Fix | Shape | What it asserts |
+|---------|-----|-------|-----------------|
+| `m60` | M60 | part four's `pol2b` (B the lower site) | A's last pull: `from the buffer ProjectModelPolicy.Update Superseded` |
+| `m61` | M61 | the lead's `s7-accounted` | B#1's alerts: one `ClockSkewDeferred` of 2, no stub |
+| `m62-stub` | M62 | 1031's twelve steps (`s5`) | B#1's alerts: `ClockSkewDeferred` of 2 and of 3 (the stub once) |
+| `m62-kinds` | M62 | part five's `c1a` | `BufferedUnknown` of 2 and `ClockSkewDeferred` of 2 (the stub with the unknown purge only) |
+| `m62-message` | M62 | part five's `c2a` | `ClockSkewDeferred` of 2 and of 3 (the message once) |
+| `m62-waiting` | M62 | part five's `c4a` | `BufferedUnknown` of 3, `ClockSkewDeferred` of 2, `WaitingForUnknownPurge` of 2 |
+| `m63` | M63 | the principal shape below (A the lower site) | A's last pull: `Principal.Create Superseded; from the buffer Principal.Update Superseded` |
+
+For `m62-waiting` the fact names the alerts and not the buffer, which each world lists in its own order. None of the
+four M62 histories was dropped: each finds a fault no other of them finds (below). The fixture in two lanes took
+173.0 s before the six histories of M60 to M62 and 179.3 s after (one run each, back to back); `m63` adds a few seconds.
+
+**Seeded faults** joined, each a patch of `src` the script applies to a scratch copy:
+
+| Fault | Rule | Found by (first, then also) |
+|-------|------|-----------------------------|
+| N-N3-a-released-policy-update-older-than-the-row-takes-its-coordinates | N-3, D-7 (M60) | `m60` |
+| X7-D10-a-stub-the-purge-set-accounts-for-joins-a-waiting-purge | D-10 (M61) | `m61` (`m62-stub` does not find it) |
+| D6-D10-a-stub-joins-every-waiting-purge-of-its-scope | D-10 (M62) | `m62-stub`, then `m62-kinds` and `m62-waiting` (`m62-message` does not) |
+| D7-D10-a-stub-joins-the-first-waiting-purge-of-each-kind | D-10 (M62) | `m62-kinds` (`m62-stub` does not) |
+| D8-D10-a-redacted-message-joins-every-waiting-purge-of-its-sources | D-10 (M62) | `m62-message` |
+| D9-D10-a-change-waiting-for-an-unknown-purge-joins-a-skewed-one-too | D-10 (M62) | `m62-waiting` (`m62-kinds` does not) |
+| N2-N3-a-released-principal-update-older-than-the-row-takes-its-coordinates | N-3, D-7 (M63) | `m63` |
+
+The "found by" column is each history run alone with the patch applied. In the whole script each is found first by its own history: no history before it in the set finds it.
+
+**The principal's shape** (M63; histories `qb`/`qa` in the round's working folder). B creates a directory user
+(`ext0`), is backed up and restored replacing, and B#2 renames it, in its own stream; A pulls only that change; A
+creates the same user (same directory key) itself; A writes a label; A pulls everything. Pulled alone the rename
+waits for the row and moves A's clock, so A's creation comes after it in HLC order. For the other order, B#2's wall
+clock is an hour ahead after a reboot when it renames: the change is deferred for skew at A (moving no clock), A's
+creation comes before it, and an hour later the pull releases it. What the product records at the last pull:
+
+| Order | Rename (B#2's) | B's creation, A the lower | B's creation, B the lower |
+|-------|----------------|---------------------------|---------------------------|
+| rename before A's creation | `Superseded`; it waited `MissingDependencies` | `Superseded` | `Applied` |
+| rename after A's creation | `Applied`; it waited `ClockSkew` | `Superseded` | `Applied` |
+
+At `e9444ac` the model threw (`KeyNotFoundException`) at the last pull in the first order, both site orders; at
+`4a8efb6` all four are clean to their end. The modeller's sweep named three more kinds that can meet the shape; the
+same shape built for each (a local user's credential, set again by B#2; a profile's access row; the active chunking
+configuration, a setting) gives the same table at `4a8efb6`, all twelve clean to their end: the change written
+first by B#2 is `Superseded` where its HLC comes before A's creation and `Applied` where it comes after, and B's own
+creation is `Superseded` with A the lower site and `Applied` with B the lower. Everything here follows D-7 and N-3
+(registers by HLC, the row's coordinates to the lower site).
+
+**Long-run seeds** (the long run's weights, survey mode, nothing excused). **1000 to 1059 at `4a8efb6`: 60 of 60
+clean and compared to their end** (1498 s); 1031 is clean. **1060 to 1119** (never drawn before), at `e9444ac`
+(before M63; the product is the same at both heads): **57 of 60 clean** (1411 s); 1089, 1091 and 1097 differ, and
+differ the same at `4a8efb6`. Each was reduced and traced at `4a8efb6`; nothing is ruled, nothing proposed.
+
+- **1097** (7 steps: 91 days pass; a settle; A's build set to rules `2:1`; 10 s; A's build set back to the current
+  one; A backed up; restored replacing, stopped). A#2's running time after the restore: **product 91 days 10 s,
+  model 91 days 0 s.** Setting a build of another rule version runs the product's re-projection step (P-9) in a
+  transaction of its own (`SiteService.Upgrade`), which stores the running-time counter as every transaction does
+  (K-2), so the backup holds 91 days 10 s. The model's `SetBuild` is a transaction that stores nothing ("a build
+  replaced, as at a start: its re-projection is not a job", decision 58), so its backup holds the counter last stored
+  at the settle. Without the first build change there is no re-projection and both agree.
+- **1089** (12 steps: two restores replacing, then a race of A#2's pull of B#2, in batches of 3, delivered twice,
+  stopping after one batch, against B#2's expunge of the project). Both worlds give the same outcome in both runs of
+  the race, the same cursors and the same rows; **A#2's record of the head B#2 reported for B#2's stream differs:
+  product 5, model 6.** The schedules took different numbers of turns (product 12 and 5, model 9 and 4). The race is
+  compared by its outcome, which agreed, so no other schedule of the model was tried. B#2's expunge writes four
+  changes (sequences 3 to 6); a reported head of 5 would mean the product's responder read its heads after three of
+  them were stored, which is my reading of it and not traced further (the wire log was not taken).
+- **1091** (15 steps). A's message x52 in conversation c15; A creates conversation c54; after a converge, B (B#2)
+  writes x113 in c54 **in reply to x52, a message of another conversation.** **The product refuses it `Invalid`**
+  (`Writes.Assistant.cs`: a reply must name a message of the same conversation); **the model commits it**: its check
+  (`SiteLogic.Writes.cs`) asks only that the message replied to be held (D-1). The data model says a message holds
+  `InReplyToId` and the assistant's architecture builds history from a question and the answer `InReplyToId` links,
+  without a sentence on another conversation's message. The unreduced seed goes on to differ in the clock and a
+  pairing conflict, which follow from the one write.
+
+The whole faults script at `f8e8d01` (the final head's code): the baseline, 78 runs (13 core seeds, 2 extended, 63 histories), found
+nothing in 290 s; **every one of the 57 faults was found by what its line names**; 7993 s in all. With the
+reviewer's mutant, 11 of the 23 planted tests fail, as before.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
@@ -2793,9 +2889,10 @@ What this package did not reach, said plainly:
   fault X5) is reported in two race seeds of five; `m42-race` is one of the two. The fixture was over its budget
   (about 344 s alone expected; "Round eighteen") until it ran in two lanes (159 s; "Round eighteen, part four"). What the contract cannot express gained five rows. Three
   long-run seeds (1031, 1049, 1052) differed after decision 74's merge; decision 75 ruled 1049, 1052 and the
-  lead's local-write shape, and after its merge only 1031 differs (unruled: the product joins a stub to the report
-  of the first waiting purge naming its scope, the model to every origin's). The modeller's shape of a project's
-  policy updated before its creation differs when B holds the lower site identifier (unruled).
+  lead's local-write shape, and after its merge only 1031 differed; decision 75's second and third parts ruled it
+  and the policy shape, and at the round's last head seeds 1000 to 1059 are all clean. Of the new seeds 1060 to
+  1119, 1089 (a race's reported head), 1091 (a reply to another conversation's message) and 1097 (the running
+  time a re-projection stores) differ, unruled ("Round eighteen, decision 75's second and third parts").
 - **After round seven:** every seeded fault is found and the faults script exits zero; the counters
   the fixed seeds missed in round six are reached. Still not reached: two shapes no clean history of
   seeds 1 to 301 holds (one source's generations under two configurations with the active one changed
