@@ -549,8 +549,9 @@ public static partial class Canon
     /// identifiers each world mints (round fourteen, after R4): by their text with every unpaired identifier read as
     /// "?", then the items that occur more often in the list first, and only then by the text itself. The last key
     /// orders only items alike in both, whose unpaired identifiers number alike whichever comes first unless they
-    /// appear elsewhere too. Since round eighteen, part nine (seeds 1161 and 1199), items alike under "?" are ordered
-    /// before that key by their text with each unpaired identifier read as the ordinal the last rendering gave it
+    /// appear elsewhere too. Since round eighteen, part nine, items alike under "?" are ordered before that key by where
+    /// else in the list their unpaired identifiers appear (the other items holding each, read under "?"; the lead's check
+    /// of seed 1216), then (seeds 1161 and 1199) by their text with each unpaired identifier read as the ordinal the last rendering gave it
     /// (<see cref="Names.UnpairedHints"/>), so that the order, and so the ordinals, do not come from either world's raw
     /// identifiers (<see cref="Marked"/>); a rendering without such ordinals notes that it met such a tie.
     /// </summary>
@@ -567,13 +568,37 @@ public static partial class Canon
         var hints = names.UnpairedHints;
         string Named(string item) => hints is null ? string.Empty
             : UnpairedMark().Replace(item, m => hints.TryGetValue(m.Groups[1].Value, out var n) ? "?" + n.ToString("D6", CultureInfo.InvariantCulture) : m.Value);
+
+        // The lead's check of M67 (seed 1216): where else in the list each item's unpaired identifiers appear, the other
+        // items holding each read under "?", so that of three chunks removed alike the one purged again sorts apart.
+        var holding = new Dictionary<string, List<string>>(StringComparer.Ordinal);
+        foreach (var item in items)
+        {
+            foreach (var id in UnpairedMark().Matches(item).Select(m => m.Groups[1].Value).Distinct(StringComparer.Ordinal))
+            {
+                if (!holding.TryGetValue(id, out var list))
+                {
+                    holding[id] = list = [];
+                }
+
+                list.Add(masked[item]);
+            }
+        }
+
+        var context = items.Distinct(StringComparer.Ordinal).ToDictionary(i => i, i => string.Join("|", UnpairedMark().Matches(i).Select(m =>
+        {
+            var others = new List<string>(holding[m.Groups[1].Value]);
+            others.Remove(masked[i]);
+            return string.Join(";", others.Order(StringComparer.Ordinal));
+        })), StringComparer.Ordinal);
         List<string> sorted = [.. items.OrderBy(i => masked[i], StringComparer.Ordinal)
             .ThenByDescending(i => counts[i])
+            .ThenBy(i => context[i], StringComparer.Ordinal)
             .ThenBy(Named, StringComparer.Ordinal)
             .ThenBy(i => i, StringComparer.Ordinal)];
         for (var i = 1; i < sorted.Count && hints is null; i++)
         {
-            if (masked[sorted[i - 1]] == masked[sorted[i]] && counts[sorted[i - 1]] == counts[sorted[i]] && sorted[i - 1] != sorted[i])
+            if (masked[sorted[i - 1]] == masked[sorted[i]] && counts[sorted[i - 1]] == counts[sorted[i]] && context[sorted[i - 1]] == context[sorted[i]] && sorted[i - 1] != sorted[i])
             {
                 names.UnpairedTieMet = true;
             }

@@ -670,6 +670,35 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Round eighteen, part nine (the lead's check of seed 1216 after M67): three chunks removed alike as derived rows, the
+    /// third of them removed again under a purge beside a chunk removed there only. Ordered by raw identifiers, the three
+    /// alike took their names in each world's own order, and the repeated one was <c>?3</c> in one world and <c>?2</c> in the
+    /// other. The same multiset in both worlds compares equal.
+    /// </summary>
+    [Fact]
+    public async Task A_record_of_removals_where_one_of_three_alike_repeats_compares_equal()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.DerivedRows, 2), Removal(RemovalKind.DerivedRows, 3), Removal(RemovalKind.Purge, 3), Removal(RemovalKind.Purge, 4)],
+            [Removal(RemovalKind.DerivedRows, 7), Removal(RemovalKind.DerivedRows, 5), Removal(RemovalKind.DerivedRows, 6), Removal(RemovalKind.Purge, 5), Removal(RemovalKind.Purge, 8)]);
+        Assert.False(report.Failed, "The same multiset must compare equal: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine: the same shape where the purge in the other world removes again no chunk removed as a
+    /// derived row (its two purged chunks removed there only) is still reported.
+    /// </summary>
+    [Fact]
+    public async Task A_record_of_removals_whose_repeat_falls_where_the_other_world_repeats_nothing_is_reported()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.DerivedRows, 2), Removal(RemovalKind.DerivedRows, 3), Removal(RemovalKind.Purge, 3), Removal(RemovalKind.Purge, 4)],
+            [Removal(RemovalKind.DerivedRows, 7), Removal(RemovalKind.DerivedRows, 5), Removal(RemovalKind.DerivedRows, 6), Removal(RemovalKind.Purge, 9), Removal(RemovalKind.Purge, 8)]);
+        Assert.Contains(report.Findings, f => f.Comparison == "product-model" && f.Signature.StartsWith("Removals differs at", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Round eighteen, part nine: records that differ only in which unpaired identifier repeats (the derived row's chunk
     /// purged again, against a chunk purged that was not removed before) are still reported.
     /// </summary>
