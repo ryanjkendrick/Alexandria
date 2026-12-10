@@ -1077,7 +1077,14 @@ end** (1577 s); 1184, 1204, 1216, 1221, 1231 and 1233 meet R1. Five differ; four
 - **1199** (not reduced): `Removals` at A at step 125, the two chunk removals of a page's purge in opposite orders,
   the shape of 1161.
 
-<!-- part eight figures follow -->
+**The whole seeded-faults script** at `2dcf98b` (code as `9e228e2`; 8872 s): the baseline finds nothing (82
+histories, 298 s) and **all 59 faults are found by what each names**, each by the same seed or history and the same
+finding as at part seven's head: the convergence point's new step changes what no fault meets.
+
+**The checks** at `517c5ca` (code as `9e228e2`), outside the repository: the whole solution builds with
+`-warnaserror`, 0 warnings; `dotnet format --verify-no-changes` finds nothing; the fuzzing suite passes 197 of 197
+(200 s); `Alexandria.Core.Tests` passes 182 of 182; the reviewer's mutant fails 13 of the 25 planted tests. No test
+process was left. Every time here was taken under another engineer's load.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
