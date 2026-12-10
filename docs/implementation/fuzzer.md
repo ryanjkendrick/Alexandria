@@ -1034,6 +1034,49 @@ buffer as a no-op for a purged entity holds no row (`PurgeEffects.Apply`), and i
 where a row is removed (`ISiteWriter.Remove`), so a slip of the product that records a removal there would have to make
 up a row; a fault that left the change buffered instead would be found first by many other histories, not by `m66`.
 
+**Long-run seeds** at `9e228e2` (code as `67298b6`, the merge of M66; survey mode, every comparison, nothing
+excused). **1060 to 1179: 118 clean, 119 compared to the end** (2789 s): 1073 and 1148 are now clean; 1161 differs
+(as above, unchanged) and 1085 fails in both worlds alike (as above). 1089 and 1165 each settle one race state (5 and
+11 schedules); 1104, 1124 and 1157 meet R1. **1180 to 1239** (never drawn before): **55 clean, 55 compared to the
+end** (1577 s); 1184, 1204, 1216, 1221, 1231 and 1233 meet R1. Five differ; four were reduced and traced at
+`9e228e2` (1199 is 1161's shape and was not reduced); nothing is ruled, nothing proposed.
+
+- **1198** (6 steps: A backed up; 91 days; a settle; B prunes its log; A restored rejoining from the old backup,
+  which the pruned-history check refuses in both worlds; then `replication enable` at A#2, asking to stop before the
+  replay). Both refuse the enable as invalid (A#2 is not opened isolated). **The product reports the step as
+  `Replaying`, the model as `PrunedHistory`**, while both worlds' A#2 shows restore step `PrunedHistory` after it.
+  The product's `EnableTransaction` answers an invalid enable with `Progress(state, counter)`, built from the stored
+  restore phase alone, without the mark of pruned history its adapter reads for that step (`ProductSite`: "stopped at
+  step 3 reports `PrunedHistory`"); the model answers with the step the instance stands at. The words: the contract's
+  `RestoreReport`, "where a restore or seed stands, with the instance it produced", and on `EnableReplication`, "a
+  refused enable changes nothing".
+- **1213** (8 steps: a conversation; a project and a page; the project expunged; a message citing the purged page's
+  revision, stored redacted in both worlds; then a forged second write of that message's creation, rejected as a
+  second write in both). **The product stores the rejected forged update `Whole`, the model `Redacted`.** The product
+  derives a message change's form from its own payload (`PurgeForms.IsRedacted`: a payload read as a message payload,
+  with its redacted flag); the model's `Scrub` stores redacted every change of a message it holds redacted
+  (`redactedMessages.Contains(change.EntityId)`) and stores as such a change that arrived already redacted (X-7, "a
+  message ... that drew on an expunged entity is stored redacted"). I did not establish which of the product's
+  readings gives `Whole` for the forged update (its payload not readable as a message payload, or read with no flag).
+- **1216** (12 steps: at A a space s6 whose active embedder is profile f7; f7 retired at A; settled; at B a second,
+  external, embedding profile f40 for s6; a page and its generation published at B; settled; A publishes the
+  generation's embeddings in s6). **The product refuses it as invalid, the model commits it.** The product judges the
+  profile A runs for the space (`PublishEmbeddingsWrite.Validate`: `Embeddability.MayCompute` of the policy and the
+  profile the space's role names, f7, and `Allows` is false for a retired profile): G-5, "the project's policy does not
+  allow the profile this site runs for it, to which alone the text may be sent". The model's `PublishEmbeddings` checks
+  the space served (active or warming) and the source's embeddability in the space, which holds through f40 (a profile
+  allowed for the space), and does not judge the profile this site runs.
+- **1233** (7 steps; a race of B#1's pull of A, which fences B#1 as retired, against B#1's expunge of a project with
+  two pages, run twice). In the first run the product's expunge is stopped after its third purge (the project) and
+  refused read-only, `IncarnationRetired`, with three changes and no audit event. In 24 schedules the model's expunge
+  lists 0, 1, 2 or 4 changes (4: committed with its audit event), never three: the model yields only before a
+  transaction (`ReferenceHost.Transact`) and each step of its expunge is one transaction, so the last purge and the
+  audit event fall in one step there, while the product commits them apart and the fence can fall between them. The
+  words: X-4 (each purge a transaction of its own) and X-7 (an expunge stopped part-way, its audit event). Read from
+  the outcomes tried and the code; I did not trace the model's expunge step by step.
+- **1199** (not reduced): `Removals` at A at step 125, the two chunk removals of a page's purge in opposite orders,
+  the shape of 1161.
+
 <!-- part eight figures follow -->
 
 ## The second review of the fuzzer (rulings V1 to V8)
