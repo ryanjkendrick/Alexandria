@@ -1199,8 +1199,18 @@ public static partial class Oracle
         }
 
         /// <summary>
+        /// The wall clock an instance's own references give (the ruling on seed 1073): the wall clock read at its last
+        /// corroboration or acceptance, carried forward by the suspend-counting clock since; null where either reading is
+        /// not shown or the suspend-counting clock stands below the one read then (a reading of an earlier boot).
+        /// </summary>
+        private static DateTimeOffset? PutRight(ClockReadings clocks) =>
+            clocks.LastCorroboratedWallClock is { } wall && clocks.LastCorroboratedSinceBoot is { } then && clocks.SinceBootIncludingSuspend >= then
+                ? wall + (clocks.SinceBootIncludingSuspend - then)
+                : null;
+
+        /// <summary>
         /// The macro of a convergence point, decided from what this world observes by fixed rules: builds
-        /// back to the current one, wall clocks set to the earliest among running instances (a backward
+        /// back to the current one, a jumped wall clock put right (<see cref="PutRight"/>), wall clocks set to the earliest among running instances (a backward
         /// jump needs no guard, T-5), every link up, the newest instance of each site started and the
         /// other site registered and enabled there, every restore or seed in maintenance replayed from
         /// its peer (<see cref="ReplayPeer"/>) and completed, every isolated one enabled, a site refused by
@@ -1246,6 +1256,19 @@ public static partial class Oracle
                 if (state.Build != world.RestBuild)
                 {
                     await Do(new SetBuild(site, world.RestBuild));
+                }
+            }
+
+            // The ruling on seed 1073 (round eighteen, part eight; T-5, T-6): "the site writes again once its clock is
+            // put right". Before the wall clocks are set to the earliest, a running instance that refuses writes for a
+            // jumped clock has its wall clock set to what its own references give: the wall clock it last corroborated
+            // or accepted, carried forward by the suspend-counting clock read beside it. Where those readings are not
+            // shown, or belong to an earlier boot, nothing is invented and the clock is left as it is.
+            foreach (var (site, state) in await Running())
+            {
+                if (state.ReadOnly == ReadOnlyReason.ClockJumped && PutRight(state.Clocks) is { } right && right != state.Clocks.WallClock)
+                {
+                    await Do(new ChangeClock(site, new ClockStep.SetWallClock(right)));
                 }
             }
 
