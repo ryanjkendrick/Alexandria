@@ -200,6 +200,12 @@ public static partial class Oracle
     public const string OlderWithNoPeerAnswering = "Excluded F-3: an older instance left out of the comparison of sites while no instance of the other site answers";
 
     /// <summary>
+    /// Round eighteen, part ten (the lead's E11 item): an instance compared in full at a step after one at which exclusion E11
+    /// applied to it, or to the instance whose backup it was restored from. Counted once per instance; not an exclusion.
+    /// </summary>
+    public const string E11Left = "E11 left: an instance compared in full after E11 applied to it or to the instance its backup came from";
+
+    /// <summary>
     /// The coverage key of ruling F-1 (round eighteen, part ten, seed 1300): skew held at rest by an instance that has adopted
     /// no incarnation, whose acceptance at the convergence point was refused as not adopted.
     /// </summary>
@@ -775,7 +781,13 @@ public static partial class Oracle
             switch (step)
             {
                 case TakeBackupStep take when world.Site(take.Site) is { } site && await world.IsRunning(site):
-                    _backupTaken[(world.Implementation, take.Sym)] = (await world.Observe.Replication(site)).Clocks.WallClock;
+                    var takenFrom = await world.Observe.Replication(site);
+                    _backupTaken[(world.Implementation, take.Sym)] = takenFrom.Clocks.WallClock;
+                    if (NoIncarnation(world, site, takenFrom))
+                    {
+                        _e11Backups.Add((world.Implementation, take.Sym));
+                    }
+
                     break;
                 case RestoreBackupStep restore when Accepted(outcome):
                     coverage.Count($"Restore mode {(restore.Rejoin ? "rejoining" : "isolated")}, {(restore.Stop ? "stopped before the replay" : "through")}, {(restore.Replace ? "replacing" : "beside")}");
@@ -784,6 +796,11 @@ public static partial class Oracle
                     {
                         var age = (await world.Observe.Replication(restored)).Clocks.WallClock - taken;
                         coverage.Count("Restore of a backup aged " + (age < TimeSpan.FromDays(1) ? "under a day" : age < TimeSpan.FromDays(90) ? "a day to 90 days" : "over 90 days"));
+                    }
+
+                    if (_e11Backups.Contains((world.Implementation, restore.Backup)) && world.BackupSite(restore.Backup) is { } from && world.Site(from) is { } fromBackup)
+                    {
+                        _e11Descendants.Add((world.Implementation, fromBackup));
                     }
 
                     _restored.Add(world.Implementation);
@@ -807,6 +824,16 @@ public static partial class Oracle
             outcome is RestoreReport { Refusal: null } or RestoreReport { Step: RestoreStep.PrunedHistory or RestoreStep.Replaying };
 
         private readonly Dictionary<(Implementation, string), DateTimeOffset> _backupTaken = [];
+
+        /// <summary>
+        /// Round eighteen, part ten (the lead's E11 item): the backups taken of an instance under exclusion E11, the instances
+        /// restored from them, the instances E11 applied to, and those since compared in full (each counted once as
+        /// <see cref="E11Left"/>).
+        /// </summary>
+        private readonly HashSet<(Implementation, string)> _e11Backups = [];
+        private readonly HashSet<(Implementation, SiteRef)> _e11Descendants = [];
+        private readonly HashSet<SiteRef> _e11Seen = [];
+        private readonly HashSet<SiteRef> _e11Left = [];
         private readonly HashSet<Implementation> _restored = [];
 
         private static string Describe(SimulationAction? action) => action is null ? "(no action)" : Canon.Render(action, Names.Identity);
@@ -2039,8 +2066,14 @@ public static partial class Oracle
                         new { productReplication.RestoreStep, CurrentIncarnation = Shown(productReplication.CurrentIncarnation) },
                         new { modelReplication.RestoreStep, CurrentIncarnation = Shown(modelReplication.CurrentIncarnation) });
                     report.Coverage.Count("E11 current incarnation compared");
+                    _e11Seen.Add(site);
                     CompareLines(step.Id, site, "Report", PrunedHistoryAlerts(await product.Observe.Report(site)), PrunedHistoryAlerts(await model.Observe.Report(site)));
                     continue;
+                }
+
+                if ((_e11Seen.Contains(site) || _e11Descendants.Contains((Implementation.Product, site)) || _e11Descendants.Contains((Implementation.Model, site))) && _e11Left.Add(site))
+                {
+                    report.Coverage.Count(E11Left);
                 }
 
                 var productState = await product.Observe.State(site);
