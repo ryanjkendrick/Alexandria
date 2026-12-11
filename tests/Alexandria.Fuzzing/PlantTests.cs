@@ -401,6 +401,74 @@ public sealed class PlantTests(ITestOutputHelper output)
     public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_refused_otherwise_is_still_reported() =>
         AssertReported(SkewHeldAtAnInstanceThatAdoptedNone(), SkewAcceptance(new Refusal(RefusalKind.Invalid)), "invariant", "Model buffered at rest for ClockSkew");
 
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-2): seed 1345 reduced. At the convergence point A#2's mark needs a stream of B that
+    /// B#2, the newest instance of B that answers, does not hold and B (#1), open and fenced as retired, does. A label at A
+    /// before the convergence point (refused there, A#2 being in maintenance in both worlds) arms a plant.
+    /// </summary>
+    private static History ReplayedFromAnInstanceThatHoldsNothingItNeeds(bool label) => new(1345UL, true,
+    [
+        new TakeBackupStep(139, "B", "b139"),
+        new CreatePageStep(140, "B", "g140", "r140", "p2", null, "before 140"),
+        new RestoreBackupStep(141, "b139", true, true, false, true, null),
+        new AddRevisionStep(142, "B#1", "r142", "g140", "r140", [], true, "stale 142"),
+        new PullStep(143, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(144, "B"),
+        new SettleStep(145, 20),
+        new PublishEmbeddingsStep(146, "A", "r81", "g81", "n105", "s7", false, 2),
+        new TakeBackupStep(147, "B", "b147"),
+        new ClockChangeStep(148, null, "Elapse", 3600L, false, 0L),
+        new CreatePageStep(149, "B", "g149", "r149", "p43", null, "after the backup 149"),
+        new SettleStep(150, 20),
+        new RestoreBackupStep(151, "b147", true, true, true, false, null),
+        new PullStep(152, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new PublishGenerationStep(163, "A", "n163", "r142", "g140", 2, 1, "k5", ["chunk one", "other two"]),
+        new AddMessageStep(164, "B", "x164", "c134", MessageRole.User, "message 164", ["r142|g140"], ["r81|g81|n105|0"], null, "u51"),
+        new ConvergeStep(165),
+        new TakeBackupStep(169, "A", "b169"),
+        new CreateProjectStep(170, "A", "p170", "docs"),
+        new SettleStep(171, 20),
+        new CreatePageStep(172, "B", "g172", "r172", "p170", null, "late 172"),
+        new SettleStep(173, 20),
+        new RestoreBackupStep(174, "b169", true, true, true, false, null),
+        new PullStep(175, "A", "B", "InOrder", ["c172.0", "c170.0"], 0, 0L, 1, false, null),
+        new CompleteRestoreStep(176, "A"),
+        new StartInstanceStep(177, "B#2"),
+        new SetBuildStep(187, "A", "Unknown:Page.Purge"),
+        new CreatePageStep(188, "B", "g188", "r188", "p2", null, "shape 188"),
+        new TakeBackupStep(189, "B", "b189"),
+        new RestoreBackupStep(190, "b189", true, false, true, false, null),
+        new SettleStep(219, 20),
+        new PublishGenerationStep(220, "A", "n220", "r203", "g203", 1, 1, "k5", ["chunk zed"]),
+        .. label ? new Step[] { new CreateLabelStep(221, "A", "l221", "planted") } : [],
+        new SettleStep(224, 20),
+        new ConvergeStep(225),
+    ]);
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-2): the convergence point replays A#2 from the newest instance of B that answers and
+    /// holds what its mark needs, so seed 1345's shape settles and is compared to its end.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_is_replayed_from_the_newest_answering_instance_that_holds_what_its_mark_needs()
+    {
+        var report = await Run(ReplayedFromAnInstanceThatHoldsNothingItNeeds(false), null);
+        Assert.False(report.Failed, "Seed 1345's shape must settle: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-2): the same shape with the model's A#2 shown still replaying after the convergence
+    /// point, beside an answering instance of B that holds what its mark needs, is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_an_answering_holder_is_still_reported() =>
+        AssertReported(ReplayedFromAnInstanceThatHoldsNothingItNeeds(true), new Plant
+        {
+            Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
     /// <summary>Round eighteen, part ten (ruling F-1): the same shape where the acceptance was not refused is still reported.</summary>
     [Fact]
     public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_not_refused_is_still_reported() =>

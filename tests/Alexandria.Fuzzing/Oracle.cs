@@ -1494,6 +1494,8 @@ public static partial class Oracle
         /// restore at that instance. So, for the newest instance of a site, the newest instance of the other site
         /// that runs and is neither in maintenance nor open isolated (a replaying instance answers nobody, an
         /// isolated one serves nothing); failing one, the newest instance of the other site, as before the ruling.
+        /// Ruling F-2 (round eighteen, part ten, seed 1345): among those that answer, the newest that holds what the mark
+        /// still needs comes first, by the test decision 57's excuse reads, so that the two cannot disagree.
         /// Any other instance in maintenance is replayed from the newest instance of the other site, as before.
         /// </summary>
         private static async Task<SiteRef> ReplayPeer(WorldRun world, SiteRef site)
@@ -1505,20 +1507,58 @@ public static partial class Oracle
                 return newest;
             }
 
+            // Ruling F-2 (round eighteen, part ten, seed 1345): among the instances that answer, the newest that holds what
+            // the mark still needs, by the same test decision 57's excuse reads (HoldsWhatTheMarkNeeds); failing one, the
+            // newest that answers, as before.
+            var state = await world.Observe.Replication(site);
+            SiteRef? answering = null;
+            SiteRef? chosen = null;
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name == name).OrderByDescending(s => s.Instance))
             {
-                if ((await world.Observe.Replication(candidate)).Mode is not (SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated))
+                if (!await Answers(world, candidate))
                 {
-                    if (candidate != newest)
-                    {
-                        world.OlderPeerReplays++;
-                    }
+                    continue;
+                }
 
-                    return candidate;
+                answering ??= candidate;
+                if (await HoldsWhatTheMarkNeeds(world, candidate, state))
+                {
+                    chosen = candidate;
+                    break;
                 }
             }
 
-            return newest;
+            if ((chosen ?? answering) is not { } peer)
+            {
+                return newest;
+            }
+
+            if (peer != newest)
+            {
+                world.OlderPeerReplays++;
+            }
+
+            return peer;
+        }
+
+        /// <summary>Ruling F7: an instance answers when it runs and is neither in maintenance nor open isolated (every link is up at rest).</summary>
+        private static async Task<bool> Answers(WorldRun world, SiteRef candidate) =>
+            (await world.Observe.Replication(candidate)).Mode is not (SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated);
+
+        /// <summary>
+        /// Ruling F7, and F-2's one test for both of its uses: whether an instance holds what a replaying instance's mark still
+        /// needs: for each stream of the mark the replaying instance has not yet received to the mark, a row at or above it.
+        /// A pending mark (none captured, I-6) needs only an answer, so any instance holds what it needs.
+        /// </summary>
+        private static async Task<bool> HoldsWhatTheMarkNeeds(WorldRun world, SiteRef candidate, ReplicationState state)
+        {
+            var needed = state.HighWaterMark
+                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Received.Value < m.Value.Value)
+                .ToList();
+            var log = await world.Observe.Log(candidate);
+            var held = log.Changes.GroupBy(c => c.Envelope.Coordinates.Stream)
+                .ToDictionary(g => g.Key, g => g.Max(c => c.Envelope.Coordinates.Sequence.Value));
+            return needed.All(m => held.TryGetValue(m.Key, out var top) && top >= m.Value.Value);
         }
 
         private static async Task<bool> AdoptionDueAgain(WorldRun world, SiteRef site, ReplicationState state) =>
@@ -2572,20 +2612,9 @@ public static partial class Oracle
         /// </summary>
         private static async Task<bool> OpenHolderInReach(WorldRun world, SiteRef site, ReplicationState state)
         {
-            var needed = state.HighWaterMark
-                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Received.Value < m.Value.Value)
-                .ToList();
             foreach (var candidate in world.Sim.Sites.Where(s => s.Name != site.Name))
             {
-                if ((await world.Observe.Replication(candidate)).Mode is SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated)
-                {
-                    continue;
-                }
-
-                var log = await world.Observe.Log(candidate);
-                var held = log.Changes.GroupBy(c => c.Envelope.Coordinates.Stream)
-                    .ToDictionary(g => g.Key, g => g.Max(c => c.Envelope.Coordinates.Sequence.Value));
-                if (needed.All(m => held.TryGetValue(m.Key, out var top) && top >= m.Value.Value))
+                if (await Answers(world, candidate) && await HoldsWhatTheMarkNeeds(world, candidate, state))
                 {
                     return true;
                 }
