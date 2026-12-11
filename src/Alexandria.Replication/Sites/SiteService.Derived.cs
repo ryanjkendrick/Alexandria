@@ -410,7 +410,12 @@ public sealed partial class SiteService
                 }
 
                 await writer.Flush(cancellationToken);
-                if (facts is null || lexical is null)
+
+                // G-7 (decision 79): a source is queued only where this site holds the chunks of its
+                // lexically active generation. Without them there is nothing to embed, and a local
+                // publication would be refused; a source current again after its chunks were
+                // collected gets them back first (G-8).
+                if (facts is null || lexical is null || await context.GenerationStore(lexical.Id) is not { ChunksPresent: true })
                 {
                     continue;
                 }
