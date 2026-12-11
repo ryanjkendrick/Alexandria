@@ -1238,7 +1238,10 @@ run the site embeds locally at the reconciler's next pass. What the reconciler h
 embedding is what its last pass decided and stays so until the next, with two exceptions that take
 an entry off at once: the site's own publication of the vectors the entry asked for, which is the
 work done, and the purge of its source, after which there is nothing to embed. Vectors received
-from another site meanwhile leave the entry to the next pass, which finds them.
+from another site meanwhile leave the entry to the next pass, which finds them. The reconciler
+queues a source only where the site holds the chunks of its lexically active generation: without
+them there is nothing to embed, and a source that became current again after its chunks were
+collected gets them back first (G-8).
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
@@ -1328,7 +1331,9 @@ K-3, G-6), the minimum age must have passed on both of these:
   commits, whether it found anything to do or nothing, and so does each step of an exchange that
   records anything, a refusal included; a write that is not refused but keeps nothing stores the
   counter in a transaction of its own. A refused write stores nothing, nor does a read served to a
-  peer, nor an instance that has adopted no incarnation. A responder that refuses a request as
+  peer, nor an instance that has adopted no incarnation. Nor does the completion of a restore at an
+  instance that is already open: it has nothing to complete, answers that the instance is open, and
+  records nothing. A responder that refuses a request as
   deregistered or as not registered records nothing and stores nothing, wherever in its handling the
   refusal is found; the puller that is refused records the refusal and stores the counter. A refusal
   by rule version stores it, and records the caller's rule versions (P-9) where the caller is the
