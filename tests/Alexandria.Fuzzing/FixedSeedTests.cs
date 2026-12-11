@@ -1481,6 +1481,131 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new SettleStep(119, 20),
             new PublishEmbeddingsStep(123, "A", "r53", "g53", "n55", "s18", false, 3),
         ])),
+
+        // M68 (seed 1248 reduced): B's reconciler queues A's source for local embedding; B then publishes the vectors itself,
+        // which takes the entry off the queue at once (G-7, decision 78).
+        ("m68", new History(1248UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(5, "A", "k5", 0),
+            new CreateEmbeddingSpaceStep(7, "A", "s7", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(8, "A", "f8", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s7"),
+            new SettleStep(11, 20),
+            new SetEmbeddingRoleStep(12, "B", "s7", "f8", EmbeddingSpaceRole.Active),
+            new CreatePageStep(38, "A", "g38", "r38", "p2", null, "shape 38"),
+            new PublishGenerationStep(41, "A", "n41", "r38", "g38", 2, 1, "k5", ["chunk one", "chunk three"]),
+            new SettleStep(42, 20),
+            new RunJobStep(103, "B", SiteJob.EmbeddingReconciler),
+            new PublishEmbeddingsStep(114, "B#1", "r38", "g38", "n41", "s7", false, 0),
+        ])),
+
+        // M69 (seed 1530 reduced): B first holds A's generation; B's own revision supersedes it for 91 days and is expunged, so
+        // the source is current again and lacks vectors at B. B's reconciler queues it at once: the grace period runs from
+        // when B first held the generation, not from when the source last began lacking (G-7, decision 78).
+        ("m69", new History(1530UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SetEmbeddingRoleStep(9, "A", "s6", "f7", EmbeddingSpaceRole.Active),
+            new SettleStep(10, 20),
+            new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
+            new CreatePageStep(111, "A", "g111", "r111", "p2", null, "shape 111"),
+            new PublishGenerationStep(113, "A", "n113", "r111", "g111", 1, 1, "k4", ["chunk ex"]),
+            new SettleStep(114, 20),
+            new AddRevisionStep(118, "B", "r118", "g111", "r111", [], true, "at the other 118"),
+            new ClockChangeStep(120, null, "Elapse", 7862400L, false, 0L),
+            new ExpungeStep(124, "B", ["r118"]),
+            new SettleStep(127, 20),
+            new RunJobStep(144, "B", SiteJob.EmbeddingReconciler),
+        ])),
+
+        // M70 (seed 1801 reduced): A expunges B's attachment; A is seeded from B, so it holds of the attachment only its purge
+        // row, which does not name its page. A second expunge of the attachment at A is refused as invalid (X-6, X-7,
+        // decision 78).
+        ("m70", new History(1801UL, true,
+        [
+            new CreateProjectStep(13, "A", "p13", "ops"),
+            new SettleStep(118, 20),
+            new CreatePageStep(119, "B", "g119", "r119", "p13", null, "purged 119"),
+            new AddAttachmentStep(120, "B", "t120", "g119", "file"),
+            new SettleStep(122, 20),
+            new ExpungeStep(123, "A", ["t120"]),
+            new SettleStep(144, 20),
+            new ExportSeedStep(145, "B", "e145"),
+            new SeedSiteStep(146, "e145", "A", true, null),
+            new CompleteRestoreStep(148, "A"),
+            new ExpungeStep(157, "A", ["t120"]),
+        ])),
+
+        // M71 (seed 1519 reduced): a page of A's project p2 and A's second project reach B; B creates a page in the second
+        // project under the page of p2. The creation is refused as invalid: the requested parent is held in another project
+        // (D-1, decision 78).
+        ("m71", new History(1519UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(24, "A", "g24", "r24", "p2", null, "shape 24"),
+            new CreateProjectStep(44, "A", "p44", "OPS"),
+            new SettleStep(56, 20),
+            new CreatePageStep(67, "B", "g67", "r67", "p44", "g24", "text 67"),
+        ])),
+
+        // M72 (seed 1543's cause, built by hand): two pages of one project created at A in one millisecond, identifiers
+        // falling as minted, so that their order by identifier is the reverse of their creation; both deleted, settled, and
+        // 91 days later retention at A purges them in order of identifier (X-3, decision 78); B then pulls one batch of
+        // two changes of A's stream, the first purge's transaction, so that the order shows in what B holds.
+        ("m72", new History(1543UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new DeleteStep(5, "A", "g3"),
+            new DeleteStep(6, "A", "g4"),
+            new SettleStep(7, 20),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(9, 20),
+            new RunJobStep(10, "A", SiteJob.Retention),
+            new PullStep(11, "B", "A", "Batch", ["c3.0"], 2, 0L, null, false, null),
+        ]) { IdentifiersFall = true }),
+
+        // M73 (seed 1900 reduced): A is restored twice, with logs pruned between; at the convergence point B pulls A's oldest
+        // instance, whose incarnation B holds retired. That answer is not credited to A's current incarnation and leaves what
+        // B noted of A's pruned history (X-3, K-1, I-7).
+        ("m73", new History(1900UL, false,
+        [
+            new TakeBackupStep(5, "A", "b5"),
+            new RestoreBackupStep(9, "b5", true, false, false, true, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(25, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(30, "B", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(37, "A", "b37"),
+            new RestoreBackupStep(42, "b37", true, true, true, false, null),
+            new ConvergeStep(56),
+        ]) { Unregistered = true }),
+
+        // M74 (seed 2490 reduced): B creates and expunges a project; A expunges it again; B pulls A in batches of one, told to
+        // stop after two changes, so the batch holding only A's purge stops before the purge's transaction commits (the
+        // contract's Pull.StopAfterApplying, decision 79).
+        ("m74", new History(2490UL, false,
+        [
+            new CreateProjectStep(14, "B", "p14", "OPS"),
+            new ExpungeStep(21, "B", ["p14"]),
+            new SettleStep(22, 20),
+            new ExpungeStep(23, "A", ["p14"]),
+            new PullStep(25, "B", "A", "Everything", [], 0, 0L, 1, false, 2),
+        ])),
+
+        // M75 (seed 2466 reduced): one directory principal created at A as a user and at B as a group; at the convergence
+        // point both sites hold it with the kind of the creation from the lowest site id (N-2, decision 79).
+        ("m75", new History(2466UL, false,
+        [
+            new CreatePrincipalStep(70, "A", "u70", "DirectoryUser", "Sam", "ext0"),
+            new CreatePrincipalStep(74, "B", "u74", "DirectoryGroup", "Sam", "ext0"),
+            new ConvergeStep(123),
+        ])),
     ];
 
     /// <summary>
@@ -1772,6 +1897,14 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["f151"] = new(8, 0) { Facts = [(172, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.Clock("A")), "no alert; corroborated 00:00:00, read-only DeregisteredByPeer")] },
         ["f152"] = new(14, 0) { Facts = [(144, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n113")), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n113 absent")] },
         ["f153"] = new(11, 0) { Facts = [(123, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["m68"] = new(11, 0) { Facts = [(103, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued"), (114, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")), "committed: EmbeddingSet PublishEmbeddings listing 2; nothing due")] },
+        ["m69"] = new(15, 0) { Facts = [(144, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued")] },
+        ["m70"] = new(11, 0) { Facts = [(157, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["m71"] = new(5, 0) { Facts = [(67, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
+        ["m72"] = new(11, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4")), "job Retention: 2 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; purged g4, g3")] },
+        ["m73"] = new(9, 0) { Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
+        ["m74"] = new(5, 0) { Facts = [(25, Fuzzing.Facts.Outcome("B"), "pull PullerStopped: ")] },
+        ["m75"] = new(3, 0) { Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.PrincipalKind("A", "u70"), Fuzzing.Facts.PrincipalKind("B", "u74")), "u70 Group at A; u74 Group at B")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],

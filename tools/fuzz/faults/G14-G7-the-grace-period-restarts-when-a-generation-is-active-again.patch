@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Derived/DerivedActivity.cs b/src/Alexandria.Replication/Derived/DerivedActivity.cs
+index 59a183c..2668140 100644
+--- a/src/Alexandria.Replication/Derived/DerivedActivity.cs
++++ b/src/Alexandria.Replication/Derived/DerivedActivity.cs
+@@ -175,7 +175,7 @@ internal static class DerivedActivity
+                 }
+ 
+                 var updated = active.Contains(generation.Id)
+-                    ? store with { InactiveSince = null, InactiveSinceRunTime = null }
++                    ? store with { InactiveSince = null, InactiveSinceRunTime = null, HeldSinceRunTime = store.InactiveSince is null ? store.HeldSinceRunTime : runTime }
+                     : store.InactiveSince is null ? store with { InactiveSince = now, InactiveSinceRunTime = runTime } : store;
+                 if (updated != store)
+                 {

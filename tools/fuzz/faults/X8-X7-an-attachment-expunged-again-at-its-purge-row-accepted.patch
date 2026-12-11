@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Purge.cs b/src/Alexandria.Replication/Sites/Writes.Purge.cs
+index 3d421be..4ded7e7 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Purge.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Purge.cs
+@@ -165,7 +165,7 @@ internal sealed record PurgeTarget(EntityRef Entity, EntityRef Root, RevisionStu
+                 .Select(e => (EntityRef?)e)
+                 .FirstOrDefault();
+             page ??= (await reader.RemovalsOf(target, cancellationToken)).Select(r => r.Owner).FirstOrDefault(o => o?.Kind == EntityKind.Page);
+-            return page is { } root ? new PurgeTarget(target, root, null) : null;
++            return page is { } root ? new PurgeTarget(target, root, null) : purged is not null ? new PurgeTarget(target, target, null) : null;
+         }
+ 
+         if (target.Kind == EntityKind.PageRevision)

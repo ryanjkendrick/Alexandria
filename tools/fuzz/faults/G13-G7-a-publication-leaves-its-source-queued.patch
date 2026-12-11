@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Derived.cs b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+index af04347..0fbffa2 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Derived.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+@@ -417,7 +417,6 @@ public sealed class PublishEmbeddingsWrite(
+             actor,
+             new ValueSet<EntityRef>([source, new EntityRef(EntityKind.EmbeddingSpace, space)]),
+             belongsTo: [source, root]);
+-        await writer.Data.RemoveDueEmbedding(source, space, cancellationToken);
+         return true;
+     }
+ 

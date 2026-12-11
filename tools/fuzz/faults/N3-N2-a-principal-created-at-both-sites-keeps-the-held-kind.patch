@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/IdentityRules.cs b/src/Alexandria.Replication/Apply/IdentityRules.cs
+index 3abd5e4..a753bb1 100644
+--- a/src/Alexandria.Replication/Apply/IdentityRules.cs
++++ b/src/Alexandria.Replication/Apply/IdentityRules.cs
+@@ -189,7 +189,7 @@ internal static class IdentityRules
+             (held, written) => MergePrincipal(held, written.OriginHlc, new PrincipalUpdatePayload(new(written.DisplayName), new(written.IsDisabled))),
+             (held, written) => held with
+             {
+-                Kind = written.Kind,
++                Kind = held.Kind,
+                 IdentityProvider = written.IdentityProvider,
+                 Realm = written.Realm,
+                 ExternalId = written.ExternalId,
