@@ -259,13 +259,8 @@ internal sealed partial class SiteLogic
         Accept(); // T-5: the accepted time is the second reference; the adoption is a corroboration.
         CaptureHighWaterMark(peer?.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)) ?? []);
         AddLoadedMarks();
-        if (peer is null && !seeded)
-        {
-            foreach (var held in Store.Peers.Values)
-            {
-                held.LastReachedRun = null; // I-6: what the backup records of reaching the peer is not the peer answering now.
-            }
-        }
+        // G-7, decision 81 (M83): a site restored from a backup takes from it when it last reached each origin, as it takes the counter (K-2): the restore neither starts
+        // the wait anew nor ends it. Only G-7 reads that reading; what the restored instance reports of its peer (I-6, X-3) is kept apart, in the record of successes.
 
         Store.HwmUnknown = peer is null && !seeded && !LeftWithNoPeer(); // K-4, I-6, decision 48: a site left with no peer takes no mark and restores as a site with no peer does.
         Store.Mode = SiteMode.Maintenance;
