@@ -303,8 +303,33 @@ public sealed class WorldRun : IAsyncDisposable
         }
     }
 
-    /// <summary>Forgets the enables of the convergence point before, as a new one begins.</summary>
-    public void ClearConvergenceEnables() => _enableLeftIsolated.Clear();
+    private readonly HashSet<SiteRef> _skewRefusedNotAdopted = [];
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-1, seed 1300): whether the last convergence point's latest acceptance of the skew
+    /// at this instance was refused as not adopted (I-9), as the world answered it.
+    /// </summary>
+    public bool ConvergenceSkewRefusedNotAdopted(SiteRef site) => _skewRefusedNotAdopted.Contains(site);
+
+    /// <summary>Notes what a convergence point's acceptance of the skew at an instance answered (<see cref="ConvergenceSkewRefusedNotAdopted"/>).</summary>
+    public void NoteConvergenceSkew(SiteRef site, object? outcome)
+    {
+        if (outcome is WriteOutcome<Done> { Refusal.Kind: RefusalKind.NotAdopted })
+        {
+            _skewRefusedNotAdopted.Add(site);
+        }
+        else
+        {
+            _skewRefusedNotAdopted.Remove(site);
+        }
+    }
+
+    /// <summary>Forgets the enables and acceptances of the convergence point before, as a new one begins.</summary>
+    public void ClearConvergenceEnables()
+    {
+        _enableLeftIsolated.Clear();
+        _skewRefusedNotAdopted.Clear();
+    }
 
     /// <summary>
     /// Exclusion F63 (decision 49): a restore that would leave two sites restored at once, one isolated and

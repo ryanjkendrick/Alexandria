@@ -171,6 +171,10 @@ public static class Floors
         // left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered; the
         // fixed set does not reach it.
         [Oracle.F63AtRest] = 0,
+
+        // Round eighteen, part ten (ruling F-1, seed 1300): skew held at rest by an instance that adopted no incarnation,
+        // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
+        [Oracle.SkewHeldNotAdopted] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

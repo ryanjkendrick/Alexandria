@@ -194,6 +194,12 @@ public static partial class Oracle
     public const string F63AtRest = "Excluded F63: a restore left replaying beside its peer's isolated restore, whose enable was not answered";
 
     /// <summary>
+    /// The coverage key of ruling F-1 (round eighteen, part ten, seed 1300): skew held at rest by an instance that has adopted
+    /// no incarnation, whose acceptance at the convergence point was refused as not adopted.
+    /// </summary>
+    public const string SkewHeldNotAdopted = "Excluded F-1: skew held at rest by an instance that adopted no incarnation, its acceptance refused as not adopted";
+
+    /// <summary>
     /// The order in which the cooperative scheduler (<c>RaceScheduler.Cooperative</c> of the simulation's engine) gives
     /// turns to two actions of <paramref name="first"/> and <paramref name="second"/> points under a seed: while both
     /// wait, each turn is drawn from the seed's source, the first at index 0; once one has ended the other takes every
@@ -1444,6 +1450,7 @@ public static partial class Oracle
                     {
                         var name = (await world.Observe.Replication(world.Site("A")!)).Site == origin ? "A" : "B";
                         await Do(new AcceptSkew(site, world.Sim.Administrator, world.Site(name)!));
+                        world.NoteConvergenceSkew(site, outcomes[^1]);
                         acted = true;
                     }
                 }
@@ -2441,7 +2448,18 @@ public static partial class Oracle
                 // logical counter cannot stamp its audit event, with no step since that has moved its clock, cannot
                 // run the override; what it holds for skew it holds until its clock moves.
                 var counterHeld = SkewHeldForCounter(world, site, state);
-                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld) || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit)))
+
+                // Round eighteen, part ten (ruling F-1, seed 1300): an instance that has adopted no incarnation, whose
+                // acceptance of the skew at this convergence point the world refused as not adopted (I-9), cannot run the
+                // override; what it holds for skew it holds until it adopts. The ClockSkew branch only, no wider.
+                var notAdoptedHeld = !fenced && !counterHeld && !world.HasAdopted(site) && world.ConvergenceSkewRefusedNotAdopted(site)
+                    && state.Buffer.Any(b => b.Reason is BufferReason.ClockSkew);
+                if (notAdoptedHeld)
+                {
+                    coverage.Count(SkewHeldNotAdopted);
+                }
+
+                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld) || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));

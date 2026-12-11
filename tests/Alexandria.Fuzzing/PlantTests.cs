@@ -313,6 +313,100 @@ public sealed class PlantTests(ITestOutputHelper output)
             "invariant", "Model a restore left replaying");
 
     /// <summary>
+    /// Round eighteen, part ten (ruling F-1): seed 1300 reduced, to its convergence point. B#4, restored from a backup the
+    /// pruned-history check stops, adopts no incarnation and holds changes for skew; the convergence point's acceptance of
+    /// the skew there is refused as not adopted in both worlds (I-9).
+    /// </summary>
+    private static History SkewHeldAtAnInstanceThatAdoptedNone() => new(1300UL, false,
+    [
+        new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SettleStep(3, 20),
+        new CreatePageStep(4, "B", "g4", "r4", "p2", null, "text 4"),
+        new ClockChangeStep(5, "A", "Elapse", 3600L, false, 0L),
+        new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(7, 20),
+        new RunJobStep(8, "A", SiteJob.Retention),
+        new SetActiveConfigurationStep(21, "A", "k20"),
+        new CreateEmbeddingSpaceStep(22, "A", "s22", ModelBackend.Builtin, "model-0", 8),
+        new CreateModelProfileStep(23, "A", "f23", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s22"),
+        new SetMemberStep(24, "A", "m24", "ProjectModelPolicyEntry", "p2", "f23", null, true, null),
+        new SetEmbeddingRoleStep(25, "A", "s22", "f23", EmbeddingSpaceRole.Active),
+        new SettleStep(26, 20),
+        new SetEmbeddingRoleStep(27, "B", "s22", "f23", EmbeddingSpaceRole.Active),
+        new PullStep(28, "A", "B", "Everything", [], 0, 0L, 2, false, 1),
+        new ExpungeStep(29, "A", ["r4"]),
+        new TakeBackupStep(30, "B", "b30"),
+        new CreatePageStep(31, "B", "g31", "r31", "p2", null, "before 31"),
+        new RestoreBackupStep(32, "b30", true, true, false, true, null),
+        new PublishEmbeddingsStep(41, "A", "r38", "g38", "n40", "s22", false, 0),
+        new PullStep(42, "B", "A", "InOrder", ["c41.0", "c40.0"], 0, 0L, null, false, null),
+        new SettleStep(43, 20),
+        new TakeBackupStep(87, "B", "b87"),
+        new ClockChangeStep(88, null, "Elapse", 60L, false, 0L),
+        new CreatePageStep(89, "B", "g89", "r89", "p2", null, "after the backup 89"),
+        new SettleStep(90, 20),
+        new ExportSeedStep(91, "A", "e91"),
+        new SeedSiteStep(92, "e91", "B", false, null),
+        new PullStep(93, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(94, "B"),
+        new ClockChangeStep(95, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(96, 20),
+        new RunJobStep(97, "A", SiteJob.Retention),
+        new RunJobStep(98, "B", SiteJob.Retention),
+        new RunJobStep(99, "A", SiteJob.ChangeLogPruning),
+        new SettleStep(116, 20),
+        new LinkStep(117, "A", "B", false),
+        new ExpungeStep(118, "A", ["g112"]),
+        new AddMessageStep(119, "B", "x119", "c115", MessageRole.Assistant, "cites 119", [], ["r112|g112|n114|0"], null, null),
+        new LinkStep(120, "A", "B", true),
+        new SettleStep(121, 20),
+        new SetProfileAccessStep(122, "B", "f23", true),
+        new RestoreBackupStep(123, "b30", true, true, true, true, null),
+        new CreatePageStep(150, "B", "g150", "r150", "p148", null, "shape 150"),
+        new CreatePageStep(151, "B", "g151", "r151", "p148", null, "shape 151"),
+        new SettleStep(152, 20),
+        new TakeBackupStep(153, "B", "b153"),
+        new RestoreBackupStep(154, "b153", true, false, false, true, null),
+        new PullStep(155, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new RaceStep(158, new PullStep(156, "B#5", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(157, "B#5", ["p148"]), 1, 995L),
+        new ExpungeStep(159, "B", ["p148"]),
+        new SettleStep(160, 20),
+        new ConvergeStep(161),
+    ]);
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-1): skew held at rest by an instance that adopted no incarnation, whose acceptance at
+    /// the convergence point was refused as not adopted, is excused in both worlds and counted under its own key.
+    /// </summary>
+    [Fact]
+    public async Task Skew_held_at_an_instance_that_adopted_none_and_was_refused_as_not_adopted_is_excused()
+    {
+        var report = await Run(SkewHeldAtAnInstanceThatAdoptedNone(), null);
+        Assert.False(report.Failed, "Seed 1300's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.SkewHeldNotAdopted] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>The model's acceptances of the skew answered otherwise than as the worlds answer them in seed 1300.</summary>
+    private static Plant SkewAcceptance(Refusal? refusal) => new()
+    {
+        Armed = true,
+        Outcome = (action, result) => action is AcceptSkew && result is WriteOutcome<Done> outcome && outcome.Refusal is { Kind: RefusalKind.NotAdopted }
+            ? outcome with { Refusal = refusal }
+            : result,
+    };
+
+    /// <summary>Round eighteen, part ten (ruling F-1): the same shape where the acceptance was refused for another reason is still reported.</summary>
+    [Fact]
+    public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_refused_otherwise_is_still_reported() =>
+        AssertReported(SkewHeldAtAnInstanceThatAdoptedNone(), SkewAcceptance(new Refusal(RefusalKind.Invalid)), "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>Round eighteen, part ten (ruling F-1): the same shape where the acceptance was not refused is still reported.</summary>
+    [Fact]
+    public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_not_refused_is_still_reported() =>
+        AssertReported(SkewHeldAtAnInstanceThatAdoptedNone(), SkewAcceptance(null), "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>
     /// Round eighteen, part nine: seed 1213 reduced. A project with a page is expunged at B; a message drawing on the page is
     /// then written at B, stored redacted; a second write of the message's creation is forged to B and rejected in both
     /// worlds, its held form the product's <c>Whole</c> and the model's <c>Redacted</c>, each from the payload its own
