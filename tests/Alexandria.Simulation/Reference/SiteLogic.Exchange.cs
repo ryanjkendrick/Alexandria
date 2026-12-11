@@ -493,6 +493,10 @@ internal sealed partial class SiteLogic
         {
             peer!.Pruned.Clear();
         }
+
+        // I-7, I-6, decision 80 (M77): the check of a restore is of the handshake in front of it, whichever instance of the peer answers ("whoever answers is a holder in
+        // reach"): what this handshake shows pruned is read for it, not the record of the peer above.
+        var shownPruned = new List<OriginStream>();
         // Decision 58 (c60, n107): a pull of everything takes the streams the responder reports in ascending order of site identifier, then of incarnation identifier,
         // compared as bytes, each to its extent, batch by batch; a restore's replay, which pulls the same way, takes them in the same order.
         foreach (var entry in entries.OrderBy(e => e.Stream.Site, IdentifierOrder.Sites).ThenBy(e => e.Stream.Incarnation, IdentifierOrder.Incarnations))
@@ -513,6 +517,7 @@ internal sealed partial class SiteLogic
                         peer!.Pruned[entry.Stream] = entry.Low;
                     }
 
+                    shownPruned.Add(entry.Stream);
                     continue; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
                 }
 
@@ -523,7 +528,7 @@ internal sealed partial class SiteLogic
         // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
         // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
         // the mark is pending; what was pruned above a mark already reached is not needed.
-        if (peer is not null && peer.Pruned.Keys.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
+        if (peer is not null && shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;

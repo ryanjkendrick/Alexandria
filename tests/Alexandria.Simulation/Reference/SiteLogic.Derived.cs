@@ -998,7 +998,7 @@ internal sealed partial class SiteLogic
         foreach (var key in lacking.OrderBy(k => k))
         {
             // G-7 (decision 78, M69): the grace period is counted once, from when the site first held the source's lexically active generation: a source that stopped
-            // being current or embeddable and is so again does not start it anew. The same reading stands for when the origin was last reached, where it never was.
+            // being current or embeddable and is so again does not start it anew.
             var generation = projections.Sources[key.Source.Id].LexicallyActiveGeneration!.Value;
             var since = Store.FirstHeld.TryGetValue(generation.Id, out var firstHeld) ? firstHeld : RunTime;
             var origin = OriginSiteOf(rows, key.Source);
@@ -1009,7 +1009,10 @@ internal sealed partial class SiteLogic
 
             var graced = RunTime - since >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
             var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
-            var unreachable = peer is not null && RunTime - (peer.LastReachedRun ?? since) >= Context.Settings.OriginUnreachableTimeout;
+            // G-7, decision 80 (M78): an origin the site has deregistered, or has never reached, has not been reached within the timeout, however lately it answered before:
+            // no exchange is bringing its vectors, and the site embeds locally at once.
+            var unreachable = peer is null || peer.Status == PeerStatus.Deregistered || peer.LastReachedRun is not { } reached
+                || RunTime - reached >= Context.Settings.OriginUnreachableTimeout;
             // G-7 (decision 52, finding 110): a site waits for an origin's vectors only while the origin's own row says it serves the space, the origin has been reached
             // within the timeout and the grace period has not run; an origin that does not serve the space has no backlog to wait for, and the site embeds locally at once.
             var originServes = origin is { } served && rows.SiteRows.TryGetValue(served, out var originRow) && originRow.ServedEmbeddingSpaces.Value.Contains(key.Space);
