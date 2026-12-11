@@ -440,6 +440,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
             if (!record.Excluded)
             {
+                NoteContest(record.Envelope.EntityId, record.Envelope.Operation, record.Body, rows);
                 if (record.Envelope.Operation == OperationKind.Purge)
                 {
                     // The contract (RowRemoval), decision 58, decision 80 (M80): each removal is recorded as it happens. A purge released from the buffer stands, for what it

@@ -336,6 +336,11 @@ internal sealed partial class SiteLogic
             return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, false), null, ValueList<ChangeRef>.Empty);
         }
 
+        if (held is not null && held.OutputHash != hash)
+        {
+            Store.ContestedGenerations.Add(id); // G-3 (decision 80, M82): the origin's publication meets a row another site published with other text.
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(
             EntityKind.DerivationGeneration,
@@ -1064,6 +1069,20 @@ internal sealed partial class SiteLogic
             DueForLocalEmbedding = new ValueSet<SourceInSpace>(Store.Due),
             Spaces = new(Store.Spaces),
         };
+    }
+
+    /// <summary>
+    /// G-3 (decision 80, M82): a received publication joined where the site holds the generation's row with another output hash: two publications of different text
+    /// have met here, whichever wins and whether or not the other is still in the log (pruned, or folded into what a seed or a backup brought). The comparison is
+    /// against the hash the site holds for the generation, so the alert is read from what the site holds.
+    /// </summary>
+    private void NoteContest(EntityId entity, OperationKind operation, JsonObject body, RegisterState heldBefore)
+    {
+        if (operation == OperationKind.PublishGeneration && heldBefore.Generations.TryGetValue(entity, out var held)
+            && held.OutputHash != ContentHash.Parse(Payload.Str(body, "OutputHash")))
+        {
+            Store.ContestedGenerations.Add(entity);
+        }
     }
 
     /// <summary>G-3, G-8: alerts of derived data.</summary>
