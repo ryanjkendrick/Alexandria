@@ -184,10 +184,13 @@ jobs:
           set -uo pipefail
           mkdir -p "$ALEXANDRIA_FUZZ_OUT"
           export ALEXANDRIA_FUZZ_SEEDS="${FIRST}+${COUNT}"
+          # A survey that meets a difference ends with a failed test. That is a result and not a
+          # failure of the shard (the shell stops at a failing command unless it is caught here).
+          code=0
           dotnet test tests/Alexandria.Fuzzing --no-build \
             --filter 'FullyQualifiedName~Alexandria.Fuzzing.EntryPoints.Long_run' \
-            > "$ALEXANDRIA_FUZZ_OUT/console.txt" 2>&1
-          echo "exit $?" >> "$ALEXANDRIA_FUZZ_OUT/console.txt"
+            > "$ALEXANDRIA_FUZZ_OUT/console.txt" 2>&1 || code=$?
+          echo "exit $code" >> "$ALEXANDRIA_FUZZ_OUT/console.txt"
           report="$ALEXANDRIA_FUZZ_OUT/fuzz-survey.txt"
           if ! grep -qE '^[0-9]+ histories in ' "$report" 2>/dev/null; then
             tail -n 80 "$ALEXANDRIA_FUZZ_OUT/console.txt"
@@ -308,7 +311,8 @@ jobs:
         run: |
           $out = Join-Path $env:RUNNER_TEMP 'faults'
           $log = Join-Path $env:RUNNER_TEMP 'faults.log'
-          ./tools/fuzz/run-seeded-faults.ps1 -Only $env:FAULTS -Limit 1800 -Out $out 2>&1 | Tee-Object -FilePath $log
+          # The script prints to the host, so every stream is carried into the log.
+          ./tools/fuzz/run-seeded-faults.ps1 -Only $env:FAULTS -Limit 1800 -Out $out *>&1 | Tee-Object -FilePath $log
           exit $LASTEXITCODE
       - name: Show what was found
         if: success() || failure()
