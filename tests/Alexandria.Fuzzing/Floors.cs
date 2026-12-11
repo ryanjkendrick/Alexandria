@@ -187,6 +187,10 @@ public static class Floors
         // Round eighteen, part twelve (ruling F-7, seed 1973): a delete record at the coordinates of a forgery at other
         // coordinates, left out of the comparison of sites; ceiling 0 until a fixed item meets it.
         [Oracle.ForgedDeletes] = 0,
+
+        // Round eighteen, part twelve (ruling F-8, seed 1970): a restore left replaying beside its peer's retired newest
+        // instance, the peer's current incarnation held by no running instance; ceiling 0 until a fixed item meets it.
+        [Oracle.RetiredPeerHolderGoneKey] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

@@ -203,7 +203,13 @@ public static partial class Oracle
     /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
     /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
     /// </summary>
-    public const string TiedRemovals = "Excluded F-6: removals of the rows of tied generations a chunk collection removed";
+    /// <summary>
+    /// The coverage key of ruling F-8 (round eighteen, part twelve, seed 1970): a restore left replaying at a convergence
+    /// point whose peer's newest instance is retired and whose peer's current incarnation no running instance holds.
+    /// </summary>
+    public const string RetiredPeerHolderGoneKey = "Excluded F-8: a restore left replaying beside its peer's retired newest instance, the peer's current incarnation held by no running instance";
+
+    public const string TiedRemovals ="Excluded F-6: removals of the rows of tied generations a chunk collection removed";
 
     /// <summary>
     /// The coverage key of ruling F-7 (round eighteen, part twelve, seed 1973): a delete record at the coordinates of a forgery
@@ -2938,7 +2944,16 @@ public static partial class Oracle
                         coverage.Count(F63AtRest);
                     }
 
-                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && world.Site(site.Name) == site)
+                    // Ruling F-8 (round eighteen, part twelve, seed 1970): the peer's newest instance is retired and the
+                    // peer's current incarnation, as this instance holds it, is no running instance's; no wider.
+                    var holderGone = !retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated
+                        && await RetiredPeerHolderGone(world, site, state);
+                    if (holderGone)
+                    {
+                        coverage.Count(RetiredPeerHolderGoneKey);
+                    }
+
+                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
@@ -2973,6 +2988,51 @@ public static partial class Oracle
             var peer = world.Site(site.Name == "A" ? "B" : "A");
             return peer is not null && world.ConvergenceEnableLeftIsolated(peer) && await world.IsRunning(peer)
                 && (await world.Observe.Replication(peer)).Mode == SiteMode.OpenIsolated;
+        }
+
+        /// <summary>
+        /// Ruling F-8 (round eighteen, part twelve, seed 1970): a restore waiting on what no instance the history leaves
+        /// running can give (I-6, I-7, I-8; a limit of decision 57's family, with an operator's way out). An instance is
+        /// excused, no wider than the ruling, when it is the newest of its site, in maintenance, replaying (not retired nor
+        /// stopped at pruned history, which the caller checks); the newest instance of its peer runs and is fenced because
+        /// its incarnation is retired; the incarnation of the peer it holds as current is the incarnation of no running
+        /// instance; and no running, open instance of the peer site holds what its mark still needs.
+        /// </summary>
+        private static async Task<bool> RetiredPeerHolderGone(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site)
+            {
+                return false;
+            }
+
+            var peerName = site.Name == "A" ? "B" : "A";
+            var peer = world.Site(peerName);
+            if (peer is null || !await world.IsRunning(peer))
+            {
+                return false;
+            }
+
+            var newest = await world.Observe.Replication(peer);
+            if (newest.ReadOnly is not ReadOnlyReason.IncarnationRetired)
+            {
+                return false;
+            }
+
+            if (state.Incarnations.FirstOrDefault(i => i.Site == newest.Site && i.IsCurrent) is not { } current)
+            {
+                return false;
+            }
+
+            foreach (var instance in world.Sim.Sites.Where(s => s.Name == peerName))
+            {
+                var held = await world.Observe.Replication(instance);
+                if (held.Mode != SiteMode.Stopped && held.CurrentIncarnation == current.Incarnation)
+                {
+                    return false;
+                }
+            }
+
+            return !await OpenHolderInReach(world, site, state);
         }
 
         /// <summary>

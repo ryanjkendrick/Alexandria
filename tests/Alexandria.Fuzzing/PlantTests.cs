@@ -1207,6 +1207,67 @@ public sealed class PlantTests(ITestOutputHelper output)
             "product-model", "Derived differs at");
 
     /// <summary>
+    /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it
+    /// (B#2, its clock 120 s ahead); a backup of A restored as A#2, rejoining, stopped before its replay; B seeded again from
+    /// the same export (B#3), adopting at the same HLC, B#2 stopped; a convergence point. A#2's request names B#2's
+    /// incarnation, the higher of the tie, as B's current, so B#3 fences itself (I-8); only the stopped B#2 holds what A#2's
+    /// mark needs. <paramref name="startHolder"/> starts B#2 before the last convergence point.
+    /// </summary>
+    private static History RetiredPeerWhoseCurrentNoneHolds(bool startHolder = false) => new(1970UL, true,
+    [
+        new ExportSeedStep(84, "A", "e84"),
+        new ConvergeStep(103),
+        new SeedSiteStep(118, "e84", "B", false, 120),
+        new TakeBackupStep(121, "A", "b121"),
+        new RestoreBackupStep(126, "b121", true, true, true, false, null),
+        new SeedSiteStep(158, "e84", "B", true, null),
+        .. (startHolder ? new Step[] { new StartInstanceStep(160, "B#2") } : []),
+        new ConvergeStep(162),
+    ]);
+
+    /// <summary>Ruling F-8: seed 1970's shape is excused at the convergence point and counted.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_whose_peers_current_incarnation_no_running_instance_holds_is_excused()
+    {
+        var report = await Run(RetiredPeerWhoseCurrentNoneHolds(), null);
+        Assert.False(report.Failed, "Seed 1970's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.RetiredPeerHolderGoneKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>Ruling F-8: the same shape with the holder started before the convergence point completes, and counts nothing.</summary>
+    [Fact]
+    public async Task The_same_restore_with_its_holder_started_completes_and_counts_nothing()
+    {
+        var report = await Run(RetiredPeerWhoseCurrentNoneHolds(startHolder: true), null);
+        Assert.False(report.Failed, "With the holder started the history must run clean: " + report.Summary());
+        Assert.Equal(0, report.Coverage[Oracle.RetiredPeerHolderGoneKey]);
+    }
+
+    /// <summary>Ruling F-8, no wider: the model's newest B shown not retired, A#2 left replaying beside it is still reported.</summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_a_newest_peer_instance_not_retired_is_still_reported() =>
+        AssertReported(RetiredPeerWhoseCurrentNoneHolds(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 3) && state.ReadOnly is ReadOnlyReason.IncarnationRetired ? state with { ReadOnly = null } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-8, no wider: the model's stopped B#2, which holds what A#2's mark needs, shown running and open under another
+    /// incarnation (so the current incarnation is still no running instance's): an open holder in reach, and A#2 left
+    /// replaying beside it is still reported though the newest instance of B is retired.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_an_open_holder_in_reach_is_still_reported_though_the_newest_peer_is_retired() =>
+        AssertReported(RetiredPeerWhoseCurrentNoneHolds(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 2) && state.Mode == SiteMode.Stopped ? state with { Mode = SiteMode.Open, CurrentIncarnation = ElsewhereIncarnation } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
     /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
     /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
     /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.
