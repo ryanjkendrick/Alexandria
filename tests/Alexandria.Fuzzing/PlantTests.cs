@@ -1095,6 +1095,118 @@ public sealed class PlantTests(ITestOutputHelper output)
             "product-model", "outcome differs at outcome.GenerationsCollected");
 
     /// <summary>
+    /// Round eighteen, part twelve (ruling F-6, seed 1466): the 1466 shape followed by the steps given, ending at the last of
+    /// them, where every instance's record of removals and derived rows is compared.
+    /// </summary>
+    private static History CollectionOfATiedSourceThen(params Step[] then) => CollectionOfATiedSource() with
+    {
+        Steps = [.. CollectionOfATiedSource().Steps, .. then],
+    };
+
+    /// <summary>
+    /// Ruling F-6: the model shown collecting nothing at the tied source, and its record of removals at A shown without the
+    /// removals of chunks that collection wrote (<paramref name="keep"/> of them kept), as the product's collection of a tied
+    /// generation stands against a model that collected none of them (seed 1466 at A#5).
+    /// </summary>
+    private static Plant OnlyTheProductCollects(int keep = 0) => new()
+    {
+        Armed = true,
+        Outcome = (action, result) => result is JobReport { Job: SiteJob.ChunkCollection, GenerationsCollected.Count: > 0 } job
+            ? job with { GenerationsCollected = ValueList<EntityRef>.Empty }
+            : result,
+        Removals = (site, removals) =>
+        {
+            if (site.Name != "A")
+            {
+                return removals;
+            }
+
+            var chunks = removals.Where(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Chunk).Skip(keep).ToHashSet();
+            return new ValueList<RowRemoval>(removals.Where(r => !chunks.Contains(r)));
+        },
+    };
+
+    /// <summary>
+    /// Ruling F-6: the removals of the chunks of a tied generation that only one world's collection removed are left out of
+    /// the comparison of the record of removals at that instance, and counted.
+    /// </summary>
+    [Fact]
+    public async Task The_removals_of_a_tied_generation_only_one_worlds_collection_removed_are_not_compared()
+    {
+        var report = await Run(CollectionOfATiedSource(), OnlyTheProductCollects());
+        Assert.False(report.Failed, "The record of removals must compare without the tied generation's rows: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.TiedRemovals] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-6, no wider: the same plant with one of the model's two chunk removals kept, which no tied collection of the
+    /// model's explains, is still reported.
+    /// </summary>
+    [Fact]
+    public async Task A_removal_beside_those_of_a_tied_collection_is_still_reported()
+    {
+        var report = await Run(CollectionOfATiedSource(), OnlyTheProductCollects(keep: 1));
+        Assert.Contains(report.Findings, f => f.Comparison == "product-model" && f.Signature.StartsWith("Removals differs at", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Ruling F-6: an instance restored from a backup taken after the collection inherits what F-4 knows of the tie: each
+    /// world's restored instance holds the chunks its own identifiers kept, and that is not compared (seed 1466 at A#6).
+    /// </summary>
+    [Fact]
+    public async Task An_instance_restored_from_a_backup_taken_after_a_tied_collection_inherits_the_exclusion()
+    {
+        var report = await Run(CollectionOfATiedSourceThen(
+            new TakeBackupStep(115, "A", "b115"),
+            new RestoreBackupStep(116, "b115", true, false, true, false, null)), null);
+        Assert.False(report.Failed, "The restored instance must compare without the tied generations' chunks: " + report.Summary());
+    }
+
+    /// <summary>Ruling F-6: the same for an instance seeded from an export taken after the collection.</summary>
+    [Fact]
+    public async Task An_instance_seeded_from_an_export_taken_after_a_tied_collection_inherits_the_exclusion()
+    {
+        var report = await Run(CollectionOfATiedSourceThen(
+            new ExportSeedStep(115, "A", "e115"),
+            new SeedSiteStep(116, "e115", "B", false, null)), null);
+        Assert.False(report.Failed, "The seeded instance must compare without the tied generations' chunks: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Ruling F-6: the record of removals an instance restored from such a backup inherits is compared without the removals F-6
+    /// left out at the instance the backup was taken of.
+    /// </summary>
+    [Fact]
+    public async Task A_restored_instance_inherits_the_removals_left_out_where_its_backup_was_taken()
+    {
+        var report = await Run(CollectionOfATiedSourceThen(
+            new TakeBackupStep(115, "A", "b115"),
+            new RestoreBackupStep(116, "b115", true, false, true, false, null)), OnlyTheProductCollects());
+        Assert.False(report.Failed, "The inherited record of removals must compare without the tied generation's rows: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Ruling F-6, no wider: an instance restored from a backup taken before the collection inherits nothing of it; its chunks
+    /// of the tied source, shown collected in the model only, are still reported.
+    /// </summary>
+    [Fact]
+    public Task An_instance_restored_from_a_backup_taken_before_a_tied_collection_is_compared_in_full() =>
+        AssertReported(new History(1466UL, false,
+            [
+                .. CollectionOfATiedSource().Steps.Where(s => s.Id < 114),
+                new TakeBackupStep(1131, "A", "b1131"),
+                .. CollectionOfATiedSource().Steps.Where(s => s.Id >= 114),
+                new RestoreBackupStep(116, "b1131", true, false, true, false, null),
+            ]), new Plant
+            {
+                Armed = true,
+                Derived = (site, derived) => site is { Name: "A", Instance: > 1 }
+                    ? derived with { Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Select(g => KeyValuePair.Create(g.Key, new HeldGeneration(g.Value.Generation, false, false)))) }
+                    : derived,
+            },
+            "product-model", "Derived differs at");
+
+    /// <summary>
     /// Round eighteen, part ten (ruling F-5): seed 1876 reduced. A page deleted at A and at B at the same HLC; A's delete wins
     /// the tie and was stored at day 0, B's arrived at day 91; retention at A at day 91 purges the page, as both worlds age
     /// from the winning delete.

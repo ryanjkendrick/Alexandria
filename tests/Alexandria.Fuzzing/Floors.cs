@@ -179,6 +179,10 @@ public static class Floors
         // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
         // instance of the other site answers; the fixed set does not reach it.
         [Oracle.OlderWithNoPeerAnswering] = 0,
+
+        // Round eighteen, part twelve (ruling F-6, seed 1466): removals of the rows of tied generations a chunk collection
+        // removed, left out of the comparison of the record of removals; the fixed set does not reach it.
+        [Oracle.TiedRemovals] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

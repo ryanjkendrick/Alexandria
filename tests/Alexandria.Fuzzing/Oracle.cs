@@ -200,6 +200,12 @@ public static partial class Oracle
     public const string OlderWithNoPeerAnswering = "Excluded F-3: an older instance left out of the comparison of sites while no instance of the other site answers";
 
     /// <summary>
+    /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
+    /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
+    /// </summary>
+    public const string TiedRemovals = "Excluded F-6: removals of the rows of tied generations a chunk collection removed";
+
+    /// <summary>
     /// Round eighteen, part ten (the lead's E11 item): an instance compared in full at a step after one at which exclusion E11
     /// applied to it, or to the instance whose backup it was restored from. Counted once per instance; not an exclusion.
     /// </summary>
@@ -432,6 +438,10 @@ public static partial class Oracle
                 ? (await LastOwnSequence(product, ran), await LastOwnSequence(model, ran))
                 : null;
             _modelBeforeRace = step is RaceStep && _cross && model is not null ? await WorldText(model) : null;
+            _collectionBefore = step is RunJobStep { Job: SiteJob.ChunkCollection } collection && model is not null && _cross && product.Site(collection.Site) is { } collecting
+                ? (collecting, await product.Observe.Derived(collecting), (await product.Observe.Removals(collecting)).Count,
+                    await model.Observe.Derived(collecting), (await model.Observe.Removals(collecting)).Count)
+                : null;
             var p = await Perform(product, step, coverage);
             await (_journalP?.Settle() ?? Task.CompletedTask);
             var m = model is null ? null : await Perform(model, step, modelCoverage);
@@ -862,6 +872,7 @@ public static partial class Oracle
                 // R6 of the review: a step counts once performed, not once drawn.
                 coverage.Count("Step " + step.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal));
                 await CountRestoreShapes(world, step, result.Outcome, coverage);
+                await CarryTies(world, step, result.Outcome);
             }
 
             if (result.Skipped is not null)
@@ -2034,6 +2045,11 @@ public static partial class Oracle
                 if (productTied.Count + modelTied.Count > 0)
                 {
                     report.Coverage.Count(TiesKey);
+                    if (_collectionBefore is { } before && before.Site == jobSite)
+                    {
+                        await NoteTiedRemovals(product, jobSite, productTied, before.Product, before.ProductRemovals);
+                        await NoteTiedRemovals(model!, jobSite, modelTied, before.Model, before.ModelRemovals);
+                    }
                 }
 
                 CompareOutcome(step.Id, "outcome",
@@ -2096,7 +2112,9 @@ public static partial class Oracle
                     var modelLog = await model.Observe.Log(site);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product, product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model, model)), preRendered: true);
                     CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies, site, Implementation.Product), WithoutTies(await DerivedView(model, site), modelState, modelTies, site, Implementation.Model));
-                    CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
+                    CompareLines(step.Id, site, "Removals",
+                        Removals(WithoutTiedCollections(Implementation.Product, site, await product.Observe.Removals(site))),
+                        Removals(WithoutTiedCollections(Implementation.Model, site, await model.Observe.Removals(site))));
                 }
             }
         }
@@ -2141,6 +2159,172 @@ public static partial class Oracle
         /// collected a tied generation; what that left of their chunks and vectors is not compared.
         /// </summary>
         private readonly Dictionary<SiteRef, HashSet<string>> _tiedCollected = [];
+
+        /// <summary>
+        /// Ruling F-6 (round eighteen, part twelve, seed 1466): F-4 carried to the record of removals. Per world and instance, each
+        /// chunk collection that collected a tied generation there: the stretch of the record it wrote, and how many of the removals
+        /// in it were of the chunks and of the vectors of those tied generations. Those are left out of the comparison of the record;
+        /// every other removal is compared as before.
+        /// </summary>
+        private readonly Dictionary<(Implementation, SiteRef), List<TiedStretch>> _tiedRemovals = [];
+
+        private sealed record TiedStretch(int Start, int End, int Chunks, int Vectors);
+
+        /// <summary>Ruling F-6: the instance a chunk collection ran at, with what each world held there before it ran.</summary>
+        private (SiteRef Site, DerivedDataState Product, int ProductRemovals, DerivedDataState Model, int ModelRemovals)? _collectionBefore;
+
+        /// <summary>
+        /// Ruling F-6: what the exclusion knew of an instance when a backup or a seed export was taken of it, per world, to follow
+        /// the rows an instance restored or seeded from it inherits: the tied sources collected there, the record of removals then,
+        /// and the stretches of it that F-6 leaves out.
+        /// </summary>
+        private readonly Dictionary<(Implementation, string), TiedLineage> _tiedTaken = [];
+
+        private sealed record TiedLineage(HashSet<string>? Sources, ValueList<RowRemoval> Removals, List<TiedStretch> Stretches);
+
+        /// <summary>
+        /// Ruling F-6: the number of chunks of each output the history publishes, by the output's hash (G-1: the hash of the chunk
+        /// texts in ordinal order), which is how many chunk rows a site holds for a generation whose chunks it holds under that hash.
+        /// </summary>
+        private Dictionary<ContentHash, int> ChunkCounts() => _chunkCounts ??= report.History.Steps.OfType<PublishGenerationStep>()
+            .GroupBy(s => GenerationOutput.Of(s.Chunks)).ToDictionary(g => g.Key, g => g.First().Chunks.Length);
+
+        private Dictionary<ContentHash, int>? _chunkCounts;
+
+        /// <summary>
+        /// Ruling F-6: notes, at the instance a chunk collection ran at, the removals it recorded of the chunks and vectors of the
+        /// tied generations this world collected: as many chunk rows as the generation's held output has chunks (a held output the
+        /// history does not publish is not left out), and as many vectors as that output had there before the job less after it.
+        /// </summary>
+        private async Task NoteTiedRemovals(WorldRun world, SiteRef site, HashSet<EntityRef> tied, DerivedDataState before, int removalsBefore)
+        {
+            if (tied.Count == 0)
+            {
+                return;
+            }
+
+            var after = await world.Observe.Derived(site);
+            var removals = await world.Observe.Removals(site);
+            var counts = ChunkCounts();
+            var chunks = 0;
+            var outputs = new HashSet<ContentHash>();
+            foreach (var generation in tied)
+            {
+                if (before.Generations.TryGetValue(generation.Id, out var held) && held.ChunksPresent && held.ChunksHash is { } hash)
+                {
+                    chunks += counts.GetValueOrDefault(hash);
+                    outputs.Add(hash);
+                }
+            }
+
+            var vectors = outputs.Sum(h => before.Embeddings.Values.Count(e => e.OutputHash == h) - after.Embeddings.Values.Count(e => e.OutputHash == h));
+            TiedStretches(world.Implementation, site).Add(new TiedStretch(removalsBefore, removals.Count, chunks, Math.Max(0, vectors)));
+        }
+
+        private List<TiedStretch> TiedStretches(Implementation implementation, SiteRef site) =>
+            _tiedRemovals.TryGetValue((implementation, site), out var stretches) ? stretches : _tiedRemovals[(implementation, site)] = [];
+
+        /// <summary>
+        /// Ruling F-6: a world's record of removals at an instance as compared: in each stretch a collection of tied generations
+        /// wrote, as many removals of chunks and of vectors as F-6 noted for it are left out (the record is compared as a multiset,
+        /// and the rows of chunks and vectors are each implementation's identifiers, so which of them goes does not matter). A
+        /// stretch the record no longer holds whole leaves nothing out.
+        /// </summary>
+        private ValueList<RowRemoval> WithoutTiedCollections(Implementation implementation, SiteRef site, ValueList<RowRemoval> removals)
+        {
+            if (!_tiedRemovals.TryGetValue((implementation, site), out var stretches))
+            {
+                return removals;
+            }
+
+            var dropped = new HashSet<int>();
+            foreach (var stretch in stretches.Where(s => s.End <= removals.Count))
+            {
+                Drop(stretch, EntityKind.Chunk, stretch.Chunks);
+                Drop(stretch, EntityKind.Embedding, stretch.Vectors);
+            }
+
+            if (dropped.Count > 0)
+            {
+                report.Coverage.Count(TiedRemovals);
+            }
+
+            return dropped.Count == 0 ? removals : new ValueList<RowRemoval>(removals.Where((_, i) => !dropped.Contains(i)));
+
+            void Drop(TiedStretch stretch, EntityKind kind, int count)
+            {
+                foreach (var i in Enumerable.Range(stretch.Start, stretch.End - stretch.Start)
+                    .Where(i => !dropped.Contains(i) && removals[i].Cause == RemovalKind.DerivedRows && removals[i].Row is { } row && row.Kind == kind).Take(count).ToList())
+                {
+                    dropped.Add(i);
+                }
+            }
+        }
+
+        /// <summary>
+        /// Ruling F-6: what the exclusion knows of the tie follows the rows an instance inherits. A backup or seed export taken of an
+        /// instance takes what F-4 and F-6 know of it then; the instance restored or seeded from it inherits the tied sources, and
+        /// the stretches of the record of removals where its own record begins with the record taken.
+        /// </summary>
+        private async Task CarryTies(WorldRun world, Step step, object? outcome)
+        {
+            switch (step)
+            {
+                case TakeBackupStep take when world.Site(take.Site) is { } site:
+                    await TakeTies(world, site, "backup " + take.Sym);
+                    break;
+                case ExportSeedStep export when world.Site(export.Site) is { } site:
+                    await TakeTies(world, site, "seed " + export.Sym);
+                    break;
+                case RestoreBackupStep restore when Accepted(outcome) && world.BackupSite(restore.Backup) is { } name && world.Site(name) is { } restored:
+                    await InheritTies(world, restored, "backup " + restore.Backup);
+                    break;
+                case SeedSiteStep seed when Accepted(outcome) && world.Site(seed.Rebuild) is { } seeded:
+                    await InheritTies(world, seeded, "seed " + seed.Seed);
+                    break;
+            }
+        }
+
+        private async Task TakeTies(WorldRun world, SiteRef site, string key)
+        {
+            var sources = _tiedCollected.GetValueOrDefault(site);
+            var stretches = _tiedRemovals.GetValueOrDefault((world.Implementation, site));
+            if (sources is null && stretches is null)
+            {
+                _tiedTaken.Remove((world.Implementation, key));
+                return;
+            }
+
+            _tiedTaken[(world.Implementation, key)] = new TiedLineage(sources is null ? null : [.. sources],
+                stretches is null ? ValueList<RowRemoval>.Empty : await world.Observe.Removals(site), stretches is null ? [] : [.. stretches]);
+        }
+
+        private async Task InheritTies(WorldRun world, SiteRef site, string key)
+        {
+            if (!_tiedTaken.TryGetValue((world.Implementation, key), out var taken))
+            {
+                return;
+            }
+
+            if (taken.Sources is { } sources)
+            {
+                if (!_tiedCollected.TryGetValue(site, out var held))
+                {
+                    _tiedCollected[site] = held = [];
+                }
+
+                held.UnionWith(sources);
+            }
+
+            if (taken.Stretches.Count > 0)
+            {
+                var removals = await world.Observe.Removals(site);
+                if (removals.Count >= taken.Removals.Count && removals.Take(taken.Removals.Count).SequenceEqual(taken.Removals))
+                {
+                    TiedStretches(world.Implementation, site).AddRange(taken.Stretches);
+                }
+            }
+        }
 
         /// <summary>F2: where P-8 falls to <c>ConfigId</c>, the generation a world chose is the one P-8 names by that world's identifiers.</summary>
         private void CheckConfigurationTies(WorldRun world, int step, SiteRef site, ReplicatedState state, Dictionary<EntityId, EntityRef> ties)
