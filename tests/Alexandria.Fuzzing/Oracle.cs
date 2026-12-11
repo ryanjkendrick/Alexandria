@@ -1464,10 +1464,12 @@ public static partial class Oracle
             // shown, or belong to an earlier boot, nothing is invented and the clock is left as it is. Ruling F-13 (round
             // eighteen, part fourteen b, seed 3755): an instance in maintenance is taken too, since its read-only reason
             // (maintenance) hides a jumped clock; left as it is, the clocks are set to its jumped time and the replay
-            // corroborates it there, and once it opens it refuses every write for the jump.
+            // corroborates it there, and once it opens it refuses every write for the jump. Not an instance under E11 (one
+            // that has adopted no incarnation or is stopped at pruned history, seed 3393): the contract defines nothing of it
+            // but its restore step, its readings of the clock included, and it can only be seeded or restored again.
             foreach (var (site, state) in await Running())
             {
-                if ((state.ReadOnly == ReadOnlyReason.ClockJumped || state.Mode == SiteMode.Maintenance)
+                if ((state.ReadOnly == ReadOnlyReason.ClockJumped || (state.Mode == SiteMode.Maintenance && !NoIncarnation(world, site, state)))
                     && PutRight(state.Clocks) is { } right && right != state.Clocks.WallClock)
                 {
                     await Do(new ChangeClock(site, new ClockStep.SetWallClock(right)));
