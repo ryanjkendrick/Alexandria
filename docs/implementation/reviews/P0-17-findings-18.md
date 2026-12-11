@@ -1,6 +1,6 @@
 # P0-17, nineteenth part: the fuzzer's eighteenth round, from its first long run
 
-**State: open (pull request 117).** The longest round: it began with the gate's first long run and
+**State: merged (pull request 117).** The longest round: it began with the gate's first long run and
 ends with 2,400 histories drawn on hosted runners, every one clean. Between them are twelve
 decisions (70 to 81), the model's items M36 to M83, seven corrections of the product (findings 147
 to 153, in four pull requests of their own) and the fuzzer's rulings F7 and F-1 to F-14.
