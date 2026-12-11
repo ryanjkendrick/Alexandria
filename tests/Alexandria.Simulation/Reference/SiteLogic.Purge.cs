@@ -44,21 +44,23 @@ internal sealed partial class SiteLogic
     /// the change that created it where the log holds one, and when this site stored it, in running time (a seeded site: the import).
     /// </summary>
     /// <summary>The stub rows of purged revisions this site holds now, with the entity each belongs to.</summary>
-    public Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> HeldStubRows() =>
-        Rows().Revisions.Where(e => e.Value.IsStub).ToDictionary(e => e.Key, e => (e.Value.Revision, e.Value.Owner));
+    public Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> HeldStubRows() => StubRowsOf(Rows());
+
+    private static Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> StubRowsOf(RegisterState rows) =>
+        rows.Revisions.Where(e => e.Value.IsStub).ToDictionary(e => e.Key, e => (e.Value.Revision, e.Value.Owner));
 
     /// <summary>
     /// X-6, X-5, K-3 (decision 55, finding 124): a stub row held before a transaction and gone after it, because the purge of the entity it belongs to applied, is a removal recorded under that
     /// purge. The record of removals names rows the instance held: a purge that removed the row at the exporter before a seed was taken never reaches the seeded site, which records none.
     /// </summary>
-    public void RecordStubRowRemovals(Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> before)
+    public void RecordStubRowRemovals(Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> before, RegisterState? rowsAfter = null)
     {
         if (before.Count == 0)
         {
             return;
         }
 
-        var after = Rows();
+        var after = rowsAfter ?? Rows();
         foreach (var (id, held) in before.OrderBy(e => e.Key))
         {
             if (!after.Revisions.ContainsKey(id) && after.PurgeSet.ContainsKey(held.Owner.Id))
