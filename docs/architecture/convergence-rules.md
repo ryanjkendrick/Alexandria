@@ -1234,6 +1234,8 @@ measured on the site's running-time counter (K-2), from when the site first held
 lexically active generation and from when it last reached the origin: a wall clock that steps
 neither lengthens nor shortens the wait. The counter does not advance while a site is stopped, so
 after a stop a site waits up to one more such time before it treats its origin as out of reach.
+A site restored from a backup takes both measures from the backup, as it takes the counter (K-2):
+the restore neither starts either wait anew nor ends it.
 The grace period is counted once, from when the site first held that generation: a source that
 stops being current or embeddable and is so again later does not start it anew, and where it has
 run the site embeds locally at the reconciler's next pass. What the reconciler has queued for local
