@@ -379,9 +379,9 @@ internal sealed partial class SiteLogic
     /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence.
     /// </summary>
     /// <summary>
-    /// K-4 (decision 82, M84): the alert of a refusal as not registered ends at an answer credited to the peer's current incarnation (K-1), and at a refusal of another
-    /// kind, as deregistered or for a rule version, whichever instance of the peer gives it: the site has then been told something else of where it stands by an
-    /// instance that holds a row for it. A completed exchange answered by an old instance does not end it.
+    /// K-4 (decision 82, M84): the alert of a refusal as not registered ends at an answer credited to the peer's current incarnation (K-1), and at an exchange refused in
+    /// another way, as deregistered or for a rule version, whichever instance of the peer answers it: the site has then been told something else of where it stands.
+    /// A completed exchange answered by an old instance does not end it.
     /// </summary>
     private static void EndNotRegistered(PeerRecord? peer)
     {
@@ -426,13 +426,9 @@ internal sealed partial class SiteLogic
 
         if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))
         {
-            // K-4 (decision 82, M84): the responder's refusal for a rule version ends the alert of a refusal as not registered, whichever instance sends it; an answer the
-            // puller refuses for the peer's rule version ends it only where that answer is credited to the peer's current incarnation (K-1).
-            if (result == "RuleVersion" || (answer["By"] is { } refusedBy && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var currentNow)
-                || currentNow.Incarnation == new IncarnationId(Guid.Parse((string)refusedBy!)))))
-            {
-                EndNotRegistered(peer);
-            }
+            // K-4 (decision 82, M84): an exchange refused for a rule version ends the alert of a refusal as not registered, whichever instance of the peer answers it and
+            // whichever side finds the rule version.
+            EndNotRegistered(peer);
 
             if (peer is not null && answer["Rules"] is { } theirs)
             {

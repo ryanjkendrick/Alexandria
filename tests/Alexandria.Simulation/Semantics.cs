@@ -67,13 +67,13 @@
 //   registered (K-4, `NotRegistered`), and the read-only incarnation call too. That refusal is
 //   distinct: the puller does not fence itself, but treats the responder as unreachable for that
 //   exchange and raises `PeerNotRegistered`. The alert clears at an answer credited to the peer's
-//   current incarnation (K-1), and at a refusal of another kind, as deregistered (in an exchange or
-//   at a restore's or a seed's read-only call) or for a rule version the responder sends, whichever
-//   instance of the peer gives it; a completed exchange answered by an old instance of the peer
-//   does not clear it (K-4, decision 82). A site loading a seed or restoring treats the refusal as
-//   not registered as a peer it cannot reach (I-6): it records nothing, and a seed then opens, not
-//   degraded. A rule version is below the other side's minimum (P-9,
-//   `RefusedRuleVersion`). Nothing else refuses an exchange.
+//   current incarnation (K-1), and at an exchange refused in another way, as deregistered or for a
+//   rule version (whichever side finds it), whichever instance of the peer answers it, and at a
+//   restore's or a seed's read-only call refused as deregistered; a completed exchange answered by
+//   an old instance of the peer does not clear it (K-4, decision 82). A site loading a seed or
+//   restoring treats the refusal as not registered as a peer it cannot reach (I-6): it records
+//   nothing, and a seed then opens, not degraded. A rule version is below the other side's
+//   minimum (P-9, `RefusedRuleVersion`). Nothing else refuses an exchange.
 // - **A stale instance is pulled from, and fences itself in the exchange** (I-8; ruling D1
 //   withdrew N3). A responder that finds its own current incarnation in the retired map of the
 //   request fences itself before it answers: under the same exclusion that allocates sequences
