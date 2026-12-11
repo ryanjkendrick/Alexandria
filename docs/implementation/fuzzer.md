@@ -209,9 +209,14 @@ Also left out (ruling F-3, round eighteen's part ten, seed 1347): an open instan
 its site while no instance of the other site answers (each stopped, in maintenance or open isolated); such
 an instance has exchanged nothing since and may never learn it is retired. Each is counted as `Excluded F-3:
 an older instance left out of the comparison of sites while no instance of the other site answers`, ceiling 0.
+Also left out (ruling F-7, round eighteen's part twelve, seed 1973): a delete record (of a page, a document or a
+project) whose coordinates are those of a forgery at other coordinates (`Forgery.OtherCoordinates`) the harness
+itself delivered in that world. No stream holds those coordinates, so no exchange carries the record beyond the
+instance it was forged at, and the claim of convergence is over what streams carry. The rest of the entity is
+compared as before; each record left out is counted as `Excluded F-7: ...`, ceiling 0.
 
 **Ceilings.** Every `Excluded` counter has a ceiling over the fixed set (`Floors.Ceilings`, ruling V6): F63
-at 2, every other at 0, what the fixed set gave when they were set. The floors test fails when one rises
+at 2, every other at 0 (F-6 and F-7 among them), what the fixed set gave when they were set. The floors test fails when one rises
 above its ceiling, and a counter not named there has a ceiling of 0.
 
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
@@ -1342,6 +1347,43 @@ warnings and 0 errors; `dotnet format --verify-no-changes` on the changed files 
 226; `Alexandria.Core.Tests` passes 182 of 182. Counts unchanged: 13 core fixed seeds, 2 extended, 69 fixed histories;
 63 patches, 61 run.
 
+### Round eighteen, part twelve b
+
+The lead's rulings F-6 (seed 1466) and F-7 (seed 1973), and an account of seed 1970. Every timing here was taken while
+other people used the machine; none judges a budget.
+
+**Seed 1970: why A#2 replays without end** (an account; not ruled). Reduced to seven steps: B is seeded twice from
+the same export, the second seed stopping the first instance; the two new incarnations adopt at the same HLC (no time
+has passed on B's clock and the exporter has been stopped since). At the convergence point A#2's request names the
+first seed's incarnation as B's current; the identifiers decide the tie and the first is the higher, so B's newest
+instance fences itself as retired when it answers (I-8), in both worlds at the same step. A#2's mark needs B's first
+seeded incarnation, which only that stopped instance holds; the convergence point starts only the newest instance of
+each site, so B's current incarnation as A#2 knows it never reports, and I-7's fall of the mark never comes. With that
+instance started before the convergence point, the whole seed is clean.
+
+**What changed, and why** (the lead's rulings).
+
+- *F-6 (seed 1466)*: F-4 carried to the record of removals at the instance (the removals of the chunks and vectors of
+  the tied generations one world's collection removed and the other's did not: the stretch the collection added, at
+  most the chunks of those generations and the vectors of their output) and across a backup or export taken after such
+  a collection: the instance restored or seeded inherits the sources and, where its record of removals begins with the
+  one taken, the stretches. Counted as `Excluded F-6: ...`, ceiling 0. Planted tests: the removals of a tied
+  generation only one world collected are not compared, and counted; a removal beside them is still reported; a
+  restored instance and a seeded one each inherit the exclusion; a restored instance inherits the removals left out;
+  an instance restored from a backup taken before the collection is compared in full.
+- *F-7 (seed 1973)*: in the comparison of sites, a delete record whose coordinates are those of a forgery at other
+  coordinates the harness delivered is left out, and the rest of the entity compared as before; pages, documents and
+  projects alike. Counted as `Excluded F-7: ...`, ceiling 0. The generator is unchanged. Planted tests: the 1973 shape
+  is clean and counted; a delete record missing at one site that no forgery explains is still reported; another
+  register of the same document differing is still reported.
+- With each change switched off, the tests of its clean shapes fail on their shapes' own findings, and the guards pass
+  either way.
+- Forged copies of other kinds of change at other coordinates, each in a nine-step history of 1973's shape: an update
+  of a page or a document, a move, a restore, a delete of an attachment and a creation of a principal are `Replayed`
+  at the instance (the row holds the original's HLC) and leave nothing; a creation of a label is `Superseded`; a
+  creation of a page or a conversation is rejected. None leaves a difference between sites; the exclusion is not
+  widened.
+
 ## The second review of the fuzzer (rulings V1 to V8)
 
 An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
@@ -1939,6 +1981,10 @@ passes. Their floors stay at one.
   generations a collection reports collected is not compared, nor, at such a source where either world
   collected one, the chunks its tied generations hold and the vectors of their output; an invariant reports a
   world that collected the generation its own P-8 names lexically active. Counted under the same key.
+  Ruling F-6 (round eighteen, part twelve, seed 1466) carries F-4 to the record of removals at that instance (the
+  removals of the chunks and vectors of the tied generations the collection removed, counted as `Excluded F-6: ...`,
+  ceiling 0) and across a restore or seed taken after the collection: the instance restored or seeded inherits what
+  the exclusion knew of the instance its backup or export was taken of.
 - **OF7 withdrawn, OF7b in its place (F3).** OF7's patch dropped the audit event of an expunge stopped
   part-way, which X-7 writes only where the site accepts it; a stop comes from the site starting to
   refuse writes, and a race of two operations has nothing to end that, so no history observes it.
