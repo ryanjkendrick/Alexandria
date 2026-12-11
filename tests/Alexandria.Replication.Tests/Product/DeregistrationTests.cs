@@ -41,6 +41,72 @@ public sealed class DeregistrationTests
         await w.AssertFreshOk(w.A, b2);
     }
 
+    // Finding 151 (seed 1890; K-4, decision 58): "a later answer of another kind ends the alert and
+    // lifts nothing, and only a completed exchange answered by the peer's current incarnation lifts
+    // the fence; an old instance's answer does not." B is restored beside its running instance, which
+    // B#2's incarnation retires; A learns of B#2. B#2 deregisters A, and A's pull from it is refused:
+    // A is fenced, with the alert. A then pulls from B, the old instance, which still holds A
+    // registered and answers: the exchange completes, the alert ends, the fence stays and A's writes
+    // are still refused. Once B#2 registers A again, an exchange with it lifts the fence.
+    [Fact]
+    public async Task An_old_instances_completed_answer_ends_the_deregistered_alert_and_lifts_no_fence()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var b2 = await FencedByTheCurrentInstanceBesideAnOldOne(w);
+
+        (await w.Pull(w.A, w.B)).AssertExchange(ExchangeResult.Completed);
+
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.A)).ReadOnly);
+        (await w.Act(new CreateProject(w.A, w.Admin, "fenced", "Fenced"))).AssertRefused(RefusalKind.ReadOnly, ReadOnlyReason.DeregisteredByPeer);
+
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Register));
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        Assert.Null((await w.Replication(w.A)).ReadOnly);
+    }
+
+    // The same at a restore's incarnation call (K-4, decision 58): A, fenced with the alert as above,
+    // is backed up, and restored isolated while its link to B#2 is down, so its call reaches B, the old
+    // instance, which answers. A#2 opens isolated with the fence its rows hold and without the alert.
+    [Fact]
+    public async Task An_old_instances_answer_to_a_restores_call_ends_the_deregistered_alert_and_lifts_no_fence()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var b2 = await FencedByTheCurrentInstanceBesideAnOldOne(w);
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, b2);
+
+        var restored = await w.Restore(new RestoreBackup(backup));
+
+        Assert.Equal(RestoreStep.OpenIsolated, restored.Step);
+        (await w.Report(restored.Instance)).AssertNoActiveAlert(AlertKind.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(restored.Instance)).ReadOnly);
+    }
+
+    /// <summary>
+    /// B is restored with a rejoin beside its running instance, B#2's incarnation retiring B's, and
+    /// A pulls from B#2. B#2 deregisters A, and A's next pull from it is refused: A is fenced, with
+    /// the alert. B, the old instance, still holds A registered. Returns B#2.
+    /// </summary>
+    private static async Task<SiteRef> FencedByTheCurrentInstanceBesideAnOldOne(SpecWorld w)
+    {
+        await w.Settle();
+        var backup = await w.TakeBackup(w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false });
+        var b2 = restored.Instance;
+        if (restored.Step != RestoreStep.Open)
+        {
+            await w.CompleteAssertOpen(b2, w.A);
+        }
+
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.Completed);
+        await w.ActAssertCommitted(new ConfigurePeer(b2, w.Admin, w.A, PeerAction.Deregister));
+        (await w.Pull(w.A, b2)).AssertExchange(ExchangeResult.RefusedDeregistered);
+        (await w.Report(w.A)).AssertAlertActive(AlertKind.DeregisteredByPeer);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.A)).ReadOnly);
+        return b2;
+    }
+
     // K-4 (pins what may be deregistered): a site that is no peer here, this site itself, and a peer
     // already deregistered are refused as invalid, and nothing is written.
     [Fact]

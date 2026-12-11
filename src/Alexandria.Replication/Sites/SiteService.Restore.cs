@@ -234,19 +234,12 @@ public sealed partial class SiteService
     /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
     /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
     /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
-    /// no fence, which only a completed exchange lifts. As in an exchange, it counts only as the
-    /// answer of the peer's current incarnation, here the one the answer reports current for the
-    /// peer, judged once the answer is merged. Returns the state to write.
+    /// no fence, which only a completed exchange lifts. As in an exchange, any instance's answer
+    /// counts, an old instance's included (decision 58, finding 151). Returns the state to write.
     /// </summary>
     private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
     {
         if (call.Responder is not { } responder)
-        {
-            return state;
-        }
-
-        var reporter = call.Incarnations.FirstOrDefault(i => i.Site == responder && i.IsCurrent)?.Incarnation;
-        if (!await CreditedToCurrent(writer, responder, reporter, cancellationToken))
         {
             return state;
         }
