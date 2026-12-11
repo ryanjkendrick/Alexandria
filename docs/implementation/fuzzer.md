@@ -196,7 +196,10 @@ every instance still in maintenance replayed and completed, and settled. The new
 is replayed from the newest instance of the other site that answers (runs, neither in maintenance nor open
 isolated) and holds what its mark still needs; failing one, from the newest that answers; failing any, from
 the newest instance (ruling F7, and since round eighteen's part ten ruling F-2, which uses for "holds what
-the mark needs" the one test decision 57's excuse reads). Then every open instance
+the mark needs" the one test decision 57's excuse reads). A site the pruned-history check refused is seeded from
+the newest instance of the other site that answers and is not fenced as retired, and replays from it; failing one,
+from the newest instance (ruling F-10, round eighteen's part thirteen c: the counterpart for a seed of F7 and F-2,
+counted as `Convergence F-10: ...`, no ceiling, since it excuses nothing). Then every open instance
 (open or degraded, not fenced as retired) of each world agrees with every other on `State`: every
 register, projection, purge set and selection. Left out: the activity audit events either site
 removed on its own schedule (K-3 b); and, while an open instance holds changes for skew because its
@@ -1455,6 +1458,29 @@ with the test of the mark dropped the first two guards fail, and with the test o
 last two. At the commit with F-9 the whole seed 2631, drawn as a survey of one, is "1 histories; 1 clean, 1 compared to
 the end" with `Excluded F-9` counted 1, and its reduction likewise; the other eight seeds of part thirteen show the
 same first findings as before; the fixture in two lanes gives the text of its run with F-8, line for line.
+
+### Round eighteen, part thirteen c
+
+The lead's ruling F-10 (seeds 2718 and 3031). Every timing here was taken while other people used the machine.
+
+**What changed, and why.** The convergence point seeded a site the pruned-history check refused from the other
+site's newest instance, whatever its state; in 2718 and 3031 that instance was fenced as retired (in 3031 also in
+maintenance), lacked what the current instance held, and an operator would not have seeded from it. It now seeds from
+the newest instance of the other site that answers (runs, neither in maintenance nor open isolated) and is not fenced
+as retired, and the seeded instance replays from the same one; failing one, from the newest instance, as before. Each
+seed exported from another instance than the newest is counted as `Convergence F-10: ...`, with no ceiling: it is a
+choice of the convergence point, not an exclusion. The generator is unchanged. Tests (seed 2718 reduced, seven steps):
+the shape comes to rest with the sites agreeing, counted in both worlds; with the model's other instance shown fenced
+as retired once B has met pruned history, the model's world seeds from the newest and counts nothing while the
+product's counts its choice. With the change switched off both fail: the first on the shape's own finding (the sites
+differ at the audit events), the second because nothing is counted.
+
+**Seeds.** At the commit with F-10, each drawn as a survey of one: 1385, 2631, 2718, 2727, 3031 and 3120 are "1
+histories; 1 clean, 1 compared to the end" (2718 and 3031 with `Convergence F-10` counted 1, 2631 with `Excluded F-9`
+counted 1); 3031 no longer reaches the adoption above another site's incarnation that the model's M79 is to settle.
+2843, 2896 and 3148 still stop at their first findings, awaiting the model's M80 and M81 and ruling G-5. The
+reductions of 2718 and 3031 are clean, F-10 counted 1 in each. **The fixture in two lanes** gives part thirteen b's
+text, line for line: no fixed item seeds beside a newest instance that does not answer or is retired.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 

@@ -1378,7 +1378,7 @@ public static partial class Oracle
         /// jump needs no guard, T-5), every link up, the newest instance of each site started and the
         /// other site registered and enabled there, every restore or seed in maintenance replayed from
         /// its peer (<see cref="ReplayPeer"/>) and completed, every isolated one enabled, a site refused by
-        /// the pruned-history check seeded again from its peer; then settled, the skew deferred anywhere
+        /// the pruned-history check seeded again from its peer (<see cref="SeedExporter"/>); then settled, the skew deferred anywhere
         /// accepted, and settled again.
         /// </summary>
         private static async Task<StepResult> Converge(WorldRun world)
