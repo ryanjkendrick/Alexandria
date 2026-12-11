@@ -422,12 +422,9 @@ internal sealed partial class SiteLogic
             }
         }
 
-        if (Store.RemovedRows.TryGetValue(entity.Id, out var gone))
-        {
-            return (gone.Owner, null);
-        }
-
-        return set.ContainsKey(entity.Id) ? (entity, null) : null;
+        // X-6 (decision 78, M70): the purge row of an attachment does not name its page, as a revision's names what it belonged to, so a site that holds of an
+        // attachment only its purge row, as one seeded after the purge, cannot name what another purge of it carries: it is as of something it never held.
+        return Store.RemovedRows.TryGetValue(entity.Id, out var gone) ? (gone.Owner, null) : null;
     }
 
     // ---- Writing a purge --------------------------------------------------------------------------------------------
@@ -492,8 +489,10 @@ internal sealed partial class SiteLogic
             var set = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
             if (write.Target is ExpungeTarget.Entities entities)
             {
-                bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e)
-                    || ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) && HeldFacts(e, rows, set) is not null)); // X-6: a row gone with its page is still known by what the site recorded.
+                // X-6: a row gone with its page is still known by what the site recorded. A revision, version or attachment is known only where the site can name what
+                // its purge carries (X-7, decision 78, M70): its purge row alone is not enough for an attachment, whose row does not name its page.
+                bool Known(EntityRef e) => Purgeable(e)
+                    && ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) ? HeldFacts(e, rows, set) is not null : set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e));
 
                 // X-7 (decision 74): an expunge that names no entity has nothing to purge, and its audit event would record an expunge that was none: it is refused as
                 // invalid at its check and keeps nothing.

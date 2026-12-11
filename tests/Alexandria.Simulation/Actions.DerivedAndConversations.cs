@@ -207,7 +207,9 @@ public enum MessageOutcome
 /// A purge's entity type is the purged kind (finding H4).
 /// An expunge whose reason is empty or blank carries none, and is refused as invalid at its check,
 /// keeping nothing (X-7, decision 73). So is an expunge of named entities that names none: it has
-/// nothing to purge, and logs neither a purge nor an audit event (X-7, decision 74).
+/// nothing to purge, and logs neither a purge nor an audit event (X-7, decision 74). So is an
+/// expunge of an attachment of which this site holds only the purge row, as one seeded after the
+/// purge: the row does not name the attachment's page, and the site never held it (X-6, decision 78).
 /// </summary>
 public sealed record Expunge(SiteRef Site, EntityRef Actor, ExpungeTarget Target, string Reason)
     : SiteWrite<ExpungeResult>(Site, Actor);
