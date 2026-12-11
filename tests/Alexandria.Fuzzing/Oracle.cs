@@ -213,6 +213,13 @@ public static partial class Oracle
     public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
 
     /// <summary>
+    /// The coverage key of ruling F-10 (round eighteen, part thirteen c, seeds 2718 and 3031): a seed at a convergence point
+    /// exported from an instance of the other site other than its newest, because the newest did not answer or was fenced
+    /// as retired. Not an exclusion, so no ceiling.
+    /// </summary>
+    public const string SeedFromOtherThanNewestKey = "Convergence F-10: a site seeded from an instance of its peer other than the newest";
+
+    /// <summary>
     /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
     /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
     /// </summary>
@@ -712,6 +719,14 @@ public static partial class Oracle
             }
 
             world.OlderPeerReplays = 0;
+
+            // Ruling F-10: each seed the convergence point exported from an instance of the other site other than its newest.
+            for (var i = 0; i < world.SeedsFromOtherThanNewest; i++)
+            {
+                coverage.Count(SeedFromOtherThanNewestKey);
+            }
+
+            world.SeedsFromOtherThanNewest = 0;
         }
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
@@ -1472,6 +1487,10 @@ public static partial class Oracle
                     if ((await world.Observe.Report(newest)).Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory)
                         && await world.IsRunning(other))
                     {
+                        // Ruling F-10 (round eighteen, part thirteen c, seeds 2718 and 3031): seeded as an operator would,
+                        // from the other site's instance that answers and is not fenced as retired (SeedExporter).
+                        other = await SeedExporter(world, other);
+
                         // K-4, I-7: a site that can no longer catch up returns only by a seed, once its peer holds its writes.
                         await Do(Pull.Everything(other, newest));
                         var seed = (SeedRef)(await world.Perform(new ExportSeed(other)))!;
@@ -1551,6 +1570,32 @@ public static partial class Oracle
         /// that the attempt can only be refused again, and the invariant excuses the instance. An instance stopped by the
         /// pruned-history check is not completed here (decision 51): its remedy is a seed.
         /// </summary>
+        /// <summary>
+        /// Ruling F-10 (round eighteen, part thirteen c, seeds 2718 and 3031): the instance a convergence point seeds a site
+        /// refused by the pruned-history check from. An operator would not seed from an instance fenced as retired or one in
+        /// maintenance, but from the one that runs, answers and is the site's current one: so the newest instance of the
+        /// other site that answers (<see cref="Answers"/>: running, neither in maintenance nor open isolated) and is not
+        /// fenced because its incarnation is retired; failing one, the newest instance of the other site, as before the
+        /// ruling. The counterpart for a seed of what F7 and F-2 ruled for a replay.
+        /// </summary>
+        private static async Task<SiteRef> SeedExporter(WorldRun world, SiteRef newest)
+        {
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == newest.Name).OrderByDescending(s => s.Instance))
+            {
+                if (await Answers(world, candidate) && (await world.Observe.Replication(candidate)).ReadOnly is not ReadOnlyReason.IncarnationRetired)
+                {
+                    if (candidate != newest)
+                    {
+                        world.SeedsFromOtherThanNewest++;
+                    }
+
+                    return candidate;
+                }
+            }
+
+            return newest;
+        }
+
         /// <summary>
         /// The instance a restore or seed in maintenance is replayed from at a convergence point. Ruling F7 (round
         /// eighteen, seed 1013): the convergence point acts as an operator would, and an operator whose two restores

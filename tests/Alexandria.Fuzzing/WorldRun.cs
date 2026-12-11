@@ -150,6 +150,13 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int OlderPeerReplays { get; set; }
 
+    /// <summary>
+    /// Ruling F-10: how many times a convergence point seeded a site from an instance of the other site other than its
+    /// newest, because the newest did not answer or was fenced as retired; the oracle counts and clears it after each
+    /// convergence point.
+    /// </summary>
+    public int SeedsFromOtherThanNewest { get; set; }
+
     // ---- Steps ------------------------------------------------------------------------------------
 
     /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>

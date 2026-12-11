@@ -1392,6 +1392,58 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Round eighteen, part thirteen c (ruling F-10): seed 2718 reduced. A backup of A restored isolated over A as A#2 and
+    /// enabled, the sites never registered; 91 days pass and A#2 prunes its own stream with no peer to wait for (K-4); the same backup restored rejoining
+    /// beside it as A#3; a convergence point. A#2's enable adopts an incarnation above A#3's, which fences A#3 as retired;
+    /// B meets pruned history and is seeded. Before the ruling the seed was exported from A#3, the newest, which lacks
+    /// what A#2 holds.
+    /// </summary>
+    private static History SeedBesideARetiredNewest() => new(2718UL, false,
+    [
+        new TakeBackupStep(12, "A", "b12"),
+        new RestoreBackupStep(16, "b12", false, true, true, false, null),
+        new EnableReplicationStep(17, "A", false),
+        new ClockChangeStep(20, null, "Elapse", 7862400, false, 0),
+        new RunJobStep(24, "A", SiteJob.ChangeLogPruning),
+        new RestoreBackupStep(36, "b12", true, false, false, false, null),
+        new ConvergeStep(70),
+    ]) { Unregistered = true };
+
+    /// <summary>Ruling F-10: seed 2718's shape is seeded from the instance that answers and is not retired, comes to rest agreeing, and is counted.</summary>
+    [Fact]
+    public async Task A_site_is_seeded_from_its_peers_instance_that_answers_and_is_not_retired()
+    {
+        var report = await Run(SeedBesideARetiredNewest(), null);
+        Assert.False(report.Failed, "Seed 2718's shape must come to rest with the sites agreeing: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the choice was not counted");
+        Assert.True(report.ModelCoverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the model's choice was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-10, as before where there is none: the model's A#2 shown fenced as retired once B has met pruned history, so
+    /// that no instance of A answers unfenced; the model's world seeds B from the newest instance, as before the ruling,
+    /// and counts nothing, while the product's world, unplanted, seeds from A#2 and counts it.
+    /// </summary>
+    [Fact]
+    public async Task With_no_instance_of_the_peer_that_answers_unfenced_a_site_is_seeded_from_the_newest_as_before()
+    {
+        var pruned = false;
+        var report = await Run(SeedBesideARetiredNewest(), new Plant
+        {
+            Armed = true,
+            Report = (site, report) =>
+            {
+                pruned |= site.Name == "B" && report.Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory);
+                return report;
+            },
+            Replication = (site, state) => pruned && site == new SiteRef("A", 2) ? state with { ReadOnly = ReadOnlyReason.IncarnationRetired } : state,
+        });
+        Assert.True(pruned, "B never met pruned history");
+        Assert.Equal(0, report.ModelCoverage[Oracle.SeedFromOtherThanNewestKey]);
+        Assert.True(report.Coverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the product's choice was not counted");
+    }
+
+    /// <summary>
     /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
     /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
     /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.
