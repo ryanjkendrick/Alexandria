@@ -1384,6 +1384,19 @@ instance started before the convergence point, the whole seed is clean.
   creation of a page or a conversation is rejected. None leaves a difference between sites; the exclusion is not
   widened.
 
+**Seeds 1466 and 1973** at `89c0619`, each drawn as a survey of one: "1 histories; 1 clean, 1 compared to the end",
+with `Excluded F-6` counted 2 in 1466 and `Excluded F-7` counted 1 in 1973; their reductions replayed are clean and
+compared to the end too. **The fixture in two lanes** at `89c0619`: the same text as part eleven's run, line for line.
+
+**Seeded faults: the 14 the changes can reach** (`run-seeded-faults.ps1 -Only`, the tree as `89c0619`; 3060 s): the
+faults of P-8's ranking and of chunk collection (G, G2 to G9), the attachment purge (X), the comparison of sites (C3)
+and the delivery of copies (I2, OF5-D7, R3-D7). The baseline finds nothing (84 histories, 448 s), and **all 14 are found
+by what each names**; the nine G faults each by the same seed and history as in part eleven.
+
+**Checks** in a scratch tree at `793d633`: `dotnet build tests/Alexandria.Fuzzing -c Debug -warnaserror` gives 0
+warnings and 0 errors; `dotnet format --verify-no-changes` on the changed files exits 0; the fuzzing suite passes 235 of
+235 (part eleven's 226 and the nine new planted tests); `Alexandria.Core.Tests` passes 182 of 182.
+
 ## The second review of the fuzzer (rulings V1 to V8)
 
 An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
