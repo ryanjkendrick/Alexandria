@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Derived.cs b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
+index 85b87dc..42d4024 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Derived.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
+@@ -474,7 +474,7 @@ public sealed partial class SiteService
+                 return false;
+             }
+ 
+-            return peers.FirstOrDefault(p => p.Site == origin && p.IsPeer)?.LastSuccessRunTime is { } reached && now - reached < environment.OriginUnreachableTimeout;
++            return peers.FirstOrDefault(p => p.Site == origin)?.LastSuccessRunTime is { } reached && now - reached < environment.OriginUnreachableTimeout;
+         }
+     }
+ }

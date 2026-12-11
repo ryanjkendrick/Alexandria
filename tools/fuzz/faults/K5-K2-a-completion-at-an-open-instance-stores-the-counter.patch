@@ -1,0 +1,15 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d987b52..5566f90 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -774,7 +774,9 @@ public sealed partial class SiteService
+ 
+             if (state.RestorePhase is not (RestorePhase.Adopted or RestorePhase.Replaying))
+             {
+-                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter));
++                return state.Mode == ServiceMode.Maintenance
++                    ? TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter))
++                    : TransactionEnd<RestoreProgress>.Committed(Progress(state, counter), null);
+             }
+ 
+             // Step 3 failed once the peer could be asked: nothing more is replayed, and the site is

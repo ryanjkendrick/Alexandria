@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/DerivedRules.cs b/src/Alexandria.Replication/Apply/DerivedRules.cs
+index 500e01e..19fcd24 100644
+--- a/src/Alexandria.Replication/Apply/DerivedRules.cs
++++ b/src/Alexandria.Replication/Apply/DerivedRules.cs
+@@ -122,7 +122,7 @@ internal sealed class GenerationRule() : ChangeRule(EntityKind.DerivationGenerat
+         var origin = await SourceOrigin.Of(context, held.Source) ?? change.Coordinates.Origin;
+         if (!OriginContest.Wins(change.Coordinates, change.Hlc, held.Origin, held.Hlc, origin))
+         {
+-            if (differs && record is not { OutputDiffered: true })
++            if (differs && record is not { OutputDiffered: true } && !(context is ApplyContext applied && await applied.Data.ChangeAt(held.Origin, CancellationToken.None) is null))
+             {
+                 var known = record ?? new GenerationStoreRow { GenerationId = held.Id, Source = held.Source, ChunksPresent = false, HeldSinceRunTime = context.RunTime };
+                 await context.Hold(known with { OutputDiffered = true });

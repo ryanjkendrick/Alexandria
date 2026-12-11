@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..1bb47ce 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -500,7 +500,10 @@ public sealed partial class SiteService
+             }
+ 
+             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
+-            await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
++            if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
++            {
++                await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
++            }
+ 
+             var receiver = new Receiver(context, site._build, environment.SkewBound, now.WallClock, site.CurrentRunTime());
+             var fromBuffer = await receiver.JudgeBufferAgain();
