@@ -528,7 +528,8 @@ internal sealed partial class SiteLogic
         // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
         // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
         // the mark is pending; what was pruned above a mark already reached is not needed.
-        if (peer is not null && shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
+        // Decision 80 (M81): no rule asks for a peer row before a restore stops (I-6 takes the mark "whether or not the restore holds a row for it").
+        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;

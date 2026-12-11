@@ -108,6 +108,93 @@ public sealed class DecisionEightyModelTests
         Assert.DoesNotContain(key, reached.QueuedForLocalEmbedding);
     }
 
+    // ---- M79: I-6, T-3 (decision 80), a seed does not adopt above another site's adoption HLC ------------------------------------------------------
+
+    // I-6: "The adoption HLCs of another site's incarnations are not merged: another site's clock reaches this one only through changes that pass the skew check (T-4)".
+    // Seed 3031, made smaller: A is restored beside its running instance with its wall clock an hour ahead (A#2), so A#2's adoption HLC is an hour above the others'
+    // clocks. B pulls A#2 and holds its changes for skew; A#1, an old instance, pulls B and learns A#2's incarnation from B's report (I-5), so its site row for A holds
+    // A#2's adoption HLC, above A#1's own last HLC. B is seeded from A#1: it adopts just above the exporter's last HLC, not above A#2's adoption HLC. The model took the
+    // newest HLC anywhere in the seed's rows, that adoption HLC included.
+    [RuleFact("I-6", "T-3", "T-5")]
+    public async Task M79_a_seed_does_not_adopt_above_the_adoption_hlc_of_another_sites_incarnation()
+    {
+        await using var w = await ModelWorld();
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false, OpenDegradedIfUnreachable = true, WallClockOffset = TimeSpan.FromHours(1) });
+        var ahead = (await w.Replication(restored.Instance)).Incarnations.Single(i => i.Incarnation == restored.Incarnation).AdoptionHlc!.Value;
+        await w.Pull(w.B, restored.Instance);
+        await w.Pull(w.A, w.B);
+        var exporter = await w.Replication(w.A);
+        AssertSetup(exporter.LastHlc < ahead, "A#1's last HLC to be below A#2's adoption HLC");
+        AssertSetup(exporter.Incarnations.Any(i => i.Incarnation == restored.Incarnation && i.IsCurrent), "A#1 to have learned A#2's incarnation");
+        var seed = await w.ExportSeed(w.A);
+
+        var seeded = await w.SeedFrom(seed, w.B);
+
+        Assert.True((await w.Replication(seeded.Instance)).LastHlc < ahead, "the seeded instance adopts below A#2's adoption HLC");
+    }
+
+    // ---- M80: the contract's RowRemoval, decision 58 (decision 80), a purge released from the buffer records what it removes as it happens -----------
+
+    // The contract: "Each removal is recorded as it happens"; decision 58: each purge of a pulled batch is a transaction of its own for what it records. Seed 3148, made
+    // smaller: A holds B's page, not its revision; B's clock runs an hour ahead and B expunges the revision and the page. A pulls B: the revision's creation comes as a stub
+    // and the two purges and the audit event wait for skew. One acceptance of the skew releases them together: the revision's purge writes the stub row (X-6) and the
+    // page's purge removes it with the page (X-5). A records the removal of the page and of the stub row. The model compared the rows held before the transaction with
+    // those held after it, and recorded the page alone.
+    [RuleFact("X-5", "X-6", "X-4")]
+    public async Task M80_a_stub_row_written_and_removed_by_purges_released_together_is_recorded_as_removed()
+    {
+        await using var w = await ModelWorld();
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p13", "docs"))).Value;
+        await w.Settle();
+        var created = await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g15", "late 15"));
+        var page = created.Value;
+        await w.Pull(w.A, w.B, new PullSelection.Through(created.Changes[0]));
+        AssertSetup((await w.Registers(w.A)).Pages.ContainsKey(page.Page.Id) && !(await w.Registers(w.A)).Revisions.ContainsKey(page.Revision.Id), "A to hold the page and not its revision");
+        await w.Skew(w.B, TimeSpan.FromHours(1));
+        await w.ActAssertCommitted(new Expunge(w.B, w.Admin, new ExpungeTarget.Entities(new ValueList<EntityRef>([page.Revision, page.Page])), "reason 35"));
+        await w.Pull(w.A, w.B);
+        AssertSetup((await w.Replication(w.A)).Buffer.Count(b => b.Reason == BufferReason.ClockSkew) >= 2, "A to hold the purges for skew");
+
+        (await w.Act(new AcceptSkew(w.A, w.Admin, w.B))).AssertCommitted();
+
+        var removals = await w.Removals(w.A);
+        Assert.Contains(removals, r => r.Row == page.Page && r.PurgedEntity == page.Page);
+        Assert.Contains(removals, r => r.Row == page.Revision && r.PurgedEntity == page.Page);
+    }
+
+    // ---- M81: I-7, I-6 (decision 80), a restore's stop at pruned history needs no peer row -------------------------------------------------------
+
+    // I-7: "The check is made at every handshake and the restore stops at the handshake that shows it"; I-6 takes the mark "whether or not the restore holds a row for
+    // it (K-4)". Seed 2843, made smaller: the sites start unregistered (B, seeded from A, holds a row for A; A none for B). A is backed up; B writes a page; A is restored
+    // in place from its backup (A#2), stopped before its replay, with no peer row, and its mark needs B's page. B deregisters A, prunes the page 91 days on, and registers
+    // A again; A#2 pulls B, whose answer shows the page pruned. The restore stops at pruned history and its completion answers so with no refusal. The model required a
+    // peer row for the stop.
+    [RuleFact("I-7", "I-6", "K-4")]
+    public async Task M81_a_restore_with_no_peer_row_stops_at_a_handshake_that_shows_what_its_replay_needs_pruned()
+    {
+        await using var w = await ModelWorld(WorldSpec.TwoSites with { RegisterPeers = false });
+        var project = (await w.ActAssertCommitted(new CreateProject(w.B, w.Admin, "p7", "ops"))).Value;
+        var backup = await w.TakeBackup(w.A);
+        var page = await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g9", "late 9"));
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted, "A#2 to adopt");
+        var a2 = restored.Instance;
+        AssertSetup((await w.Replication(a2)).Peers.Count == 0, "A#2 to hold no peer row");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Elapse(NinetyOneDays);
+        var pruned = await w.RunJob(w.B, SiteJob.ChangeLogPruning);
+        AssertSetup(pruned.ChangesPruned.Contains(page.Changes[0]), "B to prune its page");
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Register));
+
+        AssertSetup((await w.Pull(a2, w.B)).Result == ExchangeResult.Completed, "B to answer A#2's pull");
+
+        var completed = await w.Act(new CompleteRestore(a2));
+        Assert.Equal(RestoreStep.PrunedHistory, completed.Step);
+        Assert.Null(completed.Refusal);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>

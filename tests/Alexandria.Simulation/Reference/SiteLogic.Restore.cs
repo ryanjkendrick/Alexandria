@@ -11,8 +11,16 @@ internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateT
 
 internal sealed partial class SiteLogic
 {
-    private static Hlc? NewestOf(SeedPayload seed) =>
-        MaxHlc(seed.Rows) is { } rows && seed.Last is { } last ? (rows > last ? rows : last) : MaxHlc(seed.Rows) ?? seed.Last;
+    /// <summary>
+    /// T-5, I-6 (decision 80, M79): the newest HLC a seed holds, which the seeded site adopts above: the exporter's last HLC and every HLC of the seed's rows, but not the
+    /// adoption HLCs of another site's incarnations in its site rows. Those are learned from exchanges' reports (I-5) and are not merged: another site's clock reaches
+    /// this one only through changes that pass the skew check (T-4). The adoption HLCs of the seeded site's own incarnations still count.
+    /// </summary>
+    private Hlc? NewestOf(SeedPayload seed)
+    {
+        var rows = seed.Rows with { SiteRows = new ValueMap<SiteId, SiteRowView>(seed.Rows.SiteRows.Where(r => r.Key == Site)) };
+        return MaxHlc(rows) is { } newest && seed.Last is { } last ? (newest > last ? newest : last) : MaxHlc(rows) ?? seed.Last;
+    }
 
     /// <summary>The highest HLC the loaded rows hold, of any register or record, whoever stamped it: the "last HLC" a restored or seeded site is judged against (T-5).</summary>
     private static Hlc? MaxHlc(RegisterState rows)

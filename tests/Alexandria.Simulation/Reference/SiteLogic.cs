@@ -440,6 +440,13 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
             if (!record.Excluded)
             {
+                if (record.Envelope.Operation == OperationKind.Purge)
+                {
+                    // The contract (RowRemoval), decision 58, decision 80 (M80): each removal is recorded as it happens. A purge released from the buffer stands, for what it
+                    // records, as a purge of a pulled batch does: a stub row an earlier purge of the same release wrote (X-6) and this one removes (X-5) was held, and left.
+                    RecordStubRowRemovals(StubRowsOf(rows), next);
+                }
+
                 prefix.Add(record);
                 rows = next;
             }
