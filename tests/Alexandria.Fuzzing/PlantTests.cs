@@ -1093,4 +1093,60 @@ public sealed class PlantTests(ITestOutputHelper output)
             Outcome = (action, result) => result is JobReport { GenerationsCollected.Count: > 0 } job ? job with { GenerationsCollected = ValueList<EntityRef>.Empty } : result,
         },
             "product-model", "outcome differs at outcome.GenerationsCollected");
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-5): seed 1876 reduced. A page deleted at A and at B at the same HLC; A's delete wins
+    /// the tie and was stored at day 0, B's arrived at day 91; retention at A at day 91 purges the page, as both worlds age
+    /// from the winning delete.
+    /// </summary>
+    private static History TwoDeletesAtOneHlc() => new(1876UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SettleStep(3, 20),
+        new CreatePageStep(4, "B", "g4", "r4", "p2", null, "text 4"),
+        new SettleStep(14, 20),
+        new DeleteStep(21, "A", "g4"),
+        new DeleteStep(26, "B", "g4"),
+        new ClockChangeStep(27, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(28, 20),
+        new RunJobStep(30, "A", SiteJob.Retention),
+    ]);
+
+    /// <summary>Round eighteen, part ten (ruling F-5): the age check takes the latest delete by the order of the writes, not the row stored last.</summary>
+    [Fact]
+    public async Task A_purge_aged_from_the_latest_delete_by_the_order_of_the_writes_is_not_accused()
+    {
+        var report = await Run(TwoDeletesAtOneHlc(), null);
+        Assert.False(report.Failed, "Seed 1876's shape must not be accused: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-5): the same history with the model's log shown holding the latest delete (by the
+    /// order of the writes) stored a day before the run, and the other delete of the page stored at day 0, old enough: the
+    /// purge is accused.
+    /// </summary>
+    [Fact]
+    public Task A_purge_before_the_minimum_age_of_the_latest_delete_is_accused_beside_an_older_delete() =>
+        AssertReported(TwoDeletesAtOneHlc(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) =>
+            {
+                var deletes = log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityType == EntityKind.Page).ToList();
+                if (deletes.Count < 2)
+                {
+                    return log;
+                }
+
+                var latest = deletes.MaxBy(c => c.Envelope.Hlc)!;
+                var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                return log with
+                {
+                    Changes = new ValueList<StoredChange>(log.Changes.Select(c => !deletes.Contains(c) ? c
+                        : c == latest ? c with { StoredAt = start.AddDays(90), StoredRunTime = new RunningTime(TimeSpan.FromDays(90)) }
+                        : c with { StoredAt = start, StoredRunTime = new RunningTime(TimeSpan.Zero) })),
+                };
+            },
+        },
+            "invariant", "Model X-3 retention purged before the minimum age");
 }

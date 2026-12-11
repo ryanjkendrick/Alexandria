@@ -2524,10 +2524,13 @@ public static partial class Oracle
         /// from when it was applied; the log row is stored when received, so its age is at least the record's, and
         /// a purge before the row's age reaches the minimum is before the record's (the check can miss a record
         /// that waited in the buffer, never accuse one). A row pruned from the log was older than the minimum age.
+        /// Ruling F-5 (round eighteen, part ten, seed 1876): the latest delete is the latest by the order of the writes, the
+        /// HLC and its tie by site and incarnation (X-3's "its latest delete record"), not the row stored last: two deletes
+        /// at one HLC are ordered by their sites, and the one that loses changes nothing a user saw, however late it arrived.
         /// </summary>
         private static StoredChange? YoungestDelete((ReplicatedState State, ReplicationState Replication, ChangeLogState Log) held, EntityRef entity) =>
             held.Log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityId == entity.Id)
-                .OrderBy(c => c.StoredAt).LastOrDefault();
+                .OrderBy(c => c.Envelope.Hlc).LastOrDefault();
 
         /// <summary>
         /// The minimum age has passed on both clocks of K-2. The running time is compared only where the row's
