@@ -445,6 +445,10 @@ public sealed partial class SiteService
                         await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
                     }
                 }
+                else
+                {
+                    await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+                }
 
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
             }
@@ -487,6 +491,13 @@ public sealed partial class SiteService
 
                 await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
             }
+            else
+            {
+                // K-4 (decision 58, finding 151): an old instance's answer is still an answer of
+                // another kind than the deregistered refusal, so it ends that refusal's alert; it
+                // completes no exchange with the peer's current incarnation, so the fence stays.
+                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+            }
 
             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
             await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
@@ -504,6 +515,28 @@ public sealed partial class SiteService
                     PullerFenced = pullerFenced,
                 },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// K-4 (decision 58, finding 151): the alert of a refusal as deregistered stands only while the
+        /// peer's last answer was that refusal, so any later answer of another kind ends it, an old
+        /// instance's included, and lifts no fence. The record of a refusal as not registered is left:
+        /// its alert ends only at an answer credited to the peer's current incarnation (decision 58).
+        /// </summary>
+        private static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
+        {
+            if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
+            {
+                if (row.LastError == PeerError.Deregistered)
+                {
+                    await writer.Put(row with { LastError = null }, cancellationToken);
+                    await writer.Flush(cancellationToken);
+                }
+
+                return;
+            }
+
+            await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
         }
 
         /// <summary>
