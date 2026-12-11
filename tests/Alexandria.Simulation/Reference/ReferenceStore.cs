@@ -467,9 +467,13 @@ internal sealed class ReferenceStore
     /// <summary>Site-local (GenerationStore): since when, on both clocks of K-2, a held generation has been neither lexically nor semantically active.</summary>
     public Dictionary<EntityId, (DateTimeOffset Wall, RunningTime Run)> Inactive { get; private set; } = [];
 
-    /// <summary>Site-local (G-7): since when an embeddable source has lacked vectors here, and what the reconciler queued.</summary>
-    public Dictionary<SourceInSpace, (DateTimeOffset Wall, RunningTime Run)> Lacking { get; private set; } = [];
+    /// <summary>
+    /// Site-local (G-7, decision 78): the running-time counter's reading when this site first held each generation's row (published here, applied, or given by a seed, at
+    /// the import), kept while it holds the row, whether or not its chunks are collected. The grace period of a source runs from this for its lexically active generation.
+    /// </summary>
+    public Dictionary<EntityId, RunningTime> FirstHeld { get; private set; } = [];
 
+    /// <summary>Site-local (G-7): what the reconciler queued for local embedding at its last pass, less what decision 78 takes off between passes.</summary>
     public HashSet<SourceInSpace> Due { get; private set; } = [];
 
     /// <summary>Site-local (G-8): generations whose chunk set this site asks its peer for, and those no site could supply.</summary>
@@ -618,7 +622,7 @@ internal sealed class ReferenceStore
         VectorGeneration = new(VectorGeneration),
         Spaces = new(Spaces),
         Inactive = new(Inactive),
-        Lacking = new(Lacking),
+        FirstHeld = new(FirstHeld),
         Due = new(Due),
         Want = new(Want),
         Unsupplied = new(Unsupplied),
@@ -707,7 +711,7 @@ internal sealed class ReferenceStore
         VectorGeneration = other.VectorGeneration;
         Spaces = other.Spaces;
         Inactive = other.Inactive;
-        Lacking = other.Lacking;
+        FirstHeld = other.FirstHeld;
         Due = other.Due;
         Want = other.Want;
         Unsupplied = other.Unsupplied;
