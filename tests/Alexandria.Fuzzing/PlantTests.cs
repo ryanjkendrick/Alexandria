@@ -536,7 +536,8 @@ public sealed class PlantTests(ITestOutputHelper output)
         new SetBuildStep(102, "A", "Current"),
         new SettleStep(103, 20),
         .. label ? new Step[] { new CreateLabelStep(104, "A", "l104", "planted"), new ConvergeStep(105) } : [new ConvergeStep(104)],
-    ]) { Unregistered = true };
+    ])
+    { Unregistered = true };
 
     /// <summary>
     /// Round eighteen, part ten (ruling F-3): an older instance, while no instance of the other site answers, is left out of
