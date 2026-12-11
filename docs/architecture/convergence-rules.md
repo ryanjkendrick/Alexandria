@@ -588,7 +588,11 @@ what a relation row relates: it lists only what it newly names, a requested pare
 move names or a default profile. A later write to a relation row is such an update (D-7). Waiting
 is for received changes. A local write that names an entity the site does not hold
 is refused as invalid, a model profile that names an embedding space the site does not hold among
-them. So is a message that names, as the message it answers, a message of another conversation: an
+them. So is a write that names, as a page's requested parent, a page the site holds in another
+project than the page's own, or for a move than the project moved to: P-2 would place the page at
+its project's root and flag it at once, and that is for what concurrent writes leave, not for what
+one writer asks. The check is the writer's, at a creation, an update and a move alike; a received
+change is applied as it is, and P-2 decides. So is a message that names, as the message it answers, a message of another conversation: an
 answer is of its question's conversation, and history is built within one (data model). An entity
 in the purge set is not one the site does not hold: a message's prompt sources and
 citations, and the page or document one belongs to, may be purged, and the message is then stored as
@@ -937,7 +941,10 @@ exchange and treats no peer as current. The rule version is the peer's latest re
 pull this site last completed from it, or the one in the peer's own pull request if that came later.
 While a site has one peer, everything in its buffer came through that peer, and any buffered change
 but the set named above stops the purge. Each retention purge is written with an administrative
-audit event that names the entity purged, in the purge's transaction.
+audit event that names the entity purged, in the purge's transaction. A run of the retention job
+issues its purges in a fixed order: deleted pages, then deleted documents, then deleted projects,
+each kind in ascending order of identifier, and a project as X-4 says, its pages and documents
+before itself. The job looks again after each purge, so the order is over what is due then.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one purge
 per page and document it holds, then the project, each applied in its own transaction. Pages are
@@ -988,7 +995,10 @@ built from what the site recorded when it removed the row: the entity it belonge
 revision or version, the stub fields, which are the revision's own and so equal at every site that
 kept them. A site that holds neither the row, nor its purge row, nor a change that wrote it, nor a
 record of its removal, refuses the expunge as of something it never held; the other site's purge
-reaches it. A stub row is a replicated row, and travels in a seed as the purge set does.
+reaches it. The purge row of an attachment does not name its page, as a revision's names what it
+belonged to, so a site that holds of an attachment only its purge row, as one seeded after the
+purge, refuses another expunge of it in the same way. An attachment has a purge row of its own only
+by an expunge (X-3), so the flag of X-7 is already set there and nothing is lost. A stub row is a replicated row, and travels in a seed as the purge set does.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator, which is any principal holding
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
@@ -1000,8 +1010,8 @@ expunge that was none.
 
 A revision, version or attachment whose page or document is already purged may still be expunged:
 its purge adds it to the purge set and removes nothing (X-6), and carries the stub fields that the
-stub of its own change kept. An entity already in the purge set may be expunged again, and the
-purge merges (X-1).
+stub of its own change kept. An entity already in the purge set may be expunged again, where the
+site can still name what its purge carries (X-6), and the purge merges (X-1).
 
 An expunge of several entities, or of a project, is a series of transactions (X-4): it is checked as
 a whole before anything is written, so that an expunge naming something it cannot purge is refused
@@ -1222,6 +1232,13 @@ measured on the site's running-time counter (K-2), from when the site first held
 lexically active generation and from when it last reached the origin: a wall clock that steps
 neither lengthens nor shortens the wait. The counter does not advance while a site is stopped, so
 after a stop a site waits up to one more such time before it treats its origin as out of reach.
+The grace period is counted once, from when the site first held that generation: a source that
+stops being current or embeddable and is so again later does not start it anew, and where it has
+run the site embeds locally at the reconciler's next pass. What the reconciler has queued for local
+embedding is what its last pass decided and stays so until the next, with two exceptions that take
+an entry off at once: the site's own publication of the vectors the entry asked for, which is the
+work done, and the purge of its source, after which there is nothing to embed. Vectors received
+from another site meanwhile leave the entry to the next pass, which finds them.
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
