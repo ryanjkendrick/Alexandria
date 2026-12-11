@@ -392,12 +392,9 @@ internal sealed partial class SiteLogic
             return StopAtThePrunedHistoryCheck(peer);
         }
 
-        if (refusedAsDeregistered)
+        if (refusedAsDeregistered && Store.RestorePeer is { } called)
         {
-            if (Store.RestorePeer is { } called)
-            {
-                EndNotRegisteredFor(called); // K-4 (decision 82, M84).
-            }
+            EndNotRegisteredFor(called); // K-4 (decision 82, M84).
         }
 
         var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
@@ -587,13 +584,11 @@ internal sealed partial class SiteLogic
 
             var peer = askedAgain ? answer : pending.Peer;
             var deregistered = pending.Deregistered || (askedAgain && refusedAsDeregistered);
-            if (askedAgain && refusedAsDeregistered)
-            {
-                if (Store.RestorePeer is { } called)
+            if (askedAgain && refusedAsDeregistered && Store.RestorePeer is { } called)
             {
                 EndNotRegisteredFor(called); // K-4 (decision 82, M84).
             }
-            }
+
             if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
             {
                 // T-5, I-7, K-1, I-9 (round sixteen, M25): an adoption attempted again is the whole adoption: it asks the peer again and makes the pruned-history check on
