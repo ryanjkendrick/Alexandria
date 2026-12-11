@@ -421,17 +421,19 @@ internal sealed partial class SiteLogic
         var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
+
+        // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
+        // an answer from any other instance delivers its changes and records nothing of the peer.
+        var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
+        // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
+        // row arrives (X-3 reads the peer's current incarnation).
+        var credited = answeredBy is { } incarnation && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var current) || current.Incarnation == incarnation);
         if (peer is not null)
         {
             peer.BelowMinimum = false;
             peer.LastReachedRun = RunTime;
 
-            // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
-            // an answer from any other instance delivers its changes and records nothing of the peer.
-            var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
-            // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
-            // row arrives (X-3 reads the peer's current incarnation).
-            if (answeredBy is { } incarnation && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var current) || current.Incarnation == incarnation))
+            if (credited)
             {
                 // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then;
                 // whether that pull has completed is judged when a decision reads it.
@@ -440,7 +442,7 @@ internal sealed partial class SiteLogic
                 peer.LastSuccessAt = Now;
                 peer.LastSuccessRun = RunTime;
                 peer.LastSuccessUnder = Store.Incarnation;
-                peer.LastSuccessBy = incarnation;
+                peer.LastSuccessBy = answeredBy!.Value;
 
                 // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
                 // answer says nothing of whether the current one has registered this site.
@@ -483,7 +485,14 @@ internal sealed partial class SiteLogic
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
-        peer?.Pruned.Clear();
+        // K-1, I-7, X-3 (M73): what this site holds of its peer's pruned history is the peer's own report, taken from its current incarnation: an answer from any other
+        // instance records nothing of the peer, so it neither clears what the last credited report noted nor notes anything itself. The gap check for its own fetch
+        // below stands whoever answers: no fetch is made across a gap.
+        var notesPruned = peer is not null && credited;
+        if (notesPruned)
+        {
+            peer!.Pruned.Clear();
+        }
         // Decision 58 (c60, n107): a pull of everything takes the streams the responder reports in ascending order of site identifier, then of incarnation identifier,
         // compared as bytes, each to its extent, batch by batch; a restore's replay, which pulls the same way, takes them in the same order.
         foreach (var entry in entries.OrderBy(e => e.Stream.Site, IdentifierOrder.Sites).ThenBy(e => e.Stream.Incarnation, IdentifierOrder.Incarnations))
@@ -499,8 +508,12 @@ internal sealed partial class SiteLogic
             {
                 if (after.Value + 1 < entry.Low.Value)
                 {
-                    peer?.Pruned[entry.Stream] = entry.Low; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
-                    continue;
+                    if (notesPruned)
+                    {
+                        peer!.Pruned[entry.Stream] = entry.Low;
+                    }
+
+                    continue; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
                 }
 
                 streams.Add(new StreamExtent(entry.Stream, after, through));
