@@ -441,6 +441,14 @@ internal sealed partial class SiteLogic
             [write.Source, write.Space],
             [write.Source, write.Root]);
         StoreVectors(rows, change.Coordinates, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
+
+        // G-7 (decision 78, M68): the site's own publication of the vectors an entry of the reconciler's queue asked for, those of the source's lexically active
+        // generation in the space, is the work done and takes the entry off at once. Vectors received from another site do not: they leave it to the next pass.
+        if (sourceView.LexicallyActiveGeneration == write.Generation)
+        {
+            Store.Due.Remove(new SourceInSpace(write.Source, write.Space));
+        }
+
         RetryAwaiting();
         return tx.Done(default(Done));
     }
@@ -718,7 +726,7 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void SyncDerived()
     {
-        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.Lacking.Count == 0
+        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.FirstHeld.Count == 0
             && (Store.BaseRows?.Generations.Count ?? 0) == 0 && !Store.Records.Any(r => r.Envelope.EntityType == EntityKind.DerivationGeneration))
         {
             return;
@@ -775,18 +783,20 @@ internal sealed partial class SiteLogic
             Store.Inactive.Remove(generation);
         }
 
-        var lacking = LackingNow(rows, projections);
-        foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
+        // G-7 (decision 78, M69): the grace period is counted once, from when the site first held the generation's row, which is noted here, at the transaction that brought
+        // the row (published here, applied, or given by a seed at its import), and kept while the site holds the row, whether or not its chunks are collected since.
+        foreach (var generation in rows.Generations.Keys)
         {
-            Store.Lacking.Remove(key);
+            Store.FirstHeld.TryAdd(generation, RunTime);
         }
 
-        foreach (var key in lacking)
+        foreach (var generation in Store.FirstHeld.Keys.Where(g => !rows.Generations.ContainsKey(g)).ToList())
         {
-            Store.Lacking.TryAdd(key, (Now, RunTime));
+            Store.FirstHeld.Remove(generation);
         }
 
-        // G-5, X-5 (finding n111): a purged source has no row and is not embeddable; nothing of it is due for local embedding, whenever the reconciler last ran.
+        // G-5, X-5 (finding n111): a purged source has no row and is not embeddable; nothing of it is due for local embedding, whenever the reconciler last ran. G-7
+        // (decision 78): the purge of its source is one of the two exceptions that take an entry off between passes; the other is in PublishEmbeddings.
         Store.Due.RemoveWhere(k => !projections.Sources.ContainsKey(k.Source.Id));
     }
 
@@ -984,29 +994,22 @@ internal sealed partial class SiteLogic
         }
 
         var lacking = LackingNow(rows, projections);
-        foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
-        {
-            Store.Lacking.Remove(key);
-        }
-
-        foreach (var key in lacking)
-        {
-            Store.Lacking.TryAdd(key, (Now, RunTime));
-        }
-
         Store.Due.Clear();
         foreach (var key in lacking.OrderBy(k => k))
         {
-            var since = Store.Lacking[key];
+            // G-7 (decision 78, M69): the grace period is counted once, from when the site first held the source's lexically active generation: a source that stopped
+            // being current or embeddable and is so again does not start it anew. The same reading stands for when the origin was last reached, where it never was.
+            var generation = projections.Sources[key.Source.Id].LexicallyActiveGeneration!.Value;
+            var since = Store.FirstHeld.TryGetValue(generation.Id, out var firstHeld) ? firstHeld : RunTime;
             var origin = OriginSiteOf(rows, key.Source);
             if (!MayCompute(rows, projections, key.Source, key.Space))
             {
                 continue;
             }
 
-            var graced = RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
+            var graced = RunTime - since >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
             var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
-            var unreachable = peer is not null && RunTime - (peer.LastReachedRun ?? since.Run) >= Context.Settings.OriginUnreachableTimeout;
+            var unreachable = peer is not null && RunTime - (peer.LastReachedRun ?? since) >= Context.Settings.OriginUnreachableTimeout;
             // G-7 (decision 52, finding 110): a site waits for an origin's vectors only while the origin's own row says it serves the space, the origin has been reached
             // within the timeout and the grace period has not run; an origin that does not serve the space has no backlog to wait for, and the site embeds locally at once.
             var originServes = origin is { } served && rows.SiteRows.TryGetValue(served, out var originRow) && originRow.ServedEmbeddingSpaces.Value.Contains(key.Space);
