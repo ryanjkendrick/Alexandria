@@ -146,7 +146,7 @@ the skew check.
 incarnation of this site adopted above the isolated one, and otherwise keeps it; either way it
 captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
 be asked leaves the site opened isolated, with no refusal; a site not opened isolated is refused
-as invalid.
+as invalid before the peer is asked anything, so no answer of the peer is recorded (finding 150).
 
 **As built in P0-12.** The projections of P-2 to P-7 are pure functions in
 `Alexandria.Core.Projections`. Their results are stored where the data model keeps them, as
@@ -319,8 +319,11 @@ retired one included: a site that retires its only space loses that space's vect
 reconciler's next run, and a restored site holds its backup's roles. A first role, and a
 retirement, are changes of role like any other.
 G-6's record of inactivity is kept by triggers: the rows a transaction writes note what they could
-change (`ActivityNotes`: a page row, a revision, an attachment, a version, the active configuration's
-setting, every generation event, and a change of a space's role here, which notes every source), and the
+change (`ActivityNotes`: a page row, a revision, an attachment, a document row, a version, a project
+row whose liveness moved and a project's policy row or entry or purge, each with everything the
+project holds, the active configuration's setting, a profile or a space row, every generation event,
+and a change of a space's role here, which notes every source; whatever decides embeddability
+decides semantic activity, finding 148), and the
 records of the noted sources' generations are brought up to date as the transaction ends
 (`DerivedActivity.Refresh`). `RunJob(ChunkCollection)` (`SiteService.CollectChunks`) refreshes every
 record first, then removes the chunks and vectors of every generation inactive past the minimum age
@@ -328,7 +331,8 @@ on both clocks and cited by no message held. `RunJob(EmbeddingReconciler)`
 (`SiteService.ReconcileEmbeddings`) removes the vectors of generations not embeddable in their space
 or not kept there (semantically active, at a site told what it serves), among them every vector in a
 space not served here, and queues
-each source whose lexically active generation is not fully embedded in a space served here that its
+each source whose lexically active generation, whose chunks this site holds (decision 79, finding
+152), is not fully embedded in a space served here that its
 project's policy lets this site's profile compute, unless the origin serves the space, was reached
 within the timeout and the grace period since the row was held has not passed, both measured on the
 running-time counter (`GenerationStore.HeldSinceRunTime`, `ReplicationPeer.LastSuccessRunTime`;
@@ -401,7 +405,8 @@ without a gap from its first row to its head, so the lowest sequence of P0-11's 
 site can serve it from, and the pruned-history check answers from what was pruned: a restore or
 enable below it reports pruned history at its adoption, a running site never selects the stream, a
 restore whose peer prunes what its replay needs after its adoption (its read-only call told the peer
-nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedHistory`), and a
+nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedHistory`), for a
+stream still below its mark or, while its mark is pending, for any stream (finding 149), and a
 responder asked for a batch that would start above the gap serves nothing. The lowest sequence
 reported is never beyond the stream's head. An embedding set waiting under step 9 of D-4 holds no
 watermark, but its row is kept, and with it the rest of its stream; once the row is acknowledged by
@@ -572,7 +577,12 @@ its site serves are read only for another site, and its incarnation registers fo
 writes no vector is refused as invalid whatever the reason: D-4's judgement would discard the set
 (a source superseded, deleted or orphaned, its project's policy forbidding the space, a
 higher-ranked generation fully embedded) or the site holds that generation's vectors in that space
-already. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
+already. It is refused as invalid too where the source is not embeddable in the space under G-5,
+which step 4 of D-4 does not read in full: a lexically active generation with no chunk makes the
+source embeddable nowhere, whichever generation the set is of (decision 80, finding 153). A received
+set is judged as before, step 4 on currency, liveness and policy only: applied at step 6 on the
+chunks held, or discarded at step 8, and the reconciler removes the vectors of the source then
+embeddable nowhere. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
 hold (a seed's clock, a backup's counter), until an event gives the site's HLC a later physical
 time: the load sets the counter's remembered origin to that HLC's site, and an adoption stamped
 above it by the logical counter alone leaves it, as any stamp that raises only the logical counter
@@ -652,7 +662,8 @@ being embeddable (decision 55).
 reason a write is refused: beside the alert of the one reason a write now would be refused, the
 alert of a refusal as deregistered stands at an instance that has an incarnation and is not in
 maintenance for as long as its peer's last answer was that refusal, so an instance already retired
-shows both (K-4). The reports of lost history and of a wait on a purge buffered as unknown are, as
+shows both (K-4); any instance's answer of another kind ends it, an old instance's included, in a
+pull's handshake or a load's incarnation call, and lifts no fence (decision 58, finding 151). The reports of lost history and of a wait on a purge buffered as unknown are, as
 those of stubs and redactions, one alert for each origin of the waiting changes, naming that origin,
 with every missing identifier those changes wait for, the waiting changes, and for the second each
 such purge (D-10). A site merges what an exchange says of incarnations only into a `Site` row it

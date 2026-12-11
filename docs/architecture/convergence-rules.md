@@ -126,7 +126,10 @@ changes of a stream that are deferred for skew are also judged again, in sequenc
 batch of that stream is judged: the reference time moves between the batches of one pull, and no
 later change of a stream passes the skew check while an earlier one is held by it (D-7). Within a
 stream HLCs rise with sequences (T-2), so whenever a later change would pass, the earlier one passes
-too. The reference time is the later of the receiver's wall clock and the physical component of the
+too. That is a consequence and not a second check: the skew check reads the change's own physical
+time and nothing of its stream, so a change that claims a later sequence and an earlier time than
+one held for skew, which no origin writes, passes it and goes on to the checks that follow. The
+reference time is the later of the receiver's wall clock and the physical component of the
 receiver's own last HLC: if the receiver's clock is already there, accepting the change costs
 nothing. The skew check comes after the purge check and before every other judgement (D-7), so a
 recorded no-op of X-2 and a stub are never buffered for skew.
@@ -585,7 +588,13 @@ what a relation row relates: it lists only what it newly names, a requested pare
 move names or a default profile. A later write to a relation row is such an update (D-7). Waiting
 is for received changes. A local write that names an entity the site does not hold
 is refused as invalid, a model profile that names an embedding space the site does not hold among
-them. An entity in the purge set is not one the site does not hold: a message's prompt sources and
+them. So is a write that names, as a page's requested parent, a page the site holds in another
+project than the page's own, or for a move than the project moved to: P-2 would place the page at
+its project's root and flag it at once, and that is for what concurrent writes leave, not for what
+one writer asks. The check is the writer's, at a creation, an update and a move alike; a received
+change is applied as it is, and P-2 decides. So is a message that names, as the message it answers, a message of another conversation: an
+answer is of its question's conversation, and history is built within one (data model). An entity
+in the purge set is not one the site does not hold: a message's prompt sources and
 citations, and the page or document one belongs to, may be purged, and the message is then stored as
 X-5 and X-7 say; one the site never held and has not purged is refused like any other. An audit
 event may name any entity (X-9), and the generation a citation names is not checked: it is derived
@@ -668,6 +677,12 @@ and never one before a change it depends on. A change that passes the skew check
 waits for a change still in the buffer is judged again as any change that waits for a dependency
 is: at the end of that transaction, after every change the judging released, and not as soon as
 what it waits for has left the buffer.
+
+A write of the site's own judges nothing in the buffer, D-4's own case apart: a derivation at the
+site judges again the embedding sets that wait for a generation. Where the site itself creates the
+row a buffered change waits for, as it can a row with a derived identifier (N-2), the change goes
+on waiting, and shows as it did, until the next exchange judges the buffer (T-4) or something it
+waits for arrives.
 
 The applied watermark of a stream is recomputed in the transaction in which a change of it enters
 the buffer, leaves it or changes its reason there, since the reason decides whether the change holds
@@ -787,8 +802,11 @@ that purge, after the same bound, and not as lost history: the purge settles it 
 (D-2). Beside a purge buffered as unknown that report is one of its own, with the shape of lost
 history's, one for each origin, with the purge beside the waiting changes. Beside a purge deferred
 for skew it is that purge's own report of skew (T-4), which the waiting change joins at the bound,
-and no other report is made. Its buffer reason stays the missing dependency; that it waits on such a purge is
-worked out when it is reported, not stored.
+and no other report is made. Where purges of both kinds name what it waits for, the report beside
+the unknown ones is the one made; where more than one purge deferred for skew names it, it joins
+the report of one, the first in the order in which the buffer is taken (D-5). Its buffer reason
+stays the missing dependency; that it waits on such a purge is worked out when it is reported, not
+stored.
 
 The same bound covers a stub. A change received as a stub (X-2) is reported, with the entities of
 its purge scope, once the bound has passed and no entity of that scope is in the purge set. The site
@@ -796,7 +814,12 @@ was sent a no-op in place of content and no purge accounts for it, which happens
 purged the entity served the stubs and was lost before it served the purge. While a purge naming an
 entity of the scope waits in this site's buffer, as unknown or for skew, the stub is reported with
 that purge and not as unaccounted for. It joins the purge's report only once the bound has passed,
-as it would start a report of its own; until then nothing is owed about it. The remedy is an
+as it would start a report of its own; until then nothing is owed about it. Where more than one
+such purge waits, the stub is reported with one of them and with no other: the first in the order
+in which the buffer is taken (D-5), by site, then incarnation, then sequence, whether that purge
+waits as unknown or for skew. Nothing is reported twice: any one of those purges accounts for the
+stub once it applies. And a stub that a purge in the purge set accounts for is owed no report, so
+it joins none, though a purge that waits names another entity of its scope. The remedy is an
 administrator's: expunge the entity here too, or reseed.
 
 The same bound covers a redaction taken from a received change (X-7). A message held in the redacted
@@ -805,7 +828,8 @@ seeded site, since the import, K-2) and none of those sources, nor the page or d
 to, has a purge row with the expunged flag. The site was sent a redacted message and no expunge
 accounts for it, which happens when the site that expunged the source served the message and was
 lost before it served the purge. While a purge naming one of those entities waits in this site's
-buffer, the message is reported with that purge. The bound runs from when the message was applied
+buffer, the message is reported with that purge, and where more than one waits, with the first of
+them, as a stub is. The bound runs from when the message was applied
 (K-2): one that waits in the buffer, for skew or as unknown, is not held and is reported as what it
 waits for. The redaction stands, since it is never undone; the remedy is an administrator's: expunge
 the source here too, or accept the message as it is.
@@ -917,7 +941,10 @@ exchange and treats no peer as current. The rule version is the peer's latest re
 pull this site last completed from it, or the one in the peer's own pull request if that came later.
 While a site has one peer, everything in its buffer came through that peer, and any buffered change
 but the set named above stops the purge. Each retention purge is written with an administrative
-audit event that names the entity purged, in the purge's transaction.
+audit event that names the entity purged, in the purge's transaction. A run of the retention job
+issues its purges in a fixed order: deleted pages, then deleted documents, then deleted projects,
+each kind in ascending order of identifier, and a project as X-4 says, its pages and documents
+before itself. The job looks again after each purge, so the order is over what is due then.
 
 **X-4. A purge names what it removes.** A purge lists entities explicitly: for a project, one purge
 per page and document it holds, then the project, each applied in its own transaction. Pages are
@@ -968,7 +995,10 @@ built from what the site recorded when it removed the row: the entity it belonge
 revision or version, the stub fields, which are the revision's own and so equal at every site that
 kept them. A site that holds neither the row, nor its purge row, nor a change that wrote it, nor a
 record of its removal, refuses the expunge as of something it never held; the other site's purge
-reaches it. A stub row is a replicated row, and travels in a seed as the purge set does.
+reaches it. The purge row of an attachment does not name its page, as a revision's names what it
+belonged to, so a site that holds of an attachment only its purge row, as one seeded after the
+purge, refuses another expunge of it in the same way. An attachment has a purge row of its own only
+by an expunge (X-3), so the flag of X-7 is already set there and nothing is lost. A stub row is a replicated row, and travels in a seed as the purge set does.
 
 **X-7. Expunge is a purge issued at once.** A System Administrator, which is any principal holding
 that role and not only the bootstrap administrator, may purge a live or deleted page, document,
@@ -980,8 +1010,8 @@ expunge that was none.
 
 A revision, version or attachment whose page or document is already purged may still be expunged:
 its purge adds it to the purge set and removes nothing (X-6), and carries the stub fields that the
-stub of its own change kept. An entity already in the purge set may be expunged again, and the
-purge merges (X-1).
+stub of its own change kept. An entity already in the purge set may be expunged again, where the
+site can still name what its purge carries (X-6), and the purge merges (X-1).
 
 An expunge of several entities, or of a project, is a series of transactions (X-4): it is checked as
 a whole before anything is written, so that an expunge naming something it cannot purge is refused
@@ -1130,12 +1160,15 @@ for embeddable sources.
 
 The predicate says whether a site may **hold** vectors of a source in a space, whoever computed
 them. Whether a site may **compute** them is narrower and is decided where the text would be sent:
-a site sends a source's text only to the exact profile it runs for the space, and only if the
-project's policy allows that profile. Where it does not, the site embeds nothing for the source,
-waits for another site's vectors, and finds the source lexically meanwhile. An external profile
-never shares a space with a built-in one: its space is derived from its endpoint identity, because
-its file cannot be verified, so text allowed to a verified profile is never sent to an unverified
-one on the strength of a shared space.
+a site sends a source's text only to the exact profile it runs for the space, and only if that
+profile is itself eligible and the project's policy allows it. Another eligible profile of the
+space, which makes the source embeddable there, lets the site hold vectors and not compute them: a
+site whose own profile for the space is retired computes nothing in it. Where it may not compute,
+the site embeds nothing for the source, publishes no vectors of its own for it (a publication is
+refused as invalid), waits for another site's vectors, and finds the source lexically meanwhile. An
+external profile never shares a space with a built-in one: its space is derived from its endpoint
+identity, because its file cannot be verified, so text allowed to a verified profile is never sent
+to an unverified one on the strength of a shared space.
 
 Orphaned content (X-2) is embeddable in no space. It has no project, and so no policy that could
 allow a profile, whatever the policy of the project it was last in: a received set for it is
@@ -1191,7 +1224,9 @@ written by each site about itself (R-7). Whether a site waits for vectors from a
 locally is re-decided periodically by the reconciler, never once at arrival. A site waits only while
 the origin's own row says it serves the space, the origin has been reached within the timeout, and
 the grace period has not run: an origin that does not serve the space has no backlog to wait for,
-and the site embeds locally at once. In particular, an embeddable source that still has no vectors
+and the site embeds locally at once. An origin the site has deregistered, or has never reached, has
+not been reached within the timeout, however lately it answered before: no exchange is bringing its
+vectors, and the site embeds locally at once. In particular, an embeddable source that still has no vectors
 at a site once its origin's backlog has passed it is embedded locally after a grace period, so a set
 discarded under D-4 while its source was briefly not embeddable is always replaced. The grace
 period, and the time after which an origin that cannot be reached is no longer waited for, are
@@ -1199,6 +1234,16 @@ measured on the site's running-time counter (K-2), from when the site first held
 lexically active generation and from when it last reached the origin: a wall clock that steps
 neither lengthens nor shortens the wait. The counter does not advance while a site is stopped, so
 after a stop a site waits up to one more such time before it treats its origin as out of reach.
+The grace period is counted once, from when the site first held that generation: a source that
+stops being current or embeddable and is so again later does not start it anew, and where it has
+run the site embeds locally at the reconciler's next pass. What the reconciler has queued for local
+embedding is what its last pass decided and stays so until the next, with two exceptions that take
+an entry off at once: the site's own publication of the vectors the entry asked for, which is the
+work done, and the purge of its source, after which there is nothing to embed. Vectors received
+from another site meanwhile leave the entry to the next pass, which finds them. The reconciler
+queues a source only where the site holds the chunks of its lexically active generation: without
+them there is nothing to embed, and a source that became current again after its chunks were
+collected gets them back first (G-8).
 
 **G-8. Chunks are stored only under the hash their generation records.** A site that derives a
 generation whose row already exists (after collection under G-6, when an expunge makes an older
@@ -1281,13 +1326,16 @@ K-3, G-6), the minimum age must have passed on both of these:
   clock. No reading a site stores exceeds the counter it stores: a transaction that stores a reading
   stores the counter at that reading, so a backup never holds a reading that its restored site has
   yet to reach. The counter is stored with every transaction the site commits, the site-local ones
-  included (recording a peer's report when a pull is served is one), and when its service stops, and
+  included (recording a peer's report when a pull is served is one, and the re-projection step a
+  build carries another, P-9), and when its service stops, and
   a backup holds it as last stored: time a site ran without committing anything before a backup is
   not counted after a restore, which delays removals and hastens none. A job that runs to its end
   commits, whether it found anything to do or nothing, and so does each step of an exchange that
   records anything, a refusal included; a write that is not refused but keeps nothing stores the
   counter in a transaction of its own. A refused write stores nothing, nor does a read served to a
-  peer, nor an instance that has adopted no incarnation. A responder that refuses a request as
+  peer, nor an instance that has adopted no incarnation. Nor does the completion of a restore at an
+  instance that is already open: it has nothing to complete, answers that the instance is open, and
+  records nothing. A responder that refuses a request as
   deregistered or as not registered records nothing and stores nothing, wherever in its handling the
   refusal is found; the puller that is refused records the refusal and stores the counter. A refusal
   by rule version stores it, and records the caller's rule versions (P-9) where the caller is the

@@ -72,11 +72,19 @@ public sealed partial class SiteService
     /// site that is not opened isolated is refused as invalid; a peer that cannot be reached leaves
     /// the site isolated, since steps 3 to 5 cannot run. A peer this site's rows hold deregistered is
     /// asked nothing (K-4, decision 48): with no other peer, the site enables replication as a site
-    /// with no peer does, with nothing to replay.
+    /// with no peer does, with nothing to replay. A site that is not opened isolated asks its peer
+    /// nothing either: a refused enable changes nothing, so no answer, a deregistered refusal among
+    /// them, is heard or recorded (the contract; finding 150). The check under the exclusion stays
+    /// the last word.
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(peer);
+        if (!await _store.Read(async reader => OpenedIsolated(await reader.State(cancellationToken), await reader.Counter(cancellationToken)), cancellationToken))
+        {
+            return await _transactions.Run(new EnableTransaction(this, null), cancellationToken);
+        }
+
         var (call, deregistered) = await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
         if (deregistered)
         {
@@ -147,6 +155,10 @@ public sealed partial class SiteService
         _store.Read(async reader => NoPeerLeft(await reader.Peers(cancellationToken)), cancellationToken);
 
     private static bool NoPeerLeft(IReadOnlyList<ReplicationPeerRow> peers) => peers.Count != 0 && peers.All(p => !p.IsPeer);
+
+    /// <summary>Whether <c>replication enable</c> applies: the site is opened isolated and writes under an incarnation.</summary>
+    private static bool OpenedIsolated(SiteStateRow? state, SiteCounter? counter) =>
+        state?.Mode == ServiceMode.OpenIsolated && counter?.Stream is not null;
 
     /// <summary>
     /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
@@ -222,19 +234,12 @@ public sealed partial class SiteService
     /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
     /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
     /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
-    /// no fence, which only a completed exchange lifts. As in an exchange, it counts only as the
-    /// answer of the peer's current incarnation, here the one the answer reports current for the
-    /// peer, judged once the answer is merged. Returns the state to write.
+    /// no fence, which only a completed exchange lifts. As in an exchange, any instance's answer
+    /// counts, an old instance's included (decision 58, finding 151). Returns the state to write.
     /// </summary>
     private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
     {
         if (call.Responder is not { } responder)
-        {
-            return state;
-        }
-
-        var reporter = call.Incarnations.FirstOrDefault(i => i.Site == responder && i.IsCurrent)?.Incarnation;
-        if (!await CreditedToCurrent(writer, responder, reporter, cancellationToken))
         {
             return state;
         }
@@ -658,7 +663,11 @@ public sealed partial class SiteService
             var state = await writer.State(cancellationToken);
             if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = WriteRefusal.Invalid });
+                // Nothing is stored; the answer says where the restore stands, as its completion does:
+                // at pruned history where step 3 stopped it (decision 77, finding 147).
+                var stoppedAtPrunedHistory = state is { PrunedHistory: true, RestorePhase: not RestorePhase.Open };
+                return TransactionEnd<RestoreProgress>.RolledBack(
+                    Progress(state, counter) with { Refusal = WriteRefusal.Invalid, PrunedHistory = stoppedAtPrunedHistory });
             }
 
             var reported = call?.Incarnations ?? [];

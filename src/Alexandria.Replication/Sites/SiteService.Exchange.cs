@@ -445,6 +445,10 @@ public sealed partial class SiteService
                         await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
                     }
                 }
+                else
+                {
+                    await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+                }
 
                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
             }
@@ -487,6 +491,13 @@ public sealed partial class SiteService
 
                 await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
             }
+            else
+            {
+                // K-4 (decision 58, finding 151): an old instance's answer is still an answer of
+                // another kind than the deregistered refusal, so it ends that refusal's alert; it
+                // completes no exchange with the peer's current incarnation, so the fence stays.
+                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+            }
 
             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
             await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
@@ -504,6 +515,28 @@ public sealed partial class SiteService
                     PullerFenced = pullerFenced,
                 },
                 context.Counter);
+        }
+
+        /// <summary>
+        /// K-4 (decision 58, finding 151): the alert of a refusal as deregistered stands only while the
+        /// peer's last answer was that refusal, so any later answer of another kind ends it, an old
+        /// instance's included, and lifts no fence. The record of a refusal as not registered is left:
+        /// its alert ends only at an answer credited to the peer's current incarnation (decision 58).
+        /// </summary>
+        private static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
+        {
+            if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
+            {
+                if (row.LastError == PeerError.Deregistered)
+                {
+                    await writer.Put(row with { LastError = null }, cancellationToken);
+                    await writer.Flush(cancellationToken);
+                }
+
+                return;
+            }
+
+            await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
         }
 
         /// <summary>
@@ -591,6 +624,10 @@ public sealed partial class SiteService
         /// pruned-history check rather than replaying for good, and is to be seeded instead. The peer
         /// learns of a restored incarnation only from its first exchange, so a pruning between the
         /// adoption's read-only call, which records nothing, and that exchange is what this catches.
+        /// It stops only for what the replay still needs (I-7): a stream still below its mark, or,
+        /// while the mark is pending, any stream, since a pending mark names none yet and the mark
+        /// the completion captures will ask for every stream the peer holds beyond the site
+        /// (finding 149).
         /// </summary>
         private static async Task StopReplayAtPrunedHistory(
             ISiteWriter writer, SiteCounter counter, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
@@ -602,7 +639,7 @@ public sealed partial class SiteService
 
             var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
             var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
-                .Where(s => state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
+                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
             if (needed.Any())
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);
