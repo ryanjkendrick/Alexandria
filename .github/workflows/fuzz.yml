@@ -1,0 +1,331 @@
+name: Fuzz
+
+# The fuzzer's wide runs, split over hosted runners (docs/implementation/fuzzer.md): a survey of a
+# range of seeds under the long weights, and the seeded faults. Started by hand, for any branch or
+# commit that holds the fuzzer. Every shard runs the one commit the plan resolved.
+#
+# What these runs are not: the gate's timed runs. A hosted runner's timings judge nothing, and the
+# fixture's limit and the long run are measured elsewhere, on a quiet machine.
+#
+# A survey that meets a difference ends red in its report job, with every seed that is not clean
+# named; a shard is red only when it wrote no summary at all. A seeded fault that is not found, or
+# is found by something other than what its line names, fails its shard.
+
+on:
+  workflow_dispatch:
+    inputs:
+      ref:
+        description: Branch, tag or commit to fuzz (empty for the ref this workflow runs from)
+        required: false
+        default: ''
+      run:
+        description: What to run
+        type: choice
+        options: [survey, faults, both]
+        default: survey
+      first-seed:
+        description: 'Survey: the first seed'
+        required: false
+        default: '1000'
+      seeds:
+        description: 'Survey: how many seeds'
+        required: false
+        default: '600'
+      shards:
+        description: 'Survey: how many runners share the seeds (1 to 40)'
+        required: false
+        default: '20'
+      fault-shards:
+        description: 'Faults: how many runners share the faults (1 to 40)'
+        required: false
+        default: '12'
+  # A change to this file is tried on a few seeds and one fault before it merges.
+  pull_request:
+    paths:
+      - .github/workflows/fuzz.yml
+
+run-name: >-
+  ${{ github.event_name == 'pull_request' && 'Fuzz (smoke run of the workflow)'
+  || format('Fuzz {0} at {1}', inputs.run, inputs.ref || github.ref_name) }}
+
+permissions:
+  contents: read
+
+concurrency:
+  group: fuzz-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+env:
+  # Until the fuzzer is on develop, a pull request that changes this file has no fuzzer of its own
+  # to try it on; the smoke run then takes this branch. Remove once tests/Alexandria.Fuzzing is on
+  # develop.
+  SMOKE_FALLBACK_REF: feature/p0-17-fuzzer
+
+jobs:
+  plan:
+    name: Plan the shards
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    outputs:
+      sha: ${{ steps.plan.outputs.sha }}
+      survey: ${{ steps.plan.outputs.survey }}
+      faults: ${{ steps.plan.outputs.faults }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ inputs.ref || github.event.pull_request.head.sha || github.sha }}
+          persist-credentials: false
+      - name: Resolve the commit and split the work
+        id: plan
+        env:
+          EVENT: ${{ github.event_name }}
+          IN_RUN: ${{ inputs.run }}
+          IN_FIRST: ${{ inputs.first-seed }}
+          IN_SEEDS: ${{ inputs.seeds }}
+          IN_SHARDS: ${{ inputs.shards }}
+          IN_FAULT_SHARDS: ${{ inputs.fault-shards }}
+        run: |
+          set -euo pipefail
+          if [[ "$EVENT" == pull_request ]]; then
+            run=both; first=1000; seeds=4; shards=2; fault_shards=1; smoke=1
+            if [[ ! -d tests/Alexandria.Fuzzing ]]; then
+              git fetch --quiet --depth 1 origin "$SMOKE_FALLBACK_REF"
+              git checkout --quiet --detach FETCH_HEAD
+            fi
+          else
+            run="$IN_RUN"; first="$IN_FIRST"; seeds="$IN_SEEDS"; shards="$IN_SHARDS"; fault_shards="$IN_FAULT_SHARDS"; smoke=0
+          fi
+          if [[ ! -d tests/Alexandria.Fuzzing ]]; then
+            echo "::error::This commit holds no fuzzer (tests/Alexandria.Fuzzing)."
+            exit 1
+          fi
+          for value in "$first" "$seeds" "$shards" "$fault_shards"; do
+            if [[ ! "$value" =~ ^[0-9]{1,7}$ ]]; then
+              echo "::error::Not a number: '$value'."
+              exit 1
+            fi
+          done
+          if (( seeds < 1 || shards < 1 || shards > 40 || fault_shards < 1 || fault_shards > 40 )); then
+            echo "::error::At least one seed, and 1 to 40 shards of each kind."
+            exit 1
+          fi
+
+          survey='[]'
+          if [[ "$run" == survey || "$run" == both ]]; then
+            survey=$(jq -cn --argjson first "$first" --argjson seeds "$seeds" --argjson shards "$shards" '
+              ($seeds / $shards | ceil) as $size
+              | [range(0; $shards)
+                 | {first: ($first + . * $size), count: ([$size, $seeds - . * $size] | min)}
+                 | select(.count > 0)]')
+          fi
+
+          faults='[]'
+          if [[ "$run" == faults || "$run" == both ]]; then
+            names=$(grep -vE '^[[:space:]]*(#|$)' tools/fuzz/faults/faults.txt | cut -d'|' -f1 | tr -d ' \t\r')
+            if [[ "$smoke" == 1 ]]; then
+              names=$(head -n 1 <<<"$names")
+            fi
+            faults=$(jq -cRn --argjson shards "$fault_shards" '
+              [inputs | select(length > 0)] as $names
+              | [range(0; $shards) as $i
+                 | {index: $i, names: ([$names | to_entries[] | select(.key % $shards == $i) | .value] | join(","))}
+                 | select(.names != "")]' <<<"$names")
+          fi
+
+          sha=$(git rev-parse HEAD)
+          {
+            echo "sha=$sha"
+            echo "survey=$survey"
+            echo "faults=$faults"
+          } >> "$GITHUB_OUTPUT"
+          {
+            echo "Commit \`$sha\`"
+            echo
+            echo "Survey shards: \`$survey\`"
+            echo
+            echo "Fault shards: \`$faults\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
+  survey:
+    name: Survey ${{ matrix.shard.first }}+${{ matrix.shard.count }}
+    needs: plan
+    if: needs.plan.outputs.survey != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.survey) }}
+    steps:
+      - name: Check out the planned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Install the SDK named by global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      - name: Restore
+        run: dotnet restore --locked-mode tests/Alexandria.Fuzzing
+      - name: Build
+        run: dotnet build tests/Alexandria.Fuzzing --no-restore
+      # The budget of time ends the survey before the job's limit does, so that a slow shard still
+      # writes what it ran; the report job counts the histories and says when a shard fell short.
+      - name: Survey the seeds
+        env:
+          FIRST: ${{ matrix.shard.first }}
+          COUNT: ${{ matrix.shard.count }}
+          ALEXANDRIA_FUZZ_MODE: survey
+          ALEXANDRIA_FUZZ_SECONDS: '7200'
+          ALEXANDRIA_FUZZ_OUT: ${{ runner.temp }}/survey
+        run: |
+          set -uo pipefail
+          mkdir -p "$ALEXANDRIA_FUZZ_OUT"
+          export ALEXANDRIA_FUZZ_SEEDS="${FIRST}+${COUNT}"
+          dotnet test tests/Alexandria.Fuzzing --no-build \
+            --filter 'FullyQualifiedName~Alexandria.Fuzzing.EntryPoints.Long_run' \
+            > "$ALEXANDRIA_FUZZ_OUT/console.txt" 2>&1
+          echo "exit $?" >> "$ALEXANDRIA_FUZZ_OUT/console.txt"
+          report="$ALEXANDRIA_FUZZ_OUT/fuzz-survey.txt"
+          if ! grep -qE '^[0-9]+ histories in ' "$report" 2>/dev/null; then
+            tail -n 80 "$ALEXANDRIA_FUZZ_OUT/console.txt"
+            echo "::error::The survey wrote no summary."
+            exit 1
+          fi
+          grep -E '^[0-9]+ histories in |^  stopped comparing' "$report"
+      - name: Keep the survey's files
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: survey-${{ matrix.shard.first }}
+          path: ${{ runner.temp }}/survey
+          if-no-files-found: warn
+
+  survey-report:
+    name: Survey report
+    needs: [plan, survey]
+    if: always() && needs.plan.outputs.survey != '' && needs.plan.outputs.survey != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - name: Fetch every shard's files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          pattern: survey-*
+          path: shards
+      - name: Add the shards up and name every seed that is not clean
+        env:
+          SURVEY: ${{ needs.plan.outputs.survey }}
+          SHA: ${{ needs.plan.outputs.sha }}
+        run: |
+          set -uo pipefail
+          planned=$(jq '[.[].count] | add' <<<"$SURVEY")
+          ran=0; clean=0; ended=0; missing=0
+          : > shard-lines.txt
+          : > not-clean.txt
+          while read -r first count; do
+            file="shards/survey-$first/fuzz-survey.txt"
+            line=$(grep -m 1 -E '^[0-9]+ histories in ' "$file" 2>/dev/null || true)
+            if [[ "$line" =~ ^([0-9]+)\ histories\ in\ [0-9]+\ s\;\ ([0-9]+)\ clean,\ ([0-9]+)\ compared ]]; then
+              ran=$(( ran + BASH_REMATCH[1] )); clean=$(( clean + BASH_REMATCH[2] )); ended=$(( ended + BASH_REMATCH[3] ))
+              note=""
+              if (( BASH_REMATCH[1] != count )); then
+                note=" (planned $count: the shard fell short)"
+              fi
+              echo "$first+$count: $line$note" >> shard-lines.txt
+              # A seed's line, then each finding met in it, as far as the shard's own summary line.
+              awk '
+                /^[0-9]+ histories in / { exit }
+                /^seed [0-9]+: / { seed = $0; shown = 0; next }
+                /^\[/ { if (!shown) { print seed; shown = 1 } print "    " $0 }
+              ' "$file" >> not-clean.txt
+              grep -E '^  stopped comparing' "$file" >> stopped.txt || true
+            else
+              missing=$(( missing + 1 ))
+              echo "$first+$count: no summary (the shard failed)" >> shard-lines.txt
+            fi
+          done < <(jq -r '.[] | "\(.first) \(.count)"' <<<"$SURVEY")
+
+          {
+            echo "Commit $SHA"
+            echo "Planned $planned histories; ran $ran; $clean clean, $ended compared to the end; $missing shard(s) without a summary"
+            echo
+            echo "Each shard's own summary line:"
+            cat shard-lines.txt
+            echo
+            echo "Seeds with a finding, and the findings:"
+            if [[ -s not-clean.txt ]]; then cat not-clean.txt; else echo "none"; fi
+            echo
+            echo "Stopped comparing:"
+            if [[ -s stopped.txt ]]; then cat stopped.txt; else echo "none"; fi
+          } > survey-report.txt
+          cat survey-report.txt
+          {
+            echo '```'
+            cat survey-report.txt
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          if (( missing > 0 || ran != planned || clean != ran )); then
+            echo "::error::The survey is not clean, or did not run every planned history."
+            exit 1
+          fi
+      - name: Keep the report
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: survey-report
+          path: survey-report.txt
+          if-no-files-found: warn
+
+  faults:
+    name: Seeded faults, shard ${{ matrix.shard.index }}
+    needs: plan
+    if: needs.plan.outputs.faults != '[]'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 240
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJson(needs.plan.outputs.faults) }}
+    steps:
+      - name: Check out the planned commit
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.plan.outputs.sha }}
+          persist-credentials: false
+      - name: Install the SDK named by global.json
+        uses: actions/setup-dotnet@0f4a354dd5547a28c70b7853dbd95d5b67886e73 # v6.1.0
+        with:
+          global-json-file: global.json
+      # The script copies the committed tree outside the checkout, runs the fixed seeds there
+      # without any fault, then seeds each of this shard's faults in turn.
+      - name: Run this shard's seeded faults
+        shell: pwsh
+        env:
+          FAULTS: ${{ matrix.shard.names }}
+        run: |
+          $out = Join-Path $env:RUNNER_TEMP 'faults'
+          $log = Join-Path $env:RUNNER_TEMP 'faults.log'
+          ./tools/fuzz/run-seeded-faults.ps1 -Only $env:FAULTS -Limit 1800 -Out $out 2>&1 | Tee-Object -FilePath $log
+          exit $LASTEXITCODE
+      - name: Show what was found
+        if: success() || failure()
+        shell: bash
+        run: |
+          {
+            echo '```'
+            tail -n 60 "$RUNNER_TEMP/faults.log" 2>/dev/null || echo "no log"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+      - name: Keep the runs' files
+        if: success() || failure()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: faults-${{ matrix.shard.index }}
+          path: |
+            ${{ runner.temp }}/faults.log
+            ${{ runner.temp }}/faults/*.out.txt
+            ${{ runner.temp }}/faults/*/fuzz-fault.txt
+          if-no-files-found: warn
