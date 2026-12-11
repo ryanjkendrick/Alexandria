@@ -658,7 +658,11 @@ public sealed partial class SiteService
             var state = await writer.State(cancellationToken);
             if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
             {
-                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = WriteRefusal.Invalid });
+                // Nothing is stored; the answer says where the restore stands, as its completion does:
+                // at pruned history where step 3 stopped it (decision 77, finding 147).
+                var stoppedAtPrunedHistory = state is { PrunedHistory: true, RestorePhase: not RestorePhase.Open };
+                return TransactionEnd<RestoreProgress>.RolledBack(
+                    Progress(state, counter) with { Refusal = WriteRefusal.Invalid, PrunedHistory = stoppedAtPrunedHistory });
             }
 
             var reported = call?.Incarnations ?? [];
