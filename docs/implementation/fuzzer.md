@@ -237,7 +237,11 @@ convergence point the world refused `NotAdopted`, I-9, counted as `Excluded F-1:
 left in maintenance unless refused (pruned history, uncorroborated, fenced), adoption refused by the
 counter with no step since (decision 61), waiting on the other site's restore under decision 57's
 limit (both newest, both replaying, neither isolated), or waiting on the other site's isolated restore
-whose enable at the convergence point was not answered (finding 63's shape, round eighteen's part nine).
+whose enable at the convergence point was not answered (finding 63's shape, round eighteen's part nine), or
+(ruling F-8, round eighteen's part twelve, seed 1970) waiting beside the other site's newest instance, which runs
+fenced because its incarnation is retired, while the incarnation of the other site the instance holds as current is
+no running instance's and no running, open instance of the other site holds what its mark still needs (a limit of
+decision 57's family, with an operator's way out; counted as `Excluded F-8: ...`, ceiling 0).
 
 Not checked, and why (R9): the order of retention's purges (X-3 fixes none), and of entities named
 together in one expunge or a principal's conversations (neither X-4 nor the contract fixes one); a lost suffix of a stream
@@ -1396,6 +1400,19 @@ by what each names**; the nine G faults each by the same seed and history as in 
 **Checks** in a scratch tree at `793d633`: `dotnet build tests/Alexandria.Fuzzing -c Debug -warnaserror` gives 0
 warnings and 0 errors; `dotnet format --verify-no-changes` on the changed files exits 0; the fuzzing suite passes 235 of
 235 (part eleven's 226 and the nine new planted tests); `Alexandria.Core.Tests` passes 182 of 182.
+
+**Seed 1970 ruled: F-8.** Both implementations do what I-4 to I-8 give; the finding is the fuzzer's own, since the
+convergence point takes the newest instance of each site to speak for it and here that instance is retired. The
+invariant "a restore left replaying" excuses the shape no wider than the ruling's four conditions (section 3, Invariants),
+counted as `Excluded F-8: ...`, ceiling 0; the convergence point and the generator are unchanged. Planted tests (seed
+1970 reduced, seven steps): the shape is excused and counted; with the holder started before the convergence point it
+completes and counts nothing; with the model's newest B shown not retired, and with the model's stopped holder shown
+running and open under another incarnation (an open holder in reach, built by a plant: no history drawn so far gives a
+running, open instance of the other site holding the current incarnation's stream without being of that incarnation),
+it is still reported. With the excuse switched off, the first fails, and so do the two guards, each of which first
+runs the unplanted shape and requires it clean; the holder-started test passes either way. At the merged head with
+F-8 (`570508d`) the nine seeds of part twelve, each drawn as a survey of one, are each "1 clean, 1 compared to the end"
+(1970 with `Excluded F-8` counted 1); the fixture in two lanes gives part eleven's text, line for line.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 

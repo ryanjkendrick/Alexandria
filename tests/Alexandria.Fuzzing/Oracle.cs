@@ -200,16 +200,16 @@ public static partial class Oracle
     public const string OlderWithNoPeerAnswering = "Excluded F-3: an older instance left out of the comparison of sites while no instance of the other site answers";
 
     /// <summary>
-    /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
-    /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
-    /// </summary>
-    /// <summary>
     /// The coverage key of ruling F-8 (round eighteen, part twelve, seed 1970): a restore left replaying at a convergence
     /// point whose peer's newest instance is retired and whose peer's current incarnation no running instance holds.
     /// </summary>
     public const string RetiredPeerHolderGoneKey = "Excluded F-8: a restore left replaying beside its peer's retired newest instance, the peer's current incarnation held by no running instance";
 
-    public const string TiedRemovals ="Excluded F-6: removals of the rows of tied generations a chunk collection removed";
+    /// <summary>
+    /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
+    /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
+    /// </summary>
+    public const string TiedRemovals = "Excluded F-6: removals of the rows of tied generations a chunk collection removed";
 
     /// <summary>
     /// The coverage key of ruling F-7 (round eighteen, part twelve, seed 1973): a delete record at the coordinates of a forgery
