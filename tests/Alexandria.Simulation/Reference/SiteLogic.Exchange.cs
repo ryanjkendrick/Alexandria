@@ -375,10 +375,6 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
-    /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence.
-    /// </summary>
-    /// <summary>
     /// K-4 (decision 82, M84): the alert of a refusal as not registered ends at an answer credited to the peer's current incarnation (K-1), and at an exchange refused in
     /// another way, as deregistered or for a rule version, whichever instance of the peer answers it: the site has then been told something else of where it stands.
     /// A completed exchange answered by an old instance does not end it.
@@ -394,6 +390,10 @@ internal sealed partial class SiteLogic
     /// <summary>K-4 (decision 82, M84): a read-only call refused as deregistered by an instance of <paramref name="site"/> ends the alert of a refusal as not registered.</summary>
     public void EndNotRegisteredFor(SiteId site) => EndNotRegistered(Store.Peers.TryGetValue(site, out var record) ? record : null);
 
+    /// <summary>
+    /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
+    /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence.
+    /// </summary>
     public PullHandshake EvaluateHandshake(SiteId peerSite, JsonObject answer, List<DeliveredChange> fromBuffer)
     {
         var result = (string)answer["Result"]!;
