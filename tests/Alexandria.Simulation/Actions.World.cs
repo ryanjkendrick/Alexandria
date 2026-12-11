@@ -45,7 +45,10 @@ public sealed record RunJob(SiteRef Site, SiteJob Job) : SimulationAction<JobRep
 
 public enum SiteJob
 {
-    /// <summary>Issues the purges X-3 allows.</summary>
+    /// <summary>
+    /// Issues the purges X-3 allows, looking again after each: deleted pages, then deleted documents, then deleted projects, each kind in ascending order of identifier, and
+    /// a project as X-4 says (decision 78).
+    /// </summary>
     Retention,
 
     /// <summary>Prunes change rows K-1 allows.</summary>
