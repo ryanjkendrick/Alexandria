@@ -102,6 +102,10 @@
 //   sequence, and not in the order they arrived. A buffered change is never judged before one it
 //   depends on. Outside a pulled batch (a forged delivery, the handshake, a local write), a change
 //   that has just arrived is judged first and what it releases right after it (D-5, decision 59).
+//   D-4's case above aside, a write of the site's own judges nothing in the buffer (D-5, decision
+//   75): where the site
+//   itself creates the row a buffered change waits for, the change goes on waiting, and shows as it
+//   did, until the next exchange judges the buffer, or until something it waits for arrives.
 // - **`DeliverForged`** gives a receiver a change no correct stream carries, at coordinates its
 //   origin will never reach. It is admitted and judged like any received change and moves no
 //   cursor. On a retired incarnation's stream its coordinates are above the fence, so it is
@@ -251,8 +255,10 @@
 //   identifier: two HLCs equal in time and counter (the site), the lowest site identifier of N-3, the
 //   ascending order of X-4 (finding 70).
 // - An instance refused by the pruned-history check, or loaded and not adopted, can only be seeded or
-//   restored again. Beyond its restore step, its alert, and that it refuses every write and takes part
-//   in no exchange, what it shows is not defined: the figures about peers (lag, the changes held back,
+//   restored again. Its current incarnation (`ReplicationState.CurrentIncarnation`) is shown as none,
+//   the default identifier: it has adopted none, and writes under none. Beyond that, its restore step,
+//   its alert, and that it refuses every write and takes part in no exchange, what it shows is not
+//   defined: the figures about peers (lag, the changes held back,
 //   whether a peer is current) among it, which finding 67 first named; tests and generators do not
 //   compare it (finding 86, which widens decision 50's sentence on peer figures).
 // - A view of a row that two sites can create (N-2) carries the coordinates the row records as its

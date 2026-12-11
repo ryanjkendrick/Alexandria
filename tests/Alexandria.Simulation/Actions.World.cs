@@ -69,10 +69,21 @@ public enum SiteJob
 
 /// <summary>
 /// Replaces the build an instance runs, as an upgrade or a downgrade does: its rule versions, the
-/// change types it does not know and its removal versions (P-9, D-9). A raised rule version runs
-/// the product's re-projection procedure. The peer learns of it only at the next exchange (ruling N9),
+/// change types it does not know and its removal versions (P-9, D-9). A build whose rule version is
+/// not the one the stored projections were computed under, raised or lowered, runs the product's
+/// re-projection procedure: a transaction the site commits, which stores the running-time counter
+/// (K-2, decision 76). A change of build that leaves that rule version as it is carries no
+/// re-projection, commits nothing and stores nothing; it is not a stop of the service. The peer learns of it only at the next exchange (ruling N9),
 /// and the buffer is not re-judged now: buffered changes are judged again only within an exchange,
-/// or by <see cref="AcceptSkew"/>. A build is set for a site: an instance restored or seeded for that
+/// or by <see cref="AcceptSkew"/>. A change of build judges nothing (D-9, decision 74): what a waiting
+/// change is shown as waiting for, its missing dependencies, its alerts and what it does to the
+/// watermark stay as they were until it is next judged (at the arrival of what it waits for, at the
+/// start of an exchange, or by the override), under the build the site runs then. A purge acts on a
+/// waiting change in the purge's own transaction, under the build the site runs then: if that build
+/// reads the change, the change is given the form that purge gives; if not, the purge leaves it as it
+/// is, and is made up for neither by a change of build nor by a later purge of another entity, only
+/// when the change is next judged under a build that reads it, which gives it the form of the whole
+/// purge set. A build is set for a site: an instance restored or seeded for that
 /// site runs the build last set for it (ruling of P0-17, finding 78).
 /// </summary>
 public sealed record SetBuild(SiteRef Site, SiteBuild Build) : SimulationAction<Done>;
@@ -377,7 +388,13 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and
 /// completing it again answers the same (I-8). Completing a restore or seed that is loaded and not
 /// adopted attempts the adoption again; while it is still refused the report is
-/// <see cref="RestoreStep.Replaying"/> with the refusal, as the load's was.
+/// <see cref="RestoreStep.Replaying"/> with the refusal, as the load's was. A completion whose mark is
+/// pending, or whose adoption was refused, asks the peer over the instance's link. The link reaches the
+/// instance of the peer site that last answered a pull of this instance with any result but
+/// unreachable, a refusal included; where none has answered since, it reaches the one its restore,
+/// its seed or its enabling was given. The link lasts for the life of the instance, across a stop and
+/// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
+/// changes nothing: it records nothing and stores nothing (K-2, decision 79).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 

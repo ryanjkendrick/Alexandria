@@ -79,7 +79,10 @@ public sealed record PublishGeneration(
 /// space and output hash, held vectors that this set would not replace under G-4: the origin's own set over
 /// a received one replaces it and is committed; decision 58, finding n33), the source is not embeddable in the space (not current, not live, orphaned, its
 /// project's policy forbids the space: G-5), or D-4's judgement would discard the set (D-4; findings 85
-/// and 104).
+/// and 104). It is refused as invalid where the site may not compute the vectors, though the source is
+/// embeddable in the space through another profile: the profile the site runs for the space is retired,
+/// or the project's policy does not allow it (for a restricted project, an unverified identity or no
+/// entry allowing it) (G-5, decision 77).
 /// Logs: <c>EmbeddingSet.PublishEmbeddings</c>.
 /// </summary>
 public sealed record PublishEmbeddings(
@@ -140,7 +143,10 @@ public sealed record CreateConversation(SiteRef Site, EntityRef Actor, Conversat
 public sealed record AddMessage(SiteRef Site, EntityRef Actor, EntityRef Conversation, MessageRole Role, string Content)
     : SiteWrite<EntityRef>(Site, Actor)
 {
-    /// <summary>For an assistant message: the user message it answers.</summary>
+    /// <summary>
+    /// For an assistant message: the user message it answers. A message of the same conversation: a local write that names, as the message it answers, a message the
+    /// site holds in another conversation is refused as invalid (D-1, decision 76); nothing is checked of the two messages' roles.
+    /// </summary>
     public EntityRef? InReplyTo { get; init; }
 
     public ValueList<PromptSource> PromptSources { get; init; } = ValueList<PromptSource>.Empty;
@@ -199,6 +205,11 @@ public enum MessageOutcome
 /// per conversation held, then, after them, the request's administrative audit event
 /// (<see cref="AuditActions.ConversationsOfExpunged"/>), whose HLC the flag of X-8 compares with.
 /// A purge's entity type is the purged kind (finding H4).
+/// An expunge whose reason is empty or blank carries none, and is refused as invalid at its check,
+/// keeping nothing (X-7, decision 73). So is an expunge of named entities that names none: it has
+/// nothing to purge, and logs neither a purge nor an audit event (X-7, decision 74). So is an
+/// expunge of an attachment of which this site holds only the purge row, as one seeded after the
+/// purge: the row does not name the attachment's page, and the site never held it (X-6, decision 78).
 /// </summary>
 public sealed record Expunge(SiteRef Site, EntityRef Actor, ExpungeTarget Target, string Reason)
     : SiteWrite<ExpungeResult>(Site, Actor);
@@ -212,7 +223,12 @@ public abstract record ExpungeTarget
     /// <summary>Named entities, by identifier, never by key.</summary>
     public sealed record Entities(ValueList<EntityRef> Targets) : ExpungeTarget;
 
-    /// <summary>Every conversation of a principal held here, optionally by kind and period.</summary>
+    /// <summary>
+    /// Every conversation of a principal held here, optionally by kind and period. The request looks
+    /// again after each purge until it finds none, so that one created at the issuing site while its
+    /// purges ran is purged with the rest (X-8, decision 73). A request whose period ends before it
+    /// begins is refused as invalid at its check, keeping nothing (X-8, decision 73).
+    /// </summary>
     public sealed record ConversationsOf(EntityRef Principal) : ExpungeTarget
     {
         public ConversationKind? Kind { get; init; }

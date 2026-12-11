@@ -180,12 +180,46 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     public StoredForm Form { get; set; } = StoredForm.Whole;
 
     /// <summary>
-    /// The build this change was last judged under: at its arrival, and at every exchange of its site (T-4, D-9).
-    /// This is the one place the model is not a pure function of the set of changes: a build is not part of
-    /// the set, and a change that has joined stays joined when the build changes (Semantics.cs: the buffer is
-    /// judged again in an exchange, never when a build changes).
+    /// The build this change was last judged under: at its arrival, at the arrival of what it waited for, at every exchange of its site and at the override
+    /// of skew (T-4, D-9, decision 74). This is the one place the model is not a pure function of the set of changes: a build is not part of the set, and a
+    /// change of build judges nothing (Semantics.cs: the buffer is judged again in an exchange, never when a build changes), so what a waiting change is shown
+    /// as waiting for stays as it was until it is next judged.
     /// </summary>
     public SiteBuild? JudgedUnder { get; set; }
+
+    /// <summary>
+    /// D-9 (decision 74), X-7: the purges that passed this waiting change by: the entities in the purge set at a transaction whose build could not read it.
+    /// A purge acts on a waiting change in its own transaction, under the build the site runs then; one that passed it by is not made up for by a change of
+    /// build or by a later purge of another entity, only by a judgement of the change under a build that reads it, which gives it the form of the whole purge
+    /// set. Cleared by such a judgement (<see cref="Judged"/>).
+    /// </summary>
+    public ImmutableHashSet<EntityRef> PassedPurged { get; set; } = [];
+
+    /// <summary>The entities among <see cref="PassedPurged"/> whose purge row carried the expunged flag when they passed this change by (X-7).</summary>
+    public ImmutableHashSet<EntityRef> PassedExpunged { get; set; } = [];
+
+    /// <summary>
+    /// D-5 (decision 75): the dependencies this received change was missing when it was last judged and went on waiting; null while it has not been judged to
+    /// wait for any. A write of the site's own judges nothing in the buffer: where the site itself creates a row the change waits for, the change goes on
+    /// waiting, and shows as it did, until it is next judged: at the arrival, received, of something it waited for (<see cref="Recomputation.Counted"/>), or
+    /// at the start of an exchange or the override of skew (<see cref="Judged"/>).
+    /// </summary>
+    public ImmutableHashSet<EntityRef>? WaitedFor { get; set; }
+
+    /// <summary>
+    /// D-9 (decision 74): the change is judged under <paramref name="build"/>. If that build reads it, the purges that passed it by are forgotten and its form
+    /// is that of the whole purge set; a judgement under a build that cannot read it gives it no form, so the whole purge set has passed it by (Scrub adds it).
+    /// </summary>
+    public void Judged(SiteBuild build)
+    {
+        JudgedUnder = build;
+        WaitedFor = null;
+        if (!Recomputation.IsUnknown(Envelope, build))
+        {
+            PassedPurged = [];
+            PassedExpunged = [];
+        }
+    }
 
     /// <summary>A change turned away by its own rule or a no-op never counts in the set.</summary>
     public bool Excluded => Form == StoredForm.Stub || Disposition is { Kind: DispositionKind.Rejected or DispositionKind.NoOpStub or DispositionKind.NoOpPurged or DispositionKind.Discarded };
@@ -215,6 +249,9 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
         Disposition = Disposition,
         Form = Form,
         JudgedUnder = JudgedUnder,
+        PassedPurged = PassedPurged,
+        PassedExpunged = PassedExpunged,
+        WaitedFor = WaitedFor,
         Deferred = Deferred,
         Awaiting = Awaiting,
         WaitingSince = WaitingSince,
@@ -430,9 +467,13 @@ internal sealed class ReferenceStore
     /// <summary>Site-local (GenerationStore): since when, on both clocks of K-2, a held generation has been neither lexically nor semantically active.</summary>
     public Dictionary<EntityId, (DateTimeOffset Wall, RunningTime Run)> Inactive { get; private set; } = [];
 
-    /// <summary>Site-local (G-7): since when an embeddable source has lacked vectors here, and what the reconciler queued.</summary>
-    public Dictionary<SourceInSpace, (DateTimeOffset Wall, RunningTime Run)> Lacking { get; private set; } = [];
+    /// <summary>
+    /// Site-local (G-7, decision 78): the running-time counter's reading when this site first held each generation's row (published here, applied, or given by a seed, at
+    /// the import), kept while it holds the row, whether or not its chunks are collected. The grace period of a source runs from this for its lexically active generation.
+    /// </summary>
+    public Dictionary<EntityId, RunningTime> FirstHeld { get; private set; } = [];
 
+    /// <summary>Site-local (G-7): what the reconciler queued for local embedding at its last pass, less what decision 78 takes off between passes.</summary>
     public HashSet<SourceInSpace> Due { get; private set; } = [];
 
     /// <summary>Site-local (G-8): generations whose chunk set this site asks its peer for, and those no site could supply.</summary>
@@ -478,7 +519,10 @@ internal sealed class ReferenceStore
     /// <summary>I-9: what an exchange said of the incarnations of a site whose row this site does not yet hold, merged when the row arrives.</summary>
     public List<IncarnationEntry> PendingIncarnations { get; private set; } = [];
 
-    /// <summary>Decision 49: forgeries delivered here, so that each is given coordinates of its own.</summary>
+    /// <summary>
+    /// Decision 49: forgeries delivered here, so that each is given coordinates of its own: its sequence is drawn from this count. A backup carries it, so a restored
+    /// instance never gives a new forgery the coordinates of one it holds.
+    /// </summary>
     public long Forgeries { get; set; }
 
     /// <summary>I-6: this site was restored isolated and has not yet enabled replication: completing the restore leaves it opened isolated.</summary>
@@ -502,11 +546,8 @@ internal sealed class ReferenceStore
     /// <summary>K-4: the peer refused this site as deregistered; it is read-only.</summary>
     public bool DeregisteredByPeer { get; set; }
 
-    /// <summary>K-4, decision 58 (c146): the peer a restore or an enable was pointed at, which a site that holds no peer row asks for its mark.</summary>
+    /// <summary>K-4, I-6 (decision 72): the peer site a restore or an enable was pointed at, whose answer to a completion's call gives a pending mark.</summary>
     public SiteId? RestorePeer { get; set; }
-
-    /// <summary>K-4, decision 59 (c146): the heads that peer reported when it last answered an exchange of this site, held where the site holds no row for it.</summary>
-    public Dictionary<OriginStream, Sequence>? RestorePeerHeads { get; set; }
 
     /// <summary>
     /// K-4, decisions 57 and 58 (145, n134): the peer's last answer was the refusal as deregistered. The alert reads this, not the fence: a later answer of any other kind, a
@@ -544,6 +585,12 @@ internal sealed class ReferenceStore
 
     public SiteBuild? Build { get; set; }
 
+    /// <summary>
+    /// P-9: the rule version the stored projections were computed under, set by a re-projection step; null until the first, the projections being computed under the
+    /// build the site ran from its start.
+    /// </summary>
+    public RuleVersion? ProjectedUnder { get; set; }
+
     public ReferenceStore Clone() => new()
     {
         Records = [.. Records.Select(r => r.Copy())],
@@ -575,7 +622,7 @@ internal sealed class ReferenceStore
         VectorGeneration = new(VectorGeneration),
         Spaces = new(Spaces),
         Inactive = new(Inactive),
-        Lacking = new(Lacking),
+        FirstHeld = new(FirstHeld),
         Due = new(Due),
         Want = new(Want),
         Unsupplied = new(Unsupplied),
@@ -599,7 +646,6 @@ internal sealed class ReferenceStore
         SeededRedacted = new(SeededRedacted),
         DeregisteredByPeer = DeregisteredByPeer,
         RestorePeer = RestorePeer,
-        RestorePeerHeads = RestorePeerHeads is null ? null : new(RestorePeerHeads),
         LastAnswerDeregistered = LastAnswerDeregistered,
         RemovalLog = RemovalLog.Copy(),
         RunTimeBase = RunTimeBase,
@@ -612,6 +658,7 @@ internal sealed class ReferenceStore
         AdmissionRejections = [.. AdmissionRejections],
         PrunedRejections = [.. PrunedRejections],
         Build = Build,
+        ProjectedUnder = ProjectedUnder,
     };
 
     /// <summary>Replaces this store's content by another's: the commit of a transaction that worked on a copy.</summary>
@@ -664,7 +711,7 @@ internal sealed class ReferenceStore
         VectorGeneration = other.VectorGeneration;
         Spaces = other.Spaces;
         Inactive = other.Inactive;
-        Lacking = other.Lacking;
+        FirstHeld = other.FirstHeld;
         Due = other.Due;
         Want = other.Want;
         Unsupplied = other.Unsupplied;
@@ -688,7 +735,6 @@ internal sealed class ReferenceStore
         SeededRedacted = other.SeededRedacted;
         DeregisteredByPeer = other.DeregisteredByPeer;
         RestorePeer = other.RestorePeer;
-        RestorePeerHeads = other.RestorePeerHeads;
         LastAnswerDeregistered = other.LastAnswerDeregistered;
         RemovalLog = other.RemovalLog;
         RunTimeBase = other.RunTimeBase;
@@ -701,5 +747,6 @@ internal sealed class ReferenceStore
         AdmissionRejections = other.AdmissionRejections;
         PrunedRejections = other.PrunedRejections;
         Build = other.Build;
+        ProjectedUnder = other.ProjectedUnder;
     }
 }

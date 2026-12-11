@@ -68,7 +68,12 @@ public sealed record TextOccurrences(ValueList<TextOccurrence> Found)
     public bool IsEmpty => Found.Count == 0;
 }
 
-/// <summary>One place a marker was found: a table and column, with the row or the change.</summary>
+/// <summary>
+/// One place a marker was found: a table and column, with the row or the change. The text of a chunk
+/// row a site holds is found at <c>Chunk.Text</c>, and a change's payload at <c>Change.Payload</c>
+/// (decision 73). How any other place is named is not fixed: an implementation names it after its
+/// own store, and a test reads only that a marker is found there or is not.
+/// </summary>
 public sealed record TextOccurrence(string Place)
 {
     public EntityRef? Row { get; init; }
@@ -195,7 +200,13 @@ public enum AlertKind
 {
     /// <summary>
     /// T-4: an origin's changes are deferred for skew. It names the origin, stands while a change
-    /// of that origin is deferred for skew, and clears when none is.
+    /// of that origin is deferred for skew, and clears when none is. A change waiting past the bound
+    /// of lost history for an entity named by a purge of that origin deferred for skew is among its
+    /// <see cref="Alert.Changes"/>, and no other report is made of it (D-10, decision 73). Nothing is
+    /// reported twice (D-10, decision 75): where purges of both kinds name what it waits for, it is in
+    /// the <see cref="WaitingForUnknownPurge"/> alert and not here; where purges deferred for skew of
+    /// more than one origin name it, it is in the alert of the first of them in the order in which the
+    /// buffer is taken (D-5: site, then incarnation, then sequence).
     /// </summary>
     ClockSkewDeferred,
 
@@ -288,7 +299,11 @@ public enum AlertKind
     /// stub is reported with that purge instead: in its <see cref="BufferedUnknown"/> or
     /// <see cref="ClockSkewDeferred"/> alert, whose changes then include the stub. A stub joins that
     /// purge's alert only once the bound has passed, as it would start its own alert: until then
-    /// nothing is owed about it (decision 56, finding 136). The alert names
+    /// nothing is owed about it (decision 56, finding 136). Where more than one such purge waits, the
+    /// stub is reported with one of them and with no other: the first in the order in which the buffer
+    /// is taken (D-5), by site, then incarnation, then sequence, whether it waits as unknown or for
+    /// skew; and a stub that a purge in the purge set accounts for is owed no report, so it joins
+    /// none, though a purge that waits names another entity of its scope (D-10, decision 75). The alert names
     /// the origin of the stub's change in <see cref="Alert.Origin"/>, one alert for each origin, as the
     /// alert of lost history names the origin of the waiting change (decision 54, finding 122).
     /// </summary>
@@ -309,7 +324,9 @@ public enum AlertKind
     /// for skew, the message is reported with that purge instead: its creation is in the
     /// <see cref="Alert.Changes"/> of the <see cref="BufferedUnknown"/> or <see cref="ClockSkewDeferred"/>
     /// alert of that purge, or, where the site holds none, the message is in its
-    /// <see cref="Alert.Subjects"/>, once the bound has passed as for this alert (decision 56, finding 136). The
+    /// <see cref="Alert.Subjects"/>, once the bound has passed as for this alert (decision 56, finding 136);
+    /// where more than one waits, with the first of them, as a stub is, and a message an expunge in the
+    /// purge set accounts for joins no report (D-10, decision 75). The
     /// redaction is never undone, so nothing else stops it. The alert names the origin of the message's
     /// creation in <see cref="Alert.Origin"/>, one alert for each origin, as the alerts of lost history and of
     /// an unaccounted stub do; for a message that arrived in a seed the origin is the one its row records

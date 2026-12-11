@@ -149,6 +149,14 @@ internal sealed partial class SiteLogic
                 ? seen.Rows.Documents.TryGetValue(content.Id, out var document) ? document.ProjectId.Value : null
                 : null;
 
+    /// <summary>
+    /// D-1: a local write's requested parent is a page this site holds, and (decision 78, M71) one it holds in the project the page is to be in: the page's own at a
+    /// creation and an update, the project moved to at a move. P-2 would place the page at its project's root and flag it at once, which is for what concurrent writes
+    /// leave, not for what one writer asks. The check is the writer's; a received change is applied as it is, and P-2 decides. A deleted parent in the project passes.
+    /// </summary>
+    private static bool ParentInProject(Seen seen, EntityRef parent, EntityRef project) =>
+        seen.Rows.Pages.TryGetValue(parent.Id, out var held) && held.ProjectId.Value == project;
+
     // ---- Projects -----------------------------------------------------------------------------
 
     private WriteOutcome<EntityRef> CreateProject(CreateProject write)
@@ -216,7 +224,7 @@ internal sealed partial class SiteLogic
     {
         var seen = See();
         if (!seen.Rows.Projects.ContainsKey(write.Project.Id) || ProjectIsDeleted(seen, write.Project)
-            || (write.RequestedParent is { } parent && !seen.Rows.Pages.ContainsKey(parent.Id)))
+            || (write.RequestedParent is { } parent && !ParentInProject(seen, parent, write.Project)))
         {
             return Refused<PageCreated>(RefusalKind.Invalid);
         }
@@ -259,7 +267,7 @@ internal sealed partial class SiteLogic
     {
         var seen = See();
         if (ProjectOf(seen, write.Page) is not { } project || ProjectIsDeleted(seen, project)
-            || (write.RequestedParent is { IsSet: true, Value: { } parent } && !seen.Rows.Pages.ContainsKey(parent.Id)))
+            || (write.RequestedParent is { IsSet: true, Value: { } parent } && !ParentInProject(seen, parent, project)))
         {
             return Refused<Done>(RefusalKind.Invalid);
         }
@@ -368,7 +376,7 @@ internal sealed partial class SiteLogic
         var seen = See();
         if (ProjectOf(seen, write.Target) is not { } from || ProjectIsDeleted(seen, from)
             || !seen.Rows.Projects.ContainsKey(write.Project.Id) || ProjectIsDeleted(seen, write.Project)
-            || (write.RequestedParent is { } parent && !seen.Rows.Pages.ContainsKey(parent.Id)))
+            || (write.RequestedParent is { } parent && !ParentInProject(seen, parent, write.Project)))
         {
             return Refused<Done>(RefusalKind.Invalid);
         }
@@ -827,6 +835,14 @@ internal sealed partial class SiteLogic
             || (write.InReplyTo is { } reply && !Held(reply)) || write.PromptSources.Any(p => !Held(p.Root) || !(Held(p.Source) || purged.Contains(p.Root))) || write.Citations.Any(c => !Held(c.Root) || !(Held(c.Source) || purged.Contains(c.Root))))
         {
             return Refused<EntityRef>(RefusalKind.Invalid); // a local write that names an entity the site does not hold is refused as invalid.
+        }
+
+        // D-1 (decision 76, M65): "So is a message that names, as the message it answers, a message of another conversation: an answer is of its question's conversation,
+        // and history is built within one (data model)." The check is the writer's; nothing is checked of the two messages' roles, and a received message is applied as
+        // it is. A message the site holds only in the purge set shows no conversation to compare, and is not refused on this account.
+        if (write.InReplyTo is { } answered && Rows().Messages.TryGetValue(answered.Id, out var question) && question.Conversation != write.Conversation)
+        {
+            return Refused<EntityRef>(RefusalKind.Invalid);
         }
 
         // The source of every citation is a prompt source too (data model).

@@ -336,6 +336,11 @@ internal sealed partial class SiteLogic
             return new WriteOutcome<GenerationPublished>(new GenerationPublished(generation, hash, false), null, ValueList<ChangeRef>.Empty);
         }
 
+        if (held is not null && held.OutputHash != hash)
+        {
+            Store.ContestedGenerations.Add(id); // G-3 (decision 80, M82): the origin's publication meets a row another site published with other text.
+        }
+
         var tx = Begin(write.Actor);
         tx.Add(
             EntityKind.DerivationGeneration,
@@ -389,7 +394,16 @@ internal sealed partial class SiteLogic
 
         // G-5, D-4 steps 4 and 5, decision 52 (104): a publication that writes no vector is refused as invalid, whatever the reason: the source is not embeddable
         // in the space (not current, not live, orphaned, its project's policy forbids the space), or D-4's judgement would discard the set.
-        if (!Projections.Of(rows).Sources.TryGetValue(write.Source.Id, out var sourceView) || !sourceView.EmbeddableIn.Contains(write.Space))
+        var projections = Projections.Of(rows);
+        if (!projections.Sources.TryGetValue(write.Source.Id, out var sourceView) || !sourceView.EmbeddableIn.Contains(write.Space))
+        {
+            return Refused<Done>(RefusalKind.Invalid);
+        }
+
+        // G-5 (decision 77, M67): "a site sends a source's text only to the exact profile it runs for the space, and only if the project's policy allows that profile.
+        // Where it does not, the site embeds nothing for the source." A publication is refused as invalid where the site may not compute, though the source is
+        // embeddable in the space through another site's profile.
+        if (!MayCompute(rows, projections, write.Source, write.Space))
         {
             return Refused<Done>(RefusalKind.Invalid);
         }
@@ -432,6 +446,14 @@ internal sealed partial class SiteLogic
             [write.Source, write.Space],
             [write.Source, write.Root]);
         StoreVectors(rows, change.Coordinates, Site, hash, write.Generation.Id, write.Space, write.Source, vectors);
+
+        // G-7 (decision 78, M68): the site's own publication of the vectors an entry of the reconciler's queue asked for, those of the source's lexically active
+        // generation in the space, is the work done and takes the entry off at once. Vectors received from another site do not: they leave it to the next pass.
+        if (sourceView.LexicallyActiveGeneration == write.Generation)
+        {
+            Store.Due.Remove(new SourceInSpace(write.Source, write.Space));
+        }
+
         RetryAwaiting();
         return tx.Done(default(Done));
     }
@@ -622,7 +644,10 @@ internal sealed partial class SiteLogic
         var project = rows.Pages.TryGetValue(sourceView.Root.Id, out var page) ? page.ProjectId.Value
             : rows.Documents.TryGetValue(sourceView.Root.Id, out var document) ? document.ProjectId.Value
             : default;
-        if (!sourceView.IsCurrent || !sourceView.IsLive || !Projections.PolicyAllows(rows, project, space.Id))
+        // G-5: orphaned content (X-2) is embeddable in no space: it has no project, and so no policy that could allow a profile, whatever the policy of the project it was
+        // last in. A received set for it is discarded here, as the other uses of the predicate (the projection's EmbeddableIn) say.
+        var orphaned = projections.Content.TryGetValue(sourceView.Root.Id, out var root) && root.IsOrphaned;
+        if (!sourceView.IsCurrent || !sourceView.IsLive || orphaned || !Projections.PolicyAllows(rows, project, space.Id))
         {
             return ChangeDisposition.Discarded(4);
         }
@@ -668,7 +693,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
     {
-        var waiting = Store.Records.Where(r => r.Awaiting).OrderBy(r => r, BufferOrder).ToList();
+        // D-5, D-9: a set that a build which cannot read it has judged again waits as unknown, and is judged again only by a build that reads it, in an exchange.
+        var waiting = Store.Records.Where(r => r.Awaiting && !Recomputation.IsUnknown(r, Build)).OrderBy(r => r, BufferOrder).ToList();
         if (waiting.Count == 0)
         {
             return;
@@ -677,6 +703,14 @@ internal sealed partial class SiteLogic
         var rows = Rows();
         foreach (var record in waiting)
         {
+            if (Recomputation.IsUnknown(record.Envelope, Build))
+            {
+                // D-9 (decision 74), D-5: the set is judged again under the build the site runs now. A build older than the one that buffered it cannot read it: it
+                // judges it again as unknown, and the set holds the watermark from then. It is not judged by D-4.
+                record.Judged(Build);
+                continue;
+            }
+
             var outcome = JudgeSet(record, rows);
             if (outcome is not null)
             {
@@ -697,7 +731,8 @@ internal sealed partial class SiteLogic
     /// </summary>
     public void SyncDerived()
     {
-        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.Lacking.Count == 0)
+        if (Store.Chunks.Count == 0 && Store.Vectors.Count == 0 && Store.Spaces.Count == 0 && Store.Inactive.Count == 0 && Store.FirstHeld.Count == 0
+            && (Store.BaseRows?.Generations.Count ?? 0) == 0 && !Store.Records.Any(r => r.Envelope.EntityType == EntityKind.DerivationGeneration))
         {
             return;
         }
@@ -732,8 +767,11 @@ internal sealed partial class SiteLogic
             Store.Inactive.Remove(gone);
         }
 
+        // G-6, K-2: the minimum age of a generation's chunks runs from when it last was active (lexically or semantically, or cited), whether or not the site held its chunks
+        // then: so every generation the site holds a row of is followed, and what was noted of one is kept when its chunks are collected, and is still the time it last was
+        // active if they are stored again. A generation never active here since the site has held its row is noted from when it first held it.
         var projections = Projections.Of(rows);
-        foreach (var generation in Store.Chunks.Keys.ToList())
+        foreach (var generation in rows.Generations.Keys.Concat(Store.Chunks.Keys).Distinct().ToList())
         {
             if (IsActive(rows, projections, generation))
             {
@@ -745,23 +783,25 @@ internal sealed partial class SiteLogic
             }
         }
 
-        foreach (var generation in Store.Inactive.Keys.Where(g => !Store.Chunks.ContainsKey(g)).ToList())
+        foreach (var generation in Store.Inactive.Keys.Where(g => !rows.Generations.ContainsKey(g) && !Store.Chunks.ContainsKey(g)).ToList())
         {
             Store.Inactive.Remove(generation);
         }
 
-        var lacking = LackingNow(rows, projections);
-        foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
+        // G-7 (decision 78, M69): the grace period is counted once, from when the site first held the generation's row, which is noted here, at the transaction that brought
+        // the row (published here, applied, or given by a seed at its import), and kept while the site holds the row, whether or not its chunks are collected since.
+        foreach (var generation in rows.Generations.Keys)
         {
-            Store.Lacking.Remove(key);
+            Store.FirstHeld.TryAdd(generation, RunTime);
         }
 
-        foreach (var key in lacking)
+        foreach (var generation in Store.FirstHeld.Keys.Where(g => !rows.Generations.ContainsKey(g)).ToList())
         {
-            Store.Lacking.TryAdd(key, (Now, RunTime));
+            Store.FirstHeld.Remove(generation);
         }
 
-        // G-5, X-5 (finding n111): a purged source has no row and is not embeddable; nothing of it is due for local embedding, whenever the reconciler last ran.
+        // G-5, X-5 (finding n111): a purged source has no row and is not embeddable; nothing of it is due for local embedding, whenever the reconciler last ran. G-7
+        // (decision 78): the purge of its source is one of the two exceptions that take an entry off between passes; the other is in PublishEmbeddings.
         Store.Due.RemoveWhere(k => !projections.Sources.ContainsKey(k.Source.Id));
     }
 
@@ -783,7 +823,11 @@ internal sealed partial class SiteLogic
             return true;
         }
 
-        if (Store.Spaces.Values.Where(Serves).Any(s => SemanticallyActive(rows, projections, row.Source, s.Space) == row.Generation))
+        // G-6 (decision 73): at a site never told what it serves (it holds no role for any space, a retired one included), every space counts for keeping: the generation of
+        // a current source that would be semantically active in a space, were the site serving it, keeps its chunks as an active one does, so the vectors its seed carried
+        // keep the chunks they sit on until the role is given. Selection is not changed: nothing is semantically active at such a site.
+        var spaces = Store.Spaces.Count == 0 ? rows.EmbeddingSpaces.Values.Select(s => s.Space) : Store.Spaces.Values.Where(Serves).Select(s => s.Space);
+        if (spaces.Any(space => SemanticallyActive(rows, projections, row.Source, space) == row.Generation))
         {
             return true;
         }
@@ -802,6 +846,27 @@ internal sealed partial class SiteLogic
         projections.Sources.TryGetValue(source.Id, out var view) && view.EmbeddableIn.Contains(space)
             ? RankedGenerations(rows, source).Reverse().FirstOrDefault(g => FullyEmbedded(g.Generation.Id, space))?.Generation
             : null;
+
+    /// <summary>
+    /// G-5 (decision 77, M67): whether this site may compute vectors of a source in a space, which is narrower than the source being embeddable there: "a site sends a
+    /// source's text only to the exact profile it runs for the space, and only if the project's policy allows that profile". The profile it runs for the space is not
+    /// retired, and for a restricted project it has a verified identity and an entry of the project's policy allows it. The source's being embeddable through another
+    /// site's profile of the space lets this site hold vectors of it, not compute them.
+    /// </summary>
+    private bool MayCompute(RegisterState rows, ProjectionState projections, EntityRef source, EntityRef space)
+    {
+        if (!Store.Spaces.TryGetValue(space.Id, out var at) || !projections.Sources.TryGetValue(source.Id, out var view))
+        {
+            return false;
+        }
+
+        var profile = at.Profile;
+        var project = rows.Pages.TryGetValue(view.Root.Id, out var page) ? page.ProjectId.Value
+            : rows.Documents.TryGetValue(view.Root.Id, out var document) ? document.ProjectId.Value : default;
+        return rows.ModelProfiles.TryGetValue(profile.Id, out var runs) && !runs.IsRetired.Value
+            && (!(rows.ProjectModelPolicies.TryGetValue(project.Id, out var policy) && policy.IsRestricted.Value)
+                || (runs.IdentityVerified.Value && rows.Relations.TryGetValue(RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(project), Payload.Ref(profile)), out var entry) && entry.Flag is { Value: true }));
+    }
 
     /// <summary>G-5, G-7: embeddable sources in spaces served here that lack vectors, whose chunks are held.</summary>
     private HashSet<SourceInSpace> LackingNow(RegisterState rows, ProjectionState projections)
@@ -823,7 +888,10 @@ internal sealed partial class SiteLogic
 
     // ---- Jobs: collection (G-6) and the reconciler (G-5, G-7) ------------------------------------------------------------
 
-    /// <summary>G-6, K-2: removes the chunks of generations neither active nor cited that have been so for the minimum age on both clocks.</summary>
+    /// <summary>
+    /// G-6, K-2: removes the chunks of generations neither active nor cited that have been so for the minimum age on both clocks. A generation whose output is empty is never
+    /// collected (decision 70): it is not named, and its empty chunk set stays held as it was.
+    /// </summary>
     public JobReport CollectChunks()
     {
         var rows = Rows();
@@ -844,7 +912,8 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            if (Now - since.Wall >= age && RunTime - since.Run >= age)
+            // G-6 (decision 70, M36): a generation whose output is empty is never collected: it has no chunk to remove, and the site goes on holding its empty chunk set.
+            if (Now - since.Wall >= age && RunTime - since.Run >= age && GenerationOutput.HasChunks(Store.Chunks[generation].Hash))
             {
                 RemoveChunks(generation);
                 // G-6, decision 55: the vectors on the chunks go with them, each recorded as a removal of derived rows: a vector without its chunk can select nothing.
@@ -853,8 +922,7 @@ internal sealed partial class SiteLogic
                     RemoveVector(key);
                 }
 
-                Store.Inactive.Remove(generation);
-                collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation));
+                collected.Add(new EntityRef(EntityKind.DerivationGeneration, generation)); // G-6: what was noted of it stays: the time it last was active does not move.
             }
         }
 
@@ -931,35 +999,25 @@ internal sealed partial class SiteLogic
         }
 
         var lacking = LackingNow(rows, projections);
-        foreach (var key in Store.Lacking.Keys.Where(k => !lacking.Contains(k)).ToList())
-        {
-            Store.Lacking.Remove(key);
-        }
-
-        foreach (var key in lacking)
-        {
-            Store.Lacking.TryAdd(key, (Now, RunTime));
-        }
-
         Store.Due.Clear();
         foreach (var key in lacking.OrderBy(k => k))
         {
-            var since = Store.Lacking[key];
+            // G-7 (decision 78, M69): the grace period is counted once, from when the site first held the source's lexically active generation: a source that stopped
+            // being current or embeddable and is so again does not start it anew.
+            var generation = projections.Sources[key.Source.Id].LexicallyActiveGeneration!.Value;
+            var since = Store.FirstHeld.TryGetValue(generation.Id, out var firstHeld) ? firstHeld : RunTime;
             var origin = OriginSiteOf(rows, key.Source);
-            var profile = Store.Spaces[key.Space.Id].Profile;
-            var project = rows.Pages.TryGetValue(projections.Sources[key.Source.Id].Root.Id, out var page) ? page.ProjectId.Value
-                : rows.Documents.TryGetValue(projections.Sources[key.Source.Id].Root.Id, out var document) ? document.ProjectId.Value : default;
-            var mayCompute = rows.ModelProfiles.TryGetValue(profile.Id, out var runs) && !runs.IsRetired.Value
-                && (!(rows.ProjectModelPolicies.TryGetValue(project.Id, out var policy) && policy.IsRestricted.Value)
-                    || (runs.IdentityVerified.Value && rows.Relations.TryGetValue(RowIds.Relation("ProjectModelPolicyEntry", Payload.Ref(project), Payload.Ref(profile)), out var entry) && entry.Flag is { Value: true }));
-            if (!mayCompute)
+            if (!MayCompute(rows, projections, key.Source, key.Space))
             {
                 continue;
             }
 
-            var graced = RunTime - since.Run >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
+            var graced = RunTime - since >= Context.Settings.EmbeddingGracePeriod; // G-7: measured on the running-time counter, so that a wall clock that steps neither lengthens nor shortens the wait.
             var peer = origin is { } o && Store.Peers.TryGetValue(o, out var record) ? record : null;
-            var unreachable = peer is not null && RunTime - (peer.LastReachedRun ?? since.Run) >= Context.Settings.OriginUnreachableTimeout;
+            // G-7, decision 80 (M78): an origin the site has deregistered, or has never reached, has not been reached within the timeout, however lately it answered before:
+            // no exchange is bringing its vectors, and the site embeds locally at once.
+            var unreachable = peer is null || peer.Status == PeerStatus.Deregistered || peer.LastReachedRun is not { } reached
+                || RunTime - reached >= Context.Settings.OriginUnreachableTimeout;
             // G-7 (decision 52, finding 110): a site waits for an origin's vectors only while the origin's own row says it serves the space, the origin has been reached
             // within the timeout and the grace period has not run; an origin that does not serve the space has no backlog to wait for, and the site embeds locally at once.
             var originServes = origin is { } served && rows.SiteRows.TryGetValue(served, out var originRow) && originRow.ServedEmbeddingSpaces.Value.Contains(key.Space);
@@ -1011,6 +1069,20 @@ internal sealed partial class SiteLogic
             DueForLocalEmbedding = new ValueSet<SourceInSpace>(Store.Due),
             Spaces = new(Store.Spaces),
         };
+    }
+
+    /// <summary>
+    /// G-3 (decision 80, M82): a received publication joined where the site holds the generation's row with another output hash: two publications of different text
+    /// have met here, whichever wins and whether or not the other is still in the log (pruned, or folded into what a seed or a backup brought). The comparison is
+    /// against the hash the site holds for the generation, so the alert is read from what the site holds.
+    /// </summary>
+    private void NoteContest(EntityId entity, OperationKind operation, JsonObject body, RegisterState heldBefore)
+    {
+        if (operation == OperationKind.PublishGeneration && heldBefore.Generations.TryGetValue(entity, out var held)
+            && held.OutputHash != ContentHash.Parse(Payload.Str(body, "OutputHash")))
+        {
+            Store.ContestedGenerations.Add(entity);
+        }
     }
 
     /// <summary>G-3, G-8: alerts of derived data.</summary>

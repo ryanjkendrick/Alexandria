@@ -24,6 +24,65 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
     public SiteBuild Build => Store.Build ?? Context.Build;
 
+    /// <summary>
+    /// D-9 (decision 74): the site runs <paramref name="build"/> from now on. A change of build judges nothing (the contract on SetBuild): what a waiting change
+    /// is shown as waiting for, its alerts and what it does to the watermark stay as they were until it is next judged, and its form is not given by it either.
+    /// What the site does to a waiting change follows the build it runs at each purge (<see cref="Scrub"/>, <see cref="ChangeRecord.PassedPurged"/>).
+    /// P-9, K-2 (decision 76, M64): a build whose rule version is not the one the stored projections were computed under carries the re-projection step, which recomputes
+    /// and stores every projection and records the rule version they were computed under; that is a transaction the site commits. Returns whether it carried one: a
+    /// change of build that leaves that rule version as it is carries none and commits nothing.
+    /// </summary>
+    public bool SetBuild(SiteBuild build)
+    {
+        var under = Store.ProjectedUnder ?? Store.Build?.Rules.Current ?? build.Rules.Current;
+        Store.Build = build;
+        if (under == build.Rules.Current)
+        {
+            return false;
+        }
+
+        Store.ProjectedUnder = build.Rules.Current; // the model computes projections when they are read; what it stores of the step is the rule version.
+        return true;
+    }
+
+    /// <summary>
+    /// D-9 (decision 74): records the judgement that the arrival of what a waiting change waited for made of it, under the build the site runs now: where that
+    /// build cannot read it, it waits as unknown from then (<see cref="Recomputation.Counted"/>). Run at every judging of the buffer and at the end of every
+    /// transaction.
+    /// </summary>
+    public void JudgeArrived()
+    {
+        var judged = new List<ChangeRecord>();
+        Recomputation.Counted(Store.Records, Store.BaseRows, Build, judgedUnknown: judged);
+        foreach (var record in judged)
+        {
+            record.Judged(Build);
+        }
+    }
+
+    /// <summary>
+    /// D-5 (decision 75): after a judging of the buffer, records what each received change that goes on waiting for a dependency was judged to wait for. A change
+    /// this judging did not judge (one judged to wait before, of which nothing it waited for has arrived, received, since) keeps what it was judged to wait for:
+    /// a write of the site's own judges nothing in the buffer, so what the site itself created since does not release it or change what it shows.
+    /// </summary>
+    private void NoteWaitedFor()
+    {
+        var counted = Counted();
+        var joined = counted.ToHashSet();
+        var existing = Recomputation.Existing(counted, Store.BaseRows);
+        var received = Recomputation.Existing(counted.Where(r => !r.Own), Store.BaseRows);
+        foreach (var record in Store.Records.Where(r => !r.Own && r.Disposition is null && !r.Excluded && !r.Deferred && !r.Awaiting && !joined.Contains(r) && !Recomputation.IsUnknown(r, Build)))
+        {
+            if (record.WaitedFor is { } waited && !waited.Any(received.Contains))
+            {
+                continue; // not judged now: nothing it waited for has arrived.
+            }
+
+            var missing = Recomputation.MissingDependencies(record.Envelope, existing);
+            record.WaitedFor = missing.Count == 0 ? null : [.. missing];
+        }
+    }
+
     public OriginStream CurrentStream => new(Site, Store.Incarnation ?? throw new InvalidOperationException("The site has no incarnation yet."));
 
     /// <summary>K-2: the running-time counter: persisted, advances with the awake reading only while the service runs.</summary>
@@ -103,7 +162,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// D-4, D-5: an embedding set waiting under step 9 does not hold the applied watermark, however long it waits;
     /// a build older than the one that buffered it judges it again as unknown (D-9), and it holds the watermark from then.
     /// </summary>
-    public bool HoldsWatermark(ChangeRecord record) => !record.Awaiting || Recomputation.IsUnknown(record.Envelope, Build);
+    /// <remarks>
+    /// The fall comes when the older build judges the set again, in an exchange (Semantics.cs: never when a build changes), so the set is read as the build it was last judged
+    /// under reads it, as the buffer shows it.
+    /// </remarks>
+    public bool HoldsWatermark(ChangeRecord record) => !record.Awaiting || Recomputation.IsUnknown(record, Build);
 
     /// <summary>Every stream this site keeps a cursor for, and the one it writes.</summary>
     public IEnumerable<OriginStream> Streams() => Store.Cursors.Keys;
@@ -251,8 +314,10 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         // D-7 step 2: the skew check (T-4). A deferred change is stored and not applied, does not move the clock,
-        // and does not pass the received cursor's applied watermark.
-        if (BeyondSkew(change.Hlc) || EarlierDeferred(change))
+        // and does not pass the received cursor's applied watermark. T-4 (decision 75, M59): the check reads the change's own physical time and nothing
+        // of its stream; that a later change of a stream never passes while an earlier one is held is a consequence for what an origin writes, not a
+        // second check, so a change claiming a later sequence and an earlier time than one held passes it and goes on to the checks that follow.
+        if (BeyondSkew(change.Hlc))
         {
             record.Deferred = true;
             return new DeliveredChange(reference, change.Type) { Buffered = BufferReason.ClockSkew };
@@ -334,6 +399,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
     /// </summary>
     public DeliveredChange? Rejudge(ChangeRecord? subject, List<DeliveredChange> fromBuffer, HashSet<ChangeRecord>? movedOnRelease = null)
     {
+        JudgeArrived(); // D-9 (decision 74): a change whose dependencies have arrived is judged under the build the site runs now.
         var counted = Counted();
         var prefix = counted.Where(r => r.Own || r.Disposition is not null).ToList();
         var rows = Recomputation.Registers(prefix, Store.BaseRows);
@@ -374,6 +440,14 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
             if (!record.Excluded)
             {
+                NoteContest(record.Envelope.EntityId, record.Envelope.Operation, record.Body, rows);
+                if (record.Envelope.Operation == OperationKind.Purge)
+                {
+                    // The contract (RowRemoval), decision 58, decision 80 (M80): each removal is recorded as it happens. A purge released from the buffer stands, for what it
+                    // records, as a purge of a pulled batch does: a stub row an earlier purge of the same release wrote (X-6) and this one removes (X-5) was held, and left.
+                    RecordStubRowRemovals(StubRowsOf(rows), next);
+                }
+
                 prefix.Add(record);
                 rows = next;
             }
@@ -405,6 +479,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         fromBuffer.AddRange(Scrub(movedOnRelease)); // X-5: a change buffered for a purged entity leaves the buffer as a no-op.
+        NoteWaitedFor();
         if (subject is not null && result is null)
         {
             var env = subject.Envelope;
@@ -588,7 +663,11 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         };
     }
 
-    /// <summary>R-1: the same write arriving again: a register or a record of the row already holds this change's HLC.</summary>
+    /// <summary>
+    /// R-1: the same write arriving again: a register or a record of the row already holds this change's HLC. Every kind of row a change can update is named
+    /// (decision 75, M57); the rows no change updates (revisions, versions, messages, audit events, labels, conversations, chunking configurations, embedding spaces,
+    /// generations) are judged as creations, by their coordinates (D-7).
+    /// </summary>
     private static bool HoldsHlc(RegisterState rows, ChangeEnvelope change)
     {
         var hlc = change.Hlc;
@@ -610,8 +689,12 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             "ModelProfileAccess" => rows.ModelProfileAccess.TryGetValue(id, out var access) && access.IsRestricted.Hlc == hlc,
             "LocalCredential" => rows.Credentials.TryGetValue(id, out var c)
                 && (c.PasswordHash.Hlc == hlc || c.IsEnabled.Hlc == hlc || c.IsBreakGlass.Hlc == hlc || c.MustChangePassword.Hlc == hlc),
-            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" =>
+            // R-3, R-8: every relation row, the two entries of R-8 included (decision 75, M57: they were missing, and a copy of a write whose HLC their flag held was
+            // recorded as superseded).
+            "ProjectMembership" or "LocalGroupMembership" or "LabelAssignment" or "RoleAssignment" or "ProjectModelPolicyEntry" or "ModelProfileAccessEntry" =>
                 rows.Relations.TryGetValue(id, out var x) && (x.Role?.Hlc == hlc || x.Flag?.Hlc == hlc),
+            // R-1: a global setting's register, keyed by its name; its row's identifier is derived from the name (N-2). Missing before M57.
+            "Setting" => rows.Settings.Any(s => RowIds.Derived("Setting", s.Key) == id && s.Value.Hlc == hlc),
             _ => false,
         };
     }

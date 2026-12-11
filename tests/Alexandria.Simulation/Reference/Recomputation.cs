@@ -21,8 +21,10 @@ internal static class Recomputation
         build.RemovalVersions.TryGetValue(kind, out var version) ? version : new RemovalVersion(1);
 
     /// <summary>
-    /// D-9: whether a change is held back as unknown. Judgement happens at arrival and in every exchange,
-    /// under the build of that moment (T-4); a change that has joined stays joined when the build changes.
+    /// D-9: whether a change that waits is held back as unknown, as it was last judged. Judgement happens at its arrival, at the arrival of what it waits for
+    /// (<see cref="Counted"/>), at the start of every exchange and at the override of skew, each under the build the site runs then (T-4, decision 74); a change
+    /// of build judges nothing by itself, so what a waiting change is shown as waiting for, and what it does to the watermark, stay as they were until it is
+    /// next judged. A change that has joined stays joined when the build changes.
     /// </summary>
     public static bool IsUnknown(ChangeRecord record, SiteBuild current) =>
         !record.Own && record.Disposition is null && IsUnknown(record.Envelope, record.JudgedUnder ?? current);
@@ -32,7 +34,15 @@ internal static class Recomputation
     /// entity it depends on exists in the rows of the seed or is created by a change that counts.
     /// The rest wait. The result is the least fixed point, so it does not depend on arrival order.
     /// </summary>
-    public static List<ChangeRecord> Counted(IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current, bool includeScopeHits = false)
+    /// <remarks>
+    /// D-9 (decision 74): the arrival of what a waiting change waits for judges it, under the build the site runs then (<paramref name="current"/>). A received
+    /// change whose dependencies have all arrived and which that build cannot read does not count: it waits as unknown from then, and is added to
+    /// <paramref name="judgedUnknown"/> so that the site records the judgement (<see cref="SiteLogic.JudgeArrived"/>). D-5 (decision 75): a change judged to wait
+    /// (<see cref="ChangeRecord.WaitedFor"/>) is judged again only when something it waited for has arrived, received: a row the site's own write created judges
+    /// nothing, so the change goes on waiting until then or until the next exchange.
+    /// </remarks>
+    public static List<ChangeRecord> Counted(
+        IEnumerable<ChangeRecord> records, RegisterState? baseRows, SiteBuild current, bool includeScopeHits = false, List<ChangeRecord>? judgedUnknown = null)
     {
         var existing = ExistingInRows(baseRows);
         var waiting = records.Where(r => !r.Excluded && !r.Deferred && !r.Awaiting && !IsUnknown(r, current)).OrderBy(r => r.Arrival).ToList();
@@ -42,6 +52,11 @@ internal static class Recomputation
         var purged = PurgedEntities(waiting.Where(r => r.Envelope.Operation == OperationKind.Purge), baseRows);
         existing.UnionWith(purged);
         var remaining = waiting.Where(r => includeScopeHits || r.Envelope.Operation == OperationKind.Purge || !r.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToList();
+
+        // D-5 (decision 75): what has arrived, received, as against what the site's own writes made. A change judged to wait goes on waiting until something it
+        // waited for arrives this way; a row the site itself created judges nothing.
+        var received = ExistingInRows(baseRows);
+        received.UnionWith(PurgedEntities(waiting.Where(r => !r.Own && r.Envelope.Operation == OperationKind.Purge), baseRows));
         var counted = new List<ChangeRecord>();
         bool progress;
         do
@@ -50,10 +65,22 @@ internal static class Recomputation
             for (var i = 0; i < remaining.Count; i++)
             {
                 var change = remaining[i];
-                if (MissingDependencies(change.Envelope, existing).Count == 0)
+                if (MissingDependencies(change.Envelope, existing).Count == 0 && (change.WaitedFor is not { } waitedFor || waitedFor.Any(received.Contains)))
                 {
+                    if (!change.Own && change.Disposition is null && IsUnknown(change.Envelope, current))
+                    {
+                        judgedUnknown?.Add(change); // D-9 (decision 74): judged at the arrival of what it waited for, under a build that cannot read it.
+                        remaining.RemoveAt(i--);
+                        continue;
+                    }
+
                     counted.Add(change);
                     existing.UnionWith(Creates(change.Envelope));
+                    if (!change.Own)
+                    {
+                        received.UnionWith(Creates(change.Envelope));
+                    }
+
                     remaining.RemoveAt(i--);
                     progress = true;
                 }
@@ -61,6 +88,23 @@ internal static class Recomputation
         }
         while (progress);
         return counted;
+    }
+
+    /// <summary>
+    /// D-1, D-2: the entities that exist for <paramref name="counted"/>: the rows a seed delivered, the purged entities and every row a change of
+    /// <paramref name="counted"/> created, as <see cref="Counted"/> reckons them.
+    /// </summary>
+    public static HashSet<EntityRef> Existing(IEnumerable<ChangeRecord> counted, RegisterState? baseRows)
+    {
+        var list = counted.ToList();
+        var existing = ExistingInRows(baseRows);
+        existing.UnionWith(PurgedEntities(list.Where(r => r.Envelope.Operation == OperationKind.Purge), baseRows));
+        foreach (var record in list)
+        {
+            existing.UnionWith(Creates(record.Envelope));
+        }
+
+        return existing;
     }
 
     /// <summary>X-1: the entities in the purge set: the purges that count, and the rows a seed delivered.</summary>
@@ -246,6 +290,8 @@ internal static class Recomputation
         var auditEvents = Copy<AuditEventView>(baseRows?.AuditEvents);
         var sites = new SiteRows(baseRows);
         var originHlc = new Dictionary<EntityRef, Hlc>();
+        var provisional = new HashSet<EntityRef>(); // N-3: relation and policy rows a later write placed before any creation of them was joined (JoinRelation, M60).
+        var earlyPrincipals = new Dictionary<EntityId, (Register<string> DisplayName, Register<bool> IsDisabled)>(); // the same for a directory principal (M63).
         var settings = baseRows is null ? [] : new Dictionary<string, Register<string>>(baseRows.Settings);
         var configurations = Copy<ChunkingConfigurationView>(baseRows?.ChunkingConfigurations);
         var spaces = Copy<EmbeddingSpaceView>(baseRows?.EmbeddingSpaces);
@@ -420,7 +466,7 @@ internal static class Recomputation
                 case ("LocalGroupMembership", "SetMember"):
                 case ("LabelAssignment", "SetMember"):
                 case ("RoleAssignment", "SetMember"):
-                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc);
+                    relations[id] = JoinRelation(relations.GetValueOrDefault(id), change, body, originHlc, provisional);
                     break;
                 case ("Principal", "Create"):
                     var created = new PrincipalView(
@@ -430,14 +476,33 @@ internal static class Recomputation
                         new(Payload.Str(body, "DisplayName"), hlc),
                         new(false, hlc));
                     var hadPrincipal = principals.TryGetValue(id, out var oldPrincipal);
-                    principals[id] = hadPrincipal
-                        ? oldPrincipal! with
+                    if (!hadPrincipal && earlyPrincipals.Remove(id, out var early))
+                    {
+                        // D-7, N-3 (M63): the registers updates joined before any creation of the row wrote; the creation takes the coordinates whatever its site.
+                        principals[id] = created with
                         {
-                            Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
-                            DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
+                            DisplayName = Put(early.DisplayName, created.DisplayName.Value, hlc),
+                            IsDisabled = Put(early.IsDisabled, false, hlc),
+                        };
+                    }
+                    else if (hadPrincipal)
+                    {
+                        // N-2 (decision 79, M75): of two creations of one directory principal, a field that is a register merges as a register (R-1), and every other
+                        // field, its kind, follows the creation from the lowest site id, whose coordinates the row keeps (N-3), whatever order the creations join in.
+                        var origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc);
+                        principals[id] = oldPrincipal with
+                        {
+                            Origin = origin,
+                            Kind = origin == change.Coordinates ? created.Kind : oldPrincipal.Kind,
+                            DisplayName = Put(oldPrincipal.DisplayName, created.DisplayName.Value, hlc),
                             IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
-                        }
-                        : created;
+                        };
+                    }
+                    else
+                    {
+                        principals[id] = created;
+                    }
+
                     if (!hadPrincipal)
                     {
                         originHlc[change.Entity] = hlc;
@@ -445,13 +510,39 @@ internal static class Recomputation
 
                     break;
                 case ("Principal", "Update"):
-                    var principal = principals[id];
-                    principals[id] = principal with
                     {
-                        DisplayName = Payload.Has(body, "DisplayName") ? Put(principal.DisplayName, Payload.Str(body, "DisplayName"), hlc) : principal.DisplayName,
-                        IsDisabled = Payload.Has(body, "IsDisabled") ? Put(principal.IsDisabled, Payload.Flag(body, "IsDisabled"), hlc) : principal.IsDisabled,
-                    };
-                    break;
+                        // D-7, N-3 (decision 75, M63): changes are joined in HLC order, so an update can be joined before the creation it follows where that creation
+                        // has the higher HLC: the site's own creation of a directory principal (a derived identifier, N-2) that a received update waited for. Its
+                        // registers are held aside until a creation of the row is joined, which writes its own at its HLC (R-1); no row shows without a creation.
+                        var hasRow = principals.TryGetValue(id, out var principal);
+                        Register<string> displayName;
+                        Register<bool> isDisabled;
+                        if (hasRow)
+                        {
+                            (displayName, isDisabled) = (principal!.DisplayName, principal.IsDisabled);
+                        }
+                        else if (!earlyPrincipals.TryGetValue(id, out var waitingRegisters))
+                        {
+                            (displayName, isDisabled) = (new Register<string>(string.Empty, default), new Register<bool>(false, default));
+                        }
+                        else
+                        {
+                            (displayName, isDisabled) = waitingRegisters;
+                        }
+
+                        displayName = Payload.Has(body, "DisplayName") ? Put(displayName, Payload.Str(body, "DisplayName"), hlc) : displayName;
+                        isDisabled = Payload.Has(body, "IsDisabled") ? Put(isDisabled, Payload.Flag(body, "IsDisabled"), hlc) : isDisabled;
+                        if (hasRow)
+                        {
+                            principals[id] = principal! with { DisplayName = displayName, IsDisabled = isDisabled };
+                        }
+                        else
+                        {
+                            earlyPrincipals[id] = (displayName, isDisabled);
+                        }
+
+                        break;
+                    }
                 case ("LocalCredential", "Create"):
                 case ("LocalCredential", "Update"):
                     // R-2, N-2: one row per principal, however many sites created it; each field its own register.
@@ -598,13 +689,27 @@ internal static class Recomputation
                         // R-1, N-2: every register of a new row is stamped by the write that creates it, written or not.
                         var isNew = !policies.TryGetValue(id, out var heldPolicy);
                         var policy = isNew ? new ProjectModelPolicyView(Payload.Reference(body, "Project"), new(false, default), new(null, default)) { Origin = change.Coordinates } : heldPolicy!;
-                        if (isNew)
+                        if (isNew && change.Operation == OperationKind.Create)
                         {
                             originHlc[change.Entity] = hlc;
                         }
+                        else if (isNew)
+                        {
+                            // D-7, N-3 (M60): an update joined before the creation it follows (HLC order: the site's own creation of a row a received update
+                            // waited for) holds the row's place until a creation is joined, which takes the coordinates whatever its site, as for a relation row.
+                            provisional.Add(change.Entity);
+                        }
                         else if (change.Operation == OperationKind.Create)
                         {
-                            policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
+                            if (provisional.Remove(change.Entity))
+                            {
+                                policy = policy with { Origin = change.Coordinates };
+                                originHlc[change.Entity] = hlc;
+                            }
+                            else
+                            {
+                                policy = policy with { Origin = Contest(originHlc, change.Entity, policy.Origin, change.Coordinates, hlc) }; // N-3: the lowest site identifier wins the coordinates.
+                            }
                         }
 
                         policies[id] = policy with
@@ -847,7 +952,7 @@ internal static class Recomputation
             : [];
 
     /// <summary>R-3, N-2, R-8: one row per relation; its register holds the value with the highest HLC; its coordinates are the lowest site's creation.</summary>
-    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<EntityRef, Hlc> originHlc)
+    private static RelationView JoinRelation(RelationView? held, ChangeEnvelope change, JsonObject body, Dictionary<EntityRef, Hlc> originHlc, HashSet<EntityRef> provisional)
     {
         var hlc = change.Hlc;
         var creates = Payload.Flag(body, "Created");
@@ -858,14 +963,33 @@ internal static class Recomputation
             Role = Payload.Has(body, "Role") ? new Register<ProjectRole>(ProjectRole.None, default) : null,
             Flag = Payload.Has(body, "Flag") ? new Register<bool>(false, default) : null,
         };
+
+        // D-7, N-3 (decision 75, found with M58): only a creation sets or contests the row's coordinates. Changes are joined in HLC order, so a later write can be
+        // joined before the creation it follows where that creation has the higher HLC (the site's own creation of a row a received update waited for); its
+        // coordinates hold the row's place only until a creation is joined, which takes them whatever its site.
         if (held is not null && creates)
         {
-            view = view with { Origin = Contest(originHlc, change.Entity, view.Origin, change.Coordinates, hlc) };
+            if (provisional.Remove(change.Entity))
+            {
+                view = view with { Origin = change.Coordinates };
+                originHlc[change.Entity] = hlc;
+            }
+            else
+            {
+                view = view with { Origin = Contest(originHlc, change.Entity, view.Origin, change.Coordinates, hlc) };
+            }
         }
 
         if (held is null)
         {
-            originHlc[change.Entity] = hlc;
+            if (creates)
+            {
+                originHlc[change.Entity] = hlc;
+            }
+            else
+            {
+                provisional.Add(change.Entity);
+            }
         }
 
         if (Payload.Has(body, "Role"))

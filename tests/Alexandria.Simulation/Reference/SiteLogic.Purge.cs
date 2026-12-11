@@ -44,21 +44,23 @@ internal sealed partial class SiteLogic
     /// the change that created it where the log holds one, and when this site stored it, in running time (a seeded site: the import).
     /// </summary>
     /// <summary>The stub rows of purged revisions this site holds now, with the entity each belongs to.</summary>
-    public Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> HeldStubRows() =>
-        Rows().Revisions.Where(e => e.Value.IsStub).ToDictionary(e => e.Key, e => (e.Value.Revision, e.Value.Owner));
+    public Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> HeldStubRows() => StubRowsOf(Rows());
+
+    private static Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> StubRowsOf(RegisterState rows) =>
+        rows.Revisions.Where(e => e.Value.IsStub).ToDictionary(e => e.Key, e => (e.Value.Revision, e.Value.Owner));
 
     /// <summary>
     /// X-6, X-5, K-3 (decision 55, finding 124): a stub row held before a transaction and gone after it, because the purge of the entity it belongs to applied, is a removal recorded under that
     /// purge. The record of removals names rows the instance held: a purge that removed the row at the exporter before a seed was taken never reaches the seeded site, which records none.
     /// </summary>
-    public void RecordStubRowRemovals(Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> before)
+    public void RecordStubRowRemovals(Dictionary<EntityId, (EntityRef Revision, EntityRef Owner)> before, RegisterState? rowsAfter = null)
     {
         if (before.Count == 0)
         {
             return;
         }
 
-        var after = Rows();
+        var after = rowsAfter ?? Rows();
         foreach (var (id, held) in before.OrderBy(e => e.Key))
         {
             if (!after.Revisions.ContainsKey(id) && after.PurgeSet.ContainsKey(held.Owner.Id))
@@ -256,12 +258,15 @@ internal sealed partial class SiteLogic
 
         var purged = set.Values.Select(p => p.Entity).ToHashSet();
         var expunged = set.Values.Where(p => p.Expunged).Select(p => p.Entity).ToHashSet();
-        // K-3: before a change is replaced by its stub, the rows it made and the purge removes are recorded, with their cause.
+        // K-3: before a change is replaced by its stub, the rows it made and the purge removes are recorded, with their cause. X-5, the contract on Removals (round
+        // eighteen, M66): "A record of removals names rows the instance held." Only a change that joined made a row: one that only ever waited in the buffer made none,
+        // stub or whole, though the purge, satisfying what it waited for (D-2), would let it count here; its stub is the change's payload in the log, not a row.
         if (Store.Records.Any(r => r.Envelope.Operation != OperationKind.Purge && !r.Envelope.IsStub && r.Envelope.PurgeScope.Entities.Any(purged.Contains)))
         {
             var removals = new List<RowRemoval>();
             var gone = new List<RemovedRow>();
-            Recomputation.Registers(Recomputation.Counted(Store.Records, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
+            var joined = Store.Records.Where(r => r.Own || r.Disposition is not null || r.Envelope.Operation == OperationKind.Purge);
+            Recomputation.Registers(Recomputation.Counted(joined, Store.BaseRows, Build, includeScopeHits: true), Store.BaseRows, removals, gone);
             Store.RemovalLog.AddRange(removals.Where(r => !Store.RemovalLog.Contains(r)));
             Remember(gone);
         }
@@ -290,44 +295,59 @@ internal sealed partial class SiteLogic
                 continue;
             }
 
-            // D-9: a change that waits as unknown keeps the form it arrived in; it is given its form when a build that reads it judges it again.
-            if (change.EntityType == EntityKind.Message && change.Payload is not null && !Recomputation.IsUnknown(record, Build))
+            if (change.EntityType != EntityKind.Message || change.Payload is null)
             {
-                var body = record.Body;
+                continue;
+            }
 
-                var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
-                var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
-                var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
-                var redact = sources.Concat(cited).Any(expunged.Contains) || redactedMessages.Contains(change.EntityId);
-                var blank = cited.Any(purged.Contains);
-                if (redact && record.Form != StoredForm.Redacted)
+            // D-9, X-7 (decision 74): a purge acts on a waiting change in the purge's own transaction, under the build the site runs then. While that build cannot
+            // read the change, the purge passes it by: it neither redacts it nor blanks its quoted text, and it is not made up for by a change of build nor by a
+            // later purge of another entity; the change gets the form of the whole purge set only when a build that reads it next judges it (ChangeRecord.Judged).
+            // A build that reads it gives it the form of the purges that have not passed it by, whatever build last judged it.
+            var waits = !record.Own && record.Disposition is null;
+            if (waits && Recomputation.IsUnknown(change, Build))
+            {
+                record.PassedPurged = record.PassedPurged.Union(purged);
+                record.PassedExpunged = record.PassedExpunged.Union(expunged);
+                continue;
+            }
+
+            var acting = waits ? purged.Except(record.PassedPurged).ToHashSet() : purged;
+            var actingExpunged = waits ? expunged.Except(record.PassedExpunged).ToHashSet() : expunged;
+            var body = record.Body;
+
+            var sources = Payload.References(body, "PromptSources").Concat(Payload.References(body, "PromptRoots")).ToList();
+            var citations = (body["Citations"] as JsonArray)?.OfType<JsonObject>().ToList() ?? [];
+            var cited = citations.SelectMany(c => new[] { Payload.Reference(c, "Source"), Payload.Reference(c, "Root") }).ToList();
+            var redact = sources.Concat(cited).Any(actingExpunged.Contains) || redactedMessages.Contains(change.EntityId);
+            var blank = cited.Any(acting.Contains);
+            if (redact && record.Form != StoredForm.Redacted)
+            {
+                var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                copy.Remove("Content");
+                copy["Redacted"] = true;
+                foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
                 {
-                    var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
-                    copy.Remove("Content");
-                    copy["Redacted"] = true;
-                    foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
+                    citation["QuotedText"] = string.Empty;
+                }
+
+                record.Envelope = WithPayload(change, copy.ToJsonString());
+                record.Form = StoredForm.Redacted;
+            }
+            else if (!redact && blank && record.Form == StoredForm.Whole)
+            {
+                var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
+                copy["Blanked"] = true;
+                foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
+                {
+                    if (acting.Contains(Payload.Reference(citation, "Source")) || acting.Contains(Payload.Reference(citation, "Root")))
                     {
                         citation["QuotedText"] = string.Empty;
                     }
-
-                    record.Envelope = WithPayload(change, copy.ToJsonString());
-                    record.Form = StoredForm.Redacted;
                 }
-                else if (!redact && blank && record.Form == StoredForm.Whole)
-                {
-                    var copy = (JsonObject)JsonNode.Parse(change.Payload)!;
-                    copy["Blanked"] = true;
-                    foreach (var citation in copy["Citations"]?.AsArray().OfType<JsonObject>() ?? [])
-                    {
-                        if (purged.Contains(Payload.Reference(citation, "Source")) || purged.Contains(Payload.Reference(citation, "Root")))
-                        {
-                            citation["QuotedText"] = string.Empty;
-                        }
-                    }
 
-                    record.Envelope = WithPayload(change, copy.ToJsonString());
-                    record.Form = StoredForm.QuotedTextBlanked;
-                }
+                record.Envelope = WithPayload(change, copy.ToJsonString());
+                record.Form = StoredForm.QuotedTextBlanked;
             }
         }
 
@@ -404,12 +424,9 @@ internal sealed partial class SiteLogic
             }
         }
 
-        if (Store.RemovedRows.TryGetValue(entity.Id, out var gone))
-        {
-            return (gone.Owner, null);
-        }
-
-        return set.ContainsKey(entity.Id) ? (entity, null) : null;
+        // X-6 (decision 78, M70): the purge row of an attachment does not name its page, as a revision's names what it belonged to, so a site that holds of an
+        // attachment only its purge row, as one seeded after the purge, cannot name what another purge of it carries: it is as of something it never held.
+        return Store.RemovedRows.TryGetValue(entity.Id, out var gone) ? (gone.Owner, null) : null;
     }
 
     // ---- Writing a purge --------------------------------------------------------------------------------------------
@@ -462,13 +479,26 @@ internal sealed partial class SiteLogic
                 return new WriteOutcome<ExpungeResult>(default, readOnly, ValueList<ChangeRef>.Empty);
             }
 
+            // X-7, X-8 (decision 73): an expunge carries a reason, and one that is empty or blank is none: the expunge, or the request for a principal's conversations,
+            // is refused as invalid at its check and keeps nothing. So is a request whose period ends before it begins.
+            if (string.IsNullOrWhiteSpace(write.Reason)
+                || (write.Target is ExpungeTarget.ConversationsOf { ActiveFrom: { } begins, ActiveTo: { } ends } && ends < begins))
+            {
+                return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
+            }
+
             var rows = Rows();
             var set = Recomputation.PurgeSet(Counted().Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
             if (write.Target is ExpungeTarget.Entities entities)
             {
-                bool Known(EntityRef e) => Purgeable(e) && (set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e)
-                    || ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) && HeldFacts(e, rows, set) is not null)); // X-6: a row gone with its page is still known by what the site recorded.
-                if (entities.Targets.Any(t => !Known(t)))
+                // X-6: a row gone with its page is still known by what the site recorded. A revision, version or attachment is known only where the site can name what
+                // its purge carries (X-7, decision 78, M70): its purge row alone is not enough for an attachment, whose row does not name its page.
+                bool Known(EntityRef e) => Purgeable(e)
+                    && ((e.Kind.IsRevisionKind || e.Kind == EntityKind.Attachment) ? HeldFacts(e, rows, set) is not null : set.ContainsKey(e.Id) || Recomputation.ExistingInRows(rows).Contains(e));
+
+                // X-7 (decision 74): an expunge that names no entity has nothing to purge, and its audit event would record an expunge that was none: it is refused as
+                // invalid at its check and keeps nothing.
+                if (entities.Targets.Count == 0 || entities.Targets.Any(t => !Known(t)))
                 {
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty);
                 }
@@ -487,22 +517,28 @@ internal sealed partial class SiteLogic
                     return new WriteOutcome<ExpungeResult>(default, new Refusal(RefusalKind.Invalid), ValueList<ChangeRef>.Empty); // D-1: it names an entity the site does not hold.
                 }
 
-                var times = ConversationTimes(Counted(), rows);
-                state.Targets = new Queue<EntityRef>(rows.Conversations.Values
-                    .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
-                    .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
-                    .Select(c => c.Conversation));
+                state.Targets = ConversationsToPurge(of, rows);
             }
 
             state.Started = true;
         }
-        else if (state.Stopped is null && state.Targets.Count > 0 && ReadOnlyRefusal() is { } stopped)
+        else
         {
-            // X-7: the site began to refuse writes meanwhile: the purges that committed are kept and the rest are not issued.
-            state.Stopped = stopped;
-            state.StoppedHere = true;
-            state.Targets.Clear();
-            return null;
+            if (write.Target is ExpungeTarget.ConversationsOf again && state.Stopped is null)
+            {
+                // X-8 (decision 73): the request looks again after each purge, until it finds none, so that a conversation created at the issuing site while its purges
+                // ran is purged with the rest. Only what it still did not find is left for its audit event's flag.
+                state.Targets = ConversationsToPurge(again, Rows());
+            }
+
+            if (state.Stopped is null && state.Targets.Count > 0 && ReadOnlyRefusal() is { } stopped)
+            {
+                // X-7: the site began to refuse writes meanwhile: the purges that committed are kept and the rest are not issued.
+                state.Stopped = stopped;
+                state.StoppedHere = true;
+                state.Targets.Clear();
+                return null;
+            }
         }
 
         var current = Rows();
@@ -601,6 +637,19 @@ internal sealed partial class SiteLogic
     }
 
     // ---- Conversations (X-8) -----------------------------------------------------------------------------------------
+
+    /// <summary>
+    /// X-8, X-4: the conversations of a request's principal the site holds now and that fall within its limits, in the order the request purges them: by their CreatedHlc,
+    /// then by identifier. Read again before each purge (decision 73).
+    /// </summary>
+    private Queue<EntityRef> ConversationsToPurge(ExpungeTarget.ConversationsOf of, RegisterState rows)
+    {
+        var times = ConversationTimes(Counted(), rows);
+        return new Queue<EntityRef>(rows.Conversations.Values
+            .Where(c => c.Owner == of.Principal && WithinLimits(c, of.Kind, of.ActiveFrom, of.ActiveTo, times))
+            .OrderBy(c => c.CreatedHlc).ThenBy(c => c.Conversation.Id, IdentifierOrder.Entities)
+            .Select(c => c.Conversation));
+    }
 
     private WriteOutcome<Done> DeleteConversation(DeleteConversation write)
     {
@@ -763,13 +812,34 @@ internal sealed partial class SiteLogic
             }
         }
 
+        ScanChunks(store.Chunks, marker, found);
         return new TextOccurrences(new ValueList<TextOccurrence>(found));
     }
 
-    public static TextOccurrences FindText(RegisterState rows, string marker)
+    /// <summary>
+    /// The contract (FindText; decision 73, M53): the chunk rows a site holds are a place text is stored, named by the data model's table and column, <c>Chunk.Text</c>, each
+    /// with the chunk's row.
+    /// </summary>
+    private static void ScanChunks(IEnumerable<KeyValuePair<EntityId, HeldChunks>> chunks, string marker, List<TextOccurrence> found)
+    {
+        foreach (var (generation, held) in chunks.OrderBy(c => c.Key))
+        {
+            for (var ordinal = 0; ordinal < held.Texts.Count; ordinal++)
+            {
+                if (held.Texts[ordinal].Contains(marker, StringComparison.Ordinal))
+                {
+                    found.Add(new TextOccurrence("Chunk.Text") { Row = new EntityRef(EntityKind.Chunk, ChunkId(generation, ordinal)) });
+                }
+            }
+        }
+    }
+
+    /// <summary>A seed export: the rows it carries, and the chunk sets it carries (G-6), which are a place text is stored as at a site.</summary>
+    public static TextOccurrences FindText(SeedPayload seed, string marker)
     {
         var found = new List<TextOccurrence>();
-        Scan(rows, "Seed", marker, found);
+        Scan(seed.Rows, "Seed", marker, found);
+        ScanChunks(seed.Chunks, marker, found);
         return new TextOccurrences(new ValueList<TextOccurrence>(found));
     }
 

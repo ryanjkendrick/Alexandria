@@ -115,6 +115,7 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// X-3, X-4: one step of the retention job: the next purge, in a transaction of its own with its audit event.
+    /// Deleted pages come first, then deleted documents, then deleted projects, each kind by identifier (decision 78).
     /// A project is purged only once it holds nothing more: first one purge per page and document it holds.
     /// Content whose project is purged is never purged by retention (X-2). Returns the report when nothing more
     /// qualifies.
@@ -132,28 +133,27 @@ internal sealed partial class SiteLogic
         var set = Recomputation.PurgeSet(counted.Where(r => r.Envelope.Operation == OperationKind.Purge), Store.BaseRows);
         var buffered = Buffered();
 
+        // X-3 (decision 78, M72): a run issues its purges in a fixed order, deleted pages, then deleted documents, then deleted projects, each kind in ascending order of
+        // identifier, and a project as X-4 says, its pages and documents before itself. The step is taken again after each purge, so the order is over what is due then.
         EntityRef? next = null;
-        foreach (var project in rows.Projects.Values.OrderBy(p => p.Origin))
+        foreach (var page in rows.Pages.Values.OrderBy(p => p.Page.Id, IdentifierOrder.Entities))
         {
-            var state0 = projections.Projects[project.Project.Id];
-            if (state0.IsDeleted && !state0.HasUnseenContent && RetentionMayPurge(project.Project, null, project.Deletes, project.RestoreHlc, buffered))
+            var content = projections.Content[page.Page.Id];
+            if (content.IsDeleted && !content.IsOrphaned && RetentionMayPurge(page.Page, page.Deletes, null, page.RestoreHlc, buffered))
             {
-                var held = rows.Pages.Values.Where(p => p.ProjectId.Value == project.Project).OrderBy(p => p.Page.Id, IdentifierOrder.Entities).Select(p => p.Page)
-                    .Concat(rows.Documents.Values.Where(d => d.ProjectId.Value == project.Project).OrderBy(d => d.Document.Id, IdentifierOrder.Entities).Select(d => d.Document))
-                    .FirstOrDefault();
-                next = held.Kind.Name is null ? project.Project : held;
+                next = page.Page;
                 break;
             }
         }
 
         if (next is null)
         {
-            foreach (var page in rows.Pages.Values.OrderBy(p => p.Origin))
+            foreach (var document in rows.Documents.Values.OrderBy(d => d.Document.Id, IdentifierOrder.Entities))
             {
-                var content = projections.Content[page.Page.Id];
-                if (content.IsDeleted && !content.IsOrphaned && RetentionMayPurge(page.Page, page.Deletes, null, page.RestoreHlc, buffered))
+                var content = projections.Content[document.Document.Id];
+                if (content.IsDeleted && !content.IsOrphaned && RetentionMayPurge(document.Document, document.Deletes, null, document.RestoreHlc, buffered))
                 {
-                    next = page.Page;
+                    next = document.Document;
                     break;
                 }
             }
@@ -161,12 +161,15 @@ internal sealed partial class SiteLogic
 
         if (next is null)
         {
-            foreach (var document in rows.Documents.Values.OrderBy(d => d.Origin))
+            foreach (var project in rows.Projects.Values.OrderBy(p => p.Project.Id, IdentifierOrder.Entities))
             {
-                var content = projections.Content[document.Document.Id];
-                if (content.IsDeleted && !content.IsOrphaned && RetentionMayPurge(document.Document, document.Deletes, null, document.RestoreHlc, buffered))
+                var state0 = projections.Projects[project.Project.Id];
+                if (state0.IsDeleted && !state0.HasUnseenContent && RetentionMayPurge(project.Project, null, project.Deletes, project.RestoreHlc, buffered))
                 {
-                    next = document.Document;
+                    var held = rows.Pages.Values.Where(p => p.ProjectId.Value == project.Project).OrderBy(p => p.Page.Id, IdentifierOrder.Entities).Select(p => p.Page)
+                        .Concat(rows.Documents.Values.Where(d => d.ProjectId.Value == project.Project).OrderBy(d => d.Document.Id, IdentifierOrder.Entities).Select(d => d.Document))
+                        .FirstOrDefault();
+                    next = held.Kind.Name is null ? project.Project : held;
                     break;
                 }
             }

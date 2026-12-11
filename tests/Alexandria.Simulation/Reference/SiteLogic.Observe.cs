@@ -95,6 +95,16 @@ internal sealed partial class SiteLogic
 
             if (isPurge)
             {
+                // The contract (Pull.StopAfterApplying, decision 79, M74): where the batch holds fewer changes than the count, the stop falls after all of them, before the
+                // transaction that applied the last of them commits, a purge's own transaction included. A purge with nothing of the fetch after it in the batch is that last.
+                if (fetch.StopAfterApplying is not null && !changes.Skip(progress.Position).Select(c => Wire.ReadChange(c!)).Any(c => c.Coordinates.Stream == fetch.Stream && c.Coordinates.Sequence <= fetch.Through))
+                {
+                    progress.Position = changes.Count;
+                    progress.Done = true;
+                    progress.Stopped = true;
+                    return new BatchOutcome(ExchangeResult.PullerStopped, ValueList<DeliveredChange>.Empty);
+                }
+
                 // X-4: the purge is committed alone.
                 return Committed();
             }
@@ -124,10 +134,19 @@ internal sealed partial class SiteLogic
     {
         const long Beyond = 1_000_000_000;
 
-        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose.
-        var coordinates = forgery is Forgery.ReusedCoordinates
-            ? original.Coordinates
-            : original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + Beyond + ++Store.Forgeries) };
+        // Every forgery has coordinates of its own, unless its kind reuses coordinates on purpose (the contract on Forgery). The sequence is drawn from a count of the
+        // forgeries this instance was ever given, beyond any sequence an origin reaches, and not from the original's sequence, so that forgeries of two changes of one
+        // stream never meet. The count is part of the store, so an instance restored from a backup goes on from the count its backup holds; a sequence the log already
+        // holds in that stream is passed over all the same.
+        var coordinates = original.Coordinates;
+        if (forgery is not Forgery.ReusedCoordinates)
+        {
+            do
+            {
+                coordinates = original.Coordinates with { Sequence = new Sequence(Beyond + ++Store.Forgeries) };
+            }
+            while (Store.Records.Any(r => r.Envelope.Coordinates == coordinates));
+        }
         // A second write is an update of a row that has one, a stub included (decision 55, finding 127: it forges an operation that is not a creation); a kind with no update stays what it was.
         var operation = forgery is Forgery.SecondWrite && s_hasUpdate.Contains(original.EntityType.Name) && original.Operation != OperationKind.Purge ? OperationKind.Update : original.Operation;
         var sameOperation = operation == original.Operation;
@@ -194,7 +213,9 @@ internal sealed partial class SiteLogic
         var waiting = buffered.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
         var stubs = Store.Records.Where(r => !r.Own && r.Disposition is { Kind: DispositionKind.NoOpStub }).ToList();
         var accounted = stubs.Where(s => s.Envelope.PurgeScope.Entities.Any(purged.Contains)).ToHashSet();
-        var unknownPurges = waiting; // D-10: a purge that waits as unknown or deferred for skew.
+        // D-10 (decision 73): a change waiting for an entity named by a purge buffered as unknown is reported in a report of its own, beside that purge; one waiting for an
+        // entity named by a purge deferred for skew joins that purge's report of skew (ClockAlerts, WaitingNaming) and no other report is made.
+        var unknownPurges = waiting.Where(p => !p.Deferred).ToList();
         bool Names(ChangeRecord purge, ChangeRecord other) => other.Envelope.PurgeScope.Entities.Contains(purge.Envelope.Entity);
 
         var expunged = ExpungedNow();
@@ -241,9 +262,7 @@ internal sealed partial class SiteLogic
 
         // A change waiting for an entity named by a purge buffered as unknown is reported with that purge, not as lost history.
         var existing = Recomputation.ExistingInRows(Rows());
-        var waiters = buffered.Where(r => !r.Deferred && r.Envelope.Operation != OperationKind.Purge && !Recomputation.IsUnknown(r, Build)
-            && RunTime - (r.WaitingSince ?? r.StoredRunTime) > Context.Settings.LostHistoryBound // D-10: the same bound as lost history, in running time since it was buffered.
-            && Recomputation.MissingDependencies(r.Envelope, existing).Any(m => unknownPurges.Any(p => p.Envelope.Entity == m))).ToList();
+        var waiters = WaitingNaming(unknownPurges, buffered, existing).ToList();
         // D-10, decision 56 (141): every report of D-10 has one shape. One alert for each origin of the waiting changes, naming that origin; its subjects are the missing
         // identifiers those changes wait for, all of them; its changes are the waiting changes and each buffered purge that names one of those identifiers.
         foreach (var byOrigin in waiters.GroupBy(r => r.Envelope.Coordinates.Origin).OrderBy(g => g.Key, IdentifierOrder.Sites))
@@ -276,7 +295,7 @@ internal sealed partial class SiteLogic
             Site,
             Context.Instance,
             mode,
-            Store.Incarnation ?? default,
+            AdoptedNone ? default : Store.Incarnation ?? default, // the contract (decision 73, M46): an instance that has adopted no incarnation writes under none, and shows none.
             new ClockReadings(Now, monotonic.CurrentBoot, monotonic.SinceBootIncludingSuspend, monotonic.SinceBootAwake, RunTime, Context.Sources.Synchronisation.IsSynchronised)
             {
                 LastCorroboratedWallClock = Store.CorroboratedWall,
@@ -295,11 +314,16 @@ internal sealed partial class SiteLogic
             Buffer = new ValueList<BufferEntry>(buffered.Select(r => new BufferEntry(
                 new ChangeRef(r.Envelope.Id, r.Envelope.Coordinates, r.Envelope.Hlc),
                 r.Envelope.Type,
-                r.Awaiting ? BufferReason.AwaitingGeneration : r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : BufferReason.MissingDependencies,
+                // D-7's order (T-4, D-9, D-4): a set that waited under step 9 and that a build which cannot read it has judged again since waits as unknown (D-5).
+                r.Deferred ? BufferReason.ClockSkew : Recomputation.IsUnknown(r, Build) ? BufferReason.UnknownOperation : r.Awaiting ? BufferReason.AwaitingGeneration : BufferReason.MissingDependencies,
                 r.WaitingSinceAt ?? r.StoredAt, // D-10: the time the bound runs from, the receipt or the start of a wait for a missing dependency.
                 r.WaitingSince ?? r.StoredRunTime)
             {
-                MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))), // D-7: a change buffered for skew has not reached the dependency check.
+                // D-7: a change buffered for skew has not reached the dependency check. D-5 (decision 75): one judged to wait shows what it was judged to wait for until
+                // it is next judged, whatever the site's own writes created meanwhile.
+                MissingDependencies = r.Deferred || Recomputation.IsUnknown(r, Build) ? ValueSet<EntityRef>.Empty
+                    : r.WaitedFor is { } waited ? new ValueSet<EntityRef>(waited)
+                    : Recomputation.MissingDependencies(r.Envelope, Recomputation.ExistingInRows(Recomputation.Registers([.. counted], Store.BaseRows))),
             })),
             Peers = new ValueList<PeerView>(Store.Peers.OrderBy(p => p.Key).Select(p => PeerViewOf(p.Key, p.Value, buffered) with { IsCurrent = running && PeerViewOf(p.Key, p.Value, buffered).IsCurrent })),
             RestoreStep = Store.RestoreStep,
@@ -352,8 +376,8 @@ internal sealed partial class SiteLogic
             // X-2, D-10, decision 56 (136): a stub whose scope a purge buffered as unknown names, and a message held redacted that drew on an entity it names, join that purge's
             // alert only once the bound has passed, as they would start their own alert; until then nothing is owed about them.
             var purgesWaiting = unknown.Where(r => r.Envelope.Operation == OperationKind.Purge).ToList();
-            var stubs = StubsNaming(purgesWaiting);
-            var redacted = RedactedNaming(purgesWaiting).ToList();
+            var stubs = StubsNaming(purgesWaiting, buffered);
+            var redacted = RedactedNaming(purgesWaiting, buffered).ToList();
             alerts.Add(new Alert(AlertKind.BufferedUnknown, true)
             {
                 Changes = new ValueSet<ChangeRef>(unknown.Concat(stubs).Concat(redacted.Where(m => m.Creation is not null).Select(m => m.Creation!)).Select(Ref)),

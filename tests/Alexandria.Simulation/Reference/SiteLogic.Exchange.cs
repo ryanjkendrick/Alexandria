@@ -421,17 +421,19 @@ internal sealed partial class SiteLogic
         var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
+
+        // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
+        // an answer from any other instance delivers its changes and records nothing of the peer.
+        var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
+        // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
+        // row arrives (X-3 reads the peer's current incarnation).
+        var credited = answeredBy is { } incarnation && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var current) || current.Incarnation == incarnation);
         if (peer is not null)
         {
             peer.BelowMinimum = false;
             peer.LastReachedRun = RunTime;
 
-            // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
-            // an answer from any other instance delivers its changes and records nothing of the peer.
-            var answeredBy = answer["By"] is { } by ? new IncarnationId(Guid.Parse((string)by!)) : (IncarnationId?)null;
-            // K-1, decision 56 (138): a site that holds no row yet for the peer's site knows no incarnation of it; it keeps the report, and counts nothing from it until the
-            // row arrives (X-3 reads the peer's current incarnation).
-            if (answeredBy is { } incarnation && (!Store.CurrentIncarnations.TryGetValue(peerSite, out var current) || current.Incarnation == incarnation))
+            if (credited)
             {
                 // X-3: the last success is the last exchange the peer's current incarnation answered, with the heads it reported then;
                 // whether that pull has completed is judged when a decision reads it.
@@ -440,7 +442,7 @@ internal sealed partial class SiteLogic
                 peer.LastSuccessAt = Now;
                 peer.LastSuccessRun = RunTime;
                 peer.LastSuccessUnder = Store.Incarnation;
-                peer.LastSuccessBy = incarnation;
+                peer.LastSuccessBy = answeredBy!.Value;
 
                 // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
                 // answer says nothing of whether the current one has registered this site.
@@ -467,28 +469,34 @@ internal sealed partial class SiteLogic
         if (peer is null && peerSite == Store.RestorePeer
             && (answer["By"] is not { } byPointed || !Store.CurrentIncarnations.TryGetValue(peerSite, out var known) || known.Incarnation == new IncarnationId(Guid.Parse((string)byPointed!))))
         {
-            // K-4, decision 59 (c146): a restoring site that holds no row for the peer its restore was pointed at keeps that peer's answer, and the restore takes its pending mark
-            // from it and goes on as any restore does; only an answer of the peer as it now is counts, as for a peer row. Decision 59 (n101), round thirteen (c49, c101): a mark
-            // already taken falls with that answer on this path too, as it does where the site holds a row for the peer.
-            if (Store.HwmUnknown)
-            {
-                Store.RestorePeerHeads = entries.ToDictionary(e => e.Stream, e => e.Head);
-            }
-
+            // Decision 59 (n101), round thirteen (c49, c101): a mark already taken falls with the answer of the peer as it now is at a site that holds no row for the peer its
+            // restore was pointed at, as it does where the site holds a row for it. I-6, K-4 (decision 72, M38): an exchange gives no pending mark, here or at a peer row: what
+            // it brings is applied, and the next completion still asks.
             LowerMarkTo(peerSite, entries);
         }
 
         // T-4: the buffer is judged again in every exchange, under the build as it is now.
         foreach (var record in Store.Records)
         {
-            record.JudgedUnder = Build;
+            record.Judged(Build); // D-9 (decision 74): judged, so its form is next derived from the whole purge set, where the build reads it.
         }
 
         var released = ReleaseDeferred(fromBuffer);
         Rejudge(null, fromBuffer, released);
 
         var streams = new List<StreamExtent>();
-        peer?.Pruned.Clear();
+        // K-1, I-7, X-3 (M73): what this site holds of its peer's pruned history is the peer's own report, taken from its current incarnation: an answer from any other
+        // instance records nothing of the peer, so it neither clears what the last credited report noted nor notes anything itself. The gap check for its own fetch
+        // below stands whoever answers: no fetch is made across a gap.
+        var notesPruned = peer is not null && credited;
+        if (notesPruned)
+        {
+            peer!.Pruned.Clear();
+        }
+
+        // I-7, I-6, decision 80 (M77): the check of a restore is of the handshake in front of it, whichever instance of the peer answers ("whoever answers is a holder in
+        // reach"): what this handshake shows pruned is read for it, not the record of the peer above.
+        var shownPruned = new List<OriginStream>();
         // Decision 58 (c60, n107): a pull of everything takes the streams the responder reports in ascending order of site identifier, then of incarnation identifier,
         // compared as bytes, each to its extent, batch by batch; a restore's replay, which pulls the same way, takes them in the same order.
         foreach (var entry in entries.OrderBy(e => e.Stream.Site, IdentifierOrder.Sites).ThenBy(e => e.Stream.Incarnation, IdentifierOrder.Incarnations))
@@ -504,8 +512,13 @@ internal sealed partial class SiteLogic
             {
                 if (after.Value + 1 < entry.Low.Value)
                 {
-                    peer?.Pruned[entry.Stream] = entry.Low; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
-                    continue;
+                    if (notesPruned)
+                    {
+                        peer!.Pruned[entry.Stream] = entry.Low;
+                    }
+
+                    shownPruned.Add(entry.Stream);
+                    continue; // I-7: the peer no longer holds what this site needs: no fetch is made across the gap.
                 }
 
                 streams.Add(new StreamExtent(entry.Stream, after, through));
@@ -515,7 +528,8 @@ internal sealed partial class SiteLogic
         // I-7, decision 58 (n119): a restore whose peer has pruned what its replay still needs stops at that check, and the check is made at every handshake: the step moves
         // when the handshake shows it, not when the restore is next completed. I-7 (e10, e77): only what the replay still needs counts, a stream below its mark, or any while
         // the mark is pending; what was pruned above a mark already reached is not needed.
-        if (peer is not null && peer.Pruned.Keys.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
+        // Decision 80 (M81): no rule asks for a peer row before a restore stops (I-6 takes the mark "whether or not the restore holds a row for it").
+        if (shownPruned.Any(s => Store.HwmUnknown || (Store.HighWaterMark.TryGetValue(s, out var needed) && Applied(s) < needed))
             && Store.Mode == SiteMode.Maintenance && !Store.AdoptionRefused && Store.RestoreStep is RestoreStep.Adopted or RestoreStep.Replaying)
         {
             Store.RestoreStep = RestoreStep.PrunedHistory;

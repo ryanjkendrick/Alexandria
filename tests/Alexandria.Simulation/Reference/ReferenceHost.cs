@@ -29,7 +29,7 @@ public sealed class ReferenceProduct : ISiteProduct
         Task.FromResult(SiteLogic.FindText(ReferenceDatabaseProvider.StoreOf(database), marker));
 
     public Task<TextOccurrences> FindText(SeedFile seed, string marker) =>
-        Task.FromResult(SiteLogic.FindText(SeedPayload.FromFile(seed).Rows, marker));
+        Task.FromResult(SiteLogic.FindText(SeedPayload.FromFile(seed), marker));
 }
 
 /// <summary>One instance of a site on a store of the reference provider.</summary>
@@ -59,6 +59,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             return result; // nothing of the transaction is committed.
         }
 
+        logic.JudgeArrived(); // D-9 (decision 74): what the transaction brought judges what waited for it, under the build the site runs now.
         logic.Scrub(); // X-2, X-5, X-7: the stored log follows the purge set.
         logic.RecordStubRowRemovals(stubRows);
         logic.SyncDerived(); // G-6: what the site holds follows its rows.
@@ -191,13 +192,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
     }
 
-    public Task SetBuild(SiteBuild build) => Transact(
-        l =>
-        {
-            l.Store.Build = build;
-            return 0;
-        },
-        storesWhen: _ => false); // a build replaced, as at a start: its re-projection is not a job.
+    // D-9 (decision 74): a change of build judges nothing; what the site does to what waits follows the build it runs now. K-2, P-9 (decision 76, M64): "The counter is
+    // stored with every transaction the site commits, the site-local ones included": a build whose rule version is not the one the stored projections were computed
+    // under carries the re-projection step, a transaction the site commits, which stores the counter; one that leaves that rule version as it is commits nothing.
+    public Task SetBuild(SiteBuild build) => Transact(l => l.SetBuild(build), storesWhen: reprojected => reprojected);
 
     // ---- One pull exchange, puller side ---------------------------------------------------------------------------
 
@@ -220,6 +218,12 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         if (answer is null)
         {
             return new PullHandshake(ExchangeResult.Unreachable);
+        }
+
+        if (_pointedAt is { } link && PeerSite(link.Peer) == PeerSite(responder.Peer))
+        {
+            // The contract on CompleteRestore (M39): the link follows the instance of the peer site that last answered a pull's handshake, with any result but unreachable.
+            _pointedAt = responder;
         }
 
         var json = Wire.Read(answer);
@@ -379,7 +383,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     public async Task<RestoreReport> RestoreBackup(RestoreBackup restore, IPeerChannel peer)
     {
         StartService();
-        _store.Build = context.Build; // a build is set for a site: the instance restored for it runs the build last set for it.
+        Observe(l =>
+        {
+            l.SetBuild(context.Build); // a build is set for a site: the instance restored for it runs the build last set for it, and what the site does to what waits follows it (D-9, decision 74).
+            return 0;
+        });
         var (answer, deregistered) = await CallIncarnations(peer); // I-6: a restore merges its peer's incarnations and HLCs first whenever the peer can be reached, an isolated one included.
         _pointedAt = peer;
         return await Transact(l => l.PointedAt(PeerSite(peer.Peer)).Restore(restore, answer, deregistered), storesWhen: StoresStep);
@@ -393,15 +401,15 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     }
 
     /// <summary>
-    /// The link a restore, an enable or a seed load was given, which its completion uses to ask a peer the site holds no row for (decision 58, K-4), or to ask the peer
-    /// again where the adoption was refused (decision 61).
+    /// The instance's link to its peer, which a completion uses to ask the peer while the mark is pending (I-6, K-4, decision 72) or again where the adoption was refused
+    /// (decision 61). The contract on CompleteRestore (M39): it reaches the instance of the peer site that last answered a pull of this instance with any result but
+    /// unreachable, a refusal included; until one has, the one the restore, the seed or the enabling was given. It lasts for the life of the instance (this host).
     /// </summary>
     private IPeerChannel? _pointedAt;
 
     /// <summary>
-    /// Step 5. K-4, decisions 58 and 59 (c146): a restoring site that holds no row for the peer its restore was pointed at asks that peer, over the link the restore was
-    /// given, while its mark is pending, and takes its mark from the answer. I-6, decision 61 (the shapes link-reg): the peer answers at a completion or in an exchange,
-    /// whichever comes first, whether or not the restore holds a row for it, so a site that holds a row for that peer asks it at a completion too.
+    /// Step 5. I-6, K-4 (decision 72, M38): while the mark is pending the completion asks the peer over the instance's link, whether or not the site holds a row for it,
+    /// and the restore takes its mark from that answer alone, whichever instance of the peer gave it. An exchange gives no mark.
     /// </summary>
     public async Task<RestoreReport> CompleteRestore()
     {
@@ -419,22 +427,22 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             (asked, _) = await CallIncarnations(link);
         }
 
+        // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
+        // records nothing, nor stores the running-time counter, so the transaction is discarded.
+        var alreadyOpen = false;
         return await Transact(
             l =>
             {
+                alreadyOpen = l.Store.Mode != SiteMode.Maintenance;
                 if (askedAgain)
                 {
                     return l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered);
                 }
 
-                if (asked is not null)
-                {
-                    l.Store.RestorePeerHeads = asked.Entries.ToDictionary(e => e.Stream, e => e.Head);
-                }
-
-                return l.CompleteRestore();
+                return l.CompleteRestore(markAnswer: asked);
             },
-            storesWhen: StoresStep);
+            storesWhen: StoresStep,
+            rollsBackWhen: _ => alreadyOpen);
     }
 
     /// <summary>K-2, decision 58: a restore's refusal steps store nothing.</summary>
