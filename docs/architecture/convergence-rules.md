@@ -1421,9 +1421,11 @@ read-only incarnation call included; a deregistered site gets the refusal above,
 A site that is loading a seed or restoring treats "not registered" as a peer it cannot reach (I-6).
 A running site that receives it does the same for that exchange and raises an alert, and does not
 fence itself: the other site has not registered it yet, which is a state of configuration and not a
-fault. The alert ends only at an answer credited to the peer's current incarnation (K-1): an
-exchange answered by an old instance of the peer says nothing of whether the current one has
-registered this site.
+fault. The alert ends at an answer credited to the peer's current incarnation (K-1), and at an
+exchange refused in another way, as deregistered or for a rule version, whichever instance of the
+peer answers it: that refusal takes its place, since the site has then been told something else of
+where it stands. A completed exchange answered by an old instance of the peer does not end it: it
+says nothing of whether the current one has registered this site.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it
