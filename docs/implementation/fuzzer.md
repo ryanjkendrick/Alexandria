@@ -1284,6 +1284,13 @@ build tests/Alexandria.Fuzzing -c Debug -warnaserror` gives 0 warnings and 0 err
 on the four changed files exits 0 after the fix; the fuzzing suite passes 221 of 221; `Alexandria.Core.Tests` passes 182
 of 182.
 
+**Seeded faults: the 16 the changes can reach** (`run-seeded-faults.ps1 -Only`, the tree as `337cec6`; 2864 s). The
+baseline finds nothing (84 histories, 323 s), and **all 16 are found by what each names**, each by the same first
+finding at the same step as the hosted run of all 61. Chosen because their catching passes through a changed part: the
+two first found by the invariant or the comparison of sites (MX7, C3); those of restores and marks, whose histories
+pass the convergence point's replay (I, I2, I3-I6, I4-I6, I5-I7, OF3-I6); and those of skew and its acceptance, near
+the invariant's ClockSkew branch (OF4, OF9, T3-T4, PF1, PF2, PF2b, D3-D10, D9-D10).
+
 ## The second review of the fuzzer (rulings V1 to V8)
 
 An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
