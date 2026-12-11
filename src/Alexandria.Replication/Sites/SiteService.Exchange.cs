@@ -591,6 +591,10 @@ public sealed partial class SiteService
         /// pruned-history check rather than replaying for good, and is to be seeded instead. The peer
         /// learns of a restored incarnation only from its first exchange, so a pruning between the
         /// adoption's read-only call, which records nothing, and that exchange is what this catches.
+        /// It stops only for what the replay still needs (I-7): a stream still below its mark, or,
+        /// while the mark is pending, any stream, since a pending mark names none yet and the mark
+        /// the completion captures will ask for every stream the peer holds beyond the site
+        /// (finding 149).
         /// </summary>
         private static async Task StopReplayAtPrunedHistory(
             ISiteWriter writer, SiteCounter counter, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
@@ -602,7 +606,7 @@ public sealed partial class SiteService
 
             var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
             var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
-                .Where(s => state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
+                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
             if (needed.Any())
             {
                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);
