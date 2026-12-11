@@ -196,6 +196,10 @@ public static class Floors
         // for skew, its acceptance of the skew refused because the logical counter cannot stamp and its wall clock not moved
         // since; ceiling 0 until a fixed item meets it.
         [Oracle.ReplayHeldForCounterKey] = 0,
+
+        // Round eighteen, part fourteen b (ruling F-12, seed 3393): an unknown operation held at rest by an instance that is
+        // not the newest of its site and is stopped at pruned history; ceiling 0 until a fixed item meets it.
+        [Oracle.UnknownAtOlderPrunedKey] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

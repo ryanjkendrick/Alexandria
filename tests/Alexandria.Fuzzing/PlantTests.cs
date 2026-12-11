@@ -1447,6 +1447,142 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-11): seed 3454 reduced. The 1466 shape (two generations of r33 tied on
+    /// configuration identifier), then a revision r44 that supersedes r33; 91 days later a chunk collection at A, where both
+    /// worlds collect both generations of the source no longer current (G-6).
+    /// </summary>
+    private static History CollectionOfATiedSourceNoLongerCurrent() => new(3454UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+        new CreatePageStep(33, "A", "g33", "r33", "p2", null, "shape 33"),
+        new PublishGenerationStep(35, "A", "n35", "r33", "g33", 1, 1, "k4", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(36, "A", "k36", 2),
+        new SettleStep(37, 20),
+        new PublishGenerationStep(38, "B", "n38", "r33", "g33", 1, 1, "k36", ["chunk one", "chunk four"]),
+        new AddRevisionStep(44, "A", "r44", "g33", "r33", [], false, "edit 44"),
+        new SettleStep(85, 20),
+        new ClockChangeStep(97, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(98, "A", SiteJob.ChunkCollection),
+    ]);
+
+    /// <summary>Ruling F-11: the collection of a tied generation of a source no longer current is not reported.</summary>
+    [Fact]
+    public async Task The_collection_of_a_tied_generation_of_a_source_no_longer_current_is_not_reported()
+    {
+        var report = await Run(CollectionOfATiedSourceNoLongerCurrent(), null);
+        Assert.False(report.Failed, "Seed 3454's shape must be clean: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Ruling F-11, no wider: the same history with the model's projections shown, once its chunk collection has run,
+    /// holding every source current; its collection of the generation its own P-8 names lexically active is reported, as
+    /// at a current source.
+    /// </summary>
+    [Fact]
+    public Task The_collection_of_a_tied_generation_of_a_source_shown_current_is_still_reported()
+    {
+        var collected = false;
+        return AssertReported(CollectionOfATiedSourceNoLongerCurrent(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                collected |= result is JobReport { Job: SiteJob.ChunkCollection };
+                return result;
+            },
+            State = (site, state) => !collected ? state : state with
+            {
+                Projections = state.Projections with
+                {
+                    Sources = new ValueMap<EntityId, SourceProjection>(state.Projections.Sources.Select(s => KeyValuePair.Create(s.Key, s.Value with { IsCurrent = true }))),
+                },
+            },
+        },
+            "invariant", "Model collected the generation its own P-8 names lexically active");
+    }
+
+    /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-13): seed 3755 reduced. B restarts two hours ahead; a backup of A restored
+    /// over A, rejoining, stopped before the replay; a conversation at B; A's wall clock jumps 61 seconds; a convergence
+    /// point. A#2 shows read-only maintenance, not a jumped clock, at the first put-right pass; before the ruling the clocks
+    /// were then set to its jumped time, the replay corroborated it there, and once open it refused every acceptance of
+    /// B's skew for the jump, holding B's conversation at rest.
+    /// </summary>
+    private static History JumpedClockInMaintenance() => new(3755UL, true,
+    [
+        new ClockChangeStep(5, "B", "Restart", 7200L, false, 0L),
+        new TakeBackupStep(12, "A", "b12"),
+        new RestoreBackupStep(17, "b12", true, true, true, false, null),
+        new CreateConversationStep(69, "B", "c69", ConversationKind.Documents, null),
+        new ClockChangeStep(70, "A", "Jump", 61L, false, 0L),
+        new ConvergeStep(74),
+    ]);
+
+    /// <summary>Ruling F-13: seed 3755's shape has A#2's clock put right in maintenance, comes to rest agreeing, and is counted.</summary>
+    [Fact]
+    public async Task A_jumped_clock_at_an_instance_in_maintenance_is_put_right_at_a_convergence_point()
+    {
+        var report = await Run(JumpedClockInMaintenance(), null);
+        Assert.False(report.Failed, "Seed 3755's shape must come to rest with the sites agreeing: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.PutRightInMaintenanceKey] > 0, "the put-right was not counted");
+        Assert.True(report.ModelCoverage[Oracle.PutRightInMaintenanceKey] > 0, "the model's put-right was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-13, no wider than its readings: the model's A#2 shown with no corroborated wall clock, so that its own
+    /// references give nothing to put its clock right to; it is left jumped, and what it then holds for skew is reported.
+    /// </summary>
+    [Fact]
+    public Task A_jumped_clock_in_maintenance_whose_readings_give_nothing_is_left_and_reported() =>
+        AssertReported(JumpedClockInMaintenance(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Clocks = state.Clocks with { LastCorroboratedWallClock = null } } : state,
+        },
+            "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-14): seed 3439's step 109 made small. B disables its peer A; A deregisters B;
+    /// B's pull meets the refusal and fences B (K-4); A registers B again and writes a page; a convergence point. B cannot
+    /// enable A while fenced, and a disabled peer is not pulled from in a settle, so before the ruling B never had the page.
+    /// </summary>
+    private static History FencedWithItsPeerDisabled() => new(3439UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SettleStep(3, 20),
+        new ConfigurePeerStep(4, "B", "A", PeerAction.Disable),
+        new ConfigurePeerStep(5, "A", "B", PeerAction.Deregister),
+        new PullStep(6, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new ConfigurePeerStep(7, "A", "B", PeerAction.Register),
+        new CreatePageStep(8, "A", "g8", "r8", "p2", null, "text 8"),
+        new ConvergeStep(9),
+    ]);
+
+    /// <summary>Ruling F-14: a site fenced as deregistered with its peer disabled is pulled for explicitly, comes to rest agreeing, and is counted.</summary>
+    [Fact]
+    public async Task A_site_fenced_as_deregistered_whose_peer_is_disabled_is_pulled_for_and_enables_it()
+    {
+        var report = await Run(FencedWithItsPeerDisabled(), null);
+        Assert.False(report.Failed, "The fenced site must come to rest agreeing: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.FencedWithPeerNotEnabledKey] > 0, "the pull was not counted");
+        Assert.True(report.ModelCoverage[Oracle.FencedWithPeerNotEnabledKey] > 0, "the model's pull was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-14, no wider: the model's B shown fenced for another reason (its clock jumped) rather than as deregistered;
+    /// no explicit pull is made for it, and the site it leaves apart is reported.
+    /// </summary>
+    [Fact]
+    public Task A_site_fenced_for_another_reason_with_its_peer_disabled_is_not_pulled_for() =>
+        AssertReported(FencedWithItsPeerDisabled(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site.Name == "B" && state.ReadOnly is ReadOnlyReason.DeregisteredByPeer ? state with { ReadOnly = ReadOnlyReason.ClockJumped } : state,
+        },
+            "site-site", "Model sites differ after settling");
+
+    /// <summary>
     /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
     /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
     /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.

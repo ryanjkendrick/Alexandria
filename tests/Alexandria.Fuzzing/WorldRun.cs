@@ -157,6 +157,18 @@ public sealed class WorldRun : IAsyncDisposable
     /// </summary>
     public int SeedsFromOtherThanNewest { get; set; }
 
+    /// <summary>
+    /// Ruling F-13: how many times a convergence point's first put-right pass set the wall clock of an instance in
+    /// maintenance; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int PutRightsInMaintenance { get; set; }
+
+    /// <summary>
+    /// Ruling F-14: how many times a convergence point pulled explicitly at a site fenced as deregistered whose row for its
+    /// peer is held but not enabled; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int FencedPullsWithPeerNotEnabled { get; set; }
+
     // ---- Steps ------------------------------------------------------------------------------------
 
     /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>

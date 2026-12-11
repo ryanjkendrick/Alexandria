@@ -213,6 +213,24 @@ public static partial class Oracle
     public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
 
     /// <summary>
+    /// The coverage key of ruling F-12 (round eighteen, part fourteen b, seed 3393): a change buffered as an unknown
+    /// operation, left out at rest at an instance that is not the newest of its site and is stopped at pruned history.
+    /// </summary>
+    public const string UnknownAtOlderPrunedKey = "Excluded F-12: an unknown operation held at rest by an older instance stopped at pruned history";
+
+    /// <summary>
+    /// The coverage key of ruling F-13 (round eighteen, part fourteen b, seed 3755): a convergence point's first put-right
+    /// pass setting the wall clock of an instance in maintenance. Not an exclusion, so no ceiling.
+    /// </summary>
+    public const string PutRightInMaintenanceKey = "Convergence F-13: a wall clock put right at an instance in maintenance";
+
+    /// <summary>
+    /// The coverage key of ruling F-14 (round eighteen, part fourteen b, seed 3439): a convergence point's explicit pull at a
+    /// site fenced as deregistered by its peer whose row for the peer is held but not enabled. Not an exclusion, so no ceiling.
+    /// </summary>
+    public const string FencedWithPeerNotEnabledKey = "Convergence F-14: an explicit pull at a site fenced as deregistered whose row for its peer is not enabled";
+
+    /// <summary>
     /// The coverage key of ruling F-10 (round eighteen, part thirteen c, seeds 2718 and 3031): a seed at a convergence point
     /// exported from an instance of the other site other than its newest, because the newest did not answer or was fenced
     /// as retired. Not an exclusion, so no ceiling.
@@ -727,6 +745,21 @@ public static partial class Oracle
             }
 
             world.SeedsFromOtherThanNewest = 0;
+
+            // Rulings F-13 and F-14: each wall clock put right at an instance in maintenance, and each explicit pull at a
+            // site fenced as deregistered whose row for its peer is not enabled.
+            for (var i = 0; i < world.PutRightsInMaintenance; i++)
+            {
+                coverage.Count(PutRightInMaintenanceKey);
+            }
+
+            for (var i = 0; i < world.FencedPullsWithPeerNotEnabled; i++)
+            {
+                coverage.Count(FencedWithPeerNotEnabledKey);
+            }
+
+            world.PutRightsInMaintenance = 0;
+            world.FencedPullsWithPeerNotEnabled = 0;
         }
 
         /// <summary>The differing lines of product and model left once every known disagreement has done what it covers.</summary>
@@ -1428,12 +1461,20 @@ public static partial class Oracle
             // put right". Before the wall clocks are set to the earliest, a running instance that refuses writes for a
             // jumped clock has its wall clock set to what its own references give: the wall clock it last corroborated
             // or accepted, carried forward by the suspend-counting clock read beside it. Where those readings are not
-            // shown, or belong to an earlier boot, nothing is invented and the clock is left as it is.
+            // shown, or belong to an earlier boot, nothing is invented and the clock is left as it is. Ruling F-13 (round
+            // eighteen, part fourteen b, seed 3755): an instance in maintenance is taken too, since its read-only reason
+            // (maintenance) hides a jumped clock; left as it is, the clocks are set to its jumped time and the replay
+            // corroborates it there, and once it opens it refuses every write for the jump.
             foreach (var (site, state) in await Running())
             {
-                if (state.ReadOnly == ReadOnlyReason.ClockJumped && PutRight(state.Clocks) is { } right && right != state.Clocks.WallClock)
+                if ((state.ReadOnly == ReadOnlyReason.ClockJumped || state.Mode == SiteMode.Maintenance)
+                    && PutRight(state.Clocks) is { } right && right != state.Clocks.WallClock)
                 {
                     await Do(new ChangeClock(site, new ClockStep.SetWallClock(right)));
+                    if (state.ReadOnly != ReadOnlyReason.ClockJumped)
+                    {
+                        world.PutRightsInMaintenance++;
+                    }
                 }
             }
 
@@ -1734,13 +1775,24 @@ public static partial class Oracle
 
                 var state = await world.Observe.Replication(site);
                 var otherId = (await world.Observe.Replication(other)).Site;
+                // Ruling F-14 (round eighteen, part fourteen b, seed 3439): so too where the site holds a row for its peer that
+                // is not enabled. A disabled peer is not pulled from in a settle, and enabling it is a write the fence
+                // refuses; the explicit pull lifts the fence once the peer has registered the site again, and then the
+                // peer is enabled (or registered, where the row is deregistered).
+                var row = state.Peers.FirstOrDefault(p => p.Peer == otherId);
                 if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded && state.ReadOnly is ReadOnlyReason.DeregisteredByPeer
-                    && !state.Peers.Any(p => p.Peer == otherId))
+                    && row is not { Status: PeerStatus.Enabled })
                 {
+                    if (row is not null)
+                    {
+                        world.FencedPullsWithPeerNotEnabled++;
+                    }
+
                     await perform(Pull.Everything(site, other));
                     if ((await world.Observe.Replication(site)).ReadOnly is null)
                     {
-                        await perform(new ConfigurePeer(site, world.Sim.Administrator, other, PeerAction.Register));
+                        await perform(new ConfigurePeer(site, world.Sim.Administrator, other,
+                            row is { Status: PeerStatus.Disabled } ? PeerAction.Enable : PeerAction.Register));
                     }
                 }
             }
@@ -2190,7 +2242,8 @@ public static partial class Oracle
         /// <summary>
         /// Ruling F-4: of the generations a chunk collection at <paramref name="site"/> reports collected, those of a source whose
         /// lexically active generation P-8 decides by configuration identifier in this world's own state. A world that
-        /// collected the very generation its own P-8 names lexically active is reported.
+        /// collected the very generation its own P-8 names lexically active, of a source current in that state, is
+        /// reported (ruling F-11).
         /// </summary>
         private async Task<HashSet<EntityRef>> CollectedAgainstTies(WorldRun world, int step, SiteRef site, JobReport job)
         {
@@ -2208,7 +2261,13 @@ public static partial class Oracle
                     }
 
                     sources.Add(Canon.Render(view.Source, world.Implementation == Implementation.Product ? _pairing.Product : _pairing.Model));
-                    if (named == generation)
+
+                    // Ruling F-11 (round eighteen, part fourteen b, seeds 3206 and 3454), G-6: "Lexical activity is over a
+                    // current source, live or not". A source no longer current has no lexically active generation to keep,
+                    // and its generations go once the minimum age has passed; only a current one is held to its P-8. A
+                    // source the projection does not hold is still reported.
+                    var current = !state.Projections.Sources.TryGetValue(view.Source.Id, out var projection) || projection.IsCurrent;
+                    if (named == generation && current)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} collected the generation its own P-8 names lexically active", step,
                             $"at {site} the source {Canon.Render(view.Source, Names.Identity)} had {Canon.Render(generation, Names.Identity)} collected, which P-8 names by this world's configuration identifiers"));
@@ -2957,7 +3016,19 @@ public static partial class Oracle
                     coverage.Count(SkewHeldNotAdopted);
                 }
 
-                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld) || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit)))
+                // Ruling F-12 (round eighteen, part fourteen b, seed 3393): an instance that is not the newest of its site
+                // and is stopped at pruned history is not reached by the convergence point's remedy, a seed, which goes to
+                // the newest; it never completes an exchange and so never judges its buffer again (R9's reason). What it
+                // holds as unknown it holds at rest. The UnknownOperation branch only, no wider.
+                var unknownHeldOlderPruned = state.RestoreStep == RestoreStep.PrunedHistory && world.Site(site.Name) != site
+                    && state.Buffer.Any(b => b.Reason is BufferReason.UnknownOperation);
+                if (unknownHeldOlderPruned && !waitingUnderLimit)
+                {
+                    coverage.Count(UnknownAtOlderPrunedKey);
+                }
+
+                foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld)
+                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
