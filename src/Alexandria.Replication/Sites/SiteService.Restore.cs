@@ -72,11 +72,19 @@ public sealed partial class SiteService
     /// site that is not opened isolated is refused as invalid; a peer that cannot be reached leaves
     /// the site isolated, since steps 3 to 5 cannot run. A peer this site's rows hold deregistered is
     /// asked nothing (K-4, decision 48): with no other peer, the site enables replication as a site
-    /// with no peer does, with nothing to replay.
+    /// with no peer does, with nothing to replay. A site that is not opened isolated asks its peer
+    /// nothing either: a refused enable changes nothing, so no answer, a deregistered refusal among
+    /// them, is heard or recorded (the contract; finding 150). The check under the exclusion stays
+    /// the last word.
     /// </summary>
     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(peer);
+        if (!await _store.Read(async reader => OpenedIsolated(await reader.State(cancellationToken), await reader.Counter(cancellationToken)), cancellationToken))
+        {
+            return await _transactions.Run(new EnableTransaction(this, null), cancellationToken);
+        }
+
         var (call, deregistered) = await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
         if (deregistered)
         {
@@ -147,6 +155,10 @@ public sealed partial class SiteService
         _store.Read(async reader => NoPeerLeft(await reader.Peers(cancellationToken)), cancellationToken);
 
     private static bool NoPeerLeft(IReadOnlyList<ReplicationPeerRow> peers) => peers.Count != 0 && peers.All(p => !p.IsPeer);
+
+    /// <summary>Whether <c>replication enable</c> applies: the site is opened isolated and writes under an incarnation.</summary>
+    private static bool OpenedIsolated(SiteStateRow? state, SiteCounter? counter) =>
+        state?.Mode == ServiceMode.OpenIsolated && counter?.Stream is not null;
 
     /// <summary>
     /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
