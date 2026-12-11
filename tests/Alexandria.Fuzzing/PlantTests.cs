@@ -1393,8 +1393,8 @@ public sealed class PlantTests(ITestOutputHelper output)
 
     /// <summary>
     /// Round eighteen, part thirteen c (ruling F-10): seed 2718 reduced. A backup of A restored isolated over A as A#2 and
-    /// enabled, the sites never registered; 91 days pass and A#2 prunes its own stream with no peer to wait for (K-4); the same backup restored rejoining
-    /// beside it as A#3; a convergence point. A#2's enable adopts an incarnation above A#3's, which fences A#3 as retired;
+    /// enabled, the sites never registered; 91 days pass and A#2 prunes its own stream with no peer to wait for (K-4); the
+    /// same backup restored rejoining beside it as A#3; a convergence point. A#2's enable adopts an incarnation above A#3's, which fences A#3 as retired;
     /// B meets pruned history and is seeded. Before the ruling the seed was exported from A#3, the newest, which lacks
     /// what A#2 holds.
     /// </summary>
@@ -1407,7 +1407,10 @@ public sealed class PlantTests(ITestOutputHelper output)
         new RunJobStep(24, "A", SiteJob.ChangeLogPruning),
         new RestoreBackupStep(36, "b12", true, false, false, false, null),
         new ConvergeStep(70),
-    ]) { Unregistered = true };
+    ])
+    {
+        Unregistered = true,
+    };
 
     /// <summary>Ruling F-10: seed 2718's shape is seeded from the instance that answers and is not retired, comes to rest agreeing, and is counted.</summary>
     [Fact]
