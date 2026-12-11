@@ -175,6 +175,10 @@ public static class Floors
         // Round eighteen, part ten (ruling F-1, seed 1300): skew held at rest by an instance that adopted no incarnation,
         // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
         [Oracle.SkewHeldNotAdopted] = 0,
+
+        // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
+        // instance of the other site answers; the fixed set does not reach it.
+        [Oracle.OlderWithNoPeerAnswering] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>
