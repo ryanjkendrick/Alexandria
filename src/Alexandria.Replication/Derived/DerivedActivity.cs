@@ -6,22 +6,26 @@ namespace Alexandria.Replication.Derived;
 
 /// <summary>
 /// What the rows a transaction wrote could have changed of the activity of generations (G-6): the
-/// pages whose revisions, liveness or attachments moved and the documents whose versions moved,
-/// which decide which of their sources is current (a page's liveness decides its attachments', P-7;
-/// a document's decides nothing of its versions' currency); the sources a generation of which was
-/// published, replaced, embedded, collected or had vectors removed, noted from the generation events
-/// of the transaction (every write of a generation's row raises one, so the row itself is not noted
-/// here); and, on a write of the active configuration (G-2) or a change of a space's role here,
-/// every source.
+/// pages whose revisions, liveness, project or attachments moved and the documents whose versions,
+/// liveness or project moved, which decide which of their sources is current (a page's liveness
+/// decides its attachments', P-7) and whether they are embeddable (G-5); the projects whose
+/// liveness, policy or purge moved, which decide whether what they hold is embeddable; the sources a
+/// generation of which was published, replaced, embedded, collected or had vectors removed, noted
+/// from the generation events of the transaction (every write of a generation's row raises one, so
+/// the row itself is not noted here); and, on a write of the active configuration (G-2), of a
+/// profile or a space, which decide what any source is embeddable in, or a change of a space's role
+/// here, every source. A generation is semantically active only while its source is embeddable, so
+/// whatever ends that ends its activity, and the minimum age runs from that write (finding 148).
 /// </summary>
 public sealed class ActivityNotes
 {
     private readonly HashSet<EntityId> _pages = [];
     private readonly HashSet<EntityId> _documents = [];
+    private readonly HashSet<EntityId> _projects = [];
     private readonly HashSet<EntityRef> _sources = [];
     private bool _everySource;
 
-    public bool IsEmpty => _pages.Count == 0 && _documents.Count == 0 && _sources.Count == 0 && !_everySource;
+    public bool IsEmpty => _pages.Count == 0 && _documents.Count == 0 && _projects.Count == 0 && _sources.Count == 0 && !_everySource;
 
     /// <summary>Notes what one row's write or removal could have changed.</summary>
     public void Note(RowWrite write)
@@ -38,14 +42,40 @@ public sealed class ActivityNotes
             case AttachmentRow attachment:
                 _sources.Add(attachment.Entity);
                 break;
+            case DocumentRow document:
+                _documents.Add(document.Id);
+                break;
             case DocumentVersionRow version:
                 _documents.Add(version.DocumentId);
+                break;
+            case ProjectRow project when LivenessMoved(write.Before as ProjectRow, write.After as ProjectRow):
+                _projects.Add(project.Id);
+                break;
+            case ProjectModelPolicyRow policy:
+                _projects.Add(policy.ProjectId);
+                break;
+            case ProjectModelPolicyEntryRow entry:
+                _projects.Add(entry.ProjectId);
+                break;
+            case PurgedEntityRow purged when purged.EntityType == EntityKind.Project:
+                _projects.Add(purged.EntityId);
+                break;
+            case ModelProfileRow or EmbeddingSpaceRow:
+                _everySource = true;
                 break;
             case GlobalSettingRow setting when setting.Key == DerivedSettings.ActiveChunkingConfigurationId:
                 _everySource = true;
                 break;
         }
     }
+
+    /// <summary>
+    /// Whether a write of a project's row could have moved whether what it holds is live (P-6): its
+    /// creation, its removal, or a change of its delete records or its restore. Its other registers
+    /// decide nothing of its content's activity.
+    /// </summary>
+    private static bool LivenessMoved(ProjectRow? before, ProjectRow? after) =>
+        before is null || after is null || !before.Deletes.Equals(after.Deletes) || before.RestoreHlc != after.RestoreHlc;
 
     public void Note(IEnumerable<RowWrite> written)
     {
@@ -74,19 +104,28 @@ public sealed class ActivityNotes
             sources.UnionWith((await reader.GenerationStores(cancellationToken)).Select(g => g.Source));
         }
 
-        foreach (var page in _pages)
+        var pages = new HashSet<EntityId>(_pages);
+        var documents = new HashSet<EntityId>(_documents);
+        foreach (var project in _projects)
+        {
+            pages.UnionWith((await reader.PagesIn(project, cancellationToken)).Select(p => p.Id));
+            documents.UnionWith((await reader.DocumentsIn(project, cancellationToken)).Select(d => d.Id));
+        }
+
+        foreach (var page in pages)
         {
             sources.UnionWith((await reader.RevisionsOf(page, cancellationToken)).Select(r => r.Entity));
             sources.UnionWith((await reader.AttachmentsOf(page, cancellationToken)).Select(a => a.Entity));
         }
 
-        foreach (var document in _documents)
+        foreach (var document in documents)
         {
             sources.UnionWith((await reader.VersionsOf(document, cancellationToken)).Select(v => v.Entity));
         }
 
         _pages.Clear();
         _documents.Clear();
+        _projects.Clear();
         _sources.Clear();
         _everySource = false;
         return sources;
