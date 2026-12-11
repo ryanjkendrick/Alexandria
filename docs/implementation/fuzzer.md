@@ -219,7 +219,8 @@ lowest row to its highest (T-1, K-1); a refused outcome shows no `Hlc` (round fo
 retention run: nothing is purged while the site reported a registered peer not current, and what is
 purged was due (X-3): a deleted page or document neither delete-conflicted nor orphaned, a deleted
 project without unseen content, or the content of a project purged in the same run (so never what a
-current peer restored and this site applied); and the latest delete of each was stored, by its log row,
+current peer restored and this site applied); and the latest delete of each (by the order of the writes, its
+HLC with the tie by site and incarnation: ruling F-5, seed 1876; before it, the row stored last) was stored, by its log row,
 at least the minimum age before on both clocks of K-2 (round fourteen, R9; the row is stored when
 received, so the check may miss a delete that waited in the buffer and never accuses one, and the
 running time is compared only where the row's reading is not ahead of the site's). After every expunge
@@ -239,7 +240,9 @@ together in one expunge or a principal's conversations (neither X-4 nor the cont
 suffix one implementation lost and the other kept, not one both lost); and at an instance refused by the
 pruned-history check, or loaded and not adopted, anything but its restore step and its alert of pruned
 history (E11: the contract defines nothing else there; its refusals and that it takes part in no exchange
-are compared in the outcomes).
+are compared in the outcomes). Since round eighteen's part ten the coverage key `E11 left: an instance compared
+in full after E11 applied to it or to the instance its backup came from` counts, once per instance, the day an
+instance E11 applied to, or one restored from a backup of such an instance, is compared in full.
 ## The reducer (deliverable 3)
 
 `Reducer.Reduce` removes steps by halves, quarters and so on down to single steps, keeping a removal
@@ -1291,6 +1294,54 @@ two first found by the invariant or the comparison of sites (MX7, C3); those of 
 pass the convergence point's replay (I, I2, I3-I6, I4-I6, I5-I7, OF3-I6); and those of skew and its acceptance, near
 the invariant's ClockSkew branch (OF4, OF9, T3-T4, PF1, PF2, PF2b, D3-D10, D9-D10).
 
+### Round eighteen, part eleven
+
+The lead's rulings F-4 (seed 1466) and F-5 (seed 1876), the count of what leaves E11, and seed 1900, which part ten
+left without a cause. Every timing here was taken while other people used the machine; none judges a budget.
+
+**Seed 1900: the stream.** Found with a scratch probe (not committed) logging, in both implementations, what each side
+of an exchange keeps of the other's report. At the convergence point A#3 (a restore in maintenance) pulls B; its request
+reports A#2's retired incarnation's stream held to 2 and served from 3, and B holds that stream at 0: both worlds' B keep
+the report and stand at pruned history from A (the product through `CannotServe`, the model in its peer record). In the
+first settle B pulls A's oldest instance, whose incarnation B holds retired; its answer says the stream is held to 0.
+The product keeps a report only when the peer's current incarnation answered it (`CreditedToCurrent`), so its alert,
+read from the last kept report, stands; the model clears and recomputes what it holds of the peer's pruned streams from
+every answer, credited or not, and the alert goes. So the convergence point seeds B at once in the product's world and
+a round later in the model's. Not one of the causes part ten listed; not ruled.
+
+**What changed, and why** (the lead's rulings).
+
+- *F-4 (seed 1466)*: F2 carried through to chunk collection. For a source whose lexically active generation P-8 decides
+  by configuration identifier, which of its tied generations a collection reports collected is not compared; nor, at
+  such a source where either world collected one, the chunks its tied generations hold and the vectors of their output.
+  An invariant reports a world that collected the generation its own P-8 names lexically active. Counted under F2's
+  key. Planted tests: the 1466 shape is clean and counted; the model shown collecting the other generation is reported;
+  at a source with no tie, a difference in what collection collected is reported.
+- *F-5 (seed 1876)*: the retention age check takes an entity's latest delete by the order of the writes (its HLC, whose
+  order breaks a tie by site and incarnation, as both implementations take X-3's latest delete record), not the row
+  stored last. Planted tests: the 1876 shape is not accused; a purge before the minimum age of the latest delete is
+  accused, an older delete of the same page beside it.
+- *E11*: the coverage key `E11 left: ...` counts, once per instance, one compared in full at a step after one at which
+  E11 applied to it or to the instance whose backup it was restored from. Over the fixed set it is 1, in
+  `nopeer-adoption-first` (A#2's adoption refused by the counter, then made at the completion of step 18, after which
+  the instance is compared in full); over the survey shard 1240 to 1299 it is 0, though nine of its seeds met E11.
+- With the two rulings' changes switched off, four of the five new planted tests fail, each on its shape's own finding;
+  the fifth (no tie, still reported) passes either way, as a guard that the change goes no wider.
+
+**The fixture in two lanes** at `ec622ff`: item by item the same text as part ten's run, but for the three lines of the
+new key's count in `nopeer-adoption-first`. **Survey 1240 to 1299** at `ec622ff`: "60 histories; 59 clean, 59 compared
+to the end"; the one not clean is 1248, with part nine's finding (M68, not yet in).
+
+**Seeded faults: the 14 the changes can reach** (`run-seeded-faults.ps1 -Only`, the tree as `ec622ff`; 3070 s). The
+baseline finds nothing (84 histories, 774 s), and **all 14 are found by what each names**, each by the same first finding
+at the same step as the hosted run of all 61: the faults of P-8's ranking and of chunk collection (G, G2 to G9) and those
+of retention and pruning (K, K2, K3-K2, OF2b, OF8).
+
+**Checks** in a scratch tree at `ec622ff`: `dotnet build tests/Alexandria.Fuzzing -c Debug -warnaserror` gives 0
+warnings and 0 errors; `dotnet format --verify-no-changes` on the changed files exits 0; the fuzzing suite passes 226 of
+226; `Alexandria.Core.Tests` passes 182 of 182. Counts unchanged: 13 core fixed seeds, 2 extended, 69 fixed histories;
+63 patches, 61 run.
+
 ## The second review of the fuzzer (rulings V1 to V8)
 
 An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
@@ -1386,7 +1437,9 @@ other at 0), the floors test failing on a rise. Over the fixed set now: F63 2, e
   `EmbeddableIn` blanked in state, and `FullTextIndexed`, `SemanticallyActive` and `DueForLocalEmbedding`
   blanked in derived rows. Each world's choice is held to its own identifiers by an invariant, but nothing
   checks those derived rows against the choice. No survey and no fixed history has reached a tie; the ceiling
-  of 0 on `Excluded: P-8 decided by configuration identifiers ...` is what shows the day one does.
+  of 0 on `Excluded: P-8 decided by configuration identifiers ...` is what shows the day one does. (Since ruling
+  F-4 of round eighteen's part ten, what chunk collection does to such a source's tied generations is left out and
+  held to each world's own identifiers the same way; the hosted survey of 1360 to 1959 reached a tie in seed 1466.)
 - *The ordered random source answers every 16-byte fill.* `WorldOrderedRandomSource` orders incarnation
   identifiers by giving every 16-byte draw the world's counter, so it also answers 16-byte draws that are not
   incarnations (the product's password salt is one), and those advance the shared counter in one world only.
@@ -1881,7 +1934,11 @@ passes. Their floors stay at one.
   spaces, which generation is full-text indexed, semantically active or due for embedding) is not
   compared across the worlds, counted (`Excluded: P-8 decided by configuration identifiers each
   implementation derives its own way`); an invariant holds each world to the generation P-8 names by its
-  own identifiers. A planted test (seed 151 reduced) has the model choose the other.
+  own identifiers. A planted test (seed 151 reduced) has the model choose the other. Ruling F-4 (round
+  eighteen, part ten, seed 1466) carries it through to chunk collection: of such a source, which tied
+  generations a collection reports collected is not compared, nor, at such a source where either world
+  collected one, the chunks its tied generations hold and the vectors of their output; an invariant reports a
+  world that collected the generation its own P-8 names lexically active. Counted under the same key.
 - **OF7 withdrawn, OF7b in its place (F3).** OF7's patch dropped the audit event of an expunge stopped
   part-way, which X-7 writes only where the site accepts it; a stop comes from the site starting to
   refuse writes, and a race of two operations has nothing to end that, so no history observes it.
