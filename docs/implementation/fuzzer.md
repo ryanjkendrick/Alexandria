@@ -184,7 +184,11 @@ What is left out, and why. None was added to make a run pass; each is listed her
 **3. Site against site.** At each convergence point (`ConvergeStep`) a world is brought to rest by fixed
 rules, from what it observes: the newest instance of each site started; every build put on the current
 one with the highest removal versions any instance ran (a purge issued under a higher version waits as
-unknown at a lower one, D-9); every wall clock set to the earliest among running instances (a backward
+unknown at a lower one, D-9); a running instance that refuses writes for a jumped clock, or (ruling F-13, round
+eighteen's part fourteen b, seed 3755) one in maintenance, whose read-only reason hides a jumped clock, has its wall
+clock set to what its own last corroboration gives, carried forward (the ruling on seed 1073), the second counted as
+`Convergence F-13: ...`, no ceiling; not an instance in maintenance under E11 (adopted no incarnation, or stopped at
+pruned history), whose readings of the clock the contract does not define; every wall clock set to the earliest among running instances (a backward
 jump needs no guard); every link up; the other site registered and enabled at every running instance
 not fenced as retired (round five: a stale instance that had deregistered its peer would otherwise
 never learn it is retired); every restore or seed in maintenance that has adopted an incarnation
@@ -199,7 +203,11 @@ the newest instance (ruling F7, and since round eighteen's part ten ruling F-2, 
 the mark needs" the one test decision 57's excuse reads). A site the pruned-history check refused is seeded from
 the newest instance of the other site that answers and is not fenced as retired, and replays from it; failing one,
 from the newest instance (ruling F-10, round eighteen's part thirteen c: the counterpart for a seed of F7 and F-2,
-counted as `Convergence F-10: ...`, no ceiling, since it excuses nothing). Then every open instance
+counted as `Convergence F-10: ...`, no ceiling, since it excuses nothing). A site fenced as deregistered by its peer
+that holds no row for the peer (round fifteen, seed 183) or, by ruling F-14 (round eighteen's part fourteen b, seed
+3439), a row that is not enabled, is never a puller in a settle and may not register or enable the peer while fenced;
+it pulls from the peer explicitly, and once the fence lifts registers the peer, or enables it where its row is
+disabled (the second kind counted as `Convergence F-14: ...`, no ceiling). Then every open instance
 (open or degraded, not fenced as retired) of each world agrees with every other on `State`: every
 register, projection, purge set and selection. Left out: the activity audit events either site
 removed on its own schedule (K-3 b); and, while an open instance holds changes for skew because its
@@ -233,7 +241,14 @@ at least the minimum age before on both clocks of K-2 (round fourteen, R9; the r
 received, so the check may miss a delete that waited in the buffer and never accuses one, and the
 running time is compared only where the row's reading is not ahead of the site's). After every expunge
 that names a project, in each world: its purges took the pages first, then the documents, each kind in
-ascending order of identifier as RFC 9562 byte strings, then the project (X-4, decision 50). At every convergence point: nothing is buffered as unknown, nor for skew at an
+ascending order of identifier as RFC 9562 byte strings, then the project (X-4, decision 50). After a chunk collection, a
+world that collected the generation its own P-8 names lexically active, at a source tied on configuration identifier
+(rulings F2 and F-4) that is current in that world's state, is reported; a source no longer current has no lexically
+active generation to keep (G-6; ruling F-11, round eighteen's part fourteen b, seeds 3206 and 3454), and one the
+projection does not hold is still reported. At every convergence point: nothing is buffered as unknown (except, by
+ruling F-12 of round eighteen's part fourteen b, seed 3393, at an instance that is not the newest of its site and is
+stopped at pruned history: the convergence point's remedy, a seed, goes to the newest, so it never completes an
+exchange and never judges its buffer again, R9's reason; counted as `Excluded F-12: ...`, ceiling 0), nor for skew at an
 instance that could run the override (one fenced as retired cannot, I-8; nor, by ruling F-1 of round
 eighteen's part ten, one that has adopted no incarnation and whose acceptance of the skew at the
 convergence point the world refused `NotAdopted`, I-9, counted as `Excluded F-1: ...`, ceiling 0), and no newest instance is
@@ -1481,6 +1496,43 @@ counted 1); 3031 no longer reaches the adoption above another site's incarnation
 2843, 2896 and 3148 still stop at their first findings, awaiting the model's M80 and M81 and ruling G-5. The
 reductions of 2718 and 3031 are clean, F-10 counted 1 in each. **The fixture in two lanes** gives part thirteen b's
 text, line for line: no fixed item seeds beside a newest instance that does not answer or is retired.
+
+### Round eighteen, part fourteen b
+
+The lead's rulings F-11 to F-14 on part fourteen's seeds, each no wider than the scratch probe that cleared its seed.
+Every timing here was taken while other people used the machine.
+
+- *F-11 (3206, 3454)*: the invariant on the collection of a tied generation reports only where the source is current in
+  that world's state; one the projection does not hold is still reported. Tests (3454 reduced, 11 steps): the shape is
+  clean; with the model's projections shown holding every source current once its collection has run, the collection is
+  reported.
+- *F-12 (3393)*: an unknown operation held at rest by an instance that is not the newest of its site and is stopped at
+  pruned history is left out, counted as `Excluded F-12: ...`, ceiling 0. Tests (3393 reduced, 15 steps; the reduction
+  of part fourteen, 62 steps, reduced again): the shape is clean and counted; with the model's older instance shown
+  replaying instead, and with the model's newest instance shown holding what the older one holds as unknown, each is
+  reported. With F-12 switched off the shape test fails on the seed's own finding (buffered at rest for an unknown
+  operation, both worlds).
+- *F-13 (3755)*: the first put-right pass of a convergence point also takes an instance in maintenance, counted as
+  `Convergence F-13: ...`. Built as the probe first, it set the clocks apart in 3393 and in the fixture's `l62-probe`:
+  there the pass read the clock of an instance under E11 (stopped at pruned history, or adopted no incarnation), whose
+  readings the two worlds show differently and which E11 does not compare (3393's B#3: none in the product, a
+  corroboration of March in the model). Such an instance is now left as before; that is narrower than the probe. Tests
+  (3755 reduced, six steps): the shape comes to rest agreeing, counted in both worlds; with the model's instance shown
+  with no corroborated wall clock it is left jumped, and what it holds for skew is reported.
+- *F-14 (3439, step 109)*: the explicit pull at a site fenced as deregistered by its peer applies also where its row
+  for the peer is not enabled; once the fence lifts the peer is enabled (or registered, where the row is deregistered),
+  counted as `Convergence F-14: ...`. Tests (eight steps): B disables A, A deregisters B, B's pull meets the refusal, A
+  registers B again and writes; the shape comes to rest agreeing, counted in both worlds; with the model's B shown fenced
+  for a jumped clock instead, nothing is pulled for it and the sites are reported apart.
+
+With F-11, F-13 and F-14 switched off together, their three shape tests fail on the seeds' own findings (the collection
+invariant at step 98; the sites apart at the conversations with skew held at rest; the sites apart at step 9).
+
+**Seeds.** At the commit with the narrowed F-13, each drawn as a survey of one: 3206, 3393, 3454 and 3755 are "1
+histories; 1 clean, 1 compared to the end" (3393 with `Excluded F-12` counted 2, 3755 with `Convergence F-13` counted 1);
+3439 stops only at its step-87 finding (G-3's alert after pruning, the model's M82) and 2556 at its step 122 (G-7, the
+model's M83). **The fixture in two lanes** gives part thirteen c's text, line for line (with F-13 as the probe,
+`l62-probe` failed at step 169 and `Convergence F-13` was counted once in the model).
 
 ## The second review of the fuzzer (rulings V1 to V8)
 

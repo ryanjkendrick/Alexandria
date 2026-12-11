@@ -1503,6 +1503,77 @@ public sealed class PlantTests(ITestOutputHelper output)
     }
 
     /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-12): seed 3393 reduced. A runs removal version 2 for pages and expunges a
+    /// page; B is backed up and writes; 91 days pass and A prunes; the backup is restored rejoining, degraded, as B#2,
+    /// which meets pruned history and holds A's purge as unknown; a backup of B restored isolated beside it; a convergence
+    /// point, which seeds B's newest instance and never reaches B#2.
+    /// </summary>
+    private static History UnknownAtAnOlderInstanceStoppedAtPrunedHistory() => new(3393UL, true,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SetBuildStep(4, "A", "Removal:Page:2"),
+        new CreatePageStep(25, "A", "g25", "r25", "p2", null, "shape 25"),
+        new ExpungeStep(29, "A", ["g25"]),
+        new SettleStep(43, 20),
+        new CreateProjectStep(44, "B", "p44", "dev"),
+        new TakeBackupStep(54, "B", "b54"),
+        new CreatePageStep(56, "B", "g56", "r56", "p44", null, "after the backup 56"),
+        new SettleStep(57, 20),
+        new ClockChangeStep(62, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(71, "A", SiteJob.ChangeLogPruning),
+        new RestoreBackupStep(77, "b54", true, false, false, true, 120L),
+        new TakeBackupStep(100, "B", "b100"),
+        new RestoreBackupStep(102, "b100", false, false, false, true, null),
+        new ConvergeStep(146),
+    ]);
+
+    private static readonly SiteRef OlderB = new("B", 2);
+
+    /// <summary>Ruling F-12: seed 3393's shape is left out at rest and counted.</summary>
+    [Fact]
+    public async Task An_unknown_operation_held_by_an_older_instance_stopped_at_pruned_history_is_left_out()
+    {
+        var report = await Run(UnknownAtAnOlderInstanceStoppedAtPrunedHistory(), null);
+        Assert.False(report.Failed, "Seed 3393's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.UnknownAtOlderPrunedKey] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>Ruling F-12, no wider: the model's B#2 shown replaying rather than stopped at pruned history is still reported.</summary>
+    [Fact]
+    public Task An_unknown_operation_held_by_an_older_instance_not_stopped_at_pruned_history_is_still_reported() =>
+        AssertReported(UnknownAtAnOlderInstanceStoppedAtPrunedHistory(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == OlderB && state.RestoreStep == RestoreStep.PrunedHistory ? state with { RestoreStep = RestoreStep.Replaying } : state,
+        },
+            "invariant", "Model buffered at rest for UnknownOperation");
+
+    /// <summary>
+    /// Ruling F-12, no wider: the model's newest instance of B shown holding what B#2 holds as unknown; the newest is still
+    /// reported.
+    /// </summary>
+    [Fact]
+    public Task An_unknown_operation_held_by_the_newest_instance_is_still_reported()
+    {
+        var held = ValueList<BufferEntry>.Empty;
+        return AssertReported(UnknownAtAnOlderInstanceStoppedAtPrunedHistory(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) =>
+            {
+                if (site == OlderB)
+                {
+                    held = new ValueList<BufferEntry>(state.Buffer.Where(b => b.Reason is BufferReason.UnknownOperation));
+                    return state;
+                }
+
+                return site == new SiteRef("B", 4) && held.Count > 0 && state.Buffer.Count == 0 ? state with { Buffer = held } : state;
+            },
+        },
+            "invariant", "Model buffered at rest for UnknownOperation");
+    }
+
+    /// <summary>
     /// Round eighteen, part fourteen b (ruling F-13): seed 3755 reduced. B restarts two hours ahead; a backup of A restored
     /// over A, rejoining, stopped before the replay; a conversation at B; A's wall clock jumps 61 seconds; a convergence
     /// point. A#2 shows read-only maintenance, not a jumped clock, at the first put-right pass; before the ruling the clocks
