@@ -1326,6 +1326,20 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new PublishEmbeddingsStep(116, "A", "r112", "g112", "n114", "s6", false, 2),
         ])),
 
+        // Decision 77 (finding 147; seed 1198 reduced): A is backed up; 91 days pass and B prunes its log; A is restored
+        // rejoining from the old backup, and the pruned-history check stops A#2 (I-7). Replication is then enabled at A#2,
+        // which is not opened isolated: the enable is refused as invalid, changes nothing, and its report says where the
+        // restore stands, at pruned history, as the instance shows afterwards.
+        ("f147", new History(1198UL, false,
+        [
+            new TakeBackupStep(28, "A", "b28"),
+            new ClockChangeStep(52, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(53, 20),
+            new RunJobStep(57, "B", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(82, "b28", true, false, true, true, null),
+            new EnableReplicationStep(94, "A", true),
+        ])),
+
         // Decision 77 (M66; seed 1148 reduced): B#1, a retired instance beside B's restore, holds A#2's creation of page g78
         // and its revision buffered for the project; A expunges g78, and at a settle the purge applies at B#1 and releases
         // both as no-ops for a purged entity. B#1 never held a row of the revision, so the purge removes none (X-5, K-3).
@@ -1647,6 +1661,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["race-1089"] = new(12, 0) { Facts = [(56, Fuzzing.Facts.ReportedHeads("A", "B"), "heads reported 2, 5, 5, 10")] },
         ["m66"] = new(27, 4) { Facts = [(85, Fuzzing.Facts.Removals("B#1"), "no removal")] },
         ["m67"] = new(12, 0) { Facts = [(116, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["f147"] = new(6, 0) { Facts = [(94, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore PrunedHistory, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
