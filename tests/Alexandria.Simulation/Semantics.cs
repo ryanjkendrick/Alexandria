@@ -271,6 +271,8 @@
 //   is completed (I-6; finding 88). A seed's cursors carry the creation time of the change at each
 //   watermark, from which the lag of a freshly seeded site is measured (T-7; finding 89). After a
 //   refused `EnableReplication` the instance stays opened isolated and its alert stands (finding 96).
+//   A refused `EnableReplication` changes and stores nothing, and reports where the restore stands: pruned
+//   history where the check stopped it (decision 77, finding 147).
 //   The pruned-history check is made at every handshake that reports where a stream is served from,
 //   not at a restore only (I-7; finding 55).
 // - A publication of a generation that is applied stores the chunks it carries, whatever the generation's
