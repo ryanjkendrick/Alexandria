@@ -469,6 +469,116 @@ public sealed class PlantTests(ITestOutputHelper output)
         },
             "invariant", "Model a restore left replaying");
 
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-3): seed 1347 reduced, to its convergence point. Both sites' newest instances replay
+    /// under decision 57's limit and A's only other instance is stopped, so no instance of A answers; two older open instances
+    /// of B are never told they are retired. With <paramref name="label"/>, a label at A before the convergence point
+    /// (refused, A#2 being in maintenance in both worlds) arms a plant.
+    /// </summary>
+    private static History OlderInstancesWithNoPeerAnswering(bool label) => new(1347UL, true,
+    [
+        new CreateProjectStep(31, "B", "p31", "ops"),
+        new CreatePageStep(32, "B", "g32", "r32", "p31", null, "shape 32"),
+        new CreatePageStep(33, "B", "g33", "r33", "p31", null, "shape 33"),
+        new CreatePageStep(34, "B", "g34", "r34", "p31", null, "shape 34"),
+        new SettleStep(35, 20),
+        new TakeBackupStep(36, "B", "b36"),
+        new RestoreBackupStep(37, "b36", true, false, false, true, null),
+        new PullStep(38, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new RaceStep(41, new PullStep(39, "B#1", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(40, "B#1", ["p31"]), 2, 237L),
+        new ExpungeStep(42, "B", ["p31"]),
+        new SettleStep(43, 20),
+        new RestoreEntityStep(44, "A", "g33"),
+        new PullStep(45, "A", "B", "RandomOrder", [], 0, 53L, 2, false, null),
+        new SetProjectPolicyStep(46, "B", "p5", false, "f25"),
+        new TakeBackupStep(47, "B", "b47"),
+        new ExportSeedStep(51, "A", "e51"),
+        new SeedSiteStep(52, "e51", "B", true, null),
+        new PullStep(53, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new TakeBackupStep(61, "B", "b61"),
+        new CreatePageStep(62, "B", "g62", "r62", "p31", null, "before 62"),
+        new RestoreBackupStep(63, "b61", true, true, false, true, null),
+        new AddRevisionStep(64, "B#3", "r64", "g62", "r62", [], true, "stale 64"),
+        new PullStep(65, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(66, "B"),
+        new SettleStep(67, 20),
+        new TakeBackupStep(68, "B", "b68"),
+        new ClockChangeStep(69, null, "Elapse", 60L, false, 0L),
+        new CreatePageStep(70, "B", "g70", "r70", "p5", null, "after the backup 70"),
+        new SettleStep(71, 20),
+        new RestoreBackupStep(72, "b68", true, true, false, true, null),
+        new PullStep(73, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(74, "B"),
+        new ClockChangeStep(75, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(79, "B", SiteJob.ChangeLogPruning),
+        new RunJobStep(80, "A", SiteJob.ChangeLogPruning),
+        new TakeBackupStep(81, "A", "b81"),
+        new CreateProjectStep(82, "A", "p82", "docs"),
+        new SettleStep(83, 20),
+        new CreatePageStep(84, "B", "g84", "r84", "p82", null, "late 84"),
+        new SettleStep(85, 20),
+        new RestoreBackupStep(86, "b81", true, true, true, false, null),
+        new PullStep(87, "A", "B", "InOrder", ["c84.0", "c82.0"], 0, 0L, null, false, null),
+        new CompleteRestoreStep(88, "A"),
+        new PullStep(89, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new RestoreEntityStep(90, "A", "g8"),
+        new PullStep(91, "B", "A", "RandomOrder", [], 0, 498L, 3, false, null),
+        new ForgeStep(92, "A", "c33.0", "Extra"),
+        new SetBuildStep(93, "A", "Unknown:Page.Purge"),
+        new CreatePageStep(94, "B", "g94", "r94", "p2", null, "shape 94"),
+        new TakeBackupStep(95, "B", "b95"),
+        new RestoreBackupStep(96, "b95", true, false, true, false, null),
+        new AddRevisionStep(97, "B", "r97", "g94", "r94", [], true, "after the restore 97"),
+        new PullStep(98, "A", "B", "InOrder", ["c97.0"], 0, 0L, null, false, null),
+        new ExpungeStep(99, "B", ["g94"]),
+        new PullStep(100, "A", "B", "InOrder", ["c99.0"], 0, 0L, null, false, null),
+        new ClockChangeStep(101, null, "Elapse", 2678400L, false, 0L),
+        new SetBuildStep(102, "A", "Current"),
+        new SettleStep(103, 20),
+        .. label ? new Step[] { new CreateLabelStep(104, "A", "l104", "planted"), new ConvergeStep(105) } : [new ConvergeStep(104)],
+    ]) { Unregistered = true };
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-3): an older instance, while no instance of the other site answers, is left out of
+    /// the comparison of sites in both worlds and counted under its own key.
+    /// </summary>
+    [Fact]
+    public async Task An_older_instance_while_no_instance_of_the_other_site_answers_is_left_out_of_the_comparison_of_sites()
+    {
+        var report = await Run(OlderInstancesWithNoPeerAnswering(false), null);
+        Assert.False(report.Failed, "Seed 1347's shape must be left out: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.OlderWithNoPeerAnswering] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-3): the same shape with an instance of A answering: once the convergence point has
+    /// settled for the third time (its last action here), the model's A#2 is shown open, so that it answers, and B (#1) is
+    /// shown without its pages; the older instances of B are compared, and the difference is found.
+    /// </summary>
+    [Fact]
+    public async Task An_older_instance_beside_an_answering_instance_of_the_other_site_is_still_compared()
+    {
+        var settles = 0;
+        var answering = false;
+        var history = OlderInstancesWithNoPeerAnswering(true);
+        var plant = new Plant
+        {
+            Outcome = (action, result) =>
+            {
+                answering |= action is Settle && ++settles >= 3;
+                return result;
+            },
+            Replication = (site, state) => answering && site == new SiteRef("A", 2) ? state with { Mode = SiteMode.Open, RestoreStep = null } : state,
+            State = (site, state) => answering && site == new SiteRef("B", 1) ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } } : state,
+        };
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        Assert.True(clean.Coverage[Oracle.OlderWithNoPeerAnswering] > 0, "the exclusion was not counted");
+        var planted = await Run(history, plant);
+        Assert.Contains(planted.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling", StringComparison.Ordinal)
+            && f.Detail.Contains("B only:", StringComparison.Ordinal));
+    }
+
     /// <summary>Round eighteen, part ten (ruling F-1): the same shape where the acceptance was not refused is still reported.</summary>
     [Fact]
     public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_not_refused_is_still_reported() =>

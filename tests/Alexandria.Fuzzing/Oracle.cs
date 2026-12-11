@@ -194,6 +194,12 @@ public static partial class Oracle
     public const string F63AtRest = "Excluded F63: a restore left replaying beside its peer's isolated restore, whose enable was not answered";
 
     /// <summary>
+    /// The coverage key of ruling F-3 (round eighteen, part ten, seed 1347): an instance, not the newest of its site, left out
+    /// of the comparison of sites while no instance of the other site answers.
+    /// </summary>
+    public const string OlderWithNoPeerAnswering = "Excluded F-3: an older instance left out of the comparison of sites while no instance of the other site answers";
+
+    /// <summary>
     /// The coverage key of ruling F-1 (round eighteen, part ten, seed 1300): skew held at rest by an instance that has adopted
     /// no incarnation, whose acceptance at the convergence point was refused as not adopted.
     /// </summary>
@@ -1541,6 +1547,20 @@ public static partial class Oracle
             return peer;
         }
 
+        /// <summary>Ruling F-3: whether any instance of the named site answers (<see cref="Answers"/>).</summary>
+        private static async Task<bool> AnyAnswers(WorldRun world, string name)
+        {
+            foreach (var candidate in world.Sim.Sites.Where(s => s.Name == name))
+            {
+                if (await Answers(world, candidate))
+                {
+                    return true;
+                }
+            }
+
+            return false;
+        }
+
         /// <summary>Ruling F7: an instance answers when it runs and is neither in maintenance nor open isolated (every link is up at rest).</summary>
         private static async Task<bool> Answers(WorldRun world, SiteRef candidate) =>
             (await world.Observe.Replication(candidate)).Mode is not (SiteMode.Stopped or SiteMode.Maintenance or SiteMode.OpenIsolated);
@@ -2288,6 +2308,15 @@ public static partial class Oracle
                 var state = await world.Observe.Replication(site);
                 if (state.Mode is SiteMode.Open or SiteMode.OpenDegraded && state.ReadOnly is not ReadOnlyReason.IncarnationRetired)
                 {
+                    // Round eighteen, part ten (ruling F-3, seed 1347): an instance that is not the newest of its site,
+                    // while no instance of the other site answers (each stopped, in maintenance or open isolated), cannot
+                    // have exchanged what the others hold; it is left out, counted, no wider.
+                    if (world.Site(site.Name) != site && !await AnyAnswers(world, site.Name == "A" ? "B" : "A"))
+                    {
+                        coverage.Count(OlderWithNoPeerAnswering);
+                        continue;
+                    }
+
                     all.Add(site);
                     if (SkewHeldForCounter(world, site, state))
                     {
