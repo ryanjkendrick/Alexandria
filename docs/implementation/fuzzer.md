@@ -192,7 +192,11 @@ pulled from its peer and completed (twice), every isolated
 one enabled; settled; a site the pruned-history check refused seeded again from its peer; then, until
 nothing changes and at most three times, peers registered again (a restore that opened may hold its
 peer deregistered), the skew deferred anywhere accepted (T-6, also at an instance still replaying),
-every instance still in maintenance replayed and completed, and settled. Then every open instance
+every instance still in maintenance replayed and completed, and settled. The newest instance of a site
+is replayed from the newest instance of the other site that answers (runs, neither in maintenance nor open
+isolated) and holds what its mark still needs; failing one, from the newest that answers; failing any, from
+the newest instance (ruling F7, and since round eighteen's part ten ruling F-2, which uses for "holds what
+the mark needs" the one test decision 57's excuse reads). Then every open instance
 (open or degraded, not fenced as retired) of each world agrees with every other on `State`: every
 register, projection, purge set and selection. Left out: the activity audit events either site
 removed on its own schedule (K-3 b); and, while an open instance holds changes for skew because its
@@ -201,6 +205,10 @@ include that instance, each pair counted as `Excluded: a pair of sites left out 
 acceptance the counter cannot stamp` (ruling V5 of the second review; before it the whole comparison was
 left out at such a step). The other open instances are still compared; a planted test shows a difference
 between two of them reported beside a third holding skew, and not reported by the oracle before the ruling.
+Also left out (ruling F-3, round eighteen's part ten, seed 1347): an open instance that is not the newest of
+its site while no instance of the other site answers (each stopped, in maintenance or open isolated); such
+an instance has exchanged nothing since and may never learn it is retired. Each is counted as `Excluded F-3:
+an older instance left out of the comparison of sites while no instance of the other site answers`, ceiling 0.
 
 **Ceilings.** Every `Excluded` counter has a ceiling over the fixed set (`Floors.Ceilings`, ruling V6): F63
 at 2, every other at 0, what the fixed set gave when they were set. The floors test fails when one rises
@@ -217,7 +225,9 @@ received, so the check may miss a delete that waited in the buffer and never acc
 running time is compared only where the row's reading is not ahead of the site's). After every expunge
 that names a project, in each world: its purges took the pages first, then the documents, each kind in
 ascending order of identifier as RFC 9562 byte strings, then the project (X-4, decision 50). At every convergence point: nothing is buffered as unknown, nor for skew at an
-instance that could run the override (one fenced as retired cannot, I-8), and no newest instance is
+instance that could run the override (one fenced as retired cannot, I-8; nor, by ruling F-1 of round
+eighteen's part ten, one that has adopted no incarnation and whose acceptance of the skew at the
+convergence point the world refused `NotAdopted`, I-9, counted as `Excluded F-1: ...`, ceiling 0), and no newest instance is
 left in maintenance unless refused (pruned history, uncorroborated, fenced), adoption refused by the
 counter with no step since (decision 61), waiting on the other site's restore under decision 57's
 limit (both newest, both replaying, neither isolated), or waiting on the other site's isolated restore
@@ -1195,6 +1205,84 @@ write's held form and the race search. No test process was left.
 **Not covered.** The whole seeded-faults script was not run at this head (it is kept for the gate): of its 61 faults,
 the 25 the changes above can reach were run and 36 were not. No fixed item meets finding 63's shape at rest, so the new
 exclusion is counted (ceiling 0) and not exercised by the fixture. The four seeds of 1240 to 1359 above are open.
+
+### Round eighteen, part ten
+
+The twelve seeds the hosted survey of 1360 to 1959 left (600 planned, 600 ran, 588 clean, 590 compared to the end), and
+the lead's rulings F-1, F-2 and F-3 on part nine's 1300, 1345 and 1347. Every timing here was taken while other people
+used the machine; none judges a budget. Nothing was changed for the twelve and no ruling is proposed for them.
+
+**The twelve, replayed alone on this machine** (from one build of `5ef94d0`): each shows the same step count and the same
+first finding at the same step as the hosted run's file, and each seed's whole block, times removed, is the same text as
+the hosted shard's; for 1801 the only difference is the source paths in the model's stack trace. No seed differs between
+the two platforms. Each was reduced (at most four at once) and the reduced history replays to the same first finding.
+Grouped by cause, as traced; nothing below is ruled.
+
+- **1418, 1519, 1940** (5, 5 and 5 steps): a page created with a requested parent the site holds in another project. The
+  product refuses `Invalid` (`CreatePageWrite.Validate`); the model commits the page displaced at its project's root
+  (P-2). The contract lists no such refusal.
+- **1466** (10 steps): P-8 decided by configuration identifiers (no active configuration, equal versions); each world
+  collects the generation its own identifiers make inactive. The exclusion of such ties leaves out `State` and `Derived`,
+  not the chunk collection's outcome. A gap of the fuzzer's exclusion.
+- **1637** (13 steps): a project deleted with a source whose older generation has chunks; 91 days later chunk
+  collection. The model's inactive time starts at the delete and it collects; the product notes no source for a project
+  row's write, so its time starts at the collection's own refresh, and it collects nothing (G-6). With a collection
+  added just after the delete, the history is clean to its end.
+- **1530** (15 steps): B first held a generation 91 days before; its source stopped and started again lacking vectors.
+  The product counts the grace period from when the site first held the generation (G-7's text) and queues; the model
+  counts from when the source last began lacking and waits. With an hour added before the reconciler, clean. Not 1248's
+  cause (1248 turns on a site's own publication and the queue).
+- **1801** (11 steps): an attachment expunged again at a seeded instance that knows it only by its purge set. The model
+  throws ("The root of a purge of a Attachment is Page", from its purge-root fallback); the product refuses `Invalid`.
+  The reduction has no forged step, so this is not the model's known open point about forged second writes.
+- **1876** (9 steps): a page deleted at both sites at the same HLC; A's delete wins the tie and was stored first. Both
+  worlds age from the winning delete and purge alike; the retention invariant ages from the delete stored last and
+  accuses. A gap of the fuzzer's invariant.
+- **1543** (98 steps, at the reducer's 20-minute cap): one retention run purges the same three pages in both worlds, two
+  in swapped order (the product by identifier, the model by creation coordinates); X-4 fixes an order only within one
+  project's content. The purge coordinates then pair different pages.
+- **1686** (13 steps): a restore with its mark pending pulls a peer that has pruned. The model stops at pruned history;
+  the product stays replaying, counting only streams below the mark (I-7: "or any stream while the mark is pending").
+- **1890** (2 steps): an enable at a site that is not isolated, refused `Invalid` in both; the product had first asked
+  the peer, recorded that the peer deregistered it and raised the alert. The contract: a refused enable changes nothing.
+- **1900** (9 steps): cause not found. After the convergence point's first settle, at which every exchange is alike,
+  the product's B shows an active pruned-history alert and the model's does not yet, so the convergence point seeds B in
+  the product's world only. Which stream raises the product's alert was not identified.
+
+**Part nine's 1300: what E11 leaves out.** With a scratch probe beside E11 (not committed), on 1300 and on the survey
+1240 to 1299: at every instance stopped by the pruned-history check with no incarnation, in both worlds, E11 leaves out
+the clocks' last corroboration, the product's cursor of its own retired stream, the lag, the age held back by the peer,
+the read-only reason (`Maintenance` against none) and, in 1263 and 1296, the mark (pending against captured). Seven of
+those 60 seeds met such an instance; none left E11, and the three backups of one that were restored (1245, 1273, 1300)
+gave instances again under E11, so none of those differences was ever compared later. Not ruled.
+
+**What changed, and why** (the lead's rulings).
+
+- *F-1 (seed 1300)*: the invariant's ClockSkew branch excuses an instance that has adopted no incarnation and whose
+  acceptance of the skew at the convergence point the world refused `NotAdopted` (as the world answered it), counted as
+  `Excluded F-1: ...`, ceiling 0. Planted tests: the 1300 shape (to its convergence point) is excused and counted; the
+  same shape with the acceptance refused `Invalid`, or not refused, is reported.
+- *F-2 (seed 1345)*: `ReplayPeer` takes, among the other site's instances that answer, the newest that holds what the
+  mark still needs; failing one, the newest that answers; failing any, the newest instance. One function
+  (`HoldsWhatTheMarkNeeds`) serves it and `OpenHolderInReach`. Planted tests: the 1345 shape settles and is compared to
+  its end; the model's A#2 shown still replaying beside an answering holder is reported. The fixture in two lanes gives,
+  item by item, the same text as part nine's run at `5ef94d0` (0 differences); seeds 1013 and 1345, replayed whole, are
+  clean and compared to their end.
+- *F-3 (seed 1347)*: the comparison of sites leaves out an open instance that is not the newest of its site while no
+  instance of the other site answers, counted as `Excluded F-3: ...`, ceiling 0. Planted tests: the 1347 shape is left
+  out and counted; with the model's A#2 shown open once the convergence point has settled for the last time, the older
+  instances of B are compared and a difference planted at B is found. (Starting A's stopped instance instead dissolves
+  the shape: both newest instances complete and the older ones of B are retired.)
+- Every new planted test fails with the three changes switched off, each on its shape's own finding.
+- No fixed history: each ruling's ceiling of 0 says the fixed set does not reach its shape; a fixed history that did would
+  raise the counter above it.
+
+**Counts**, read from the files: 13 core fixed seeds, 2 extended, 69 fixed histories; 63 patches, 61 run.
+
+**Checks** in a scratch tree at the head before the format fix (the fix moves one initialiser to its own line): `dotnet
+build tests/Alexandria.Fuzzing -c Debug -warnaserror` gives 0 warnings and 0 errors; `dotnet format --verify-no-changes`
+on the four changed files exits 0 after the fix; the fuzzing suite passes 221 of 221; `Alexandria.Core.Tests` passes 182
+of 182.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
