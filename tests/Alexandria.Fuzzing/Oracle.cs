@@ -1997,6 +1997,22 @@ public static partial class Oracle
                 // for the schedules, which are each implementation's.
                 CompareOutcome(step.Id, "outcome", WithoutSchedules(pr), WithoutSchedules(mr));
             }
+            else if (p.Outcome is JobReport { GenerationsCollected.Count: > 0 } pj && m.Outcome is JobReport mj && p.Action is RunJob { Site: var jobSite })
+            {
+                // Ruling F-4 (round eighteen, part ten, seed 1466): F2 carried through to collection. Which of the tied
+                // generations of a source a site collects follows from its own identifiers; each world is held to them
+                // (CollectedAgainstTies) and the collection of such a generation is left out of the comparison.
+                var productTied = await CollectedAgainstTies(product, step.Id, jobSite, pj);
+                var modelTied = await CollectedAgainstTies(model!, step.Id, jobSite, mj);
+                if (productTied.Count + modelTied.Count > 0)
+                {
+                    report.Coverage.Count(TiesKey);
+                }
+
+                CompareOutcome(step.Id, "outcome",
+                    pj with { GenerationsCollected = new ValueList<EntityRef>(pj.GenerationsCollected.Where(g => !productTied.Contains(g))) },
+                    mj with { GenerationsCollected = new ValueList<EntityRef>(mj.GenerationsCollected.Where(g => !modelTied.Contains(g))) });
+            }
             else
             {
                 CompareOutcome(step.Id, "outcome", p.Outcome, m.Outcome);
@@ -2035,7 +2051,7 @@ public static partial class Oracle
                 CheckConfigurationTies(model, step.Id, site, modelState, modelTies);
                 if (productTies.Count + modelTies.Count > 0)
                 {
-                    report.Coverage.Count("Excluded: P-8 decided by configuration identifiers each implementation derives its own way");
+                    report.Coverage.Count(TiesKey);
                 }
 
                 CompareLines(step.Id, site, "State", WithoutTies(WithoutProbes(productState), productTies), WithoutTies(WithoutProbes(modelState), modelTies));
@@ -2046,11 +2062,52 @@ public static partial class Oracle
                     var productLog = await product.Observe.Log(site);
                     var modelLog = await model.Observe.Log(site);
                     CompareLines(step.Id, site, "Log", Marked(_pairing.Product, () => LogView(productLog, _pairing.Product, product)), Marked(_pairing.Model, () => LogView(modelLog, _pairing.Model, model)), preRendered: true);
-                    CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies), WithoutTies(await DerivedView(model, site), modelState, modelTies));
+                    CompareLines(step.Id, site, "Derived", WithoutTies(await DerivedView(product, site), productState, productTies, site, Implementation.Product), WithoutTies(await DerivedView(model, site), modelState, modelTies, site, Implementation.Model));
                     CompareLines(step.Id, site, "Removals", Removals(await product.Observe.Removals(site)), Removals(await model.Observe.Removals(site)));
                 }
             }
         }
+
+        /// <summary>The coverage key of ruling F2 and, since round eighteen's part ten, of F-4.</summary>
+        private const string TiesKey = "Excluded: P-8 decided by configuration identifiers each implementation derives its own way";
+
+        /// <summary>
+        /// Ruling F-4: of the generations a chunk collection at <paramref name="site"/> reports collected, those of a source whose
+        /// lexically active generation P-8 decides by configuration identifier in this world's own state. A world that
+        /// collected the very generation its own P-8 names lexically active is reported.
+        /// </summary>
+        private async Task<HashSet<EntityRef>> CollectedAgainstTies(WorldRun world, int step, SiteRef site, JobReport job)
+        {
+            var state = await world.Observe.State(site);
+            var ties = ConfigurationTies(state);
+            var tied = new HashSet<EntityRef>();
+            foreach (var generation in job.GenerationsCollected)
+            {
+                if (state.Registers.Generations.TryGetValue(generation.Id, out var view) && ties.TryGetValue(view.Source.Id, out var named))
+                {
+                    tied.Add(generation);
+                    if (!_tiedCollected.TryGetValue(site, out var sources))
+                    {
+                        _tiedCollected[site] = sources = [];
+                    }
+
+                    sources.Add(Canon.Render(view.Source, world.Implementation == Implementation.Product ? _pairing.Product : _pairing.Model));
+                    if (named == generation)
+                    {
+                        Add(new Finding("invariant", $"{world.Implementation} collected the generation its own P-8 names lexically active", step,
+                            $"at {site} the source {Canon.Render(view.Source, Names.Identity)} had {Canon.Render(generation, Names.Identity)} collected, which P-8 names by this world's configuration identifiers"));
+                    }
+                }
+            }
+
+            return tied;
+        }
+
+        /// <summary>
+        /// Ruling F-4: per instance, the tied sources (as both worlds print them) at which either world's chunk collection
+        /// collected a tied generation; what that left of their chunks and vectors is not compared.
+        /// </summary>
+        private readonly Dictionary<SiteRef, HashSet<string>> _tiedCollected = [];
 
         /// <summary>F2: where P-8 falls to <c>ConfigId</c>, the generation a world chose is the one P-8 names by that world's identifiers.</summary>
         private void CheckConfigurationTies(WorldRun world, int step, SiteRef site, ReplicatedState state, Dictionary<EntityId, EntityRef> ties)
@@ -2080,7 +2137,7 @@ public static partial class Oracle
         /// F2: derived rows as compared where P-8 falls to <c>ConfigId</c>: what follows from the choice left out for those
         /// sources (which generation is full-text indexed, semantically active or due for local embedding).
         /// </summary>
-        private static DerivedDataState WithoutTies(DerivedDataState derived, ReplicatedState state, Dictionary<EntityId, EntityRef> ties)
+        private DerivedDataState WithoutTies(DerivedDataState derived, ReplicatedState state, Dictionary<EntityId, EntityRef> ties, SiteRef site, Implementation implementation)
         {
             if (ties.Count == 0)
             {
@@ -2088,10 +2145,21 @@ public static partial class Oracle
             }
 
             var tied = state.Registers.Generations.Values.Where(g => ties.ContainsKey(g.Source.Id)).Select(g => g.Generation.Id).ToHashSet();
+
+            // Ruling F-4: at a tied source where either world's collection collected a tied generation, the chunks each of its
+            // tied generations holds, and the vectors of their output, are what each world's own identifiers left; not compared.
+            var pairing = implementation == Implementation.Product ? _pairing.Product : _pairing.Model;
+            var collectedSources = _tiedCollected.GetValueOrDefault(site);
+            var collected = collectedSources is null ? [] : state.Registers.Generations.Values
+                .Where(g => ties.ContainsKey(g.Source.Id) && collectedSources.Contains(Canon.Render(g.Source, pairing))).ToList();
+            var collectedIds = collected.Select(g => g.Generation.Id).ToHashSet();
+            var collectedOutputs = collected.Select(g => g.OutputHash).ToHashSet();
             return derived with
             {
                 Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Select(g =>
-                    KeyValuePair.Create(g.Key, tied.Contains(g.Key) ? g.Value with { FullTextIndexed = false } : g.Value))),
+                    KeyValuePair.Create(g.Key, collectedIds.Contains(g.Key) ? new HeldGeneration(g.Value.Generation, false, false)
+                        : tied.Contains(g.Key) ? g.Value with { FullTextIndexed = false } : g.Value))),
+                Embeddings = new ValueMap<ChunkInSpace, EmbeddingView>(derived.Embeddings.Where(e => !collectedOutputs.Contains(e.Value.OutputHash))),
                 SemanticallyActive = new ValueMap<SourceInSpace, EntityRef>(derived.SemanticallyActive.Where(s => !ties.ContainsKey(s.Key.Source.Id))),
                 DueForLocalEmbedding = new ValueSet<SourceInSpace>(derived.DueForLocalEmbedding.Where(s => !ties.ContainsKey(s.Source.Id))),
             };

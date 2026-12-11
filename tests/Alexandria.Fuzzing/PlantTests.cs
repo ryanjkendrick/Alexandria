@@ -1013,4 +1013,84 @@ public sealed class PlantTests(ITestOutputHelper output)
                 Armed = true,
             },
             "product-model", "outcome differs at");
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-4): seed 1466 reduced. Two generations of one source tie on everything but the
+    /// configuration identifier (no active configuration, equal versions); 91 days later a chunk collection at A, where each
+    /// world collects the generation its own identifiers leave inactive.
+    /// </summary>
+    private static History CollectionOfATiedSource() => new(1466UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(19, "A", "k19", 0),
+        new CreatePageStep(60, "A", "g60", "r60", "p2", null, "shape 60"),
+        new PublishGenerationStep(62, "A", "n62", "r60", "g60", 1, 1, "k19", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(63, "A", "k63", 2),
+        new SettleStep(64, 20),
+        new PublishGenerationStep(65, "B", "n65", "r60", "g60", 1, 1, "k63", ["chunk one", "chunk four"]),
+        new SettleStep(112, 20),
+        new ClockChangeStep(113, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(114, "A", SiteJob.ChunkCollection),
+    ]);
+
+    /// <summary>Round eighteen, part ten (ruling F-4): the collection of one of a source's tied generations is not compared, and is counted.</summary>
+    [Fact]
+    public async Task The_collection_of_a_generation_of_a_source_tied_on_configuration_identifiers_is_not_compared()
+    {
+        var report = await Run(CollectionOfATiedSource(), null);
+        Assert.False(report.Failed, "Seed 1466's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-4): the 1466 shape with the model's collection shown collecting, instead of the
+    /// generation it collected, the other of the two (the one its own P-8 names lexically active): reported by the
+    /// invariant that holds each world to its own identifiers.
+    /// </summary>
+    [Fact]
+    public Task A_world_that_collects_the_generation_its_own_identifiers_name_active_is_reported()
+    {
+        var published = new List<EntityRef>();
+        return AssertReported(CollectionOfATiedSource(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (result is WriteOutcome<GenerationPublished> { IsCommitted: true } publication)
+                {
+                    published.Add(publication.Value.Generation);
+                }
+
+                return result is JobReport { GenerationsCollected.Count: 1 } job
+                    ? job with { GenerationsCollected = new ValueList<EntityRef>(published.Where(g => g != job.GenerationsCollected[0])) }
+                    : result;
+            },
+        },
+            "invariant", "Model collected the generation its own P-8 names lexically active");
+    }
+
+    /// <summary>Round eighteen, part ten (ruling F-4): the shape with no tie (the second generation at a higher extractor version).</summary>
+    private static History CollectionOfAnUntiedSource() => new(1466UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(19, "A", "k19", 0),
+        new CreatePageStep(60, "A", "g60", "r60", "p2", null, "shape 60"),
+        new PublishGenerationStep(62, "A", "n62", "r60", "g60", 1, 1, "k19", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(63, "A", "k63", 2),
+        new SettleStep(64, 20),
+        new PublishGenerationStep(65, "B", "n65", "r60", "g60", 2, 1, "k63", ["chunk one", "chunk four"]),
+        new SettleStep(112, 20),
+        new ClockChangeStep(113, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(114, "A", SiteJob.ChunkCollection),
+    ]);
+
+    /// <summary>Round eighteen, part ten (ruling F-4): at a source with no tie, a difference in what collection collected is still reported.</summary>
+    [Fact]
+    public Task A_difference_in_what_collection_collected_at_a_source_with_no_tie_is_still_reported() =>
+        AssertReported(CollectionOfAnUntiedSource(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) => result is JobReport { GenerationsCollected.Count: > 0 } job ? job with { GenerationsCollected = ValueList<EntityRef>.Empty } : result,
+        },
+            "product-model", "outcome differs at outcome.GenerationsCollected");
 }
