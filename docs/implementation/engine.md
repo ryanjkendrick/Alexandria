@@ -146,7 +146,7 @@ the skew check.
 incarnation of this site adopted above the isolated one, and otherwise keeps it; either way it
 captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
 be asked leaves the site opened isolated, with no refusal; a site not opened isolated is refused
-as invalid.
+as invalid before the peer is asked anything, so no answer of the peer is recorded (finding 150).
 
 **As built in P0-12.** The projections of P-2 to P-7 are pure functions in
 `Alexandria.Core.Projections`. Their results are stored where the data model keeps them, as
@@ -319,8 +319,11 @@ retired one included: a site that retires its only space loses that space's vect
 reconciler's next run, and a restored site holds its backup's roles. A first role, and a
 retirement, are changes of role like any other.
 G-6's record of inactivity is kept by triggers: the rows a transaction writes note what they could
-change (`ActivityNotes`: a page row, a revision, an attachment, a version, the active configuration's
-setting, every generation event, and a change of a space's role here, which notes every source), and the
+change (`ActivityNotes`: a page row, a revision, an attachment, a document row, a version, a project
+row whose liveness moved and a project's policy row or entry or purge, each with everything the
+project holds, the active configuration's setting, a profile or a space row, every generation event,
+and a change of a space's role here, which notes every source; whatever decides embeddability
+decides semantic activity, finding 148), and the
 records of the noted sources' generations are brought up to date as the transaction ends
 (`DerivedActivity.Refresh`). `RunJob(ChunkCollection)` (`SiteService.CollectChunks`) refreshes every
 record first, then removes the chunks and vectors of every generation inactive past the minimum age
@@ -401,7 +404,8 @@ without a gap from its first row to its head, so the lowest sequence of P0-11's 
 site can serve it from, and the pruned-history check answers from what was pruned: a restore or
 enable below it reports pruned history at its adoption, a running site never selects the stream, a
 restore whose peer prunes what its replay needs after its adoption (its read-only call told the peer
-nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedHistory`), and a
+nothing) stops at the check in the handshake that finds it (`StopReplayAtPrunedHistory`), for a
+stream still below its mark or, while its mark is pending, for any stream (finding 149), and a
 responder asked for a batch that would start above the gap serves nothing. The lowest sequence
 reported is never beyond the stream's head. An embedding set waiting under step 9 of D-4 holds no
 watermark, but its row is kept, and with it the rest of its stream; once the row is acknowledged by

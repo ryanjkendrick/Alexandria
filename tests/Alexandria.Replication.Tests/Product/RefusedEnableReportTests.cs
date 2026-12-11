@@ -53,6 +53,44 @@ public sealed class RefusedEnableReportTests
         }
     }
 
+    // Finding 150 (seed 1890): "A refused enable changes nothing." An enable at an instance that is not
+    // opened isolated is refused before its peer is asked anything, so a peer that has deregistered it
+    // is not heard: no deregistered refusal is recorded, no alert raised, no fence set. A, open, and
+    // A#2, a restore opened degraded with B out of reach, each enabled after B deregistered A, the
+    // link to B up.
+    [Theory]
+    [InlineData("open")]
+    [InlineData("open degraded")]
+    public async Task An_enable_refused_as_invalid_asks_the_peer_nothing(string state)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var instance = state == "open" ? w.A : await OpenDegraded(w);
+        await w.ActAssertCommitted(new ConfigurePeer(w.B, w.Admin, w.A, PeerAction.Deregister));
+        await w.Heal(instance, w.B);
+        var replication = await w.Replication(instance);
+        var log = (await w.Log(instance)).Changes;
+        var alerts = (await w.Report(instance)).Alerts;
+
+        var enabled = await w.Act(new EnableReplication(instance));
+
+        Assert.Equal(RefusalKind.Invalid, enabled.Refusal?.Kind);
+        Assert.Equal(state == "open" ? RestoreStep.Open : RestoreStep.OpenDegraded, enabled.Step);
+        Assert.Equal(replication, await w.Replication(instance));
+        Assert.Equal(log, (await w.Log(instance)).Changes);
+        Assert.Equal(alerts, (await w.Report(instance)).Alerts);
+    }
+
+    /// <summary>A#2, a restore of A that rejoins with B out of reach and the acknowledgement: it opens degraded.</summary>
+    private static async Task<SiteRef> OpenDegraded(SpecWorld w)
+    {
+        await w.Settle();
+        var backup = await w.TakeBackup(w.A);
+        await w.Cut(w.A, w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, OpenDegradedIfUnreachable = true });
+        AssertSetup(restored.Step == RestoreStep.OpenDegraded, $"the restore to open degraded ({restored.Step})");
+        return restored.Instance;
+    }
+
     /// <summary>A#2, a restore of A that B, seeded again since A's backup, can no longer serve: stopped at step 3 before it adopts.</summary>
     private static async Task<SiteRef> LoadedAndStopped(SpecWorld w)
     {
