@@ -331,7 +331,8 @@ on both clocks and cited by no message held. `RunJob(EmbeddingReconciler)`
 (`SiteService.ReconcileEmbeddings`) removes the vectors of generations not embeddable in their space
 or not kept there (semantically active, at a site told what it serves), among them every vector in a
 space not served here, and queues
-each source whose lexically active generation is not fully embedded in a space served here that its
+each source whose lexically active generation, whose chunks this site holds (decision 79, finding
+152), is not fully embedded in a space served here that its
 project's policy lets this site's profile compute, unless the origin serves the space, was reached
 within the timeout and the grace period since the row was held has not passed, both measured on the
 running-time counter (`GenerationStore.HeldSinceRunTime`, `ReplicationPeer.LastSuccessRunTime`;
@@ -656,7 +657,8 @@ being embeddable (decision 55).
 reason a write is refused: beside the alert of the one reason a write now would be refused, the
 alert of a refusal as deregistered stands at an instance that has an incarnation and is not in
 maintenance for as long as its peer's last answer was that refusal, so an instance already retired
-shows both (K-4). The reports of lost history and of a wait on a purge buffered as unknown are, as
+shows both (K-4); any instance's answer of another kind ends it, an old instance's included, in a
+pull's handshake or a load's incarnation call, and lifts no fence (decision 58, finding 151). The reports of lost history and of a wait on a purge buffered as unknown are, as
 those of stubs and redactions, one alert for each origin of the waiting changes, naming that origin,
 with every missing identifier those changes wait for, the waiting changes, and for the second each
 such purge (D-10). A site merges what an exchange says of incarnations only into a `Site` row it
