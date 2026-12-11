@@ -14,26 +14,47 @@ public sealed class DecisionEightyTwoModelTests
 {
     // ---- M84: K-4 (decision 82) ------------------------------------------------------------------------------------------------------------------
 
-    // K-4, decision 82: "The alert ends at an answer credited to the peer's current incarnation (K-1), and at a refusal of another kind, as deregistered or for a rule
-    // version, whichever instance of the peer gives it ... A completed exchange answered by an old instance of the peer does not end it". In each case below the alert
-    // stands at B as in seed c42: A's current instance has not registered B and refused B's pull, while A#1, an old instance, has. Here A#1 deregisters B and B pulls
-    // it: the refusal as deregistered ends the alert. The model kept its record of the refusal as not registered.
+    // K-4, decision 82: "The alert ends at an answer credited to the peer's current incarnation (K-1), and at an exchange refused in another way, as deregistered or for
+    // a rule version, whichever instance of the peer answers it ... A completed exchange answered by an old instance of the peer does not end it". In each case below the
+    // alert stands at B as in seed c42: A#2, A's current instance, has not registered B and refused B's pull, while A#1, an old instance, has registered B. The model kept
+    // its record of the refusal as not registered at every refusal of another kind.
+
+    // Shape 1: a running site, refused as deregistered by the peer's current instance. A#2 registers B and deregisters it; B pulls A#2. The alert ends.
     [RuleFact("K-4", "K-1")]
-    public async Task M84_a_refusal_as_deregistered_by_an_old_instance_ends_the_alert_at_a_running_site()
+    public async Task M84_shape1_a_refusal_as_deregistered_ends_the_alert_at_a_running_site()
     {
         await using var w = await ModelWorld();
-        await AlertStandsAtB(w);
+        var a2 = await AlertStandsAtB(w);
+        await w.ActAssertCommitted(new ConfigurePeer(a2, w.Admin, w.B, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(a2, w.Admin, w.B, PeerAction.Deregister));
+
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.RefusedDeregistered);
+
+        AssertNoAlert(await w.Report(w.B));
+    }
+
+    // Shape 5: an old instance of the peer refuses as deregistered. A#1 deregisters B and B pulls it: the alert ends there and B is fenced (K-4). B then pulls A#2, the
+    // current instance, which refuses as not registered: the alert is back, and B still holds the fence.
+    [RuleFact("K-4", "K-1")]
+    public async Task M84_shape5_a_refusal_as_deregistered_by_an_old_instance_ends_the_alert_until_the_current_one_refuses_again()
+    {
+        await using var w = await ModelWorld();
+        var a2 = await AlertStandsAtB(w);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
 
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
 
         AssertNoAlert(await w.Report(w.B));
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.B)).ReadOnly);
+        (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.NotRegistered);
+        (await w.Report(w.B)).AssertAlertActive(AlertKind.PeerNotRegistered);
+        Assert.Equal(ReadOnlyReason.DeregisteredByPeer, (await w.Replication(w.B)).ReadOnly);
     }
 
-    // The same at an instance in maintenance, as in seed 4296: B is backed up while the alert stands and restored in place, stopped before its replay; A#1 then
+    // Shape 2: an instance in maintenance, as in seed 4296. B is backed up while the alert stands and restored in place, stopped before its replay; A#1 then
     // deregisters B and B#2 pulls it. The refusal as deregistered ends the alert the backup brought.
     [RuleFact("K-4", "K-1", "I-6")]
-    public async Task M84_a_refusal_as_deregistered_ends_the_alert_at_an_instance_in_maintenance()
+    public async Task M84_shape2_a_refusal_as_deregistered_ends_the_alert_at_an_instance_in_maintenance()
     {
         await using var w = await ModelWorld();
         await AlertStandsAtB(w);
@@ -64,10 +85,10 @@ public sealed class DecisionEightyTwoModelTests
         AssertNoAlert(await w.Report(restored.Instance));
     }
 
-    // A refusal for the rule version that the responder sends ends the alert, whichever instance sends it: A#1 runs a build whose minimum rule version is above B's,
-    // and refuses B's pull.
+    // Shape 3: the peer's build refuses the site's request for its rule version, and the instance that refuses is an old one: A#1 runs a build whose minimum rule
+    // version is above B's. The alert ends.
     [RuleFact("K-4", "P-9")]
-    public async Task M84_a_refusal_for_the_rule_version_by_an_old_instance_ends_the_alert()
+    public async Task M84_shape3_a_refusal_for_the_rule_version_by_the_peers_build_ends_the_alert()
     {
         await using var w = await ModelWorld();
         await AlertStandsAtB(w);
@@ -78,9 +99,25 @@ public sealed class DecisionEightyTwoModelTests
         AssertNoAlert(await w.Report(w.B));
     }
 
-    // The control: a completed exchange answered by the old instance leaves the alert (decision 58, kept by decision 82). This passed before the change too.
+    // Shape 4b: the site's own build is the one too new: B runs a build whose minimum rule version is above A's, holds A#2 as A's current incarnation, and pulls A#1, an
+    // old instance. The exchange is refused for the rule version and the alert ends: no crediting applies to a refusal.
+    [RuleFact("K-4", "P-9")]
+    public async Task M84_shape4b_a_refusal_for_the_rule_version_of_the_sites_own_build_ends_the_alert_whichever_instance_answers()
+    {
+        await using var w = await ModelWorld();
+        var a2 = await AlertStandsAtB(w);
+        var current = (await w.Replication(a2)).CurrentIncarnation;
+        AssertSetup((await w.Replication(w.B)).Incarnations.Any(i => i.Incarnation == current && i.IsCurrent), "B to hold A#2 as A's current incarnation");
+        await w.SetBuild(w.B, Builds.Rules(2, 2));
+
+        (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedRuleVersion);
+
+        AssertNoAlert(await w.Report(w.B));
+    }
+
+    // Shape 6, the control: a completed exchange answered by the old instance leaves the alert (decision 58, kept by decision 82). This passed before the change too.
     [RuleFact("K-4", "K-1")]
-    public async Task M84_a_completed_exchange_answered_by_an_old_instance_leaves_the_alert()
+    public async Task M84_shape6_a_completed_exchange_answered_by_an_old_instance_leaves_the_alert()
     {
         await using var w = await ModelWorld();
         await AlertStandsAtB(w);
