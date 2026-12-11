@@ -1,0 +1,29 @@
+diff --git a/src/Alexandria.Replication/Derived/DerivedActivity.cs b/src/Alexandria.Replication/Derived/DerivedActivity.cs
+index 59a183c..7cb1f6a 100644
+--- a/src/Alexandria.Replication/Derived/DerivedActivity.cs
++++ b/src/Alexandria.Replication/Derived/DerivedActivity.cs
+@@ -48,9 +48,6 @@ public sealed class ActivityNotes
+             case DocumentVersionRow version:
+                 _documents.Add(version.DocumentId);
+                 break;
+-            case ProjectRow project when LivenessMoved(write.Before as ProjectRow, write.After as ProjectRow):
+-                _projects.Add(project.Id);
+-                break;
+             case ProjectModelPolicyRow policy:
+                 _projects.Add(policy.ProjectId);
+                 break;
+@@ -69,14 +66,6 @@ public sealed class ActivityNotes
+         }
+     }
+ 
+-    /// <summary>
+-    /// Whether a write of a project's row could have moved whether what it holds is live (P-6): its
+-    /// creation, its removal, or a change of its delete records or its restore. Its other registers
+-    /// decide nothing of its content's activity.
+-    /// </summary>
+-    private static bool LivenessMoved(ProjectRow? before, ProjectRow? after) =>
+-        before is null || after is null || !before.Deletes.Equals(after.Deletes) || before.RestoreHlc != after.RestoreHlc;
+-
+     public void Note(IEnumerable<RowWrite> written)
+     {
+         ArgumentNullException.ThrowIfNull(written);

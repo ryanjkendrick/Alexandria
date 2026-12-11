@@ -1377,6 +1377,110 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new AddRevisionStep(86, "B", "r86", "g4", "r4", [], false, "edit 86"),
             new PullStep(87, "B#2", "A", "Batch", ["c56.1"], 2, 0L, null, false, null),
         ]) { Unregistered = true }),
+
+        // Round eighteen, part fifteen: one history for each correction of decisions 78 to 81, each a drawn seed's reduction.
+        // Finding 148 (seed 1637 reduced): B publishes two generations of a page and embeds the older; the page's project is
+        // deleted, which ends the source's embeddability and so the older generation's semantic activity (G-5, G-6); 91 days
+        // later chunk collection at B collects it, its minimum age counted from the delete.
+        ("f148", new History(1637UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(10, "A", "f10", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s9"),
+            new SettleStep(13, 20),
+            new SetEmbeddingRoleStep(14, "B", "s9", "f10", EmbeddingSpaceRole.Active),
+            new CreatePageStep(20, "B", "g20", "r20", "p2", null, "derived 20"),
+            new PublishGenerationStep(22, "B", "n22", "r20", "g20", 1, 1, "k7", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(24, "B", "n24", "r20", "g20", 2, 1, "k7", ["chunk one", "chunk three"]),
+            new PublishEmbeddingsStep(26, "B", "r20", "g20", "n22", "s9", false, 1),
+            new DeleteStep(43, "B", "p2"),
+            new ClockChangeStep(84, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(85, "B", SiteJob.ChunkCollection),
+        ])),
+
+        // Finding 149 (seed 1686 reduced): A is restored from an old backup, rejoining, with its mark pending, while B, which
+        // has pruned its log, is stopped; B is then restored and A#2 pulls it. A stream B can serve only from above what A#2
+        // holds stops the restore at pruned history, since a pending mark will ask for every stream (I-7).
+        ("f149", new History(1686UL, false,
+        [
+            new CreateEmbeddingSpaceStep(7, "A", "s7", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(8, "A", "f8", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s7"),
+            new SettleStep(11, 20),
+            new SetEmbeddingRoleStep(12, "B", "s7", "f8", EmbeddingSpaceRole.Active),
+            new TakeBackupStep(13, "A", "b13"),
+            new ClockChangeStep(36, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(37, 20),
+            new RunJobStep(40, "B", SiteJob.ChangeLogPruning),
+            new StopInstanceStep(43, "B"),
+            new RestoreBackupStep(45, "b13", true, false, true, false, 120L),
+            new TakeBackupStep(78, "B", "b78"),
+            new RestoreBackupStep(82, "b78", true, false, false, true, null),
+            new PullStep(99, "A", "B", "InOrder", ["c12.1", "c70.1", "c22.0"], 0, 0L, null, false, null),
+        ])),
+
+        // Finding 150 (seed 1890 reduced): B deregisters A; A, open and not isolated, enables replication: the enable is
+        // refused as invalid and asks B nothing, so A records no deregistration and raises no alert (the contract).
+        ("f150", new History(1890UL, true,
+        [
+            new ConfigurePeerStep(100, "B", "A", PeerAction.Deregister),
+            new EnableReplicationStep(168, "A", false),
+        ])),
+
+        // Finding 151 (seed 1890 reduced again): B is restored isolated beside its old instance and deregisters A; A meets
+        // the refusal; B is restored again from a later backup. At the settle A's pulls are answered by an instance of B other
+        // than its current incarnation: an answer of another kind than the refusal ends the deregistered alert and lifts no
+        // fence (K-4, decision 58).
+        ("f151", new History(1890UL, true,
+        [
+            new TakeBackupStep(74, "B", "b74"),
+            new RestoreBackupStep(78, "b74", false, true, false, true, null),
+            new ConvergeStep(92),
+            new ConfigurePeerStep(100, "B", "A", PeerAction.Deregister),
+            new SettleStep(102, 20),
+            new TakeBackupStep(111, "B", "b111"),
+            new RestoreBackupStep(169, "b111", false, false, true, false, null),
+            new SettleStep(172, 20),
+        ])),
+
+        // Finding 152 (seed 1530 reduced): A's page and its generation reach B; B adds a revision; 91 days later B's chunk
+        // collection collects the older revision's generation; B expunges its revision, so the older is current again. B's
+        // reconciler does not queue it: B holds none of its chunks (G-7, decision 79).
+        ("f152", new History(1530UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SettleStep(10, 20),
+            new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
+            new CreatePageStep(111, "A", "g111", "r111", "p2", null, "shape 111"),
+            new PublishGenerationStep(113, "A", "n113", "r111", "g111", 1, 1, "k4", ["chunk ex"]),
+            new SettleStep(114, 20),
+            new AddRevisionStep(118, "B", "r118", "g111", "r111", [], true, "at the other 118"),
+            new ClockChangeStep(120, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(122, "B", SiteJob.ChunkCollection),
+            new ExpungeStep(124, "B", ["r118"]),
+            new RunJobStep(144, "B", SiteJob.EmbeddingReconciler),
+        ])),
+
+        // Finding 153 (seed 2896 reduced): A publishes a generation with chunks; B publishes a higher-ranked generation of
+        // the same source with none. A's publication of vectors of its own generation is refused as invalid: the source's
+        // lexically active generation is empty, so it is not embeddable (G-5, decision 80).
+        ("f153", new History(2896UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(16, "A", "k16", 0),
+            new CreateEmbeddingSpaceStep(18, "A", "s18", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(19, "A", "f19", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s18"),
+            new SetEmbeddingRoleStep(21, "A", "s18", "f19", EmbeddingSpaceRole.Active),
+            new CreatePageStep(53, "A", "g53", "r53", "p2", null, "derived 53"),
+            new SettleStep(54, 20),
+            new PublishGenerationStep(55, "A", "n55", "r53", "g53", 1, 1, "k16", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(118, "B", "n118", "r53", "g53", 2, 2, "k16", []),
+            new SettleStep(119, 20),
+            new PublishEmbeddingsStep(123, "A", "r53", "g53", "n55", "s18", false, 3),
+        ])),
     ];
 
     /// <summary>
@@ -1662,6 +1766,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m66"] = new(27, 4) { Facts = [(85, Fuzzing.Facts.Removals("B#1"), "no removal")] },
         ["m67"] = new(12, 0) { Facts = [(116, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
         ["f147"] = new(6, 0) { Facts = [(94, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore PrunedHistory, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
+        ["f148"] = new(13, 0) { Facts = [(85, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n22", "n24")), "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; n22 absent, n24 held")] },
+        ["f149"] = new(13, 0) { Facts = [(99, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
+        ["f150"] = new(2, 0) { Facts = [(168, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Alerts("A")), "restore Open, refused Invalid; no alert")] },
+        ["f151"] = new(8, 0) { Facts = [(172, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.Clock("A")), "no alert; corroborated 00:00:00, read-only DeregisteredByPeer")] },
+        ["f152"] = new(14, 0) { Facts = [(144, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n113")), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n113 absent")] },
+        ["f153"] = new(11, 0) { Facts = [(123, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],

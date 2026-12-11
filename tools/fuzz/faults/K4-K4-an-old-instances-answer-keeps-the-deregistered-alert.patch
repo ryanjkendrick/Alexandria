@@ -1,0 +1,87 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..b3fc824 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -445,10 +445,6 @@ public sealed partial class SiteService
+                         await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
+                     }
+                 }
+-                else
+-                {
+-                    await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+-                }
+ 
+                 return TransactionEnd<HandshakeResult>.Committed(new HandshakeResult(ExchangeOutcome.RefusedRuleVersion), null);
+             }
+@@ -491,13 +487,6 @@ public sealed partial class SiteService
+ 
+                 await LowerMarkToReport(writer, peer, answer.Incarnations, cancellationToken);
+             }
+-            else
+-            {
+-                // K-4 (decision 58, finding 151): an old instance's answer is still an answer of
+-                // another kind than the deregistered refusal, so it ends that refusal's alert; it
+-                // completes no exchange with the peer's current incarnation, so the fence stays.
+-                await EndDeregisteredAlertAtAnyAnswer(writer, peer, cancellationToken);
+-            }
+ 
+             var streams = await Select(writer, counter, answer.Incarnations, cancellationToken);
+             await StopReplayAtPrunedHistory(writer, counter, peer, answer.Incarnations, cancellationToken);
+@@ -517,28 +506,6 @@ public sealed partial class SiteService
+                 context.Counter);
+         }
+ 
+-        /// <summary>
+-        /// K-4 (decision 58, finding 151): the alert of a refusal as deregistered stands only while the
+-        /// peer's last answer was that refusal, so any later answer of another kind ends it, an old
+-        /// instance's included, and lifts no fence. The record of a refusal as not registered is left:
+-        /// its alert ends only at an answer credited to the peer's current incarnation (decision 58).
+-        /// </summary>
+-        private static async Task EndDeregisteredAlertAtAnyAnswer(ISiteWriter writer, SiteId peer, CancellationToken cancellationToken)
+-        {
+-            if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
+-            {
+-                if (row.LastError == PeerError.Deregistered)
+-                {
+-                    await writer.Put(row with { LastError = null }, cancellationToken);
+-                    await writer.Flush(cancellationToken);
+-                }
+-
+-                return;
+-            }
+-
+-            await RecordAnswerWithoutPeerRow(writer, completed: false, cancellationToken);
+-        }
+-
+         /// <summary>
+         /// K-4 for a site that holds no row for the peer (decision 61, the fuzzer's l59): an answer of
+         /// the peer's current incarnation other than the deregistered refusal ends the alert of that
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d987b52..05b67aa 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -234,8 +234,9 @@ public sealed partial class SiteService
+     /// K-4 at a restore's or a seed's incarnation call, an isolated restore's included (contract step
+     /// 1): an answer is an answer of another kind than the deregistered refusal, so it ends that
+     /// refusal's alert, on the answering peer's row or, where none is held, on the state, and lifts
+-    /// no fence, which only a completed exchange lifts. As in an exchange, any instance's answer
+-    /// counts, an old instance's included (decision 58, finding 151). Returns the state to write.
++    /// no fence, which only a completed exchange lifts. As in an exchange, it counts only as the
++    /// answer of the peer's current incarnation, here the one the answer reports current for the
++    /// peer, judged once the answer is merged. Returns the state to write.
+     /// </summary>
+     private static async Task<SiteStateRow> EndDeregisteredAlert(ISiteWriter writer, IncarnationCall call, SiteStateRow state, CancellationToken cancellationToken)
+     {
+@@ -244,6 +245,12 @@ public sealed partial class SiteService
+             return state;
+         }
+ 
++        var reporter = call.Incarnations.FirstOrDefault(i => i.Site == responder && i.IsCurrent)?.Incarnation;
++        if (!await CreditedToCurrent(writer, responder, reporter, cancellationToken))
++        {
++            return state;
++        }
++
+         if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == responder) is { } row)
+         {
+             if (row.LastError == PeerError.Deregistered)

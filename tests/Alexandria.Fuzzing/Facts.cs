@@ -48,9 +48,10 @@ public static class Facts
     };
 
     /// <summary>
-    /// The entities a write's purges name, in the order its outcome lists them: each by its symbol among those given,
-    /// otherwise by its kind. Where identifiers of one millisecond fall as minted, X-4's order of a project's pages and
-    /// documents is the reverse of the order the history created them in.
+    /// The entities a write's purges name, in the order its outcome lists them, or those a retention run issued, in its
+    /// order (round eighteen, part fifteen: M72): each by its symbol among those given, otherwise by its kind. Where
+    /// identifiers of one millisecond fall as minted, X-4's order of a project's pages and documents is the reverse of the
+    /// order the history created them in.
     /// </summary>
     public static Func<WorldRun, StepResult, Task<string>> Purged(string site, params string[] symbols) => async (world, result) =>
     {
@@ -63,9 +64,31 @@ public static class Facts
             }
         }
 
+        if (result.Outcome is JobReport job)
+        {
+            return "purged " + string.Join(", ", job.PurgesIssued.Select(e => named.TryGetValue(e.Id, out var symbol) ? symbol : e.Kind.ToString()));
+        }
+
         var logged = await Logged(world, result, site);
         return "purged " + string.Join(", ", logged.Where(e => e.Operation == OperationKind.Purge)
             .Select(e => named.TryGetValue(e.EntityId, out var symbol) ? symbol : e.EntityType.ToString()));
+    };
+
+    /// <summary>
+    /// How many sources the site's reconciler has queued for local embedding, as the site holds the queue now (G-7). Round
+    /// eighteen, part fifteen: M68, where the site's own publication takes an entry off before the next pass.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Due(string site) => async (world, _) =>
+    {
+        var derived = await world.Observe.Derived(world.Site(site)!);
+        return derived.DueForLocalEmbedding.Count == 0 ? "nothing due" : $"{derived.DueForLocalEmbedding.Count} due";
+    };
+
+    /// <summary>The kind of the principal of the symbol as the site holds it (N-2). Round eighteen, part fifteen: M75.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> PrincipalKind(string site, string symbol) => async (world, _) =>
+    {
+        var state = await world.Observe.State(world.Site(site)!);
+        return world.Entity(symbol) is { } e && state.Registers.Principals.TryGetValue(e.Id, out var held) ? $"{symbol} {held.Kind} at {site}" : $"{symbol} not held at {site}";
     };
 
     /// <summary>
