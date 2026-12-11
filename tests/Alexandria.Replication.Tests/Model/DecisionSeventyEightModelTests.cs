@@ -277,6 +277,37 @@ public sealed class DecisionSeventyEightModelTests
         Assert.Equal([page, document, inDeleted, deleted], issued);
     }
 
+    // ---- M73: X-3, K-1, I-7, an old instance's answer says nothing of the peer's pruning ----------------------------------------------------------
+
+    // X-3: "an answer from any other instance of the peer ... still delivers its changes and records nothing of the peer"; what a site holds of its peer's pruned history
+    // is the peer's own report, which K-1 and I-7 take from the peer's current incarnation. Seed 1900: A is restored beside its running instance (A#2), pulls from B,
+    // and prunes 91 days on; A#2 is restored in place (A#3), and B learns from A#3's request that A#2's stream is served only from above what B holds: the alert of pruned
+    // history stands at B (the sites start unregistered, as in the seed, and A's instances register B before that pull). B then pulls from A#1, an old instance of A whose incarnation B holds as retired. That answer records nothing of A, and the alert stays. The
+    // model cleared what it had noted at every answer, whoever gave it.
+    [RuleFact("X-3", "K-1", "I-7")]
+    public async Task M73_an_old_instances_answer_leaves_what_the_site_noted_of_the_peers_pruned_history()
+    {
+        await using var w = await ModelWorld(WorldSpec.TwoSites with { RegisterPeers = false });
+        var siteA = (await w.Replication(w.A)).Site;
+        var first = await w.TakeBackup(w.A);
+        var a2 = (await w.Restore(new RestoreBackup(first) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Pull(a2, w.B);
+        await w.Elapse(NinetyOneDays);
+        await w.RunJob(a2, SiteJob.ChangeLogPruning);
+        await w.RunJob(w.B, SiteJob.ChangeLogPruning);
+        var second = await w.TakeBackup(a2);
+        var a3 = (await w.Restore(new RestoreBackup(second) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true })).Instance;
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.Act(new ConfigurePeer(a3, w.Admin, w.B, PeerAction.Register)); // refused while A#3 is in maintenance, as in the seed.
+        await w.Pull(a3, w.B);
+        AssertSetup((await w.Report(w.B)).Alerts.Any(a => a.Kind == AlertKind.PrunedHistory && a.IsActive && a.Origin == siteA), "B to show the alert of A's pruned history");
+
+        var answered = await w.Pull(w.B, w.A);
+
+        AssertSetup(answered.Result == ExchangeResult.Completed, "A#1 to answer B's pull");
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.PrunedHistory), a => a.Origin == siteA);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>
@@ -364,7 +395,7 @@ public sealed class DecisionSeventyEightModelTests
     private static List<EntityRef> ByIdentifier(IEnumerable<EntityRef> entities) =>
         [.. entities.OrderBy(e => e.Id.Value.ToString("D", System.Globalization.CultureInfo.InvariantCulture), StringComparer.Ordinal)];
 
-    /// <summary>Two sites on the model alone.</summary>
-    private static async Task<SpecWorld> ModelWorld() =>
-        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(WorldSpec.TwoSites, TestContext.Current.CancellationToken));
+    /// <summary>Two sites on the model alone, registered with each other unless <paramref name="spec"/> says otherwise.</summary>
+    private static async Task<SpecWorld> ModelWorld(WorldSpec? spec = null) =>
+        SpecWorld.ForSupportTests(await new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()).CreateAsync(spec ?? WorldSpec.TwoSites, TestContext.Current.CancellationToken));
 }
