@@ -1268,6 +1268,130 @@ public sealed class PlantTests(ITestOutputHelper output)
             "invariant", "Model a restore left replaying");
 
     /// <summary>
+    /// Round eighteen, part thirteen (ruling F-9): seed 2631 reduced. A page written at A three hours ahead; B pulls it and
+    /// holds it for skew; a copy forged at the logical counter's top; a backup of B restored rejoining as B#2, which replays
+    /// from A and holds what its mark still needs of A's stream for skew; each acceptance of the skew there is refused because
+    /// the logical counter cannot stamp (T-5), and its wall clock does not move.
+    /// </summary>
+    private static History ReplayHeldForTheCounter() => new(2631UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new ConvergeStep(120),
+        new ClockChangeStep(121, "A", "Elapse", 10800, false, 0),
+        new CreatePageStep(127, "A", "g127", "r127", "p2", null, "shape 127"),
+        new PullStep(128, "B", "A", "Through", ["c127.0"], 0, 0L, null, false, null),
+        new ForgeStep(129, "B", "c127.0", "MaximalCounter"),
+        new TakeBackupStep(136, "B", "b136"),
+        new RestoreBackupStep(138, "b136", true, false, false, true, null),
+        new ConvergeStep(143),
+    ]);
+
+    private static readonly SiteRef RestoredB = new("B", 2);
+
+    /// <summary>Ruling F-9: seed 2631's shape is excused at the convergence point and counted.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_whose_mark_needs_only_what_it_holds_for_skew_under_the_counter_is_excused()
+    {
+        var report = await Run(ReplayHeldForTheCounter(), null);
+        Assert.False(report.Failed, "Seed 2631's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.ReplayHeldForCounterKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's B#2 shown with a mark one above what it has received of a stream, which no buffer
+    /// holds, is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_mark_needs_what_it_has_not_received_is_still_reported() =>
+        AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == RestoredB && state.RestoreStep == RestoreStep.Replaying
+                ? state with { HighWaterMark = new ValueMap<OriginStream, Sequence>(state.HighWaterMark.Select(m => state.Cursors.TryGetValue(m.Key, out var c) && c.Applied < m.Value ? KeyValuePair.Create(m.Key, new Sequence(m.Value.Value + 1)) : m)) }
+                : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's B#2 shown holding the lowest change its mark needs as unknown rather than for skew is
+    /// still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_mark_needs_a_change_held_for_another_reason_is_still_reported() =>
+        AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) =>
+            {
+                if (site != RestoredB || state.RestoreStep != RestoreStep.Replaying)
+                {
+                    return state;
+                }
+
+                var lowest = state.Buffer.Where(b => b.Reason is BufferReason.ClockSkew).OrderBy(b => b.Change.Coordinates).FirstOrDefault();
+                return lowest is null ? state : state with { Buffer = new ValueList<BufferEntry>(state.Buffer.Select(b => b == lowest ? b with { Reason = BufferReason.UnknownOperation } : b)) };
+            },
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's acceptances of the skew at B#2 shown refused for maintenance rather than for the
+    /// logical counter; the restore left replaying is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_acceptance_was_refused_for_another_reason_is_still_reported() =>
+        AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) => action is AcceptSkew { Site: var site } && site == RestoredB
+                && result is WriteOutcome<Done> { Refusal: { ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted } refusal } refused
+                ? refused with { Refusal = refusal with { ReadOnlyReason = ReadOnlyReason.Maintenance } }
+                : result,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's B#2 shown with its wall clock a second later in every reading after each refusal but
+    /// the one the world takes as the refusal's own; the restore left replaying is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_wall_clock_has_moved_since_the_refusal_is_still_reported()
+    {
+        var refused = false;
+        var refusalReading = false;
+        return AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (action is AcceptSkew { Site: var site } && site == RestoredB && result is WriteOutcome<Done> { Refusal.ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted })
+                {
+                    refused = true;
+                    refusalReading = true;
+                }
+
+                return result;
+            },
+            Replication = (site, state) =>
+            {
+                if (site != RestoredB || !refused)
+                {
+                    return state;
+                }
+
+                if (refusalReading)
+                {
+                    refusalReading = false;
+                    return state;
+                }
+
+                return state with { Clocks = state.Clocks with { WallClock = state.Clocks.WallClock.AddSeconds(1) } };
+            },
+        },
+            "invariant", "Model a restore left replaying");
+    }
+
+    /// <summary>
     /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
     /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
     /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.

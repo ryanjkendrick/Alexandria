@@ -206,6 +206,13 @@ public static partial class Oracle
     public const string RetiredPeerHolderGoneKey = "Excluded F-8: a restore left replaying beside its peer's retired newest instance, the peer's current incarnation held by no running instance";
 
     /// <summary>
+    /// The coverage key of ruling F-9 (round eighteen, part thirteen, seed 2631): a restore left replaying at a convergence
+    /// point whose mark needs only what it holds for skew, its acceptance of the skew refused because the logical counter
+    /// cannot stamp (T-5), its wall clock not moved since.
+    /// </summary>
+    public const string ReplayHeldForCounterKey = "Excluded F-9: a restore left replaying whose mark needs only what it holds for skew, its acceptance refused for the logical counter";
+
+    /// <summary>
     /// The coverage key of ruling F-6 (round eighteen, part twelve, seed 1466): a record of removals compared without the
     /// removals of the chunks and vectors of tied generations that a chunk collection removed there (F-4 carried to the record).
     /// </summary>
@@ -2953,7 +2960,17 @@ public static partial class Oracle
                         coverage.Count(RetiredPeerHolderGoneKey);
                     }
 
-                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && world.Site(site.Name) == site)
+                    // Ruling F-9 (round eighteen, part thirteen, seed 2631): the counterpart of the excuse buffered at rest has
+                    // (SkewHeldForCounter): what the mark still needs is held for skew, the last acceptance of the skew was
+                    // refused because the logical counter cannot stamp (T-5), and the wall clock has not moved since; no wider.
+                    var replayHeldForCounter = !retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone
+                        && ReplayHeldForCounter(world, site, state);
+                    if (replayHeldForCounter)
+                    {
+                        coverage.Count(ReplayHeldForCounterKey);
+                    }
+
+                    if (!retired && !pruned && !waitingOnEachOther && !counterRefused && !waitingOnIsolated && !holderGone && !replayHeldForCounter && world.Site(site.Name) == site)
                     {
                         Add(new Finding("invariant", $"{world.Implementation} a restore left replaying", step,
                             $"{site} is in maintenance at {stuck} after its replay from its peer and a completion"));
@@ -3033,6 +3050,50 @@ public static partial class Oracle
             }
 
             return !await OpenHolderInReach(world, site, state);
+        }
+
+        /// <summary>
+        /// Ruling F-9 (round eighteen, part thirteen, seed 2631): a restore waiting on an override it cannot run (T-5). An
+        /// instance is excused, no wider than the ruling, when it is the newest of its site, in maintenance, replaying (not
+        /// retired nor stopped at pruned history, which the caller checks); its mark still needs something of at least one
+        /// stream, and for every such stream it has received to the mark and holds each change above what it applied, to
+        /// the mark, in its buffer for skew; and it holds them for the logical counter (<see cref="SkewHeldForCounter"/>):
+        /// its last acceptance of the skew was refused because the counter cannot stamp, its wall clock not moved since.
+        /// </summary>
+        private static bool ReplayHeldForCounter(WorldRun world, SiteRef site, ReplicationState state)
+        {
+            if (state is not { Mode: SiteMode.Maintenance, RestoreStep: RestoreStep.Replaying } || world.Site(site.Name) != site
+                || !SkewHeldForCounter(world, site, state))
+            {
+                return false;
+            }
+
+            var heldForSkew = state.Buffer.Where(b => b.Reason is BufferReason.ClockSkew).Select(b => b.Change.Coordinates).ToHashSet();
+            var needed = state.HighWaterMark
+                .Where(m => !state.Cursors.TryGetValue(m.Key, out var cursor) || cursor.Applied.Value < m.Value.Value)
+                .ToList();
+            if (needed.Count == 0)
+            {
+                return false;
+            }
+
+            foreach (var (stream, mark) in needed)
+            {
+                if (!state.Cursors.TryGetValue(stream, out var cursor) || cursor.Received.Value < mark.Value)
+                {
+                    return false;
+                }
+
+                for (var sequence = cursor.Applied.Value + 1; sequence <= mark.Value; sequence++)
+                {
+                    if (!heldForSkew.Contains(new Coordinates(stream.Site, stream.Incarnation, new Sequence(sequence))))
+                    {
+                        return false;
+                    }
+                }
+            }
+
+            return true;
         }
 
         /// <summary>

@@ -191,6 +191,11 @@ public static class Floors
         // Round eighteen, part twelve (ruling F-8, seed 1970): a restore left replaying beside its peer's retired newest
         // instance, the peer's current incarnation held by no running instance; ceiling 0 until a fixed item meets it.
         [Oracle.RetiredPeerHolderGoneKey] = 0,
+
+        // Round eighteen, part thirteen (ruling F-9, seed 2631): a restore left replaying whose mark needs only what it holds
+        // for skew, its acceptance of the skew refused because the logical counter cannot stamp and its wall clock not moved
+        // since; ceiling 0 until a fixed item meets it.
+        [Oracle.ReplayHeldForCounterKey] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>
