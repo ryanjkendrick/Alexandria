@@ -195,7 +195,112 @@ public sealed class DecisionEightyModelTests
         Assert.Null(completed.Refusal);
     }
 
+    // ---- M82: G-3 (decision 80), the alert is read from what the site holds, after pruning too ---------------------------------------------------
+
+    // G-3: the alert "is read from what the site holds and not from the log, so pruning the changes does not end it". Seed 3439, made smaller: B writes a page and A
+    // pulls it; B, the origin, publishes a generation of it and A, before it has B's, publishes the same generation with other chunks; A pulls B, so B learns that A
+    // holds its changes. 91 days on, B prunes its log, its own publication with it. B then pulls A: A's publication, the loser, arrives and is superseded. Two
+    // publications of different text have met at B, and B alerts. The model read the publications the log held, and kept from the log at pruning only what it held then.
+    [RuleFact("G-3")]
+    public async Task M82_a_losing_publication_that_arrives_after_the_site_pruned_its_own_raises_the_alert()
+    {
+        await using var w = await ModelWorld();
+        var (page, generation) = await PublishedAtBothWithOtherText(w);
+        await w.Elapse(NinetyOneDays);
+        var pruned = await w.RunJob(w.B, SiteJob.ChangeLogPruning);
+        AssertSetup(pruned.ChangesPruned.Any(c => c.Id == generation.B.Changes[0].Id), $"B to prune its own publication: {pruned.ChangesPruned.Count}");
+
+        await w.Pull(w.B, w.A);
+
+        Assert.Contains((await w.Report(w.B)).AssertAlertActive(AlertKind.GenerationOutputDiffers), a => a.Subjects.Contains(page.Revision));
+    }
+
+    // The other order of the same class: the arriving publication is the winner. A publishes first and prunes its own publication (B holds A's changes, so A may);
+    // then B's, the origin's, arrives at A and replaces the row. Two texts have met at A, and A alerts. The model's log held the winner alone.
+    [RuleFact("G-3")]
+    public async Task M82_a_winning_publication_that_arrives_after_the_site_pruned_its_own_raises_the_alert()
+    {
+        await using var w = await ModelWorld();
+        var (page, generation) = await PublishedAtBothWithOtherText(w, aPullsB: false);
+        await w.Pull(w.B, w.A, new PullSelection.Through(generation.A.Changes[0]));
+        await w.Pull(w.B, w.A, new PullSelection.HandshakeOnly()); // A learns from B's request that B holds its publication (K-1).
+        await w.Elapse(NinetyOneDays);
+        var pruned = await w.RunJob(w.A, SiteJob.ChangeLogPruning);
+        AssertSetup(pruned.ChangesPruned.Any(c => c.Id == generation.A.Changes[0].Id), $"A to prune its own publication: {pruned.ChangesPruned.Count}");
+
+        await w.Pull(w.A, w.B);
+
+        AssertSetup((await w.Registers(w.A)).Generations[generation.B.Value.Generation.Id].OutputHash == generation.B.Value.OutputHash, "B's publication to win at A");
+        Assert.Contains((await w.Report(w.A)).AssertAlertActive(AlertKind.GenerationOutputDiffers), a => a.Subjects.Contains(page.Revision));
+    }
+
+    // ---- M83: G-7 (decision 81), a restore does not erase when the site last reached the origin --------------------------------------------------
+
+    // Decision 81: "A site restored from a backup takes both measures from the backup, as it takes the counter (K-2): the restore neither starts either wait anew nor
+    // ends it." Seed 2556: both sites serve a space; A writes a page and publishes a generation of it, and the sites settle; the link goes down; B is backed up and
+    // restored in place, stopped before its replay, and adopts with no peer answer. Its reconciler waits for A's vectors: A was reached within the timeout, as the backup
+    // records. The model cleared that reading at an adoption with no peer answer, and since M78 read it as never reached.
+    [RuleFact("G-7", "K-2")]
+    public async Task M83_a_restored_site_keeps_when_it_last_reached_the_origin()
+    {
+        await using var w = await ModelWorld();
+        var (space, page) = await PublishedAtAAndHeldAtB(w);
+        var restored = await RestoreBWithTheLinkDown(w);
+
+        var reconciled = await w.RunJob(restored, SiteJob.EmbeddingReconciler);
+
+        Assert.DoesNotContain(new SourceInSpace(page.Revision, space), reconciled.QueuedForLocalEmbedding);
+    }
+
+    // The plain case: the wait is not started anew either. Once the timeout has run on the restored site's counter from the reach the backup records, the site embeds
+    // locally. This passed before the change too.
+    [RuleFact("G-7", "K-2")]
+    public async Task M83_a_restored_site_embeds_once_the_timeout_has_run_from_the_reach_the_backup_records()
+    {
+        await using var w = await ModelWorld();
+        var (space, page) = await PublishedAtAAndHeldAtB(w);
+        var restored = await RestoreBWithTheLinkDown(w);
+        await w.Elapse(TimeSpan.FromHours(1));
+
+        var reconciled = await w.RunJob(restored, SiteJob.EmbeddingReconciler);
+
+        Assert.Contains(new SourceInSpace(page.Revision, space), reconciled.QueuedForLocalEmbedding);
+    }
+
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
+
+    /// <summary>The link goes down; B is backed up and restored in place, stopped before its replay, adopting with no peer answer.</summary>
+    private static async Task<SiteRef> RestoreBWithTheLinkDown(SpecWorld w)
+    {
+        await w.Cut(w.B, w.A);
+        var backup = await w.TakeBackup(w.B);
+        var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true });
+        AssertSetup(restored.Step == RestoreStep.Adopted && restored.Refusal is null, "B#2 to adopt with no peer answer");
+        return restored.Instance;
+    }
+
+    /// <summary>
+    /// Seed 3439's history, made smaller: A creates a project and a configuration and the sites settle; B writes a page and A pulls it; B, the page's origin, publishes a
+    /// generation of it, and A, holding none of B's, publishes the same generation with other chunks; with <paramref name="aPullsB"/>, A then pulls B.
+    /// </summary>
+    private static async Task<(PageCreated Page, (WriteOutcome<GenerationPublished> A, WriteOutcome<GenerationPublished> B) Generation)> PublishedAtBothWithOtherText(SpecWorld w, bool aPullsB = true)
+    {
+        var project = (await w.ActAssertCommitted(new CreateProject(w.A, w.Admin, "p2", "ops"))).Value;
+        var configuration = await CreateActiveConfigurationAssertCommitted(w, w.A);
+        await w.Settle();
+        var page = (await w.ActAssertCommitted(new CreatePage(w.B, w.Admin, project, "Page g35", "shape 35"))).Value;
+        await w.Pull(w.A, w.B);
+        var atB = await PublishAssertCommitted(w, w.B, page.Revision, page.Page, configuration, Chunks("chunk one", "chunk two"));
+        var atA = await PublishAssertCommitted(w, w.A, page.Revision, page.Page, configuration, Chunks("chunk one", "other two"));
+        AssertSetup(atA.Changes.Count == 1 && atB.Changes.Count == 1 && atA.Value.OutputHash != atB.Value.OutputHash, "both sites to publish the generation, with other text");
+        if (aPullsB)
+        {
+            await w.Pull(w.A, w.B);
+            await w.Pull(w.A, w.B, new PullSelection.HandshakeOnly()); // B learns from A's request that A holds its publication (K-1).
+        }
+
+        return (page, (atA, atB));
+    }
 
     /// <summary>
     /// Seed 3120's history up to the deregistration: A creates a project, a configuration, a space and its profile, takes the space, and the sites settle; B takes the
