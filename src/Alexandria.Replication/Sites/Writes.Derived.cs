@@ -331,7 +331,8 @@ public sealed class PublishGenerationWrite(
 /// the row's hash (G-8). It is refused as purged when its source or the source's page or document is
 /// (X-2); and as invalid when the site holds no row or no chunks of the generation, or the space is
 /// not active or warming here, or the project's policy does not allow the profile this site runs for
-/// it, to which alone the text may be sent (G-5). The set is judged as D-4 and G-4 would judge it at
+/// it, to which alone the text may be sent, or the source is not embeddable in the space, its
+/// lexically active generation empty among other reasons (G-5; decision 80). The set is judged as D-4 and G-4 would judge it at
 /// a receiver, here: one that would write no vector, because D-4 would discard it or every vector
 /// loses to one held of that generation in that space, is refused as invalid (decisions 51 and 52).
 /// Published, it takes its source off the queue for local embedding in the space.
@@ -366,6 +367,15 @@ public sealed class PublishEmbeddingsWrite(
             || await DerivedFacts.Source(rows, source) is not { } facts
             || !Embeddability.MayCompute(await DerivedFacts.Policy(rows, facts), ProfileFacts.Of(running))
             || await reader.GenerationStore(generation, cancellationToken) is not { ChunksPresent: true })
+        {
+            return WriteRefusal.Invalid;
+        }
+
+        // G-5 (decision 80, finding 153): the source must be embeddable in the space, its lexically
+        // active generation with at least one chunk, whichever generation the set is of. Step 4 of
+        // D-4, which judges the set below, reads only currency, liveness and the policy.
+        var lexical = DerivedFacts.LexicallyActive(await rows.GenerationsOf(source), await DerivedFacts.ActiveConfiguration(rows));
+        if (!(await DerivedFacts.EmbeddableIn(rows, facts, lexical)).Contains(space))
         {
             return WriteRefusal.Invalid;
         }
