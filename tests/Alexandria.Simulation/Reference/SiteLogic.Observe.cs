@@ -95,6 +95,16 @@ internal sealed partial class SiteLogic
 
             if (isPurge)
             {
+                // The contract (Pull.StopAfterApplying, decision 79, M74): where the batch holds fewer changes than the count, the stop falls after all of them, before the
+                // transaction that applied the last of them commits, a purge's own transaction included. A purge with nothing of the fetch after it in the batch is that last.
+                if (fetch.StopAfterApplying is not null && !changes.Skip(progress.Position).Select(c => Wire.ReadChange(c!)).Any(c => c.Coordinates.Stream == fetch.Stream && c.Coordinates.Sequence <= fetch.Through))
+                {
+                    progress.Position = changes.Count;
+                    progress.Done = true;
+                    progress.Stopped = true;
+                    return new BatchOutcome(ExchangeResult.PullerStopped, ValueList<DeliveredChange>.Empty);
+                }
+
                 // X-4: the purge is committed alone.
                 return Committed();
             }
