@@ -1107,6 +1107,95 @@ finding as at part seven's head: the convergence point's new step changes what n
 (200 s); `Alexandria.Core.Tests` passes 182 of 182; the reviewer's mutant fails 13 of the 25 planted tests. No test
 process was left. Every time here was taken under another engineer's load.
 
+### Round eighteen, part nine
+
+The lead's rulings on the seeds part eight left (1161 and 1199, 1085, 1213 and 1233 for the fuzzer; 1216 for the model
+as M67; 1198 for the product as finding 147; all under decision 77). Every timing here was taken while other people
+used the machine; none judges a budget. A survey is given in its own two figures, clean and compared to the end, with
+every seed that is not clean named.
+
+**What changed, and why.**
+
+- *Seeds 1161 and 1199: unordered items named apart from raw identifiers* (`Canon.Marked`, `SortUnordered`). Items of an
+  unordered list that read alike with unpaired identifiers as `?` were ordered by the text itself, which holds each
+  world's own identifier, so the names `?1`, `?2` followed each world's minting. They are now ordered first by where
+  else in the list their unpaired identifiers appear (the context key: for each unpaired identifier of the item, the
+  other items holding it, read under `?`), added after the lead's check of seed 1216, where three chunks removed alike
+  as derived rows, one of them purged again, otherwise sorted by identifier; and where that still ties, by their text
+  under the ordinals the last rendering gave, rendering and naming again until nothing moves (at most 8 times).
+  Planted tests: the 1199 shape in two orders compares equal; `D x, P x, P y` against `D x, P y, P z` is still found;
+  the 1216 shape compares equal and the same shape where the other world's purge repeats no chunk is still found.
+- *Seed 1085: finding 63's shape excused at rest* (`WaitingOnIsolatedPeer`), under its own coverage key with ceiling 0,
+  as described under "Exclusions". No fixed item meets it.
+- *Seed 1213: the held form of a forged second write is not compared* (`LogView` prints `form-of-a-forgery`); the rest
+  of the line is.
+- *Seed 1233: the race search covers the orders*: each schedule tried gives an order of the model's points not tried
+  before; up to 252 distinct orders every one is tried, otherwise 24.
+- *M67* (merged at `af0b129`): fixed history `m67` (seed 1216 reduced, 12 steps) and seeded fault G9-G5.
+- *Finding 147* (the product's fix, merged at `9f051b4`): the reduction of 1198 (6 steps) and the whole seed (139 steps)
+  are clean and compared to their end. Fixed history `f147` (seed 1198 reduced) asserts at step 94 that A's refused
+  enable reports `PrunedHistory` and the instance stands at pruned history, in both worlds; seeded fault I5-I7 puts the
+  product's answer back to the stored restore phase and is found by `f147` at step 94 (`outcome.Step`, `Replaying`
+  against `PrunedHistory`). No other fixed item meets a refused enable at pruned history, so without `f147` nothing
+  would catch it.
+
+**Counts**, read from the files: 13 core fixed seeds, 2 extended, 69 fixed histories; `tools/fuzz/faults/` holds 63
+patches and `faults.txt` lists 61 (OF2 and OF7 are kept and not run).
+
+**The fixture in two lanes** at `5ef94d0` (174.6 s): every one of the 80 items of part nine's earlier run gives the same
+verdict, counters, coverage and facts; `m67` and `f147` are new, and every sum that changed changed by exactly their
+counters.
+
+**Seeded faults: the 25 the changes can reach** (`run-seeded-faults.ps1 -Only`, the tree as `5ef94d0`; 5580 s). The
+baseline finds nothing (84 histories, 389 s), and **all 25 are found by what each names**. Chosen because their
+catching passes through a changed part: the findings in unordered records of changes, alerts, generations, prunings,
+purges or audit events, where items alike under `?` meet (OF6, D3, D5, X7-D10, D6-D10 to D9-D10, T2, G4, G5, G6, G8, K,
+K2, OF2b, OF8); the findings in `Log` (PF5, D4-D9); the race search (OF7b, X5-X8, and MA, found inside a race); the
+invariants at rest (MX7, the only fault run with them); and the two faults of decision 77 (G9-G5, I5-I7). The 23 that
+ran before are found by the same seed or history and the same finding as at part eight's head; the race findings now
+read "210 schedules (210 distinct order(s) of 210, all of them)" for OF7b (24 schedules before) and "15 schedules (15
+distinct order(s) of 15, all of them)" for X5-X8. G9-G5 is found by `m67`, I5-I7 by `f147`. Since `m67` and `f147`
+stand after `race-1089` and before `m66`, and no fault was caught later than `m65` at part eight, their place changes
+which item catches no other fault.
+
+**Long-run seeds** (survey mode, every comparison, nothing excused), from copies of one build of `5ef94d0`, run as
+shards of one range at a time. **1060 to 1239: 180 clean, 180 compared to the end** (three shards of 60, each "60
+clean, 60 compared to the end"): 1085, 1161, 1198, 1199, 1213, 1216 and 1233 are clean. **1240 to 1359** (never drawn
+before): **116 clean, 119 compared to the end** (shards "39 clean, 39 compared to the end", "39 clean, 40 compared to
+the end", "38 clean, 40 compared to the end"). Four are not clean; each shows its first finding again when replayed
+alone, and each was reduced and traced. Nothing is ruled and nothing changed for them.
+
+- **1248** (11 steps): B's reconciler queues a source for local embedding (`QueuedForLocalEmbedding` alike in both);
+  B then publishes that source's embeddings itself, committed alike. **The product then shows nothing due, the model
+  still the source** (`Derived.DueForLocalEmbedding`). The product removes the entry when a site's own publication
+  commits (`PublishEmbeddingsWrite`, `RemoveDueEmbedding`); the model rebuilds the queue only when its reconciler runs.
+  The contract's field is "what the reconciler has queued for local embedding (G-7)"; G-7 does not say whether a site's
+  own publication takes a source off it.
+- **1300** (60 steps, 45 performed): both worlds alike, though the survey printed only the product's lines (it lists
+  the first findings). At the convergence point an older instance of B, stopped by the pruned-history check, in
+  maintenance and with no incarnation adopted, holds changes for skew; the convergence point's acceptance of the skew
+  there is refused `NotAdopted` in both (I-9). The invariant "nothing buffered at rest" excuses an instance fenced as
+  retired and one whose acceptance the counter cannot stamp, not this one.
+- **1345** (34 steps, 26 performed): both worlds alike, "a restore left replaying". Both sites' newest instances replay.
+  The convergence point replays A's from the newest answering instance of B (`ReplayPeer`), which holds nothing of the
+  stream the mark still needs; the excuse of decision 57 does not apply because `OpenHolderInReach` finds an older
+  instance of B, open and fenced as retired, that holds it. The fuzzer's two choices of a holder disagree. In a scratch
+  build where `ReplayPeer` prefers an answering instance that holds what the mark needs, the whole seed is clean and
+  compared to its end; that change is not made.
+- **1347** (64 steps, 54 performed): both worlds alike, "sites differ after settling". Both sites' newest instances
+  replay under decision 57's limit, A's only other instance is stopped, and two older open instances of B, which no
+  instance of A answers, are never told that they are retired; comparison 3 compares them with each other.
+
+**Checks** in a scratch tree at `3a77904`, removed afterwards: `dotnet build tests/Alexandria.Fuzzing -c Debug
+-warnaserror` gives 0 warnings and 0 errors; `dotnet format --verify-no-changes` on `FixedSeedTests.cs` exits 0; the
+fuzzing suite passes 214 of 214 (191 s); `Alexandria.Core.Tests` passes 182 of 182. The reviewer's mutant, applied at
+`3a77904`, fails 17 of the 34 planted tests, among them the part-nine tests of records of removals, the forged second
+write's held form and the race search. No test process was left.
+
+**Not covered.** The whole seeded-faults script was not run at this head (it is kept for the gate): of its 61 faults,
+the 25 the changes above can reach were run and 36 were not. No fixed item meets finding 63's shape at rest, so the new
+exclusion is counted (ceiling 0) and not exercised by the fixture. The four seeds of 1240 to 1359 above are open.
+
 ## The second review of the fuzzer (rulings V1 to V8)
 
 An independent reviewer attacked the changes of rounds fifteen to seventeen (findings F-A to F-H); the lead
