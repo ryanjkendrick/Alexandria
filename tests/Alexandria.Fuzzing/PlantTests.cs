@@ -1207,6 +1207,70 @@ public sealed class PlantTests(ITestOutputHelper output)
             "product-model", "Derived differs at");
 
     /// <summary>
+    /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
+    /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
+    /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.
+    /// </summary>
+    private static History ForgedCopyOfADelete() => new(1973UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateDocumentStep(18, "A", "d18", "v18", "p2", "bytes 18"),
+        new TakeBackupStep(24, "A", "b24"),
+        new SettleStep(30, 20),
+        new RestoreBackupStep(33, "b24", true, true, true, false, null),
+        new DeleteStep(122, "B", "d18"),
+        new ConvergeStep(128),
+        new ForgeStep(129, "A#2", "c122.0", "Other"),
+        new ConvergeStep(148),
+    ]);
+
+    /// <summary>
+    /// Ruling F-7: a plant in the model's documents at <paramref name="name"/> once the forgery has been delivered, and the
+    /// forgery's own delete record left as it is.
+    /// </summary>
+    private static Plant AfterTheForgery(string name, Func<DocumentView, DocumentView> change)
+    {
+        var forged = false;
+        return new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                forged |= action is DeliverForged;
+                return result;
+            },
+            State = (site, state) => forged && site.Name == name && (name != "A" || site.Instance == 2)
+                ? state with { Registers = state.Registers with { Documents = new ValueMap<EntityId, DocumentView>(state.Registers.Documents.Select(d => KeyValuePair.Create(d.Key, change(d.Value)))) } }
+                : state,
+        };
+    }
+
+    /// <summary>Ruling F-7: the delete record a forgery at other coordinates left at A#2 is not compared site against site, and is counted.</summary>
+    [Fact]
+    public async Task A_delete_record_at_the_coordinates_of_a_forgery_at_other_coordinates_is_not_compared_site_against_site()
+    {
+        var report = await Run(ForgedCopyOfADelete(), null);
+        Assert.False(report.Failed, "Seed 1973's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.ForgedDeletes] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>Ruling F-7, no wider: a delete record missing at one site that no forgery explains is still reported.</summary>
+    [Fact]
+    public async Task A_delete_record_missing_at_one_site_that_no_forgery_explains_is_still_reported()
+    {
+        var report = await Run(ForgedCopyOfADelete(), AfterTheForgery("B", d => d with { Deletes = ValueSet<ContentDeleteRecord>.Empty }));
+        Assert.Contains(report.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling at Registers.Documents", StringComparison.Ordinal));
+    }
+
+    /// <summary>Ruling F-7, no wider: another register of the document that holds the forged delete record, differing, is still reported.</summary>
+    [Fact]
+    public async Task Another_register_of_a_document_holding_a_forged_delete_record_is_still_compared()
+    {
+        var report = await Run(ForgedCopyOfADelete(), AfterTheForgery("A", d => d with { Title = d.Title with { Value = d.Title.Value + " planted" } }));
+        Assert.Contains(report.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling at Registers.Documents", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Round eighteen, part ten (ruling F-5): seed 1876 reduced. A page deleted at A and at B at the same HLC; A's delete wins
     /// the tie and was stored at day 0, B's arrived at day 91; retention at A at day 91 purges the page, as both worlds age
     /// from the winning delete.

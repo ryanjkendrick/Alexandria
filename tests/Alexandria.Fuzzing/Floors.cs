@@ -183,6 +183,10 @@ public static class Floors
         // Round eighteen, part twelve (ruling F-6, seed 1466): removals of the rows of tied generations a chunk collection
         // removed, left out of the comparison of the record of removals; the fixed set does not reach it.
         [Oracle.TiedRemovals] = 0,
+
+        // Round eighteen, part twelve (ruling F-7, seed 1973): a delete record at the coordinates of a forgery at other
+        // coordinates, left out of the comparison of sites; ceiling 0 until a fixed item meets it.
+        [Oracle.ForgedDeletes] = 0,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

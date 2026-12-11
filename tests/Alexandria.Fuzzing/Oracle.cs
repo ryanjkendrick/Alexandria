@@ -206,6 +206,12 @@ public static partial class Oracle
     public const string TiedRemovals = "Excluded F-6: removals of the rows of tied generations a chunk collection removed";
 
     /// <summary>
+    /// The coverage key of ruling F-7 (round eighteen, part twelve, seed 1973): a delete record at the coordinates of a forgery
+    /// at other coordinates the harness delivered, left out of the comparison of sites (no stream carries it).
+    /// </summary>
+    public const string ForgedDeletes = "Excluded F-7: a delete record at the coordinates of a forgery at other coordinates, left out of the comparison of sites";
+
+    /// <summary>
     /// Round eighteen, part ten (the lead's E11 item): an instance compared in full at a step after one at which exclusion E11
     /// applied to it, or to the instance whose backup it was restored from. Counted once per instance; not an exclusion.
     /// </summary>
@@ -873,6 +879,7 @@ public static partial class Oracle
                 coverage.Count("Step " + step.GetType().Name.Replace("Step", string.Empty, StringComparison.Ordinal));
                 await CountRestoreShapes(world, step, result.Outcome, coverage);
                 await CarryTies(world, step, result.Outcome);
+                NoteForgedCoordinates(world, result);
             }
 
             if (result.Skipped is not null)
@@ -2638,10 +2645,10 @@ public static partial class Oracle
             }
 
             var first = open[0];
-            var expected = Comparable(await world.Observe.State(first), removed);
+            var expected = WithoutForgedDeletes(world, Comparable(await world.Observe.State(first), removed), coverage);
             foreach (var other in open.Skip(1))
             {
-                var actual = Comparable(await world.Observe.State(other), removed);
+                var actual = WithoutForgedDeletes(world, Comparable(await world.Observe.State(other), removed), coverage);
                 if (!expected.Equals(actual))
                 {
                     var (onlyFirst, onlyOther) = Canon.Diff(Canon.Lines(expected, Names.Identity), Canon.Lines(actual, Names.Identity));
@@ -2666,6 +2673,82 @@ public static partial class Oracle
                         AuditEvents = new ValueMap<EntityId, AuditEventView>(state.Registers.AuditEvents.Where(e => !removed.Contains(e.Key))),
                     },
                 };
+
+        /// <summary>
+        /// Ruling F-7 (round eighteen, part twelve, seed 1973): per world, the coordinates of each change the harness itself
+        /// delivered as a forgery at other coordinates (<see cref="Forgery.OtherCoordinates"/>). No stream holds them, so no
+        /// exchange carries what such a forgery wrote beyond the one instance it was delivered to.
+        /// </summary>
+        private readonly Dictionary<Implementation, HashSet<Coordinates>> _forgedOther = [];
+
+        /// <summary>
+        /// Ruling F-7: notes the forged change a delivery of a forgery at other coordinates delivered: the one with the original's
+        /// HLC under another identifier (what its delivery released from the buffer is not the forgery).
+        /// </summary>
+        private void NoteForgedCoordinates(WorldRun world, StepResult result)
+        {
+            if (result.Action is not DeliverForged { Forgery: Forgery.OtherCoordinates } forged || result.Outcome is not DeliveryReport delivery)
+            {
+                return;
+            }
+
+            foreach (var delivered in delivery.Delivered.Where(d => d.Change.Hlc == forged.Original.Hlc && d.Change.Id != forged.Original.Id))
+            {
+                if (!_forgedOther.TryGetValue(world.Implementation, out var coordinates))
+                {
+                    _forgedOther[world.Implementation] = coordinates = [];
+                }
+
+                coordinates.Add(delivered.Change.Coordinates);
+            }
+        }
+
+        /// <summary>
+        /// Ruling F-7: the state compared site against site leaves out a delete record (of a page, a document or a project)
+        /// whose coordinates are those of a forgery at other coordinates the harness delivered in this world, each counted; the
+        /// rest of the entity is compared as before. The claim of convergence is over what streams carry.
+        /// </summary>
+        private ReplicatedState WithoutForgedDeletes(WorldRun world, ReplicatedState state, Coverage coverage)
+        {
+            if (!_forgedOther.TryGetValue(world.Implementation, out var forged) || forged.Count == 0)
+            {
+                return state;
+            }
+
+            var registers = state.Registers;
+            var pages = registers.Pages.Where(p => p.Value.Deletes.Any(d => forged.Contains(d.Origin))).ToList();
+            var documents = registers.Documents.Where(p => p.Value.Deletes.Any(d => forged.Contains(d.Origin))).ToList();
+            var projects = registers.Projects.Where(p => p.Value.Deletes.Any(d => forged.Contains(d.Origin))).ToList();
+            if (pages.Count + documents.Count + projects.Count == 0)
+            {
+                return state;
+            }
+
+            ValueSet<T> Kept<T>(ValueSet<T> deletes, Func<T, Coordinates> origin)
+                where T : IComparable<T>
+            {
+                var kept = deletes.Where(d => !forged.Contains(origin(d))).ToList();
+                for (var i = kept.Count; i < deletes.Count; i++)
+                {
+                    coverage.Count(ForgedDeletes);
+                }
+
+                return new ValueSet<T>(kept);
+            }
+
+            return state with
+            {
+                Registers = registers with
+                {
+                    Pages = new ValueMap<EntityId, PageView>(registers.Pages.Select(p => pages.Any(f => f.Key == p.Key)
+                        ? KeyValuePair.Create(p.Key, p.Value with { Deletes = Kept(p.Value.Deletes, d => d.Origin) }) : p)),
+                    Documents = new ValueMap<EntityId, DocumentView>(registers.Documents.Select(p => documents.Any(f => f.Key == p.Key)
+                        ? KeyValuePair.Create(p.Key, p.Value with { Deletes = Kept(p.Value.Deletes, d => d.Origin) }) : p)),
+                    Projects = new ValueMap<EntityId, ProjectView>(registers.Projects.Select(p => projects.Any(f => f.Key == p.Key)
+                        ? KeyValuePair.Create(p.Key, p.Value with { Deletes = Kept(p.Value.Deletes, d => d.Origin) }) : p)),
+                },
+            };
+        }
 
         // ---- Invariants ---------------------------------------------------------------------------
 
