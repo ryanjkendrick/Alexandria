@@ -241,7 +241,11 @@ whose enable at the convergence point was not answered (finding 63's shape, roun
 (ruling F-8, round eighteen's part twelve, seed 1970) waiting beside the other site's newest instance, which runs
 fenced because its incarnation is retired, while the incarnation of the other site the instance holds as current is
 no running instance's and no running, open instance of the other site holds what its mark still needs (a limit of
-decision 57's family, with an operator's way out; counted as `Excluded F-8: ...`, ceiling 0).
+decision 57's family, with an operator's way out; counted as `Excluded F-8: ...`, ceiling 0), or (ruling F-9, round
+eighteen's part thirteen, seed 2631) replaying while what its mark still needs of each stream it has received and holds
+in its buffer for skew, its last acceptance of the skew refused because the logical counter cannot stamp (T-5) and its
+wall clock not moved since: the counterpart of the excuse that skew held at rest has (counted as `Excluded F-9: ...`,
+ceiling 0).
 
 Not checked, and why (R9): the order of retention's purges (X-3 fixes none), and of entities named
 together in one expunge or a principal's conversations (neither X-4 nor the contract fixes one); a lost suffix of a stream
@@ -1413,6 +1417,44 @@ it is still reported. With the excuse switched off, the first fails, and so do t
 runs the unplanted shape and requires it clean; the holder-started test passes either way. At the merged head with
 F-8 (`570508d`) the nine seeds of part twelve, each drawn as a survey of one, are each "1 clean, 1 compared to the end"
 (1970 with `Excluded F-8` counted 1); the fixture in two lanes gives part eleven's text, line for line.
+
+### Round eighteen, part thirteen b
+
+Accounts of four seeds not clean on hosted runners, and the lead's ruling F-9 (seed 2631). Every timing here was taken
+while other people used the machine; none judges a budget.
+
+**Accounts** (not ruled; nothing changed for them).
+
+- *3148*: one acceptance of the skew releases a revision's purge and its page's purge in one transaction. The product
+  records the removal of the stub row the first purge created and the second removed; the model records stub rows held
+  before a transaction and gone after it, and splits a transaction per purge only for a pulled batch (decision 58). No
+  rule says how a release by acceptance is split. The whole seed shows the same at step 61.
+- *2843*: a restore whose peer registration was refused in maintenance pulls from an instance that serves none of a
+  stream its mark needs and knows its incarnation retired. The product stops at pruned history; the model notes the
+  pruned stream only against a peer row, so it does not stop and is refused as retired. The answer is credited, so the
+  model's fix M77 does not bear on it; the model needed a peer row before M73 too. The whole seed shows the same.
+- *2718*: the fuzzer's own. The convergence point seeds a site from the other site's newest instance, here one fenced
+  as retired that lacks rows the current instance holds. Exporting instead from an instance of the other site that is
+  open and not retired (a scratch probe, not committed) makes the reduction and the whole seed clean. The first finding
+  moved from product against model to site against site at the merge of the model's fix M73.
+- *3031*: the same choice of exporter, a retired instance in maintenance holding another instance's changes in its
+  buffer for skew; the seed's rows carry that instance's adoption HLC in its site row, above the exporter's last HLC. The
+  model adopts above the newest HLC its loaded rows hold (T-5), the product above the exporter's clock and its own site's
+  adoption HLCs only (I-6, T-3). With the exporter an open, not retired instance the reduction and the whole seed are
+  clean (the same scratch probe).
+
+**Seed 2631 ruled: F-9.** A restore left replaying at a convergence point is excused when what its mark still needs of
+each stream it has received and holds in its buffer for skew, its last acceptance of the skew was refused because the
+logical counter cannot stamp (T-5), and its wall clock has not moved since: the counterpart of the excuse skew held at
+rest has (section 3, Invariants). Counted as `Excluded F-9: ...`, ceiling 0; the convergence point and the generator are
+unchanged. Planted tests (seed 2631 reduced, nine steps): the shape is excused and counted; with the model's restore
+shown with a mark one above what it received, with the lowest needed change shown held as unknown, with its acceptances
+shown refused for maintenance, and with its wall clock shown a second later after each refusal, it is still reported.
+With the excuse switched off all five fail (the four guards each first run the unplanted shape and require it clean);
+with the test of the mark dropped the first two guards fail, and with the test of the counter and the clock dropped the
+last two. At the commit with F-9 the whole seed 2631, drawn as a survey of one, is "1 histories; 1 clean, 1 compared to
+the end" with `Excluded F-9` counted 1, and its reduction likewise; the other eight seeds of part thirteen show the
+same first findings as before; the fixture in two lanes gives the text of its run with F-8, line for line.
 
 ## The second review of the fuzzer (rulings V1 to V8)
 
