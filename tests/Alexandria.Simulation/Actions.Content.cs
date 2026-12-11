@@ -42,7 +42,8 @@ public sealed record UpdateProject(SiteRef Site, EntityRef Actor, EntityRef Proj
 /// <summary>
 /// Creates a page with its first revision (ruling N2). A null requested parent is the project's
 /// root. Refused as invalid in a project this site sees as deleted (ruling N11), and as purged in a
-/// purged one (X-2).
+/// purged one (X-2). Refused as invalid, too, where the requested parent is a page this site holds
+/// in another project (D-1, decision 78).
 /// Logs: <c>Page.Create</c>, then <c>PageRevision.AddRevision</c>.
 /// </summary>
 public sealed record CreatePage(SiteRef Site, EntityRef Actor, EntityRef Project, string Title, string Text)
@@ -56,7 +57,8 @@ public sealed record CreatePage(SiteRef Site, EntityRef Actor, EntityRef Project
 /// <summary>
 /// Writes page registers with their per-field HLCs (R-2): title, position (a drag-reorder) and
 /// requested parent (a re-parent within the project; null is the root). A cross-project move is
-/// <see cref="Move"/>.
+/// <see cref="Move"/>, and a requested parent this site holds in another project than the page's is
+/// refused as invalid (D-1, decision 78).
 /// Logs: <c>Page.Update</c>.
 /// </summary>
 public sealed record UpdatePage(SiteRef Site, EntityRef Actor, EntityRef Page) : SiteWrite<Done>(Site, Actor)
@@ -97,6 +99,8 @@ public sealed record UpdateDocument(SiteRef Site, EntityRef Actor, EntityRef Doc
 /// parent (null is the root) and, with <see cref="WithDescendants"/>, the <c>ProjectId</c> of every
 /// descendant it sees, as the editor moves a subtree; descendants keep their parent registers. The
 /// project is a purge reference (X-2); a project this site sees as deleted refuses it (ruling N11).
+/// A requested parent this site holds in another project than the one moved to is refused as
+/// invalid (D-1, decision 78).
 /// Logs: <c>Page.Move</c> (or <c>Document.Move</c>), then one <c>Page.Move</c> per descendant in
 /// tree order, all in one transaction with one HLC.
 /// </summary>
