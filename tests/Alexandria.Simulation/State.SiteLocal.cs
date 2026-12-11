@@ -187,7 +187,10 @@ public sealed record DerivedDataState
     /// </summary>
     public ValueMap<SourceInSpace, EntityRef> SemanticallyActive { get; init; } = ValueMap<SourceInSpace, EntityRef>.Empty;
 
-    /// <summary>What the reconciler has queued for local embedding (G-7).</summary>
+    /// <summary>
+    /// What the reconciler has queued for local embedding (G-7): what its last pass decided, less the entries the site's own publication of their vectors has since answered
+    /// and those whose source has since been purged; vectors received meanwhile leave an entry to the next pass (decision 78).
+    /// </summary>
     public ValueSet<SourceInSpace> DueForLocalEmbedding { get; init; } = ValueSet<SourceInSpace>.Empty;
 
     /// <summary>
