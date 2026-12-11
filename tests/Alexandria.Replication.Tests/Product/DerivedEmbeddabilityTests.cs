@@ -95,4 +95,66 @@ public sealed class DerivedEmbeddabilityTests
         Assert.Contains(job.VectorsRemoved, r => r.Source == d.Revision);
         Assert.Empty(await VectorsOf(w, w.A, d.Space, g.OutputHash));
     }
+
+    // Finding 153 (seed 2896; G-5, decision 80): a source is embeddable only where "its lexically
+    // active generation (P-8) has at least one chunk", whichever generation a set is of. A, which
+    // serves the space, publishes g1 of r with chunks; B publishes g2 of r with none under a higher
+    // extractor version, so g2 is lexically active once settled. A's publication of vectors of g1,
+    // whose chunks it holds, is refused as invalid and writes nothing. Without g2 it commits.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_local_publication_is_refused_while_the_lexically_active_generation_is_empty(bool emptyAbove)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A);
+        var g1 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("chunk one", "chunk two"))).Value;
+        if (emptyAbove)
+        {
+            await PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Chunks(), extractor: 2, chunker: 2);
+        }
+
+        await w.Settle();
+        AssertSetup((await w.Projections(w.A)).Sources[d.Revision.Id] is { IsCurrent: true, IsLive: true }, "r current and live at A");
+        await AssertChunksHeld(w, w.A, g1.Generation, g1.OutputHash);
+
+        var published = await w.Act(new PublishEmbeddings(w.A, w.Jobs, d.Revision, d.Page, g1.Generation, d.Space));
+
+        if (emptyAbove)
+        {
+            Assert.Empty((await w.Projections(w.A)).Sources[d.Revision.Id].EmbeddableIn);
+            published.AssertRefused(RefusalKind.Invalid);
+            Assert.Empty(await VectorsOf(w, w.A, d.Space, g1.OutputHash));
+        }
+        else
+        {
+            published.AssertCommitted();
+            Assert.NotEmpty(await VectorsOf(w, w.A, d.Space, g1.OutputHash));
+        }
+    }
+
+    // The other door (D-4 step 4, decision 80): a received set is judged at step 4 on the source's
+    // currency, liveness and policy only, so the empty generation above it does not discard it there.
+    // B, serving the space, holds g1's chunks, then publishes the empty g2 while cut off; A, which
+    // has not seen g2, embeds g1. Healed, B applies A's set at step 6 on the chunks it holds, and its
+    // reconciler then removes the vectors of a source that is not embeddable (G-7).
+    [Fact]
+    public async Task A_received_set_is_applied_on_the_chunks_held_and_the_reconciler_removes_it_while_the_lexically_active_generation_is_empty()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        var d = await CreateAssertCommitted(w, w.A, w.B);
+        var g1 = (await PublishAssertCommitted(w, w.A, d.Revision, d.Page, d.Configuration, Chunks("chunk one", "chunk two"))).Value;
+        await w.Settle();
+        await AssertChunksHeld(w, w.B, g1.Generation, g1.OutputHash);
+        await w.Cut(w.A, w.B);
+        await PublishAssertCommitted(w, w.B, d.Revision, d.Page, d.Configuration, Chunks(), extractor: 2, chunker: 2);
+        var set = (await EmbedAssertCommitted(w, w.A, d.Revision, d.Page, g1.Generation, d.Space)).Last();
+        await w.Heal(w.A, w.B);
+        await w.Pull(w.B, w.A);
+
+        Assert.Empty((await w.Projections(w.B)).Sources[d.Revision.Id].EmbeddableIn);
+        Assert.Equal(ChangeDisposition.Applied, await w.Disposition(w.B, set));
+        Assert.Contains((await w.RunJob(w.B, SiteJob.EmbeddingReconciler)).VectorsRemoved, r => r.Source == d.Revision);
+        Assert.Empty(await VectorsOf(w, w.B, d.Space, g1.OutputHash));
+    }
 }
