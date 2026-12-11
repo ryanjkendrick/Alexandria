@@ -189,7 +189,8 @@ public sealed record DerivedDataState
 
     /// <summary>
     /// What the reconciler has queued for local embedding (G-7): what its last pass decided, less the entries the site's own publication of their vectors has since answered
-    /// and those whose source has since been purged; vectors received meanwhile leave an entry to the next pass (decision 78).
+    /// and those whose source has since been purged; vectors received meanwhile leave an entry to the next pass (decision 78). A pass queues a source only where the
+    /// site holds the chunks of its lexically active generation (decision 79).
     /// </summary>
     public ValueSet<SourceInSpace> DueForLocalEmbedding { get; init; } = ValueSet<SourceInSpace>.Empty;
 
