@@ -577,7 +577,12 @@ its site serves are read only for another site, and its incarnation registers fo
 writes no vector is refused as invalid whatever the reason: D-4's judgement would discard the set
 (a source superseded, deleted or orphaned, its project's policy forbidding the space, a
 higher-ranked generation fully embedded) or the site holds that generation's vectors in that space
-already. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
+already. It is refused as invalid too where the source is not embeddable in the space under G-5,
+which step 4 of D-4 does not read in full: a lexically active generation with no chunk makes the
+source embeddable nowhere, whichever generation the set is of (decision 80, finding 153). A received
+set is judged as before, step 4 on currency, liveness and policy only: applied at step 6 on the
+chunks held, or discarded at step 8, and the reconciler removes the vectors of the source then
+embeddable nowhere. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
 hold (a seed's clock, a backup's counter), until an event gives the site's HLC a later physical
 time: the load sets the counter's remembered origin to that HLC's site, and an adoption stamped
 above it by the logical counter alone leaves it, as any stamp that raises only the logical counter
