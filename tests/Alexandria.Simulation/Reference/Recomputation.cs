@@ -485,16 +485,22 @@ internal static class Recomputation
                             IsDisabled = Put(early.IsDisabled, false, hlc),
                         };
                     }
+                    else if (hadPrincipal)
+                    {
+                        // N-2 (decision 79, M75): of two creations of one directory principal, a field that is a register merges as a register (R-1), and every other
+                        // field, its kind, follows the creation from the lowest site id, whose coordinates the row keeps (N-3), whatever order the creations join in.
+                        var origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc);
+                        principals[id] = oldPrincipal with
+                        {
+                            Origin = origin,
+                            Kind = origin == change.Coordinates ? created.Kind : oldPrincipal.Kind,
+                            DisplayName = Put(oldPrincipal.DisplayName, created.DisplayName.Value, hlc),
+                            IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
+                        };
+                    }
                     else
                     {
-                        principals[id] = hadPrincipal
-                            ? oldPrincipal! with
-                            {
-                                Origin = Contest(originHlc, change.Entity, oldPrincipal!.Origin, change.Coordinates, hlc),
-                                DisplayName = Put(oldPrincipal!.DisplayName, created.DisplayName.Value, hlc),
-                                IsDisabled = Put(oldPrincipal.IsDisabled, false, hlc), // R-1: the creation writes this register at its own HLC too.
-                            }
-                            : created;
+                        principals[id] = created;
                     }
 
                     if (!hadPrincipal)
