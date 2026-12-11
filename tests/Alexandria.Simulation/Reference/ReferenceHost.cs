@@ -427,9 +427,13 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             (asked, _) = await CallIncarnations(link);
         }
 
+        // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
+        // records nothing, nor stores the running-time counter, so the transaction is discarded.
+        var alreadyOpen = false;
         return await Transact(
             l =>
             {
+                alreadyOpen = l.Store.Mode != SiteMode.Maintenance;
                 if (askedAgain)
                 {
                     return l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered);
@@ -437,7 +441,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
                 return l.CompleteRestore(markAnswer: asked);
             },
-            storesWhen: StoresStep);
+            storesWhen: StoresStep,
+            rollsBackWhen: _ => alreadyOpen);
     }
 
     /// <summary>K-2, decision 58: a restore's refusal steps store nothing.</summary>

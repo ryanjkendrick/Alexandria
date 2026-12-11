@@ -390,7 +390,8 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// instance of the peer site that last answered a pull of this instance with any result but
 /// unreachable, a refusal included; where none has answered since, it reaches the one its restore,
 /// its seed or its enabling was given. The link lasts for the life of the instance, across a stop and
-/// a start.
+/// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
+/// changes nothing: it records nothing and stores nothing (K-2, decision 79).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 
