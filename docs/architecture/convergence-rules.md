@@ -1224,7 +1224,9 @@ written by each site about itself (R-7). Whether a site waits for vectors from a
 locally is re-decided periodically by the reconciler, never once at arrival. A site waits only while
 the origin's own row says it serves the space, the origin has been reached within the timeout, and
 the grace period has not run: an origin that does not serve the space has no backlog to wait for,
-and the site embeds locally at once. In particular, an embeddable source that still has no vectors
+and the site embeds locally at once. An origin the site has deregistered, or has never reached, has
+not been reached within the timeout, however lately it answered before: no exchange is bringing its
+vectors, and the site embeds locally at once. In particular, an embeddable source that still has no vectors
 at a site once its origin's backlog has passed it is embedded locally after a grace period, so a set
 discarded under D-4 while its source was briefly not embeddable is always replaced. The grace
 period, and the time after which an origin that cannot be reached is no longer waited for, are
