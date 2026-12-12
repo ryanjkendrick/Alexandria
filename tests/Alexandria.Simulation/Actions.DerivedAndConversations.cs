@@ -42,7 +42,9 @@ public sealed record SetEmbeddingRole(SiteRef Site, EntityRef Actor, EntityRef S
 /// Publishes a derivation generation of a source (a page revision, document version or
 /// attachment) as this site's ingestion would (<c>PublishGeneration</c>). The source's page or
 /// document, <paramref name="Root"/>, is named so that the write can be refused as purged once the
-/// rows are gone (X-2). The generation identifier is derived from source, tool-chain versions and
+/// rows are gone (X-2). It is the page or document the source belongs to: a call that names another
+/// is refused as invalid (decision 84). The generation identifier is derived from source,
+/// tool-chain versions and
 /// configuration (G-1), and the output hash from <paramref name="Chunks"/>, which stand in for the
 /// extractor's output so that a test can make two sites derive different texts (G-3). Where the
 /// generation row already exists: at the origin site of the source, its derivation publishes and
