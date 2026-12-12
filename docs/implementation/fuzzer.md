@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 69 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 90 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 69 fixed histories first without any fault (they must find nothing), then each of the 61 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 90 fixed histories first without any fault (they must find nothing), then each of the 82 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
@@ -296,7 +296,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 63 patches, and `faults.txt` lists the 61 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 84 patches, and `faults.txt` lists the 82 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-one in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M83 but M79, under decisions 78 to 81): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -1527,6 +1527,78 @@ Every timing here was taken while other people used the machine.
 
 With F-11, F-13 and F-14 switched off together, their three shape tests fail on the seeds' own findings (the collection
 invariant at step 98; the sites apart at the conversations with skew held at rest; the sites apart at step 9).
+
+### Round eighteen, part fifteen
+
+One short fixed history and one seeded fault for each of the product's findings 148 to 153 and the model's M68 to M83,
+ruled under decisions 78 to 81, at the fuzzer branch with every fix merged (`005f8ae`). Each history is its seed's
+reduction (rounds eighteen part nine to fourteen), except `m72`, built by hand. A product item's fault puts the
+product's fix back; a model item's fault makes the product do what the model did before its fix. Every timing here was
+taken while other people used the machine (their tests kept the processor about three quarters busy); none judges a
+budget.
+
+| Item | History (seed, steps) | What it asserts | Fault | Found by its history at | Also found by |
+|---|---|---|---|---|---|
+| 148 | `f148` (1637, 13) | step 85: the collection collects one generation, `n22` absent, `n24` held | G10-G6 | step 85, `outcome.GenerationsCollected` | none |
+| 149 | `f149` (1686, 13) | step 99: the restore stands at pruned history | I6-I7 | step 99, `Replication` | none |
+| 150 | `f150` (1890, 2) | step 168: the enable refused `Invalid`, no alert | I7-I6 | step 168, `Report.Alerts` | none |
+| 151 | `f151` (1890, 8) | step 172: no alert, read-only `DeregisteredByPeer` | K4-K4 | step 172, `Report.Alerts` | none |
+| 152 | `f152` (1530, 14) | step 144: nothing queued, `n113` absent | G11-G7 | step 144, `outcome.QueuedForLocalEmbedding` | none |
+| 153 | `f153` (2896, 11) | step 123: the publication refused `Invalid` | G12-G5 | step 123, `outcome.Changes` | none |
+| M68 | `m68` (1248, 11) | step 103: one source queued; step 114: B's publication, nothing due | G13-G7 | step 114, `Derived.DueForLocalEmbedding` | none |
+| M69 | `m69` (1530, 15) | step 144: one source queued | G14-G7 | step 144, `outcome.QueuedForLocalEmbedding` | none |
+| M70 | `m70` (1801, 11) | step 157: the expunge refused `Invalid` | X8-X7 | step 157, `[exception] product threw` | none |
+| M71 | `m71` (1519, 5) | step 67: the creation refused `Invalid` | D11-D1 | step 67, `outcome.Changes` | none |
+| M72 | `m72` (by hand, 11) | step 10: retention purges `g4`, then `g3` | X9-X3 | step 11, `outcome` (`delivered`) | none |
+| M73 | `m73` (1900, 9) | step 56: no alert at B, the instances' modes | I8-I7 | step 56, `outcome` (`action`) | none |
+| M74 | `m74` (2490, 5) | step 25: the pull stopped (`PullerStopped`) | X10-X3 | step 25, `Replication.Cursors` | none |
+| M75 | `m75` (2466, 3) | step 123: `u70` and `u74` a group at both sites | N3-N2 | step 123, `State.Registers.Principals` | none |
+| M76 | `m76` (2076, 8) | steps 92 and 98: the running time 122 days, then 91 | K5-K2 | step 98, `Replication.Clocks.RunningTime.Elapsed` | none |
+| M77 | `m77` (1385, 39; 36 performed) | step 175: A's restore open, the instances' modes | I9-I7 | step 175, `outcome` (`action`) | none |
+| M78 | `m78` (2727, 12) | step 49: one source queued | G15-G7 | step 49, `outcome.QueuedForLocalEmbedding` | none |
+| M80 | `m80` (3148, 8) | step 61: two removals, each the page's purge | D12-D10 | step 61, `Removals` | none |
+| M81 | `m81` (2843, 49; 38 performed) | step 116: A's restore open, the instances' modes | I11-I7 | step 116, `outcome` (`action`) | none |
+| M82 | `m82` (3439, 27) | step 87: the publication superseded, the alert `GenerationOutputDiffers` | G16-G3 | step 87, `Report.Alerts` | `m77`, step 175, `Report.Alerts` (first in order) |
+| M83 | `m83` (2556, 14) | step 122: nothing queued | G17-G7 | step 122, `outcome.QueuedForLocalEmbedding` | none |
+
+"Also found by" is the fixture in two lanes with the fault applied: every fixed seed and history, each to its first
+finding. Every finding above is `[product-model]` but X8-X7's.
+
+- *M79 has neither.* Its seed's reduction (3031) no longer reaches a seed adopting above another site's adoption: since
+  F-10 the convergence point exports only from an instance that is open and not retired, and that shape needs an
+  exporter whose rows hold another instance's adoption HLC above its own clock. Its fault, written first, was not found
+  by the reduction and is not kept.
+- *`m72`* is built by hand: two pages of one project created at A in one millisecond with identifiers falling, both
+  deleted, and 91 days later retention at A. The oracle compares a job's purges and the log as sets, so the order of the
+  two purges shows only in what a peer receives first; the history ends with B pulling one batch of two changes of A's
+  stream (step 11), the first purge's transaction. Without that step X9-X3 changed only the fact at step 10, which the
+  suite's assertion sees and the faults script does not.
+- *X8-X7* makes the product take an attachment held only by its purge row as its own root, where the model before M70
+  committed the expunge; the product's purge then throws, so the finding is the exception, at the same step.
+- *D12-D10* is the nearest the product comes to the model before M80: the product's storage records every removal, so
+  the removal of the stub row one release both made and removed is recorded as no purge's (cause `Other`) rather than not
+  at all; `Removals` differs at step 61.
+- *Facts*: `Purged` reads a job's report too; `Due` (what is queued for local embedding at a site) and `PrincipalKind`
+  are new.
+
+**Counts**, read from the files: 13 core fixed seeds, 2 extended, 90 fixed histories; 84 patches, 82 run.
+
+**The fixture in two lanes**: 179.3 s at `005f8ae` and 215.2 s at `ea2ce47`, the second with the 21 histories, both
+under load. Every item that ran before gives the same verdict; the new ones are clean and compared to their end, with
+the steps and facts their expectations hold. No floor and no ceiling moved: every counter rose or stayed, the excluded
+counters are unchanged (`Excluded F63` 1), and `Convergence F7` rose from 1 to 2, by `m77`.
+
+**The seeded faults**: `run-seeded-faults.ps1 -Only` with the 21 new names, at `ea2ce47`: the baseline finds nothing
+(105 histories, 606 s), and every one of the 21 is found, by the finding its line names, at the seed of its own history
+but G16-G3's, which `m77` finds first (each 264 s to 512 s, all under load). The whole script was not run.
+
+**Checks** in a scratch tree at `ea2ce47`, removed afterwards: `dotnet build tests/Alexandria.Fuzzing -c Debug
+-warnaserror` gives 0 warnings and 0 errors, and so does each build with a fault applied; `dotnet format
+--verify-no-changes` on `FixedSeedTests.cs` and `Facts.cs` exits 0; the fuzzing suite passes 297 of 297 (8 m 46 s,
+beside the seeded-faults run); `Alexandria.Core.Tests` passes 182 of 182. No test process was left.
+
+**Not covered.** The whole seeded-faults script was not run (it is kept for the gate): the 21 new faults were, and the
+61 that ran before were not. M79 has no history and no fault. Seed 4296 (the model's M84) waits for the model's fix.
 
 **Seeds.** At the commit with the narrowed F-13, each drawn as a survey of one: 3206, 3393, 3454 and 3755 are "1
 histories; 1 clean, 1 compared to the end" (3393 with `Excluded F-12` counted 2, 3755 with `Convergence F-13` counted 1);
