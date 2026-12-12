@@ -157,7 +157,9 @@ logical counter of the last HLC's millisecond being exhausted and the wall clock
 the site refuses writes for the exhausted counter, not as uncorroborated, and accepts the time,
 with that event first, in the first write it can stamp. Until then the time still awaits: that
 write is judged as any write is, on what it finds then, so where the operating system reports its
-clock synchronised then, the time is accepted on that report and no event is written. A write
+clock synchronised then, the time is accepted on that report and no event is written; and where the
+wall clock, set back since, is by then no further ahead of the last HLC than the skew bound, the
+time is accepted without corroboration, as any such time is, and no event is written either. A write
 that is refused accepts no time, whatever it is refused for (the exhausted counter, or as invalid
 or forbidden), at a site with a peer as at one without, and whatever the flag reported when it was
 judged: a refused write changes nothing. Nor does a write that changes nothing accept a time: in a
@@ -166,7 +168,8 @@ a peer is itself a change, so a site with no peer writes it in the first write i
 where that write would change nothing else, and accepts the time there. A site with no peer that
 may not write when it starts, its restore unfinished, accepts nothing at that start: the acceptance
 waits, as it does for the exhausted counter, for the first write the site makes, with the event
-first in it.
+first in it; and that write is judged in the same way, on what it finds then, so that it writes no
+event where the flag or the wall clock then lets it accept the time without one.
 While a time awaits corroboration the site looks at the operating system's
 flag at every write and at its peer's clock at every exchange. Either side of an exchange may be
 corroborated by it: the request carries the puller's wall clock and the answer the responder's.
@@ -195,6 +198,11 @@ overflow stops writes rather than wrapping. An adoption is a write: a restore or
 adoption cannot stamp is refused as a write is, for the same reason. It writes nothing replicated
 (I-9), shows no alert of the guard while it has no incarnation, and its adoption is attempted again
 at each completion, so that it goes on once the wall clock has passed the counter's millisecond.
+A start of the service attempts it too. A loaded instance that has not adopted, its adoption
+refused as a write is or as uncorroborated, or not finished, attempts the adoption when it starts,
+as the load did: it asks its peer where it has one and makes every check an adoption makes, and
+where it is refused again it stays as it was. An instance refused by the pruned-history check is
+not attempted again (I-9).
 
 **T-6. A receiver may accept a deferred stream unaltered.** The audited `accept-skew` override
 passes the changes deferred for skew through the skew check as they are, and does nothing else:
@@ -341,7 +349,11 @@ its lowest row is answered with nothing, and the handshake reports where each st
 so that a puller which needs what was pruned learns it from the pruned-history check and is never
 sent changes across a gap. A request says the same of its sender, and the report counts wherever it
 arrived (K-1): a responder that needs what its puller has pruned learns it from the puller's
-request, and need not wait until a pull of its own is answered. A restore whose peer has pruned,
+request, and need not wait until a pull of its own is answered. What a site needs is judged against
+what it holds when it is asked, not against what it held when the report arrived: once it has
+received those changes, from whichever instance served them and whether or not that instance's
+answer is credited to the peer, it needs them no longer, and its alert of pruned history ends. A
+restore whose peer has pruned,
 since the check at its adoption, what its replay still needs stops at that check and is seeded; it
 does not replay for good. The check is made at every handshake and the restore stops at the
 handshake that shows it, not when it is next completed. It stops only for what its replay still
