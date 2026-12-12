@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 96 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 102 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 96 fixed histories first without any fault (they must find nothing), then each of the 87 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 102 fixed histories first without any fault (they must find nothing), then each of the 93 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -317,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 89 patches, and `faults.txt` lists the 87 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 95 patches, and `faults.txt` lists the 93 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -330,8 +330,9 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest runs are round twenty's (under "Round twenty"): the four new faults and two that ran before, each found by
-what its line names, by `-Only` (not the whole script). Before them, round eighteen's (under "Round eighteen"): the
+The latest runs are round twenty-one's (under "Round twenty-one"): the six new faults, each found by what its line names,
+by `-Only` (not the whole script). Before them, round twenty's (under "Round twenty"): the four new faults and two that ran
+before, each found by what its line names, by `-Only`. Before them, round eighteen's (under "Round eighteen"): the
 twelve new faults, each found by what its line names, by `-Only`. Before them, the second review's (under "The second review of the
 fuzzer"): all 35 found, each by what its line names. Before it, round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
 outcome and the second adoption"): all 28. The table below is round fourteen's.
@@ -523,6 +524,9 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   history and, but for the oracle's own, a seeded fault joined for each; F-15 leaves out what an instance whose adoption
   the logical counter refused holds as unknown; the oracle's record of adoption sees an adoption at a start of the
   service. Its record is "Round twenty" below.
+- **Round twenty-one** (decision 84): the six seeds of two ranges never drawn that were not clean were ruled; for each a
+  fixed history and a seeded fault joined, four of the histories shortened under their faults. Its record is "Round
+  twenty-one" below.
 
 ## Round six: what still differs
 
@@ -555,6 +559,124 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round twenty-one
+
+Against decision 84, at the fuzzer branch with the product's fixes for findings 155 and 156 and the model's M88 to M91
+merged (`01a4df0`). At the gate's commit the 4,200 seeds drawn before were clean, and two ranges never drawn (5560 to
+6759) left six seeds not clean; the first part of this round traced and reduced each, and the lead ruled. Nothing under
+`src`, `Reference`, `Product` or the replication tests changed, the generator did not change, and the oracle did not
+change, so the six seeds were not replayed again here (the lead replayed each whole at this tree: clean and compared to
+its end). Every timing here was taken on a machine other people may have been using; none judges a budget.
+
+| Seed | Ruled | What changed | Fixed history (steps) | Fault |
+|---|---|---|---|---|
+| 6001 | product wrong: a load merges the adoption HLC its rows give for the loading site, answered or not (T-5, I-6) | the product (finding 155) | `f155` (51) | I14-I6 |
+| 6341 | product wrong: nothing is needed of a retired stream above the fence known (I-7) | the product (finding 156) | `f156` (13) | I15-I7 |
+| 5722 | model wrong: a released change says it moved the clock (the contract on `MovedClock`) | the model (M88) | `m88` (16) | T8-T3 |
+| 5658 | model wrong: a stub's HLC in loaded rows raises nothing (T-5) | the model (M89) | `m89` (16) | T6-T5 |
+| 6062 | rules silent, the product's reading written down: the answer to an enable's call corroborates a time still awaiting (T-5) | the model (M90) | `m90` (10) | T7-T5 |
+| 6527 | contract silent, the product's reading written down: a generation's root is the source's page or document, else refused as invalid | the model (M91) | `m91` (8) | G18 |
+
+**Fixed histories.** `m90` and `m91` are their seeds' reductions from the first part as they stand. The other four
+reductions had reached the reducer's limit, so each was reduced again under its fault, from the first part's reduction,
+within a limit of its own (6001 in 20 minutes, 6341 in 15, 5658 and 5722 in 12; 1,225 s, 827 s, 577 s and 536 s, about
+53 minutes in all): 6001 from 94 steps to 51, 6341 from 45 to 13, 5658 from 26 to 16, 5722 from 32 to 16. Each shortening
+was then run at this head without a fault: clean and compared to its end. None of them, and none of the six histories,
+met any of the three places where the two sides are known to be built differently and no seed has shown it (where a load
+merges its own adoption HLC, the answer to an enable's call at an instance whose time is not awaiting, and a restore's
+stops at pruned history reading a retired stream's head unbounded): each runs clean.
+
+| History | What it asserts |
+|---|---|
+| `f155` | step 151: the seeded A#4 adopts above its own rows' adoption HLC, B#2 (still replaying) not answering the call: the alert of an HLC ahead names A, not B; one incarnation current, three retired |
+| `f156` | step 148: after B's pull reports A's retired stream past the fence A#2 knows, A#2 raises no alert and stays open degraded |
+| `m88` | step 128: the set of embeddings released from the old A's buffer is applied, and its entry says it moved the clock |
+| `m89` | step 116: the seeded A adopts at the exporter's clock, not above the stub's HLC, and accepts its own changes' skew: alerts of an HLC ahead and of skew accepted, both naming A |
+| `m90` | step 123: B#2, enabled at the convergence point, adopts afresh, its time corroborated; B#3 runs fenced as retired |
+| `m91` | step 121: B's publication of a generation naming another page as its root is refused as invalid |
+
+Two new facts: `Released`, the changes of one type an exchange released from the buffer, each with what became of it
+and whether its entry says it moved the clock; and `AlertsNaming`, the alerts of a site with the site each names.
+
+**Seeded faults.** One for each item, by the convention of round twenty: a product item's fault puts the product's fix
+back; a model item's fault makes the product do what the model did before its fix. A fault could be written for each of
+the six, M88 and M91 among them.
+
+- *I14-I6*: a load's clock starts at the last HLC of the instance the rows were taken from and merges nothing its own
+  rows give; only an answer to the incarnation call merges the site's own adoption HLCs.
+- *I15-I7*: the alert of pruned history reads a retired stream's reported head as it is, not bounded by the fence the
+  site knows.
+- *T8-T3*: a set released from skew that waits for its generation in the same transaction leaves with its entry saying it
+  moved nothing, as the model's retry of sets awaiting a generation did.
+- *T6-T5*: a seed's load raises the clock it adopts above by the HLC of every stub of a revision or a version the seed
+  carries: the nearest the product comes to the model before M89, which took every HLC of a seed's rows (by reading, not
+  by a run: the HLCs other than stubs' and adoption HLCs are at or below the exporter's clock, so the stubs are what it
+  added). A restore is not
+  touched; the model before M89 took only the backup's last HLC there too.
+- *T7-T5*: a fresh adoption is judged with no peer clock from the answer to its call, so an instance whose time awaits
+  corroboration is refused as uncorroborated at its enable. It also touches the fresh adoption at a completion's answer,
+  which is the same code.
+- *G18*: a publication of a generation is refused as invalid only where the site holds no row of its source, or only a
+  stub; the root it names is not compared with the source's.
+
+Each new history was first run alone against a build with its fault applied, in a scratch copy: `f155` stops at step
+151 (`outcome` at `action`), `f156` at step 148 (`Report.Alerts`), `m88` at step 128 (`outcome` at `released`), `m89` at
+step 116 (`outcome` at `delivered`), `m90` at step 123 (`outcome` at `action`) and `m91` at step 121 (`outcome` at
+`outcome.Changes`), each at its seed's step. `m89` and `m90` differ there with the two sides' places exchanged (the fault
+makes the product do what the model did, and the model now does what the product did), so the first line of the
+difference sorts to another place than the seed's first finding (`action` for 5658, `delivered` for 6062).
+
+`run-seeded-faults.ps1 -Only` with the six (not the whole script), under a limit of 1,200 s a run, at `3f927e6`; the
+baseline found nothing (117 histories, 376 s by the script, 372 s by the run's own line):
+
+| Fault | Found | By what it names | First found by | Histories run | Seconds |
+|---|---|---|---|---:|---:|
+| I14-I6 | yes | yes | `f155` (seed 6001), step 151 | 112 | 281 |
+| I15-I7 | yes | yes | `f156` (seed 6341), step 148 | 113 | 281 |
+| T6-T5 | yes | yes | `m89` (seed 5658), step 116 | 115 | 294 |
+| T7-T5 | yes | yes | `m90` (seed 6062), step 123 | 116 | 295 |
+| T8-T3 | yes | yes | `m88` (seed 5722), step 128 | 114 | 285 |
+| G18 | yes | yes | `m91` (seed 6527), step 121 | 117 | 294 |
+
+Each is found first by its own history, and the new histories run last, after the core seeds, the extended seeds and
+the 96 histories before them: so no older fixed item finds any of the six (each ran clean and compared to its end under
+the fault). Whether the other new histories find a fault was not run, since each run stops at its first finding.
+
+**Counters.** No floor, ceiling or planted test was added or raised: every counter the six histories reach was reached
+before, and none of them is the sole holder of a counter. The floors test, with its output shown, at `01a4df0` (in a
+scratch copy) and with the histories in: every counter rose or stayed, none fell, and no counter is new. Among them
+`Alert PrunedHistory` rose from 15 to 19, `Alert SkewAccepted` from 12 to 16, `Alert HlcAheadOfWallClock` from 33 to 40,
+`Restore PrunedHistory` from 9 to 12, `Mode OpenIsolated` from 57 to 68, `Step SeedSite` from 8 to 10; no `Excluded`
+counter moved.
+
+**Checks** at `3f927e6`, with this record the only change after it: `dotnet restore --locked-mode` exits 0; `dotnet build
+-warnaserror --no-incremental` of the whole solution gives 0 warnings and 0 errors; `dotnet format --verify-no-changes`
+exits 0; the fuzzing suite passes 325 of 325 (313 before, 12 new: two for each of the six histories; 6.8 minutes). No test
+process was left after any run.
+
+**The fixed set's time.** The fixture (the 13 core seeds and 102 histories), the floors test alone: 268 s, against 256 s
+at `01a4df0` measured the same way in a scratch copy, both possibly under load (205 s was the gate's figure at `91b556d`).
+Within the suite, beside its other classes, 328 s. Over 240 s, so the dearest items, from the fixture's own lines in one
+run (each item's time in its lane): the core seeds 16 (29.0 s), 110 (25.9 s), 56 (23.5 s), 31 (22.8 s), 50 (22.6 s),
+148 (21.9 s) and 136 (20.5 s); among the histories `n61` (18.8 s) and `m81` (14.8 s). The six new histories cost 32 s of
+lane time between them (`f155` 11.3 s, `m89` 6.2 s, `m88` 5.2 s, `m90` 4.2 s, `f156` 3.9 s, `m91` 1.2 s), about 16 s of the
+fixture in two lanes.
+
+**Not checked.** The whole seeded-faults script and the long run (both at the gate). Whether any new history but its own
+finds each new fault.
+
+**Handed to the lead, not ruled.** Reading M90 beside the product's enable, a history of eleven steps was built by hand and
+run at this head (not added to the fixed set; the oracle not changed): a page settled; B restored isolated over itself and
+opened; 91 days; B stopped and rebooted with the flag off, so its time awaits corroboration; `replication enable` at B#2,
+stopped before the replay, with no fresh adoption called for, since A holds no later incarnation of B. At step 9, the
+enable, both commit `Adopted` under the same incarnation, but the model accepts the time on A's clock in the answer (its
+last corroboration is the enable's wall clock, no alert) and the product does not (its last corroboration stays at the
+time before the reboot, and it raises `ClockUncorroborated`): the first finding is `Report.Alerts` at B#2, with
+`Replication.Clocks.LastCorroboratedWallClock` beside it. The model follows M90's reading of decision 84's sentence on T-5,
+whether or not the enable adopts afresh; the product reads the peer's clock from the answer only in the guard of a fresh
+adoption, and its enable that does not adopt stores no acceptance. None of the six histories, and none of their
+shortenings, reaches this path; it is not one of the three places named before this round.
 
 ## Round twenty
 
