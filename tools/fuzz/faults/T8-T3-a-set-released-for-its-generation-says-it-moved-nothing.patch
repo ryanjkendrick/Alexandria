@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+index ef3ca38..79319c8 100644
+--- a/src/Alexandria.Replication/Apply/Receiver.cs
++++ b/src/Alexandria.Replication/Apply/Receiver.cs
+@@ -427,7 +427,7 @@ internal sealed class Receiver
+                 _passedSkew.Add(entry.ChangeId);
+             }
+         }
+-        else if (!_passedSkew.Contains(entry.ChangeId))
++        else if (!_passedSkew.Contains(entry.ChangeId) || entry.Reason == BufferReason.AwaitingGeneration) // Seeded fault (M88).
+         {
+             // It passed the skew check, and moved the clock, when it was admitted, or when it left
+             // skew deferral in an earlier transaction: a change moves the receiver's clock once (T-3;

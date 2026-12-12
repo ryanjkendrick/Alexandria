@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 72d932b..9cee4df 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -325,7 +325,7 @@ public sealed partial class SiteService
+         // A seed's exporter is this site's peer from this adoption on (K-4); a restored site keeps
+         // the peers its backup holds.
+         var hasPeer = isSeed || (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+-        Func<bool>? peerClockAgrees = call is null
++        Func<bool>? peerClockAgrees = call is null || fresh // Seeded fault (M90): a fresh adoption takes no peer clock from its call.
+             ? null
+             : () => ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, environment.SkewBound);
+         var decision = Stamp.Decide(

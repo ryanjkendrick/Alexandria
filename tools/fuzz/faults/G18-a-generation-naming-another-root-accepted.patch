@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Derived.cs b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+index af04347..a46e20d 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Derived.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+@@ -230,7 +230,7 @@ public sealed class PublishGenerationWrite(
+     {
+         if (chunks is null || chunks.Any(c => c is null) || extractorVersion < 0 || chunkerVersion < 0
+             || await reader.Find<ChunkingConfigurationRow>(configuration, cancellationToken) is null
+-            || await SourceRoot(reader, cancellationToken) != root)
++            || await SourceRoot(reader, cancellationToken) is null) // Seeded fault (M91): the root named is not compared with the source's.
+         {
+             return WriteRefusal.Invalid;
+         }

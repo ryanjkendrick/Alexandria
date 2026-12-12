@@ -1,0 +1,26 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Seed.cs b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+index 198c2bc..58a4027 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+@@ -217,6 +217,21 @@ public sealed partial class SiteService
+             // wall clock at the load, and no one otherwise, until an event gives the site's HLC a
+             // later physical time (T-8; decisions 52 and 53, the fuzzer's 108 and 115).
+             var last = LoadedLastHlc(seed.Clock, seed.Rows.Sites.FirstOrDefault(s => s.Id == self));
++
++            // Seeded fault (M89): the HLC of a stub the seed carries raises the clock the seeded site adopts above.
++            foreach (var stub in seed.Rows.All().Select(r => r switch
++            {
++                PageRevisionRow { IsStub: true } revision => (Hlc?)revision.Hlc,
++                DocumentVersionRow { IsStub: true } version => version.Hlc,
++                _ => null,
++            }))
++            {
++                if (stub is { } hlc && (last is not { } known || hlc > known))
++                {
++                    last = hlc;
++                }
++            }
++
+             return TransactionEnd<bool>.Committed(true, new SiteCounter
+             {
+                 Site = self,
