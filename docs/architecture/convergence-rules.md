@@ -180,14 +180,22 @@ accepted, the guard measures from the accepted time, since the monotonic time el
 last HLC is unknown.
 
 A restored or seeded instance is judged as after a reboot, at its adoption, against the last HLC
-its loaded rows hold. A time no further ahead than the bound is accepted. One further ahead is
+its loaded rows hold. That is the last HLC of the instance the rows were taken from, which a backup
+and a seed carry with them, and the adoption is stamped above it. One thing the rows hold raises
+it: the adoption HLC they give for an incarnation of the loading site itself (I-6). The HLC of a
+stub does not: it moved no clock where the rows were taken (T-3), and a load that counted it would
+be the override nobody ran. A time no further ahead than the bound is accepted. One further ahead is
 accepted when the operating system reports its clock synchronised, or when the peer's clock in its
 answer to the read-only incarnation call (I-6) agrees within the bound; a seeded site's peer is its
 exporter (K-4). A site with no peer accepts it with an audit event. Otherwise the adoption is
 refused as uncorroborated, and the site makes no replicated write (I-9). An instance opened isolated
 that adopts afresh when its replication is enabled (I-6) has not restarted since its time was
 accepted: that adoption is judged by the guard as a write of a running site is, and not as after a
-reboot.
+reboot. Where such an instance has restarted since, and its time still awaits corroboration, the
+answer to the call its enable makes (I-6) shows it its peer's clock as an exchange does: where that
+agrees within the bound, the bound included, the time is accepted on it, and the adoption is then
+judged as a write of a running site is; where it does not agree the time goes on awaiting, and the
+adoption is judged as any write is while it does.
 
 Corroboration is an event, not a standing state: it happens when a site first starts, when a time
 is accepted after a reboot or at an adoption, and whenever an exchange shows the peer's clock
@@ -308,7 +316,10 @@ one; the `Site` row goes on showing the incarnation it showed last, which the re
 
 **I-6. A restore merges before it adopts.** A restore that can reach the peer merges the
 `CurrentIncarnationHlc` values the peer reports for incarnations of the restoring site into its own
-HLC before adopting its new incarnation, and a seed does the same with its exporter. That is all the
+HLC before adopting its new incarnation, and a seed does the same with its exporter. A load does
+the same with its own rows: the adoption HLC they give for an incarnation of the loading site is
+merged whether or not anyone answers, since the instance knows that incarnation as surely as if it
+had been reported. That is all the
 contest of I-5 needs: the new incarnation adopts above every other incarnation of its site. The
 adoption HLCs of another site's incarnations are not merged: another site's clock reaches this one
 only through changes that pass the skew check (T-4), or the merge would be an override nobody ran. A
@@ -352,7 +363,10 @@ arrived (K-1): a responder that needs what its puller has pruned learns it from 
 request, and need not wait until a pull of its own is answered. What a site needs is judged against
 what it holds when it is asked, not against what it held when the report arrived: once it has
 received those changes, from whichever instance served them and whether or not that instance's
-answer is credited to the peer, it needs them no longer, and its alert of pruned history ends. A
+answer is credited to the peer, it needs them no longer, and its alert of pruned history ends. Nor
+does it need what it would not admit: of a retired incarnation's stream it needs nothing above the
+fence it knows when it is asked (I-2), whatever head the report gives, and the need begins when
+that fence rises. A
 restore whose peer has pruned,
 since the check at its adoption, what its replay still needs stops at that check and is seeded; it
 does not replay for good. The check is made at every handshake and the restore stops at the
