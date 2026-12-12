@@ -416,6 +416,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         PeerAnswer? asked = null;
         var askedAgain = false;
         var deregistered = false;
+        SiteId? refusedMarkBy = null;
         if (_pointedAt is { } refusedLink && Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
         {
             // Decision 61: a load whose adoption was refused asks its peer again at each completion, before it attempts the adoption again.
@@ -424,7 +425,8 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         }
         else if (_pointedAt is { } link && Observe(l => l.Store.HwmUnknown && l.Store.Mode == SiteMode.Maintenance && l.Store.RestorePeer is not null))
         {
-            (asked, _) = await CallIncarnations(link);
+            (asked, var markDeregistered) = await CallIncarnations(link);
+            refusedMarkBy = markDeregistered ? PeerSite(link.Peer) : null;
         }
 
         // K-2, decision 79 (M76): the completion of a restore at an instance that is already open has nothing to complete: it answers that the instance is open and
@@ -434,6 +436,11 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             l =>
             {
                 alreadyOpen = l.Store.Mode != SiteMode.Maintenance;
+                if (refusedMarkBy is { } refuser)
+                {
+                    l.EndNotRegisteredFor(refuser); // K-4 (decision 82, M84): the read-only call of the completion refused as deregistered.
+                }
+
                 if (askedAgain)
                 {
                     return l.CompleteRestore(askedAgain: true, answer: asked, refusedAsDeregistered: deregistered);

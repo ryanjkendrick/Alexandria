@@ -375,6 +375,22 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// K-4 (decision 82, M84): the alert of a refusal as not registered ends at an answer credited to the peer's current incarnation (K-1), and at an exchange refused in
+    /// another way, as deregistered or for a rule version, whichever instance of the peer answers it: the site has then been told something else of where it stands.
+    /// A completed exchange answered by an old instance does not end it.
+    /// </summary>
+    private static void EndNotRegistered(PeerRecord? peer)
+    {
+        if (peer is not null)
+        {
+            peer.RefusedAsNotRegistered = false;
+        }
+    }
+
+    /// <summary>K-4 (decision 82, M84): a read-only call refused as deregistered by an instance of <paramref name="site"/> ends the alert of a refusal as not registered.</summary>
+    public void EndNotRegisteredFor(SiteId site) => EndNotRegistered(Store.Peers.TryGetValue(site, out var record) ? record : null);
+
+    /// <summary>
     /// The puller's evaluation of a handshake answer: the refusals, the peer's record, the incarnations
     /// merged (I-5), and the streams it selects (I-7): each from what it holds to the head, or the fence.
     /// </summary>
@@ -404,11 +420,16 @@ internal sealed partial class SiteLogic
         if (result == "Deregistered")
         {
             Store.DeregisteredByPeer = true; // K-4: it fences itself read-only and raises an alert; anything it wrote would reach nobody.
+            EndNotRegistered(peer);
             return new PullHandshake(ExchangeResult.RefusedDeregistered);
         }
 
         if (result == "RuleVersion" || RulesRefused(ReadRules(answer["Rules"]!)))
         {
+            // K-4 (decision 82, M84): an exchange refused for a rule version ends the alert of a refusal as not registered, whichever instance of the peer answers it and
+            // whichever side finds the rule version.
+            EndNotRegistered(peer);
+
             if (peer is not null && answer["Rules"] is { } theirs)
             {
                 peer.BelowMinimum = ReadRules(theirs).Current < Build.Rules.MinimumCompatible;
@@ -446,7 +467,7 @@ internal sealed partial class SiteLogic
 
                 // K-1, decision 58 (c42): only an answer credited to the peer's current incarnation clears the alert of a refusal as not registered; an old instance's
                 // answer says nothing of whether the current one has registered this site.
-                peer.RefusedAsNotRegistered = false;
+                EndNotRegistered(peer);
 
                 // K-4, decision 59: the fence of a refusal as deregistered lifts only when an exchange with the peer as it now is completes; an old instance's answer is not
                 // one, since it says nothing of whether the current one has registered this site again.
