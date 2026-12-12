@@ -200,6 +200,10 @@ public static class Floors
         // Round eighteen, part fourteen b (ruling F-12, seed 3393): an unknown operation held at rest by an instance that is
         // not the newest of its site and is stopped at pruned history; ceiling 0 until a fixed item meets it.
         [Oracle.UnknownAtOlderPrunedKey] = 0,
+
+        // Round twenty (ruling F-15, seed 5025): an unknown operation held at rest by an instance that has adopted no
+        // incarnation, its adoption refused because the logical counter cannot stamp; held by the fixed history f15-unknown-held.
+        [Oracle.UnknownHeldCounterRefusedKey] = 1,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>
