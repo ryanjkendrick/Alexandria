@@ -4,9 +4,9 @@ namespace Alexandria.Core.Storage;
 
 // The site-local rows of retention (K-1 to K-4): when this site stored each delete record and each
 // audit event, kept apart from the change row that carried it so that their ages can still be
-// measured on both clocks of K-2 once that row is pruned; and when a seeded site loaded each message
-// held redacted, which arrived with no change row to measure from (D-10). Never in a seed and never
-// replicated.
+// measured on both clocks of K-2 once that row is pruned; and when this site came to hold each
+// message redacted, applied so or loaded so from a seed, from which D-10 measures. Never in a seed
+// and never replicated.
 
 /// <summary>The kind of record a receipt is for (<c>Receipt.RecordKind</c>).</summary>
 public enum ReceiptKind
@@ -18,8 +18,9 @@ public enum ReceiptKind
     AuditEvent,
 
     /// <summary>
-    /// A message held redacted that a seed carried, with no change row, read by the report of D-10 of
-    /// a redaction no expunge accounts for.
+    /// A message held redacted: when it was applied here in the redacted form, or loaded so from a
+    /// seed, read by the report of D-10 of a redaction no expunge accounts for, whose bound runs from
+    /// then and not from the receipt of a change that waited in the buffer first (decision 57).
     /// </summary>
     RedactedMessage,
 }
@@ -30,8 +31,9 @@ public enum ReceiptKind
 /// whether it was written here, received, or loaded from a seed, which counts as stored at the
 /// import; never replaced, so that the age runs from the first storing; and kept when the change row
 /// that carried the record is pruned (K-1). A delete record is keyed by its entity and the
-/// coordinates of its change, an audit event by its identifier (<see cref="ReceiptKeys"/>). A seed's
-/// message held redacted has one too, at the import, keyed by the message.
+/// coordinates of its change, an audit event by its identifier (<see cref="ReceiptKeys"/>). A message
+/// held redacted has one too, keyed by the message: written by the rule that applies it redacted, or
+/// at the import for one a seed carried.
 /// </summary>
 public sealed record ReceiptRow
 {

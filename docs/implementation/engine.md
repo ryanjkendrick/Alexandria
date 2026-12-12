@@ -360,9 +360,14 @@ site-local event, whose two readings are the site's own. When this site stored e
 each audit event is kept apart from the change row, in the site-local table `Receipt` (kind, key,
 stored time, running-time reading): written by the rule that stores the record, never replaced, by a
 seed's load for every record it carries (counted as stored at the import), carried by a backup, and
-forgotten when a purge removes the record's entity or retention the event. A seed's load writes one
-besides for every message it carries redacted, which came with no change row for D-10 to measure
-from; a conversation's purge forgets it.
+forgotten when a purge removes the record's entity or retention the event. A message held redacted
+has one too (`RedactedMessage`, keyed by the message), from which D-10 measures: written by the
+message's rule where it applies the message redacted, as created or as a replay that redacts the row
+held whole, at the transaction's clocks, so after any wait in the buffer (decision 57, the fuzzer's
+154), and by a seed's load for every message it carries redacted, at the import; a conversation's
+purge forgets it. A message redacted by an expunge applied here has none, and needs none: that
+expunge accounts for it for good. It is a row of the existing table under an existing kind, so no
+schema changes; a backup carries it as it carries every receipt, and a seed carries none.
 
 `RunJob(ChangeLogPruning)` (`SiteService.PruneChangeLog`) is one transaction per stream under the
 exclusion, at a site that has adopted an incarnation and is not in maintenance (decision 46: a site
@@ -461,8 +466,11 @@ buffered as unknown names what it misses, or joins the `ClockSkewDeferred` alert
 for skew that names it (the review of P0-16, F4); a stub of which no entity of its scope is purged
 here, past the bound since it was stored, is `StubWithoutPurge`, or joins the alert of a purge naming
 one of those entities that waits as unknown or for skew. A message held redacted that no expunge here
-accounts for is `RedactionWithoutExpunge`, measured from its change's storing or, for one a seed
-carried, from the import, naming the message and its prompt sources as the message names them (not
+accounts for is `RedactionWithoutExpunge`, measured from its receipt: from when it was applied here
+redacted, not from its change's storing, since a change that waited in the buffer for skew or as
+unknown was not held meanwhile (decision 57, the fuzzer's 154), or, for one a seed carried, from the
+import, even where the site stores its change later, replayed onto the row; naming the message and
+its prompt sources as the message names them (not
 the page or document a source belongs to) and its change where the site holds one; while a purge
 that would account for it waits as unknown or for skew, that purge's alert takes the message's change
 instead, or the message itself where the site holds no change of it.
@@ -668,7 +676,10 @@ those of stubs and redactions, one alert for each origin of the waiting changes,
 with every missing identifier those changes wait for, the waiting changes, and for the second each
 such purge (D-10). A site merges what an exchange says of incarnations only into a `Site` row it
 holds, puller and responder alike (I-5, I-9, K-1); a responder learns pruned history from its
-puller's request, which carries where its sender serves each stream from, as an answer does.
+puller's request, which carries where its sender serves each stream from, as an answer does. The
+bound of a redaction's alert, alone or joined to a waiting purge's, runs from when the message was
+applied here, which its receipt records, and not from when its change was received: a message that
+waited in the buffer for skew or as unknown was not held meanwhile (finding 154).
 
 **As built in P0-17 (the fuzzer's eleventh round, decision 58).** What an exchange says of the
 incarnations of a site whose `Site` row is not held is kept, every report in the order it came (the
