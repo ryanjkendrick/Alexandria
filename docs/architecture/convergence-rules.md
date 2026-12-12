@@ -1234,6 +1234,8 @@ measured on the site's running-time counter (K-2), from when the site first held
 lexically active generation and from when it last reached the origin: a wall clock that steps
 neither lengthens nor shortens the wait. The counter does not advance while a site is stopped, so
 after a stop a site waits up to one more such time before it treats its origin as out of reach.
+A site restored from a backup takes both measures from the backup, as it takes the counter (K-2):
+the restore neither starts either wait anew nor ends it.
 The grace period is counted once, from when the site first held that generation: a source that
 stops being current or embeddable and is so again later does not start it anew, and where it has
 run the site embeds locally at the reconciler's next pass. What the reconciler has queued for local
@@ -1419,9 +1421,11 @@ read-only incarnation call included; a deregistered site gets the refusal above,
 A site that is loading a seed or restoring treats "not registered" as a peer it cannot reach (I-6).
 A running site that receives it does the same for that exchange and raises an alert, and does not
 fence itself: the other site has not registered it yet, which is a state of configuration and not a
-fault. The alert ends only at an answer credited to the peer's current incarnation (K-1): an
-exchange answered by an old instance of the peer says nothing of whether the current one has
-registered this site.
+fault. The alert ends at an answer credited to the peer's current incarnation (K-1), and at an
+exchange refused in another way, as deregistered or for a rule version, whichever instance of the
+peer answers it: that refusal takes its place, since the site has then been told something else of
+where it stands. A completed exchange answered by an old instance of the peer does not end it: it
+says nothing of whether the current one has registered this site.
 
 **K-5. What keeps a blob.** A blob is live while any entity row references it, while any unpruned
 change row names it in `BlobHashes` (whatever the change kind), while a buffered change names it

@@ -1,6 +1,6 @@
 # P0-17, eighteenth part: the fuzzer's seventeenth round, around a write that changes nothing
 
-**State: open (pull request 98).** The fuzzer's engineer (Opus, high) ran against round sixteen's
+**State: merged (pull request 98).** The fuzzer's engineer (Opus, high) ran against round sixteen's
 model changes. Every history that had differed was clean, three surveys of 150 histories ran 450
 clean, all 28 seeded faults were caught and every floor was met. The engineer then built the shape
 that round had left owed, and it differed. Each ruling after that left a neighbouring case open, and
