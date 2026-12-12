@@ -115,8 +115,9 @@ public interface IRuleContext : IDerivedReads
     Task<Sequence> Received(OriginStream stream);
 
     /// <summary>
-    /// Keeps when this site first stored a delete record or an audit event, at the transaction's
-    /// clocks, unless it keeps that already (K-2): apart from the change row, which is pruned (K-1).
+    /// Keeps when this site first stored a delete record or an audit event, or first held a message
+    /// redacted, at the transaction's clocks, unless it keeps that already (K-2): apart from the change
+    /// row, which is pruned (K-1), and was stored when received, before any wait in the buffer.
     /// </summary>
     Task Received(ReceiptKind kind, string key);
 

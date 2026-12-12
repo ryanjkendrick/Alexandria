@@ -188,9 +188,9 @@ internal sealed class RetentionFacts
 /// a change waiting in the buffer, which is judged again from its row (D-5, D-9, D-4, whether or not
 /// it holds the watermark); a stub of which no entity of its scope is in the purge set, which the
 /// report of D-10 reads; and a message's change in the redacted form that no expunge here accounts
-/// for, whose storing the same report measures from. Pruning takes a prefix of each stream and stops
-/// at the first row it keeps, so that what a site holds of a stream runs without a gap from its first
-/// row to its head, which is where the pruned-history check says it can serve it from (restore step 3).
+/// for, which the same report names. Pruning takes a prefix of each stream and stops at the first
+/// row it keeps, so that what a site holds of a stream runs without a gap from its first row to its
+/// head, which is where the pruned-history check says it can serve it from (restore step 3).
 /// </summary>
 internal static class Pruning
 {
@@ -264,10 +264,12 @@ internal static class Pruning
 /// waiting for a head it observed is one such change. A stub of
 /// which no entity of its purge scope is in the purge set, and a message held redacted of which no
 /// prompt source, nor the page or document one belongs to, has an expunged purge row, are reported
-/// once the bound has passed since they were stored; while a purge naming one of those entities waits
-/// in the buffer, as unknown or for skew, they are reported with that purge instead. A change waiting
-/// as unknown or for skew is reported as that, and an embedding set awaiting its generation not at
-/// all: neither is lost history.
+/// once the bound has passed since the stub was stored, and since the message was applied here
+/// redacted or, at a seeded site, loaded (K-2): a message that waited in the buffer first, for skew
+/// or as unknown, was not held meanwhile. While a purge naming one of those entities waits in the
+/// buffer, as unknown or for skew, they are reported with that purge instead. A change waiting as
+/// unknown or for skew is reported as that, and an embedding set awaiting its generation not at all:
+/// neither is lost history.
 /// </summary>
 internal static class LostHistory
 {
@@ -381,15 +383,19 @@ internal static class LostHistory
                 continue;
             }
 
-            // Measured from the storing of its change; a message a seed carried came with no change
-            // row, and counts as stored at the import (K-2), as the receipt the import wrote says.
-            var row = await reader.ChangeAt(message.Origin, cancellationToken);
-            var stored = row?.StoredRunTime
-                ?? (await reader.Receipt(ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id), cancellationToken))?.StoredRunTime;
-            if (stored is not { } since || !Past(since))
+            // Measured from when the message was applied here redacted, or, for one a seed carried,
+            // from the import (K-2), as the receipt the rule or the import wrote says: not from the
+            // storing of its change, which may have waited in the buffer first, for skew or as
+            // unknown, and was not held meanwhile (decision 57, the fuzzer's 154). Every message held
+            // redacted that no expunge here accounts for has a receipt: one with none was redacted by
+            // an expunge applied here, whose purge row keeps its flag for good.
+            var receipt = await reader.Receipt(ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id), cancellationToken);
+            if (receipt is null || !Past(receipt.StoredRunTime))
             {
                 continue;
             }
+
+            var row = await reader.ChangeAt(message.Origin, cancellationToken);
 
             // A purge of a source, or of the page or document one belongs to, would account for the
             // message; the report names the message and its prompt sources as the message names

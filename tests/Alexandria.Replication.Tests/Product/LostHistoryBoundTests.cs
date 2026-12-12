@@ -165,6 +165,82 @@ public sealed class LostHistoryBoundTests
         Assert.Contains(m.Last().Id, after);
     }
 
+    // Finding 154 (D-10, decision 57): "The bound runs from when the message was applied (K-2): one
+    // that waits in the buffer, for skew or as unknown, is not held". B's build implements removal
+    // version 2 for pages, which A's does not, and B's clock runs two hours ahead. B writes m, which
+    // drew on page p, and expunges p, which redacts m. A takes m alone, redacted, and defers it for
+    // skew. 31 days on, A settles with B: m leaves the buffer and is applied redacted, and B's
+    // expunge waits at A as unknown. The alert of what waits as unknown names the expunge, and m's
+    // change only once the bound has passed since m was applied: its month waiting for skew counts
+    // for nothing.
+    [Fact]
+    public async Task A_redaction_applied_after_a_wait_for_skew_joins_the_alert_of_its_expunge_waiting_as_unknown_past_the_bound_from_its_application()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        await w.SetBuild(w.B, Builds.Removal(EntityKind.Page, 2));
+        var (m, purge) = await RedactedAtB(w, skewed: true);
+        (await w.PullThrough(w.A, w.B, m.Last())).Got(m.Last()).AssertBuffered(BufferReason.ClockSkew, "setup: m at A, two hours ahead");
+
+        await w.Elapse(TimeSpan.FromDays(31));
+        await w.Settle();
+        Assert.True((await w.Registers(w.A)).Messages[m.Value.Id].IsRedacted, "Setup: A holds m redacted.");
+        (await w.Replication(w.A)).AssertBufferHolds(purge, BufferReason.UnknownOperation);
+
+        var applied = (await w.Report(w.A)).AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes).Select(c => c.Id).ToHashSet();
+        Assert.Contains(purge.Id, applied);
+        Assert.DoesNotContain(m.Last().Id, applied);
+
+        await w.Elapse(w.A, Bound - Tick);
+        var before = await w.Report(w.A);
+        Assert.DoesNotContain(m.Last().Id, before.AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes).Select(c => c.Id));
+        before.AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Elapse(w.A, Tick + Tick);
+        var after = await w.Report(w.A);
+        var unknown = after.AssertAlertActive(AlertKind.BufferedUnknown).SelectMany(a => a.Changes).Select(c => c.Id).ToHashSet();
+        Assert.Contains(purge.Id, unknown);
+        Assert.Contains(m.Last().Id, unknown);
+        after.AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+    }
+
+    // Finding 154's neighbour, the alert of a redaction of its own (D-10, decision 57): B writes m,
+    // which drew on page p, and expunges p, which redacts m. A takes m alone, redacted, and it waits
+    // there for skew, B's clock two hours ahead, or as unknown, A's build not reading a message. 31
+    // days on, a handshake judges A's buffer again, A's build reading messages again, and m is applied
+    // redacted, with no purge here, and none waiting, to account for it. The redaction is reported
+    // one tick past the bound from m's application, and not at once.
+    [Theory]
+    [InlineData(BufferReason.ClockSkew)]
+    [InlineData(BufferReason.UnknownOperation)]
+    public async Task A_redaction_applied_after_a_wait_in_the_buffer_is_reported_one_tick_past_the_bound_from_its_application(BufferReason waited)
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (m, _) = await RedactedAtB(w, skewed: waited == BufferReason.ClockSkew);
+        if (waited == BufferReason.UnknownOperation)
+        {
+            await w.SetBuild(w.A, Builds.Unknown(EntityKind.Message, OperationKind.Create));
+        }
+
+        (await w.PullThrough(w.A, w.B, m.Last())).Got(m.Last()).AssertBuffered(waited, "setup: m at A, waiting");
+
+        await w.Elapse(TimeSpan.FromDays(31));
+        await w.SetBuild(w.A, SiteBuild.Current);
+        (await w.Handshake(w.A, w.B)).FromBufferOf(m.Last()).AssertDisposition(ChangeDisposition.Applied, "m at A, judged again");
+        var registers = await w.Registers(w.A);
+        Assert.True(registers.Messages[m.Value.Id].IsRedacted, "Setup: A holds m redacted.");
+        Assert.True(registers.PurgeSet.Count == 0 && (await w.Replication(w.A)).Buffer.Count == 0, "Setup: A holds no purge and nothing waits.");
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Elapse(w.A, Bound - Tick);
+        (await w.Report(w.A)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Elapse(w.A, Tick + Tick);
+        var redaction = (await w.Report(w.A)).AssertAlertActive(AlertKind.RedactionWithoutExpunge);
+        Assert.Equal(new HashSet<ChangeId> { m.Last().Id }, redaction.SelectMany(a => a.Changes).Select(c => c.Id).ToHashSet());
+    }
+
     // D-10 (pins that the bound is exceeded, not reached; the review's D02): a change waiting for a
     // page that never arrives is not lost history at exactly the bound, and is a tick later.
     [Fact]
@@ -259,5 +335,28 @@ public sealed class LostHistoryBoundTests
         var deferredAfter = after.AssertAlertActive(AlertKind.ClockSkewDeferred).SelectMany(a => a.Changes).Select(c => c.Id).ToHashSet();
         Assert.Contains(purge.Id, deferredAfter);
         Assert.True(deferredAfter.IsSupersetOf(stubs), "D-10: past the bound the stubs are reported with the purge that waits for skew.");
+    }
+
+    /// <summary>
+    /// Page p and a conversation written at B and settled; then, B's clock two hours ahead where
+    /// <paramref name="skewed"/>, message m at B drawing on p, and B's expunge of p, which redacts it.
+    /// </summary>
+    private static async Task<(WriteOutcome<EntityRef> Message, ChangeRef Expunge)> RedactedAtB(SpecWorld w, bool skewed)
+    {
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.B);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.B, w.Admin, ConversationKind.Documents))).Value;
+        await w.Settle();
+        if (skewed)
+        {
+            await w.Skew(w.B, TimeSpan.FromHours(2));
+        }
+
+        var m = await w.ActAssertCommitted(new AddMessage(w.B, w.Admin, conversation, MessageRole.Assistant, "drew on p")
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+        });
+        var expunge = (await w.ActAssertCommitted(new Expunge(w.B, w.Admin, ExpungeTarget.Of(page), "removed"))).Changes[0];
+        Assert.True((await w.Registers(w.B)).Messages[m.Value.Id].IsRedacted, "Setup: B holds m redacted.");
+        return (m, expunge);
     }
 }

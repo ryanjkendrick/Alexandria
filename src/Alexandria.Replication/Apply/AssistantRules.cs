@@ -190,7 +190,10 @@ internal static class AssistantRules
     /// replay of its creation onto the row this site holds leaves the row as it is, but for the one
     /// thing a redacted payload says that no later change can undo: a redaction is taken, never
     /// undone. A replay that redacts the row alters it, and is recorded as applied (D-7); one that
-    /// finds the row redacted already, or is not redacted itself, is recorded as replayed.
+    /// finds the row redacted already, or is not redacted itself, is recorded as replayed. Where the
+    /// row is applied redacted, this site keeps when, apart from the change row: the report of a
+    /// redaction no expunge accounts for measures its bound from then, not from the receipt of a
+    /// change that waited in the buffer first (D-10, K-2; decision 57, the fuzzer's 154).
     /// </summary>
     private static async Task<ChangeDisposition> CreateMessage(IRuleContext context, ChangeEnvelope change)
     {
@@ -217,7 +220,12 @@ internal static class AssistantRules
             && await context.Find<MessageRow>(change.EntityId) is { IsRedacted: false } held)
         {
             context.Replace(held.AsRedacted());
-            return ChangeDisposition.Applied;
+            disposition = ChangeDisposition.Applied;
+        }
+
+        if (disposition.Kind == DispositionKind.Applied && p.IsRedacted)
+        {
+            await context.Received(ReceiptKind.RedactedMessage, ReceiptKeys.Message(change.EntityId));
         }
 
         return disposition;

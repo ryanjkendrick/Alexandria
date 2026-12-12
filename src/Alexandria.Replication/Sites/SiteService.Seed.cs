@@ -174,9 +174,10 @@ public sealed partial class SiteService
 
             // K-2: the delete records and audit events the seed carried count as stored at the
             // import, on both clocks, whatever their own times say; and so do the messages it
-            // carried redacted, which D-10 measures from their storing and which came with no
-            // change row. The database was empty, so none is held already: each is inserted with no read
-            // before it, once (a receipt is kept once whatever asks for it again).
+            // carried redacted, which D-10 measures from when they were first held redacted here, as
+            // it does those applied redacted. The database was empty, so none is held already: each
+            // is inserted with no read before it, once (a receipt is kept once whatever asks for it
+            // again).
             writer.AddReceipts(SeedReceipts(seed)
                 .Distinct()
                 .Select(r => new ReceiptRow { Kind = r.Kind, Key = r.Key, StoredAt = now, StoredRunTime = runTime }));
