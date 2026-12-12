@@ -241,6 +241,14 @@ public sealed class WorldRun : IAsyncDisposable
             }
         }
 
+        // Round twenty (seed 4546, decision 83): a start of the service attempts again the adoption of a loaded instance
+        // whose adoption was refused, and reports nothing; an instance that has adopted there shows its incarnation as
+        // current. Every start does it: a start of an instance, and a restart or a reboot, of one instance or of all.
+        if (action is StartInstance or ChangeClock { Step: ClockStep.RestartService or ClockStep.Reboot })
+        {
+            await NoteAdoptionsAtAStart();
+        }
+
         // Round eighteen, part nine (seed 1213): the changes a forged second write delivered, whose held form is each
         // adapter's (the product's forges a payload of its own, the model's the original's body with other content).
         if (action is DeliverForged { Forgery: Forgery.SecondWrite } && result is DeliveryReport forgedReport)
@@ -267,6 +275,27 @@ public sealed class WorldRun : IAsyncDisposable
 
         return result;
     }
+
+    /// <summary>
+    /// Round twenty (seed 4546, decision 83, T-5): of the instances recorded as not adopted, each running one that a start
+    /// has adopted, which now shows a current incarnation, is recorded as adopted, and its refusal for the logical counter
+    /// as over, as a completion that adopted would leave them.
+    /// </summary>
+    private async Task NoteAdoptionsAtAStart()
+    {
+        foreach (var site in _adopted.Where(a => !a.Value).Select(a => a.Key).ToList())
+        {
+            if (await IsRunning(site) && (await Observe.Replication(site)).CurrentIncarnation != default)
+            {
+                _adopted[site] = true;
+                _counterRefusedAt.Remove(site);
+                AdoptionsAtAStart++;
+            }
+        }
+    }
+
+    /// <summary>How many instances this world has seen adopt at a start of the service (round twenty, decision 83).</summary>
+    public int AdoptionsAtAStart { get; private set; }
 
     private readonly Dictionary<SiteRef, DateTimeOffset> _skewRefusedForCounterAt = [];
 

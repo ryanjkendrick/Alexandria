@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 91 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 96 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 91 fixed histories first without any fault (they must find nothing), then each of the 83 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 96 fixed histories first without any fault (they must find nothing), then each of the 87 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -234,7 +234,8 @@ instance it was forged at, and the claim of convergence is over what streams car
 compared as before; each record left out is counted as `Excluded F-7: ...`, ceiling 0.
 
 **Ceilings.** Every `Excluded` counter has a ceiling over the fixed set (`Floors.Ceilings`, ruling V6): F63
-at 2, every other at 0 (F-6 and F-7 among them), what the fixed set gave when they were set. The floors test fails when one rises
+at 2, F-15 at 1 (round twenty: the fixed history `f15-unknown-held`), every other at 0 (F-6 and F-7 among them), what the
+fixed set gave when they were set. The floors test fails when one rises
 above its ceiling, and a counter not named there has a ceiling of 0.
 
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
@@ -255,7 +256,10 @@ active generation to keep (G-6; ruling F-11, round eighteen's part fourteen b, s
 projection does not hold is still reported. At every convergence point: nothing is buffered as unknown (except, by
 ruling F-12 of round eighteen's part fourteen b, seed 3393, at an instance that is not the newest of its site and is
 stopped at pruned history: the convergence point's remedy, a seed, goes to the newest, so it never completes an
-exchange and never judges its buffer again, R9's reason; counted as `Excluded F-12: ...`, ceiling 0), nor for skew at an
+exchange and never judges its buffer again, R9's reason; counted as `Excluded F-12: ...`, ceiling 0; and, by ruling F-15 of
+round twenty, seed 5025, at an instance that has adopted no incarnation, its adoption refused because the logical counter
+cannot stamp and its wall clock not moved since, the counterpart of the excuse a restore left replaying has under decision
+61: it takes part in no exchange and can release nothing, I-9 and T-5; counted as `Excluded F-15: ...`, ceiling 1), nor for skew at an
 instance that could run the override (one fenced as retired cannot, I-8; nor, by ruling F-1 of round
 eighteen's part ten, one that has adopted no incarnation and whose acceptance of the skew at the
 convergence point the world refused `NotAdopted`, I-9, counted as `Excluded F-1: ...`, ceiling 0), and no newest instance is
@@ -278,7 +282,10 @@ together in one expunge or a principal's conversations (neither X-4 nor the cont
 suffix one implementation lost and the other kept, not one both lost); and at an instance refused by the
 pruned-history check, or loaded and not adopted, anything but its restore step, its alert of pruned
 history and its current incarnation (E11, with decision 73: the contract defines nothing else there; its refusals and that it takes part in no exchange
-are compared in the outcomes). Since round eighteen's part ten the coverage key `E11 left: an instance compared
+are compared in the outcomes). Whether an instance has adopted is the world's record: set from every restore report, and
+since round twenty also after every start of the service (a start, a restart or a reboot), where an instance recorded as not
+adopted now shows a current incarnation (decision 83: a start attempts a refused adoption again and reports nothing).
+Since round eighteen's part ten the coverage key `E11 left: an instance compared
 in full after E11 applied to it or to the instance its backup came from` counts, once per instance, the day an
 instance E11 applied to, or one restored from a backup of such an instance, is compared in full.
 ## The reducer (deliverable 3)
@@ -310,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 85 patches, and `faults.txt` lists the 83 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 89 patches, and `faults.txt` lists the 87 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -323,8 +330,9 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest runs are round eighteen's (under "Round eighteen"): the twelve new faults, each found by what its line
-names, by `-Only` (not the whole script). Before them, the second review's (under "The second review of the
+The latest runs are round twenty's (under "Round twenty"): the four new faults and two that ran before, each found by
+what its line names, by `-Only` (not the whole script). Before them, round eighteen's (under "Round eighteen"): the
+twelve new faults, each found by what its line names, by `-Only`. Before them, the second review's (under "The second review of the
 fuzzer"): all 35 found, each by what its line names. Before it, round seventeen's (under "Round seventeen, after the model's fixes for the expunge's
 outcome and the second adoption"): all 28. The table below is round fourteen's.
 
@@ -511,6 +519,10 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
   one of each for every difference ruled; E11 compares the current incarnation of an instance that adopted none;
   26, 63, 107 and 150 left the core under V8, their floors held by `floors18` and `floors18-derived`; the model's
   fixes for decision 74 were merged and the surveys run again. Its record is "Round eighteen" below.
+- **Round twenty** (decision 83, ruling F-15): the five seeds a hosted survey found not clean were ruled, and a fixed
+  history and, but for the oracle's own, a seeded fault joined for each; F-15 leaves out what an instance whose adoption
+  the logical counter refused holds as unknown; the oracle's record of adoption sees an adoption at a start of the
+  service. Its record is "Round twenty" below.
 
 ## Round six: what still differs
 
@@ -543,6 +555,147 @@ scratch directory.
 **E8.** With E8 off the only differences in `Derived` are row 101's: the model does not hold the
 chunks of an applied publication of a generation whose source is not live. Nothing else in the 150
 histories needs E8, so it was dropped and 101 is excused by name.
+
+## Round twenty
+
+Against decision 83, at the fuzzer branch with the product's fix for finding 154 and the model's M85 to M87 merged
+(`7df6820`). A hosted survey at the gate's commit found five seeds not clean among the 1,200 never drawn before (4360 to
+5559); the first part of this round traced and reduced each, and the lead ruled. Nothing under `src`, `Reference`,
+`Product` or the replication tests changed, and the generator did not change. Every timing here was taken on a machine
+other people may have been using; none judges a budget.
+
+| Seed | Ruled | What changed | Fixed history (steps) | Fault |
+|---|---|---|---|---|
+| 4546 | product right; T-5 now says a start attempts a refused adoption again | the model (M85); the oracle's record of adoption (below) | `m85` (10) | T4-T5 |
+| 4861 | product wrong (D-10: a redaction's bound runs from when the message was applied) | the product (finding 154) | `f154` (13) | D13-D10 |
+| 5025 | the oracle's: product and model agree | the oracle (ruling F-15) | `f15-unknown-held` (11) | none: the planted tests hold it |
+| 5419 | product right; T-5 says the first write accepts an owed time within the bound with no event | the model (M86) | `m86` (6) | T5-T5 |
+| 5520 | product right; I-7 says need is judged against what the site holds when asked | the model (M87) | `m87` (13) | I13-I7 |
+
+**Ruling F-15 (5025).** The invariant that nothing is buffered as unknown at a convergence point leaves out an instance
+that has adopted no incarnation, whose adoption was last refused because the logical counter cannot stamp, with no step
+since that has moved its wall clock (the world's record of decision 61, the same test the check of a restore left
+replaying makes, now one helper for both). Such an instance takes part in no exchange and can release nothing (I-9,
+T-5). The UnknownOperation branch only; keyed on that refusal, not on an instance not adopted for any reason; the
+convergence point is not changed to move the clock instead. Counted as `Excluded F-15: an unknown operation held at
+rest by an instance whose adoption the logical counter refused`, ceiling 1, which `f15-unknown-held` gives. Planted
+tests on 5025's reduction (11 steps): the shape is clean and counted in both worlds; with the model's reports of B#2's
+refused adoption shown adopting, and shown refused as uncorroborated instead of for the counter, the model's buffer is
+reported each time. In scratch builds, removed afterwards: with F-15 switched off all three fail (the shape test on the
+seed's own finding, the other two because the history without a plant is no longer clean); keyed on not adopted in
+general, the test of the other refusal fails (only the restore left replaying is reported); keyed on the refusal alone,
+without "adopted nothing", all three pass, since the world's record of the refusal is cleared by any report that adopts.
+The words of the ruling are kept all the same.
+
+**The record of adoption.** `WorldRun` records whether an instance has adopted from restore reports only, and a start
+reports nothing, so an instance adopted at a start (4546's B#2, agreed behaviour since decision 83) stayed recorded as
+not adopted. Every use of the record, and what it did with such an instance:
+
+- E11 (`NoIncarnation`, the comparison of worlds and the pairing of current incarnations): only the restore step, the
+  current incarnation and the alert of pruned history were compared, for good. **Blind**: its state, log, replication,
+  report and outcomes' effects went unseen.
+- The convergence point: the put-right pass skipped its clock (as under E11), and it was not pulled for and completed as
+  an adopted instance in maintenance; one refused for the counter was completed anyway by the check of an adoption due
+  again (the clock had moved), but one refused as uncorroborated would have been left in maintenance and then reported as
+  a restore left replaying. **Wrong** in that case, which no history has reached.
+- The executor's guards: a seed export from it was skipped as not adopted, and a rejoining restore of the other site
+  skipped under F73. **Narrower** than defined, alike in both worlds.
+- The backup taken of it was counted as an E11 backup, so its restores counted `E11 left` when compared in full. Only that counter; no verdict
+  hangs on it.
+- F-1 needs a refusal `NotAdopted` at the convergence point, which an adopted instance does not give; F-15 and the check
+  of decision 61 read the record of the counter's refusal. **Unchanged** in effect, but that record too is cleared now.
+
+Now, after every start of the service (a start, a restart or a reboot, of one instance or all), each running instance
+recorded as not adopted that shows a current incarnation is recorded as adopted, and its refusal for the counter as over,
+as a completion that adopted would leave them; each is counted as `Restore adopted at a start of the service`. Planted
+test (4546 reduced): the shape is clean and counted in both worlds, and the model's B#2, once it shows a current
+incarnation, shown a second ahead is reported at the restart by the comparison of replication; with the record as it was,
+the test fails.
+
+**Fixed histories.** Each is its seed's reduction from the first part, but `m87`: 5520's reduction (68 steps, stopped at
+the reducer's limit) less its steps after the finding's (59), reduced again under the fault I13-I7 within the limit
+(975 s, the reducer's own limit 25 minutes) to 13 steps; at this head it runs clean and compared to its end, and B#2's alert still rises at step 115 and
+ends at step 123 on an answer from A, open but fenced as retired, not credited to A's current incarnation.
+
+| History | What it asserts |
+|---|---|
+| `f154` | step 126: A's only alert `BufferedUnknown`, naming one change (the purge, not the message applied redacted after its wait) |
+| `m85` | step 96: B#2 in maintenance, restore `Adopted`, writing under its current incarnation; the counter of an adoption at a start |
+| `m86` | step 167: no `ClockAcceptedWithoutPeer` in A's log, A's time corroborated and not read-only |
+| `f15-unknown-held` | step 131: B#2 holds the purge as unknown, in maintenance, replaying; `Excluded F-15` counted |
+| `m87` | step 115: B#2's alert of pruned history; step 123: no alert, the instances' modes; the counter of an alert ended |
+
+A new fact, `AuditLogged`, counts the audit events of an action in a site's log.
+
+**Seeded faults.** One for each item, by the convention of part fifteen: a product item's fault puts the product's
+fix back; a model item's fault makes the product do what the model did before its fix. The convention has its place for
+these, so none is a patch of the model; a patch of `Reference/` would apply the same way, but such faults stay proposed
+(under "Seeded faults").
+
+- *D13-D10*: the report of a redaction no expunge accounts for measures from the storing of the message's change (its
+  receipt) where the change row is held, and from the row kept when the message was applied redacted only where it is not.
+- *T4-T5*: a start of the service does not attempt the adoption of a loaded instance again.
+- *T5-T5*: the nearest the product comes, since it keeps no record that an acceptance is owed. A local write, a
+  completion's opening or an acceptance of skew that finds a time within the bound after a reboot looks at the
+  operating system's flag alone, and failing it accepts with the event of a site with no peer; an exchange whose peer's
+  clock agrees leaves such a time to that write. A first form, which changed the guard only where the site had no peer,
+  was not found: by the write in `m86` the convergence point had registered the peer and an exchange had accepted the
+  time.
+- *I13-I7*: a puller's report, kept from its request, keeps each stream it could not serve what the site then held as
+  one it can never serve, and each it could as one it serves whole: the need judged when the report arrived. The
+  responder's side only, which is `m87`'s. A first form, judging an answer's report too, was found first by core seed 110
+  (a report judged before the answer's batch was applied, where the model before its fix judged after it).
+
+`run-seeded-faults.ps1 -Only` (not the whole script), each under a limit of 1,200 s, the baseline finding nothing each
+time (111 histories, 365 s and 359 s):
+
+| Fault | Found | By what it names | First found by | Seconds |
+|---|---|---|---|---|
+| D13-D10 | yes | yes | `f154` (seed 4861) | 293 |
+| T4-T5 | yes | yes | `m85` (seed 4546) | 291 |
+| T5-T5 | yes | yes | `n61` (seed 61, 24 histories), State at step 74: B#2 writes the event of a site with no peer | 182 |
+| I13-I7 | yes | yes | core seed 110 (2 histories), Report at step 81: A#2's alert of pruned history | 32 |
+| I4-I6 (run again: the record of adoption) | yes | yes | `fresh-adoption` (seed 7) | 224 |
+| PF2b-T5 (run again: the same guard as T5-T5) | yes | yes | `awaiting-invalid-nopeer` (seed 1) | 221 |
+
+Each new history was also run alone against a build with its fault applied: `f154` stops at step 126 (`Report.Alerts`),
+`m85` at step 96 (`Replication`), `m86` at step 167 (`outcome` at `delivered`, the first part's finding), `m87` at step 123
+(`Report.Alerts`), each at the step and on the comparison its seed's first finding had. T5-T5 and I13-I7 are found first
+elsewhere because each is the nearest the product comes to what the model did, and does a little more: T5-T5 also at a
+site with a peer whose time awaited and came back within the bound (`n61`), I13-I7 also where the model before its fix
+had judged otherwise in seed 110.
+
+**Counters.** Two new floors, each 1, each held by one history: `Restore adopted at a start of the service` (`m85`) and
+`Alert PrunedHistory ended` (`m87`; any instance that showed the alert active at the step before and does not now). One
+new ceiling, F-15's, at 1. No floor was lowered and no ceiling raised. Not counted, since the contract shows neither: a
+write that accepts an owed time within the bound (the contract does not show that an acceptance is owed, nor by what a
+time was corroborated), and a redaction reported from its application after a wait (no observation tells a message
+applied after a wait from one applied on arrival); `m86` and `f154` assert them by their facts.
+
+**Counters moved.** The floors test alone, with its output shown, at `7df6820` (in a scratch tree, removed afterwards)
+and at `4930e95`: every counter rose or stayed, none fell. Four are new: the two floors above, `Excluded F-15` (1) and
+`Convergence F-13: a wall clock put right at an instance in maintenance` (1; it had been counted on whole seeds only).
+`E11 left` rose from 1 to 2, `Alert PrunedHistory` from 13 to 15, `Alert BufferedUnknown` from 10 to 14, `Restore
+Replaying refused ReadOnly/LogicalCounterExhausted` from 2 to 4; `Excluded F63` stays 1.
+
+**Checks** at `4930e95`, the last commit before this record: `dotnet restore --locked-mode` exits 0; `dotnet build
+-warnaserror` of the whole solution (the core, model and specification tests among it) gives 0 warnings and 0 errors;
+`dotnet format --verify-no-changes` exits 0; the fuzzing suite passes 313 of 313 (299 before, 14 new: two for each of the five
+fixed histories and four planted tests; 5 m 23 s). The fixture (the 13 core seeds and 96 histories, the floors test alone)
+took 193 s, against 190 s at `7df6820` in the same way; one earlier run, beside other work, took 264 s. The reviewer's
+mutant, `Canon.Diff` giving nothing, fails 23 of the 79 planted tests (in a scratch build, removed afterwards); the new
+test of an adoption at a start is among them, and the three of F-15 pass under it, since an invariant does not go through
+`Canon.Diff`. No test process was left after any run.
+
+**Seeds**, each replayed whole as a survey of one at `4930e95`, one at a time: 4546 (102 steps, 75 performed), 4861
+(199, 198), 5025 (131, 122; `Excluded F-15` counted 1), 5419 (167, 143), 5520 (176, 161), 1900 (132, 112), 2556 (164,
+147), 3439 (197, 185) and 4296 (197, 160) are each "1 histories; 1 clean, 1 compared to the end".
+
+**Not checked.** The whole seeded-faults script (kept for the gate on hosted runners). Whether the convergence point
+should move the clock past the forged millisecond rather than F-15 excusing what is held (ruled not to). The seed
+import's branch of finding 154 (a message a seed carried redacted, measured from the import), which the product's own
+tests hold and no fixed history reaches. That the product's adoption at a start makes the pruned-history check a
+completion makes (decision 83 says it does; `m85`'s peer has pruned nothing).
 
 ## Round eighteen
 
@@ -3390,8 +3543,8 @@ buffer reason entered and left (from the buffer before and after each step), eve
 every exchange result and fence, what each job did, and every step performed. `Floors.cs` holds the
 floors; `FixedSeedTests.Every_counter_reaches_its_floor_over_the_fixed_seeds` fails below any.
 
-The current table is `Floors.cs`: 130 floors (`Floors.All`) and 15 named ceilings (`Floors.Ceilings`), each set
-from what the fixed set gave, over the 13 core seeds and the 91 fixed histories, on the steps at which product and
+The current table is `Floors.cs`: 132 floors (`Floors.All`) and 16 named ceilings (`Floors.Ceilings`), each set
+from what the fixed set gave, over the 13 core seeds and the 96 fixed histories, on the steps at which product and
 model were compared (R1). Round fourteen's table of values over 20 core seeds, which stood here, is not current and is
 removed. To print the counters with their floors over the current fixed set, run the floors test alone with its output
 shown: `dotnet test tests/Alexandria.Fuzzing --filter "FullyQualifiedName~Every_counter_reaches_its_floor_over_the_fixed_seeds"

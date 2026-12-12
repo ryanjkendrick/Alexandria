@@ -219,6 +219,25 @@ public static partial class Oracle
     public const string UnknownAtOlderPrunedKey = "Excluded F-12: an unknown operation held at rest by an older instance stopped at pruned history";
 
     /// <summary>
+    /// The coverage key of an adoption at a start of the service (round twenty, seed 4546, decision 83, T-5): a loaded instance
+    /// whose adoption was refused adopts when its service starts, which the world's record of adoption now sees.
+    /// </summary>
+    public const string AdoptedAtAStartKey = "Restore adopted at a start of the service";
+
+    /// <summary>
+    /// The coverage key of an alert of pruned history that an instance showed active at the step before and no longer shows
+    /// (round twenty, seed 5520, decision 83, M87: the need is judged against what the instance holds when it is asked).
+    /// </summary>
+    public const string PrunedHistoryEndedKey = "Alert PrunedHistory ended";
+
+    /// <summary>
+    /// The coverage key of ruling F-15 (round twenty, seed 5025): a change buffered as an unknown operation, left out at rest
+    /// at an instance that has adopted no incarnation, its adoption refused because the logical counter cannot stamp and its
+    /// wall clock not moved since (decision 61).
+    /// </summary>
+    public const string UnknownHeldCounterRefusedKey = "Excluded F-15: an unknown operation held at rest by an instance whose adoption the logical counter refused";
+
+    /// <summary>
     /// The coverage key of ruling F-13 (round eighteen, part fourteen b, seed 3755): a convergence point's first put-right
     /// pass setting the wall clock of an instance in maintenance. Not an exclusion, so no ceiling.
     /// </summary>
@@ -919,6 +938,7 @@ public static partial class Oracle
 
         private async Task<StepResult> Perform(WorldRun world, Step step, Coverage coverage)
         {
+            var adoptionsAtAStart = world.AdoptionsAtAStart;
             StepResult result;
             try
             {
@@ -965,6 +985,13 @@ public static partial class Oracle
             }
 
             CountOutcome(coverage, result.Outcome);
+
+            // Round twenty (seed 4546, decision 83): each instance a start of the service adopted at this step.
+            if (world.AdoptionsAtAStart > adoptionsAtAStart)
+            {
+                coverage.Count(AdoptedAtAStartKey, world.AdoptionsAtAStart - adoptionsAtAStart);
+            }
+
             return result;
         }
 
@@ -3029,8 +3056,20 @@ public static partial class Oracle
                     coverage.Count(UnknownAtOlderPrunedKey);
                 }
 
+                // Ruling F-15 (round twenty, seed 5025): the counterpart of the excuse a restore left replaying has (decision 61,
+                // l62). An instance that has adopted no incarnation, whose adoption was refused because the logical counter
+                // cannot stamp, with no step since that has moved its clock, takes part in no exchange and can release nothing
+                // (I-9, T-5); what it holds as unknown it holds at rest. Keyed on that refusal, not on not adopted in general;
+                // the UnknownOperation branch only, no wider.
+                var unknownHeldCounterRefused = !world.HasAdopted(site) && AdoptionRefusedForCounterNow(world, site, state)
+                    && state.Buffer.Any(b => b.Reason is BufferReason.UnknownOperation);
+                if (unknownHeldCounterRefused && !waitingUnderLimit && !unknownHeldOlderPruned)
+                {
+                    coverage.Count(UnknownHeldCounterRefusedKey);
+                }
+
                 foreach (var entry in state.Buffer.Where(b => (b.Reason is BufferReason.ClockSkew && !fenced && !counterHeld && !notAdoptedHeld)
-                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned)))
+                    || (b.Reason is BufferReason.UnknownOperation && !waitingUnderLimit && !unknownHeldOlderPruned && !unknownHeldCounterRefused)))
                 {
                     Add(new Finding("invariant", $"{world.Implementation} buffered at rest for {entry.Reason}", step,
                         $"{site} still holds {Canon.Render(entry, Names.Identity)}"));
@@ -3060,7 +3099,7 @@ public static partial class Oracle
                     // Round fourteen (l62, decision 61, T-5): an instance loaded with its adoption refused because the
                     // logical counter cannot stamp is attempted again at each completion and adopts once its clock
                     // has moved; where no step has moved its clock since that refusal, it is not a failure at rest.
-                    var counterRefused = world.AdoptionRefusedForCounterAt(site) is { } refusedAt && state.Clocks.WallClock == refusedAt;
+                    var counterRefused = AdoptionRefusedForCounterNow(world, site, state);
                     // Round eighteen, part nine (seed 1085): finding 63's shape, reached by a path the executor's check
                     // does not see, excused no wider than the ruling (WaitingOnIsolatedPeer).
                     var waitingOnIsolated = !retired && !pruned && await WaitingOnIsolatedPeer(world, site, state);
@@ -3103,6 +3142,14 @@ public static partial class Oracle
                 }
             }
         }
+
+        /// <summary>
+        /// Decision 61 (T-5, l62): the instance's adoption was last refused because the logical counter could not stamp, no
+        /// later report adopted, and no step since has moved its wall clock, so it is refused still. Shared by the check of a
+        /// restore left replaying and by ruling F-15's excuse of what is held as unknown.
+        /// </summary>
+        private static bool AdoptionRefusedForCounterNow(WorldRun world, SiteRef site, ReplicationState state) =>
+            world.AdoptionRefusedForCounterAt(site) is { } refusedAt && state.Clocks.WallClock == refusedAt;
 
         /// <summary>
         /// Round eighteen, part nine (seed 1085): finding 63 of round three, two sites restored at once, one isolated and
@@ -3298,6 +3345,13 @@ public static partial class Oracle
                 foreach (var kind in active.Where(a => !wasActive.Contains(a)).Select(a => a.Kind))
                 {
                     coverage.Count("Alert " + kind);
+                }
+
+                // Round twenty (seed 5520, decision 83, M87): an alert of pruned history ends once the instance has received
+                // what it needed, from whichever instance of the peer and whether or not its answer is credited (I-7).
+                if (wasActive.Any(a => a.Item1 == AlertKind.PrunedHistory && !active.Contains(a)))
+                {
+                    coverage.Count(PrunedHistoryEndedKey);
                 }
 
                 _activeAlerts[key] = active;

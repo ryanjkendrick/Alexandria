@@ -29,6 +29,7 @@ public static class Floors
         ["Alert PeerBelowMinimumRuleVersion"] = 1,
         ["Alert PeerNotRegistered"] = 2,
         ["Alert PrunedHistory"] = 1,
+        ["Alert PrunedHistory ended"] = 1,  // round twenty: held by the fixed history m87 (M87, an alert ended by an answer not credited)
         ["Alert RedactionWithoutExpunge"] = 1,
         ["Alert RowKeptForEmbeddingSet"] = 2,
         ["Alert SelfFenced"] = 6,
@@ -124,6 +125,7 @@ public static class Floors
         ["Restore PrunedHistory"] = 1,
         ["Restore Replaying"] = 12,
         ["Restore Replaying refused ReadOnly/IncarnationRetired"] = 2,
+        ["Restore adopted at a start of the service"] = 1,  // round twenty: held by the fixed history m85 (M85)
         ["Restore mode isolated, stopped before the replay, beside"] = 1,
         ["Restore mode isolated, stopped before the replay, replacing"] = 1,
         ["Restore mode isolated, through, beside"] = 1,
@@ -200,6 +202,10 @@ public static class Floors
         // Round eighteen, part fourteen b (ruling F-12, seed 3393): an unknown operation held at rest by an instance that is
         // not the newest of its site and is stopped at pruned history; ceiling 0 until a fixed item meets it.
         [Oracle.UnknownAtOlderPrunedKey] = 0,
+
+        // Round twenty (ruling F-15, seed 5025): an unknown operation held at rest by an instance that has adopted no
+        // incarnation, its adoption refused because the logical counter cannot stamp; held by the fixed history f15-unknown-held.
+        [Oracle.UnknownHeldCounterRefusedKey] = 1,
     };
 
     /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>

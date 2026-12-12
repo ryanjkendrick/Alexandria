@@ -1,0 +1,32 @@
+diff --git a/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs b/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs
+index 2bb910d..d19f96f 100644
+--- a/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs
++++ b/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs
+@@ -31,4 +31,14 @@ internal static class PrunedHistoryCheck
+         [.. reported
+             .Where(i => i.Stream != own && CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)))
+             .Select(i => i.Stream)];
++
++    // Seeded fault M87: the need for what a puller pruned is judged when its request arrives, against what this site holds
++    // then, and kept so: a stream it could not serve then stands as one it can never serve, one it could as one it serves whole.
++    public static async Task<ValueList<Alexandria.Core.Storage.PeerIncarnation>> KeptAsJudged(Alexandria.Core.Storage.ISiteReader reader, IEnumerable<ReportedIncarnation> reported, CancellationToken cancellationToken)
++    {
++        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
++        return new ValueList<Alexandria.Core.Storage.PeerIncarnation>(reported.Select(i => CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero))
++            ? i.ToKept() with { Head = new Sequence(long.MaxValue), Lowest = new Sequence(long.MaxValue) }
++            : i.ToKept() with { Lowest = null }));
++    }
+ }
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..f8adafb 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -901,7 +901,7 @@ public sealed partial class SiteService
+             await writer.Flush(cancellationToken);
+             if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
+             {
+-                await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
++                await writer.Put(WithReport(row, request, counter.Incarnation) with { LastReportedIncarnations = await PrunedHistoryCheck.KeptAsJudged(writer, request.Incarnations, cancellationToken) }, cancellationToken);
+             }
+ 
+             var answer = new PullAnswer(

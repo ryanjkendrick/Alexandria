@@ -1,0 +1,87 @@
+diff --git a/src/Alexandria.Core/Storage/Stamp.cs b/src/Alexandria.Core/Storage/Stamp.cs
+index bd83b53..51451dc 100644
+--- a/src/Alexandria.Core/Storage/Stamp.cs
++++ b/src/Alexandria.Core/Storage/Stamp.cs
+@@ -95,7 +95,8 @@ public sealed class Stamp
+         TimeSpan skewBound,
+         Func<bool> operatingSystemSynchronised,
+         bool hasPeer,
+-        Func<bool>? peerClockAgrees = null)
++        Func<bool>? peerClockAgrees = null,
++        bool owedOnTheFlagAlone = false)
+     {
+         ArgumentNullException.ThrowIfNull(counter);
+         ArgumentNullException.ThrowIfNull(now);
+@@ -105,6 +106,11 @@ public sealed class Stamp
+         }
+ 
+         var verdict = ClockGuard.Judge(counter.Evidence, now, skewBound, operatingSystemSynchronised, hasPeer, peerClockAgrees);
++        if (owedOnTheFlagAlone && verdict.Corroborated == CorroborationSource.WithinBound && !operatingSystemSynchronised())
++        {
++            verdict = ClockVerdict.Corroborate(CorroborationSource.NoPeer); // Seeded fault M86: a write that settles an awaited time looks at the flag alone
++        }
++
+         switch (verdict.Refusal)
+         {
+             case ClockRefusal.Jumped:
+diff --git a/src/Alexandria.Replication/Sites/LocalWrite.cs b/src/Alexandria.Replication/Sites/LocalWrite.cs
+index 36b45a8..4a6918e 100644
+--- a/src/Alexandria.Replication/Sites/LocalWrite.cs
++++ b/src/Alexandria.Replication/Sites/LocalWrite.cs
+@@ -48,7 +48,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
+         }
+ 
+         var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+-        var decision = Stamp.Decide(counter!, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer);
++        var decision = Stamp.Decide(counter!, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
+         if (decision.Stamp is not { } stamp)
+         {
+             return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..f26f729 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -387,7 +387,7 @@ public sealed partial class SiteService
+         }
+ 
+         var verdict = ClockGuard.Judge(counter.Evidence, now, _environment.SkewBound, () => false, hasPeer: true, () => true);
+-        return verdict.Corroborated is not null ? counter.Accepted(now) : counter.Corroborated(now);
++        return verdict.Corroborated is not null and not CorroborationSource.WithinBound ? counter.Accepted(now) : counter.Corroborated(now); // Seeded fault M86: left to the write
+     }
+ 
+     private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d987b52..3fc025e 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -862,7 +862,7 @@ public sealed partial class SiteService
+         }
+ 
+         var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+-        var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
++        var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
+         if (decision.Stamp is not { } stamp)
+         {
+             return null;
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Skew.cs b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
+index 7b25955..1b718ba 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Skew.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
+@@ -55,7 +55,7 @@ public sealed partial class SiteService
+ 
+             var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+             var now = environment.Now();
+-            var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
++            var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
+             if (guard.Refusal is { } refused)
+             {
+                 return Refuse(SiteRules.RefusalOf(refused));
+@@ -76,7 +76,7 @@ public sealed partial class SiteService
+ 
+             await receiver.UpdateWatermarks();
+             await receiver.RefreshActivity();
+-            var decision = Stamp.Decide(context.Counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
++            var decision = Stamp.Decide(context.Counter, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
+             if (decision.Stamp is not { } stamp)
+             {
+                 return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
