@@ -195,7 +195,10 @@ reboot. Where such an instance has restarted since, and its time still awaits co
 answer to the call its enable makes (I-6) shows it its peer's clock as an exchange does: where that
 agrees within the bound, the bound included, the time is accepted on it, and the adoption is then
 judged as a write of a running site is; where it does not agree the time goes on awaiting, and the
-adoption is judged as any write is while it does.
+adoption is judged as any write is while it does. An enable that adopts nothing afresh has the
+same answer in hand, and accepts an awaiting time on it likewise. An enable that is refused, at
+the pruned-history check (I-7) or at its fresh adoption, accepts nothing: a refused enable
+changes nothing.
 
 Corroboration is an event, not a standing state: it happens when a site first starts, when a time
 is accepted after a reboot or at an adoption, and whenever an exchange shows the peer's clock
