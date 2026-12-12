@@ -37,6 +37,19 @@ index 36b45a8..4a6918e 100644
          if (decision.Stamp is not { } stamp)
          {
              return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..f26f729 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -387,7 +387,7 @@ public sealed partial class SiteService
+         }
+ 
+         var verdict = ClockGuard.Judge(counter.Evidence, now, _environment.SkewBound, () => false, hasPeer: true, () => true);
+-        return verdict.Corroborated is not null ? counter.Accepted(now) : counter.Corroborated(now);
++        return verdict.Corroborated is not null and not CorroborationSource.WithinBound ? counter.Accepted(now) : counter.Corroborated(now); // Seeded fault M86: left to the write
+     }
+ 
+     private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 index d987b52..3fc025e 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
