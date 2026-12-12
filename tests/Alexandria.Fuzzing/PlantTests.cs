@@ -1711,6 +1711,46 @@ public sealed class PlantTests(ITestOutputHelper output)
             "invariant", "Model buffered at rest for UnknownOperation");
 
     /// <summary>
+    /// Round twenty (seed 4546 reduced, decision 83): A's page reaches B and is forged there at the largest logical counter;
+    /// B is backed up and restored rejoining, beside, degraded, and B#2's adoption is refused for the exhausted counter; two
+    /// hours later B's service restarts, and the start adopts.
+    /// </summary>
+    private static History AdoptedAtAStart() => new(4546UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new ClockChangeStep(17, "A", "Elapse", 61L, false, 0L),
+        new CreatePageStep(66, "A", "g66", "r66", "p2", null, "shape 66"),
+        new PullStep(67, "B", "A", "Through", ["c66.0"], 0, 0L, null, false, null),
+        new ForgeStep(68, "B", "c66.0", "MaximalCounter"),
+        new ClockChangeStep(70, null, "Elapse", 1L, false, 0L),
+        new SettleStep(72, 20),
+        new TakeBackupStep(89, "B", "b89"),
+        new RestoreBackupStep(91, "b89", true, false, false, true, null),
+        new ClockChangeStep(96, "B", "Restart", 7200L, false, 0L),
+    ]);
+
+    /// <summary>
+    /// Round twenty: the world's record of adoption sees an adoption at a start of the service, so the instance is compared
+    /// in full from then on and not under E11. The model's B#2, once it shows a current incarnation, shown a second ahead:
+    /// the comparison of replication reports it at the restart. With the record set only from restore reports, E11 left
+    /// out all but the instance's restore step and current incarnation, and this went unseen.
+    /// </summary>
+    [Fact]
+    public async Task An_instance_adopted_at_a_start_is_compared_in_full()
+    {
+        var clean = await Run(AdoptedAtAStart(), null);
+        Assert.False(clean.Failed, "Seed 4546's shape must be clean: " + clean.Summary());
+        Assert.True(clean.Coverage[Oracle.AdoptedAtAStartKey] > 0, "the adoption at the start was not counted");
+        Assert.True(clean.ModelCoverage[Oracle.AdoptedAtAStartKey] > 0, "the model's adoption at the start was not counted");
+        var planted = await Run(AdoptedAtAStart(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == RestoredB && state.CurrentIncarnation != default ? state with { Clocks = state.Clocks with { WallClock = state.Clocks.WallClock.AddSeconds(1) } } : state,
+        });
+        Assert.Contains(planted.Findings, f => f.Comparison == "product-model" && f.Step == 96 && f.Signature.StartsWith("Replication differs at", StringComparison.Ordinal));
+    }
+
+    /// <summary>
     /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
     /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
     /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.

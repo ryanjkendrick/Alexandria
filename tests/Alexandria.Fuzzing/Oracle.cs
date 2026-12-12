@@ -219,6 +219,12 @@ public static partial class Oracle
     public const string UnknownAtOlderPrunedKey = "Excluded F-12: an unknown operation held at rest by an older instance stopped at pruned history";
 
     /// <summary>
+    /// The coverage key of an adoption at a start of the service (round twenty, seed 4546, decision 83, T-5): a loaded instance
+    /// whose adoption was refused adopts when its service starts, which the world's record of adoption now sees.
+    /// </summary>
+    public const string AdoptedAtAStartKey = "Restore adopted at a start of the service";
+
+    /// <summary>
     /// The coverage key of ruling F-15 (round twenty, seed 5025): a change buffered as an unknown operation, left out at rest
     /// at an instance that has adopted no incarnation, its adoption refused because the logical counter cannot stamp and its
     /// wall clock not moved since (decision 61).
@@ -926,6 +932,7 @@ public static partial class Oracle
 
         private async Task<StepResult> Perform(WorldRun world, Step step, Coverage coverage)
         {
+            var adoptionsAtAStart = world.AdoptionsAtAStart;
             StepResult result;
             try
             {
@@ -972,6 +979,13 @@ public static partial class Oracle
             }
 
             CountOutcome(coverage, result.Outcome);
+
+            // Round twenty (seed 4546, decision 83): each instance a start of the service adopted at this step.
+            if (world.AdoptionsAtAStart > adoptionsAtAStart)
+            {
+                coverage.Count(AdoptedAtAStartKey, world.AdoptionsAtAStart - adoptionsAtAStart);
+            }
+
             return result;
         }
 
