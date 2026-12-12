@@ -13,6 +13,10 @@ scripts `tools/fuzz/`.
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
 | `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 91 fixed histories first without any fault (they must find nothing), then each of the 83 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
+The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
+each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
+and the long run.
+
 **What the workflow needs** (`.github/` is not edited by this package): the ordinary job already runs
 the fixed seeds. For the other two, a job (nightly, or on demand) on Linux or Windows with the SDK of
 `global.json` and PowerShell 7 that runs, from the repository root after `dotnet restore --locked-mode`
@@ -111,10 +115,11 @@ What is left out, and why. None was added to make a run pass; each is listed her
   pairing; a chunk's identifier, which no change names, prints as `?`.
 - Orders the contract leaves open: every list but those above. Since round fourteen (R5) an exchange
   that delivered several streams is compared like one of a single stream, dispositions included, in
-  the log too: I-7 fixes the order of streams (ascending site, then incarnation identifier). The one
-  exception is an exchange whose order differs by construction: two incarnations of one site whose
-  identifiers, each world's own, were minted in the same millisecond and sort differently in the two
-  worlds; its dispositions are left out and counted in the summary.
+  the log too: I-7 fixes the order of streams (ascending site, then incarnation identifier). R5 kept one
+  exception, an exchange whose order of streams differed between the worlds by construction (two
+  incarnations of one site whose identifiers, each world's own, sorted differently in the two worlds);
+  it is gone since round fifteen (ruling F5): the worlds' incarnations order as they were adopted, the
+  same in both, so every exchange is compared whole (`OutcomeLines` and `LogView` in `Oracle.cs`).
 - A change's payload, which is each implementation's encoding; whether it holds one is compared, and
   what it carries is compared where it lands, in `State`. Its blob hashes (blobs are phase 1A).
 - A race whose two worlds' outcomes differ at the step's seed is run again in a model world replayed to
@@ -176,7 +181,9 @@ What is left out, and why. None was added to make a run pass; each is listed her
   `Forgery.SecondWrite` of anything but a creation of a row of user history.
 - E11 (decision 51, finding 86; it replaced decision 50's E10, which left out only the figures about
   peers): at an instance refused by the pruned-history check, or loaded and not adopted, only its
-  restore step and its alert of pruned history are compared, besides the outcomes.
+  restore step, its alert of pruned history and, since decision 73 (M46), its current incarnation (none, or
+  the one it names, unpaired) are compared, besides the outcomes; each such comparison is counted as
+  `E11 current incarnation compared`.
 - F73, with F63 (decision 50): a rejoining restore whose only peer is itself waiting to be seeded or
   restored (its newest instance has adopted no incarnation or was refused by the pruned-history
   check) is skipped and counted as `Excluded F73: ...`.
@@ -269,8 +276,8 @@ Not checked, and why (R9): the order of retention's purges (X-3 fixes none), and
 together in one expunge or a principal's conversations (neither X-4 nor the contract fixes one); a lost suffix of a stream
 (the gap invariant sees one instance's rows only; the comparison of logs at a convergence point shows a
 suffix one implementation lost and the other kept, not one both lost); and at an instance refused by the
-pruned-history check, or loaded and not adopted, anything but its restore step and its alert of pruned
-history (E11: the contract defines nothing else there; its refusals and that it takes part in no exchange
+pruned-history check, or loaded and not adopted, anything but its restore step, its alert of pruned
+history and its current incarnation (E11, with decision 73: the contract defines nothing else there; its refusals and that it takes part in no exchange
 are compared in the outcomes). Since round eighteen's part ten the coverage key `E11 left: an instance compared
 in full after E11 applied to it or to the instance its backup came from` counts, once per instance, the day an
 instance E11 applied to, or one restored from a backup of such an instance, is compared in full.
@@ -288,8 +295,15 @@ planted in what the model's world reports (`PlantedWorld`, through `OracleOption
 `src` or `Reference` is touched), one per comparison and invariant, and checks that the named
 comparison reports it by kind and signature and that the history is clean without it. `CanonTests` and
 `ReducerTests` test the canonical form, the pairing and `SameFinding`. With the reviewer's mutant (the
-comparison of lines returns nothing) nine of them failed in round fourteen; the latest figure is in the last
-section of round eighteen. Since part seven of round eighteen two of them plant a difference of state after a
+comparison of lines returns nothing) nine of them failed in round fourteen; at `acfe58f` (round eighteen, part
+fifteen) 22 of the 75 planted tests fail under it. The mutant empties `Canon.Diff`, which decides comparison 2
+only: comparison 1 and comparison 3 decide by equality and use the lines only to name the place, and the invariants
+and the counted exclusions do not use them, so the planted tests of comparisons 1 and 3, of the invariants, of
+what is left out and of the convergence point's own choices pass under it by construction; they are held by their own assertions, not by this mutant. A
+scratch copy for the mutant must not sit inside another repository's working tree: there `git apply` resolves the
+patch's paths against that repository and skips every file ("Skipped patch") while exiting zero; part fifteen's
+first attempt did so, and the patch was applied again with `GIT_CEILING_DIRECTORIES` set to the scratch copy's
+parent, and checked in the source before building. Since part seven of round eighteen two of the planted tests plant a difference of state after a
 race whose outcomes agree, through `PlantedWorld.Raced` (the seed of each race a world runs): one that only the
 step's own seed gives, which another schedule of the model settles, and one that every schedule gives, which is
 still reported.
@@ -3376,139 +3390,13 @@ buffer reason entered and left (from the buffer before and after each step), eve
 every exchange result and fence, what each job did, and every step performed. `Floors.cs` holds the
 floors; `FixedSeedTests.Every_counter_reaches_its_floor_over_the_fixed_seeds` fails below any.
 
-Over the 20 core seeds of round fourteen, on the steps at which product and model were compared (R1), the gate's list and the alerts (value and floor; every floor is in `Floors.cs`, about two thirds of the value, at least one). Since R6 an alert counts once when it becomes active for its kind and origin at an instance, not after every step it stands, and a step counts only when performed, so the values are lower than round eight's. Three counters no clean history compared to its end reaches keep a floor of one and fail the floors test: `D-4 Superseded` (reached in round thirteen only by seed 37, which now differs first: the model supersedes a create the product applies, F-93's shape), `D-7 Merged (from the buffer)` (round thirteen's seed 47, which now fails R1's invariant first, F-R1a) and `X-7 expunge stopped part-way kept its purges` (only histories stopped by F-R1a or F-R1b reach it):
-
-| Counter | Value | Floor |
-|---------|------:|------:|
-| Alert BufferedUnknown | 7 | 4 |
-| Alert ChangeRejected | 10 | 6 |
-| Alert ClockJumped | 4 | 2 |
-| Alert ClockSkewDeferred | 7 | 4 |
-| Alert ClockUncorroborated | 1 | 1 |
-| Alert DeregisteredByPeer | 2 | 1 |
-| Alert GenerationOutputDiffers | 8 | 5 |
-| Alert HlcAheadOfWallClock | 20 | 13 |
-| Alert LogicalCounterExhausted | 2 | 1 |
-| Alert LostHistory | 2 | 1 |
-| Alert NoChunksWithRecordedHash | 8 | 5 |
-| Alert PeerBelowMinimumRuleVersion | 1 | 1 |
-| Alert PeerNotRegistered | 3 | 2 |
-| Alert PrunedHistory | 2 | 1 |
-| Alert RedactionWithoutExpunge | 1 | 1 |
-| Alert RowKeptForEmbeddingSet | 3 | 2 |
-| Alert SelfFenced | 10 | 6 |
-| Alert SkewAccepted | 8 | 5 |
-| Alert StubWithoutPurge | 3 | 2 |
-| Alert WaitingForUnknownPurge | 2 | 1 |
-| Alert WallClockParted | 8 | 5 |
-| Buffer entered AwaitingGeneration | 4 | 2 |
-| Buffer entered ClockSkew | 35 | 23 |
-| Buffer entered MissingDependencies | 4 | 2 |
-| Buffer entered UnknownOperation | 7 | 4 |
-| Buffer left AwaitingGeneration | 4 | 2 |
-| Buffer left ClockSkew | 23 | 15 |
-| Buffer left MissingDependencies | 2 | 1 |
-| Buffer left UnknownOperation | 6 | 4 |
-| D-4 Rejected(CoordinatesReused) | 1 | 1 |
-| D-4 Superseded | 0 | 1 |
-| D-4 deferred before judgement (ClockSkew) | 2 | 1 |
-| D-4 deferred before judgement (UnknownOperation) | 1 | 1 |
-| D-4 step 2 buffered | 1 | 1 |
-| D-4 step 3 discarded | 12 | 8 |
-| D-4 step 4 discarded | 3 | 2 |
-| D-4 step 5 discarded | 2 | 1 |
-| D-4 step 6 applied | 17 | 11 |
-| D-4 step 7 discarded | 2 | 1 |
-| D-4 step 8 discarded | 1 | 1 |
-| D-4 step 9 buffered | 5 | 3 |
-| D-4 stub | 1 | 1 |
-| D-7 Applied | 1110 | 740 |
-| D-7 Applied (from the buffer) | 27 | 18 |
-| D-7 Discarded(step 3) | 10 | 6 |
-| D-7 Discarded(step 3) (from the buffer) | 2 | 1 |
-| D-7 Discarded(step 4) | 2 | 1 |
-| D-7 Discarded(step 4) (from the buffer) | 1 | 1 |
-| D-7 Discarded(step 5) | 2 | 1 |
-| D-7 Discarded(step 7) | 2 | 1 |
-| D-7 Discarded(step 8) | 1 | 1 |
-| D-7 Merged | 16 | 10 |
-| D-7 Merged (from the buffer) | 0 | 1 |
-| D-7 NoOpPurged | 1 | 1 |
-| D-7 NoOpPurged (from the buffer) | 2 | 1 |
-| D-7 NoOpStub | 41 | 27 |
-| D-7 Rejected(AboveFence) | 2 | 1 |
-| D-7 Rejected(CoordinatesReused) | 3 | 2 |
-| D-7 Rejected(Fault) | 2 | 1 |
-| D-7 Rejected(Fault) (from the buffer) | 1 | 1 |
-| D-7 Rejected(SecondWrite) | 1 | 1 |
-| D-7 Replayed | 4 | 2 |
-| D-7 Superseded | 13 | 8 |
-| D-7 Superseded (from the buffer) | 1 | 1 |
-| D-7 buffered AwaitingGeneration | 5 | 3 |
-| D-7 buffered ClockSkew | 30 | 20 |
-| D-7 buffered MissingDependencies | 14 | 9 |
-| D-7 buffered UnknownOperation | 6 | 4 |
-| Exchange Completed | 1412 | 941 |
-| Exchange NotRegistered | 11 | 7 |
-| Exchange PullerStopped | 1 | 1 |
-| Exchange RefusedDeregistered | 9 | 6 |
-| Exchange RefusedRuleVersion | 3 | 2 |
-| Exchange Unreachable | 30 | 20 |
-| G-5 vectors removed | 4 | 2 |
-| G-6 chunks collected | 10 | 6 |
-| G-7 queued for local embedding | 4 | 2 |
-| G-8 chunk set obtained | 1 | 1 |
-| I-8 puller fenced in the exchange | 2 | 1 |
-| I-8 responder fenced in the exchange | 8 | 5 |
-| Job ChangeLogPruning | 65 | 43 |
-| Job ChangeLogPruning after a restore or a seed | 41 | 27 |
-| Job ChunkCollection | 16 | 10 |
-| Job EmbeddingReconciler | 7 | 4 |
-| Job Retention | 52 | 34 |
-| Job Retention after a restore or a seed | 36 | 24 |
-| K-1 pruned | 47 | 31 |
-| Mode Maintenance | 295 | 196 |
-| Mode OpenDegraded | 22 | 14 |
-| Mode OpenIsolated | 82 | 54 |
-| Refusal Invalid | 35 | 23 |
-| Refusal NotAdopted | 3 | 2 |
-| Refusal Purged | 11 | 7 |
-| Refusal ReadOnly/ClockJumped | 11 | 7 |
-| Refusal ReadOnly/ClockUncorroborated | 1 | 1 |
-| Refusal ReadOnly/DeregisteredByPeer | 1 | 1 |
-| Refusal ReadOnly/IncarnationRetired | 4 | 2 |
-| Refusal ReadOnly/LogicalCounterExhausted | 7 | 4 |
-| Refusal ReadOnly/Maintenance | 28 | 18 |
-| Refusal ReadOnly/Stopped | 23 | 15 |
-| Restore Adopted | 22 | 14 |
-| Restore Adopted refused Invalid | 1 | 1 |
-| Restore Open | 41 | 27 |
-| Restore Open refused Invalid | 4 | 2 |
-| Restore OpenDegraded | 3 | 2 |
-| Restore OpenIsolated | 6 | 4 |
-| Restore PrunedHistory | 2 | 1 |
-| Restore Replaying | 19 | 12 |
-| Restore Replaying refused ReadOnly/IncarnationRetired | 4 | 2 |
-| Restore mode isolated, stopped before the replay, beside | 2 | 1 |
-| Restore mode isolated, stopped before the replay, replacing | 1 | 1 |
-| Restore mode isolated, through, beside | 1 | 1 |
-| Restore mode isolated, through, replacing | 1 | 1 |
-| Restore mode rejoining, stopped before the replay, beside | 2 | 1 |
-| Restore mode rejoining, stopped before the replay, replacing | 18 | 12 |
-| Restore mode rejoining, through, beside | 5 | 3 |
-| Restore mode rejoining, through, replacing | 6 | 4 |
-| Restore of a backup aged a day to 90 days | 4 | 2 |
-| Restore of a backup aged over 90 days | 4 | 2 |
-| Restore of a backup aged under a day | 28 | 18 |
-| T-3 moved the clock | 1175 | 783 |
-| X-2 buffered change became a stub | 2 | 1 |
-| X-2 local write refused as purged | 11 | 7 |
-| X-2 purge Applied | 61 | 40 |
-| X-2 purge Merged | 16 | 10 |
-| X-2 stub received | 41 | 27 |
-| X-2 whole change with a purged scope | 1 | 1 |
-| X-3 retention purged | 6 | 4 |
-| X-7 expunge stopped part-way kept its purges | 0 | 1 |
+The current table is `Floors.cs`: 130 floors (`Floors.All`) and 15 named ceilings (`Floors.Ceilings`), each set
+from what the fixed set gave, over the 13 core seeds and the 91 fixed histories, on the steps at which product and
+model were compared (R1). Round fourteen's table of values over 20 core seeds, which stood here, is not current and is
+removed. To print the counters with their floors over the current fixed set, run the floors test alone with its output
+shown: `dotnet test tests/Alexandria.Fuzzing --filter "FullyQualifiedName~Every_counter_reaches_its_floor_over_the_fixed_seeds"
+--logger "console;verbosity=detailed"` (it writes `Coverage.Describe(Floors.All)`: each counter's value, with its floor
+where it has one). The lists below are of earlier rounds and say so.
 
 Which fixed seed holds what among the 20 (round fourteen; chosen from the clean histories of seeds 1 to 150 compared to their end, `Steps=40,ConvergeEvery=20`, nothing excused: the fewest, cheapest per new counter first, over every counter, steps included). What only that seed holds of the gate's list and the restore counters:
 
@@ -3644,7 +3532,7 @@ Each kept a generator or a counter from existing; the smallest addition that wou
 | A chunk's generation and ordinal on `EmbeddingView` | a chunk's identifier is minted by each side and named by no change, so the two worlds' vectors pair only as `?` | the generation and ordinal beside `Chunk` |
 | What a stopped instance evaluates (X-3, `PeerView.IsCurrent`) | disagreement 9 | a sentence in Semantics.cs |
 | The subjects and origins of the alerts of T-6 and the rejections | disagreements 12 and 17 | a sentence per alert kind |
-| A received change at the largest logical counter (T-3, `LogicalCounterExhausted`) | the alert is never raised: the clock steps cannot hold one millisecond for the counter's whole range | `Forgery.MaximalCounter`: deliver a copy of a change whose HLC carries the largest counter |
+| A received change at the largest logical counter (T-3, `LogicalCounterExhausted`) | closed in round eleven: the clock steps cannot hold one millisecond for the counter's whole range, so the forgery `MaximalCounter` was added (a copy of a change whose HLC carries the largest counter; the macro `CounterAtItsLargest`), and the alert has a floor of 1 in `Floors.cs`, reached by fixed histories (`t5-unstampable`, `l62-probe` and others) | made: `ForgeStep` of kind `MaximalCounter` |
 | A blank reason (X-7, decision 73; round eighteen) | an expunge or a conversations request whose reason is empty or blank, refused as invalid: neither step carries a reason (the executor gives one), so the refusal is never generated; only the product's own tests run against the model found the model's fault | a `Reason` on `ExpungeStep` and `ExpungeConversationsOfStep` |
 | What an instance has adopted beyond its current incarnation (I-6, M46; round eighteen) | E11 now compares the current incarnation of an instance that has adopted none (shown as none), and nothing more: the incarnations it adopted and retired are not in the replication state, so a fault that records an adoption there and leaves the current incarnation alone is not seen | `ReplicationState.Adopted`: the incarnations the instance has adopted, current or retired |
 | The model's handler names and removal declarations (M43; round eighteen) | the oracle never reads them: removals are compared by cause and row with the table left out (E5), and a declaration the model lacks shows only as the model's own exception | the handler's name on `RowRemoval` |
@@ -3697,12 +3585,16 @@ What this package did not reach, said plainly:
   each implementation yields at its own transactions, so the seeded scheduler interleaves them
   differently, and a race whose outcomes differ stops the comparison for the rest of that history.
 - **Histories the reviews asked for are reached by chance, not by construction**: a restored observer
-  replaying both streams in every order, both sites restored, a peer restored more than once, a seed
-  exported at a stale instance with retention and pruning at every instance, an expunge stopped
-  part-way combined with pruning, D-5's falling watermark after pruning, an embedding set waiting
-  under step 9 at a site that then downgrades, the reconciler's grace period apart from its timeout.
-  The generator can draw each (the families above); none has a macro that makes it likely, as the
-  derived set-up and the age-and-jobs macro now do for theirs.
+  replaying both streams in every order, a seed exported at a stale instance with retention and pruning
+  at every instance, an expunge stopped part-way combined with pruning, D-5's falling watermark after
+  pruning, an embedding set waiting under step 9 at a site that then downgrades, the reconciler's grace
+  period apart from its timeout (`m69` holds the grace period counted from when the site first held the
+  generation, G-7; whether its origin is still within the timeout there is not readable from its steps, so
+  this one stays). The generator can draw each (the families above); none has a macro that makes it
+  likely, as the derived set-up and the age-and-jobs macro now do for theirs. Two the reviews asked for are
+  held by construction since round eighteen: both sites restored (`f149`, `mark-s4`, `race-1089`,
+  `replays-waiting-older-peer-open`), and a peer restored more than once (`m73` and `mark-q4` restore A twice,
+  `f151` B twice).
 - **PostgreSQL** (P0-19) and the **seeded faults in the reference model** (proposed above).
 - The counters not reached are listed under "Coverage counters".
 
