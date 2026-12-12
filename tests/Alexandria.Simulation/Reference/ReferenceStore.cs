@@ -340,8 +340,12 @@ internal sealed class PeerRecord
     /// <summary>P-9: the rule version of the peer's last report, in an answer or in its own request, even when it was refused.</summary>
     public RuleVersions? LastRules { get; set; }
 
-    /// <summary>I-7: for each stream the peer's last handshake showed it serves only from above what this site holds, where it serves the stream from: this site is never sent changes across that gap.</summary>
-    public Dictionary<OriginStream, Sequence> Pruned { get; set; } = [];
+    /// <summary>
+    /// I-7: for each stream the peer's last credited report showed it serves only from above what this site then held, where it serves the stream from and how far this
+    /// site needed it: this site is never sent changes across that gap. Decision 83 (M87): what the site needs is judged against what it holds when it is asked
+    /// (<see cref="PrunedStream.StillNeeded"/>), not when the report arrived.
+    /// </summary>
+    public Dictionary<OriginStream, PrunedStream> Pruned { get; set; } = [];
 
     /// <summary>P-9: the peer's rule version is below this site's minimum compatible version; cleared when an exchange succeeds.</summary>
     public bool BelowMinimum { get; set; }
@@ -364,6 +368,19 @@ internal sealed class PeerRecord
         Pruned = new(Pruned),
         BelowMinimum = BelowMinimum,
     };
+}
+
+/// <summary>
+/// I-7: a stream the peer reported it serves only from <paramref name="Low"/>, which this site needed through <paramref name="Through"/> (the peer's head, or the fence of a
+/// retired incarnation).
+/// </summary>
+internal readonly record struct PrunedStream(Sequence Low, Sequence Through)
+{
+    /// <summary>
+    /// I-7, decision 83 (M87): "What a site needs is judged against what it holds when it is asked, not against what it held when the report arrived: once it has received
+    /// those changes, from whichever instance served them and whether or not that instance's answer is credited to the peer, it needs them no longer."
+    /// </summary>
+    public bool StillNeeded(Sequence received) => received < Through && received.Value + 1 < Low.Value;
 }
 
 /// <summary>The received cursor of one stream (D-5). The applied watermark is not stored: it is read from the set.</summary>
