@@ -55,12 +55,6 @@ concurrency:
   group: fuzz-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
-env:
-  # Until the fuzzer is on develop, a pull request that changes this file has no fuzzer of its own
-  # to try it on; the smoke run then takes this branch. Remove once tests/Alexandria.Fuzzing is on
-  # develop.
-  SMOKE_FALLBACK_REF: feature/p0-17-fuzzer
-
 jobs:
   plan:
     name: Plan the shards
@@ -89,10 +83,6 @@ jobs:
           set -euo pipefail
           if [[ "$EVENT" == pull_request ]]; then
             run=both; first=1000; seeds=4; shards=2; fault_shards=1; smoke=1
-            if [[ ! -d tests/Alexandria.Fuzzing ]]; then
-              git fetch --quiet --depth 1 origin "$SMOKE_FALLBACK_REF"
-              git checkout --quiet --detach FETCH_HEAD
-            fi
           else
             run="$IN_RUN"; first="$IN_FIRST"; seeds="$IN_SEEDS"; shards="$IN_SHARDS"; fault_shards="$IN_FAULT_SHARDS"; smoke=0
           fi
