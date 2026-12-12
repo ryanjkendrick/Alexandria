@@ -395,7 +395,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// <see cref="RestoreStep.Replaying"/> with the refusal read-only, incarnation retired, and
 /// completing it again answers the same (I-8). Completing a restore or seed that is loaded and not
 /// adopted attempts the adoption again; while it is still refused the report is
-/// <see cref="RestoreStep.Replaying"/> with the refusal, as the load's was. A completion whose mark is
+/// <see cref="RestoreStep.Replaying"/> with the refusal, as the load's was. A start of the service
+/// attempts it too, as the load did, with every check an adoption makes; one refused by the
+/// pruned-history check is not attempted again (T-5, decision 83). A completion whose mark is
 /// pending, or whose adoption was refused, asks the peer over the instance's link. The link reaches the
 /// instance of the peer site that last answered a pull of this instance with any result but
 /// unreachable, a refusal included; where none has answered since, it reaches the one its restore,

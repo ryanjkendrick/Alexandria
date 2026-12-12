@@ -102,16 +102,24 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         _store.AwakeAtStart = context.Sources.Monotonic.SinceBootAwake;
     }
 
-    public Task Start()
+    public async Task Start()
     {
         StartService();
-        return Transact(
+        await Transact(
             l =>
             {
                 l.OnStart();
                 return 0;
             },
             storesWhen: _ => false); // K-2, decision 58: a start's re-projection and its acceptance of a clock are not jobs, and store nothing.
+
+        // T-5, decision 83 (M85): a loaded instance whose adoption was refused, as a write is or as uncorroborated, attempts it again at a start, as the load did: it asks
+        // its peer over the instance's link and makes every check an adoption makes. One refused by the pruned-history check is not attempted again.
+        if (Observe(l => l.Store.AdoptionRefused && l.Store.Mode == SiteMode.Maintenance && l.Store.PendingAdoption is not null))
+        {
+            var (asked, deregistered) = _pointedAt is { } link ? await CallIncarnations(link) : (null, false);
+            await Transact(l => l.AdoptAtStart(asked, deregistered), storesWhen: r => r is not null && StoresStep(r));
+        }
     }
 
     public Task Stop()

@@ -474,6 +474,57 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
+    /// T-5, decision 83 (M85): "A start of the service attempts it too. A loaded instance that has not adopted, its adoption refused as a write is or as uncorroborated, or
+    /// not finished, attempts the adoption when it starts, as the load did: it asks its peer where it has one and makes every check an adoption makes, and where it is
+    /// refused again it stays as it was. An instance refused by the pruned-history check is not attempted again (I-9)." <paramref name="peer"/> is the answer to the
+    /// call the start made over the instance's link. Returns null where there is nothing to attempt. An adoption interrupted before it finished is not a state the model
+    /// holds: its judgement and its writes are one transaction.
+    /// The start attempts the adoption, the restore's step 2, and nothing after it: an instance that adopts here is left adopted, in maintenance, as a restore stopped
+    /// before its replay is, and its replay and its opening (isolated, degraded on the acknowledgement given at the load, or open) follow at a completion.
+    /// </summary>
+    public RestoreReport? AdoptAtStart(PeerAnswer? peer, bool refusedAsDeregistered)
+    {
+        if (!Store.AdoptionRefused || Store.Mode != SiteMode.Maintenance || Store.PendingAdoption is not { } pending)
+        {
+            return null; // NotAdopted, the pruned-history check's refusal, is never attempted again.
+        }
+
+        var deregistered = pending.Deregistered || refusedAsDeregistered;
+        if (refusedAsDeregistered && Store.RestorePeer is { } called)
+        {
+            EndNotRegisteredFor(called); // K-4 (decision 82, M84): the read-only call refused as deregistered.
+        }
+
+        if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
+        {
+            // I-7, as at the load and at a completion (M25): the check is made on what the peer answers now, before the adoption.
+            Store.AdoptionRefused = false;
+            Store.PendingAdoption = null;
+            return StopAtThePrunedHistoryCheck(peer);
+        }
+
+        if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
+        {
+            Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
+            return again;
+        }
+
+        // K-4: a load whose incarnation call met the refusal as deregistered, at the load or at an attempt, is fenced by it from the moment it opens (as at a completion).
+        Store.PendingAdoption = null;
+        Store.DeregisteredByPeer |= deregistered;
+        Store.LastAnswerDeregistered = peer is not null ? false : Store.LastAnswerDeregistered || deregistered;
+        if (pending.Restore is { Rejoin: false })
+        {
+            // I-6, I-7: an isolated restore asks its peer for no mark and captures none; its completion opens it isolated.
+            Store.HighWaterMark.Clear();
+            Store.HwmUnknown = false;
+            Store.IsolatedRestore = true;
+        }
+
+        return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };
+    }
+
+    /// <summary>
     /// <c>replication enable</c> after an isolated restore (or degraded): maintenance again, the read-only
     /// incarnation call, a fresh adoption if the peer holds an incarnation of this site with a higher adoption
     /// HLC (I-6), and the replay's high-water mark.
@@ -720,7 +771,7 @@ internal sealed partial class SiteLogic
         {
             // I-7: a peer that has pruned, since the check at the adoption, what the replay still needs stops the restore at that check.
             if (Store.HighWaterMark.Any(mark => Applied(mark.Key, buffered) < mark.Value
-                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var low) && Received(mark.Key).Value + 1 < low.Value)))
+                && Store.Peers.Values.Any(p => p.Pruned.TryGetValue(mark.Key, out var pruned) && Received(mark.Key).Value + 1 < pruned.Low.Value)))
             {
                 Store.RestoreStep = RestoreStep.PrunedHistory;
                 Store.PrunedFrom ??= Store.Peers.Where(p => p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).FirstOrDefault(); // decision 51 (96), decision 52 (103): one alert for the peer, naming it.

@@ -430,8 +430,11 @@ internal sealed partial class SiteLogic
             });
         }
 
-        // I-7: a puller that needs what its peer pruned learns it from the pruned-history check, at every handshake and at a restore or an enable.
-        var prunedPeers = Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Count != 0).Select(p => (SiteId?)p.Key).ToList();
+        // I-7: a puller that needs what its peer pruned learns it from the pruned-history check, at every handshake and at a restore or an enable. Decision 83 (M87): what it
+        // needs is judged against what it holds now, so the alert ends once it has received those changes, from whichever instance and whether or not credited. The record
+        // itself is still written only from a credited report (X-3, M73).
+        var prunedPeers = Store.Peers.Where(p => p.Value.Status != PeerStatus.Deregistered && p.Value.Pruned.Any(e => e.Value.StillNeeded(Received(e.Key))))
+            .Select(p => (SiteId?)p.Key).ToList();
         if (Store.RestoreStep == RestoreStep.PrunedHistory || Store.EnableRefusedAsPruned)
         {
             prunedPeers.Add(Store.PrunedFrom);
