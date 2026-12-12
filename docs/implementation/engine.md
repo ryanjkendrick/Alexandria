@@ -138,10 +138,21 @@ what the site holds reports `PrunedHistory`, with no refusal, and the site stays
 maintenance and not adopted, or opened isolated). A running site never selects such a stream from
 that peer, which would apply changes across a gap; the contract's alert `PrunedHistory` names the
 peer and stands while the peer's last report shows one. Since P0-16 the same report answers from
-what was pruned (see below).
+what was pruned (see below). The alert is judged when it is asked, against what the site holds and
+the fences its rows hold then: of a retired incarnation's stream the site needs nothing above the
+fence it knows, whatever head the report gives, since a change above it is rejected (I-2), so the
+alert begins only when that fence rises and something at or below it is still lacking and cannot
+be served (I-7; decision 84, finding 156). The stops at step 3 (at an adoption, an enable, a
+captured mark and a replay's handshake) still read the reported head as it is.
 At an adoption the clock merges the adoption HLCs the peer reports for incarnations of this site
 only (lead's ruling on I-6): another site's HLC reaches the clock only through changes that pass
-the skew check.
+the skew check. A load merges one more, whether or not anyone answers: the adoption HLC its own
+rows give for an incarnation of this site, which the site's own `Site` row holds and which the
+instance the rows were taken from may have learned by report without its clock moving (I-5). The
+load's clock is the last HLC of that instance (a backup's counter, a seed's clock) raised by that
+HLC (`SiteService.LoadedLastHlc`), and the adoption is judged against it (T-5) and stamped above it;
+no other HLC of any row raises it, neither a stub's nor another site's adoption HLC (T-5, I-6;
+decision 84, finding 155).
 `EnableReplication` makes the incarnation call; it adopts afresh only where the peer reports an
 incarnation of this site adopted above the isolated one, and otherwise keeps it; either way it
 captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
@@ -591,7 +602,8 @@ source embeddable nowhere, whichever generation the set is of (decision 80, find
 set is judged as before, step 4 on currency, liveness and policy only: applied at step 6 on the
 chunks held, or discarded at step 8, and the reconciler removes the vectors of the source then
 embeddable nowhere. After a load the alert of an HLC ahead names the origin of the highest HLC the loaded rows
-hold (a seed's clock, a backup's counter), until an event gives the site's HLC a later physical
+hold (a seed's clock, a backup's counter, raised by the adoption HLC the rows give for an incarnation
+of the site itself, whose origin is the site; decision 84), until an event gives the site's HLC a later physical
 time: the load sets the counter's remembered origin to that HLC's site, and an adoption stamped
 above it by the logical counter alone leaves it, as any stamp that raises only the logical counter
 does (T-8). The embedding reconciler waits for an origin's vectors only while that origin's own row
@@ -628,7 +640,9 @@ site is told. The reconciler and chunk collection's record of activity read keep
 After a load, of a backup or a seed, the alert of an HLC ahead names the site written in the highest
 HLC the loaded rows hold only when that HLC is ahead of the wall clock at the load, and no one
 otherwise (`SiteCounter.LoadedOrigin`), so a wall clock set back after a load that was not ahead names
-the site itself (T-8). Nothing the earlier instance remembered is carried over.
+the site itself (T-8). Nothing the earlier instance remembered is carried over. Where the adoption HLC
+the rows give for the site's own incarnation is that highest HLC, the load names the site itself, as
+the merge of the same HLC from an answer to the incarnation call always did (decision 84).
 
 **As built in P0-17 (the fuzzer's eighth round, decision 54).** A change delivered from no stream
 (`SiteService.ReceiveOutOfStream`, a forgery's way in) reaches only an instance that takes part in

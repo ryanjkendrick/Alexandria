@@ -101,7 +101,7 @@ public sealed partial class SiteService
                 }));
                 alerts.AddRange(peers.Where(p => p.IsPeer && p.LastError == PeerError.NotRegistered)
                     .Select(p => new SiteAlert(SiteAlertKind.PeerNotRegistered) { Origin = p.Site }));
-                alerts.AddRange(PrunedHistoryAlerts(cursors, counter, state, peers));
+                alerts.AddRange(PrunedHistoryAlerts(cursors, await reader.Sites(cancellationToken), counter, state, peers));
                 var buffer = await BufferOf(reader, cancellationToken);
                 var unknown = buffer.Where(b => b.Entry.Reason == BufferReason.UnknownOperation).ToList();
                 if (unknown.Count != 0)
@@ -282,10 +282,17 @@ public sealed partial class SiteService
     /// peer, one alert for each registered peer (phase 0 has the one it asked); and one for each
     /// peer whose last report shows a stream it cannot serve from where this site holds it. Such a
     /// stream is never selected from that peer, so it cannot advance from it; the rest of the
-    /// exchange goes on.
+    /// exchange goes on. What the site needs is judged now, against what it holds and the fences it
+    /// knows: of a retired incarnation's stream it needs nothing above the fence its rows hold,
+    /// whatever head the report gives, since a change above it is rejected (I-2, I-7; decision 84),
+    /// and the need begins when that fence rises.
     /// </summary>
     private static List<SiteAlert> PrunedHistoryAlerts(
-        IReadOnlyList<ReplicationCursorRow> cursors, SiteCounter? counter, SiteStateRow? state, IReadOnlyList<ReplicationPeerRow> peers)
+        IReadOnlyList<ReplicationCursorRow> cursors,
+        IReadOnlyList<SiteRow> sites,
+        SiteCounter? counter,
+        SiteStateRow? state,
+        IReadOnlyList<ReplicationPeerRow> peers)
     {
         var alerts = new List<SiteAlert>();
         var named = new HashSet<SiteId>();
@@ -307,10 +314,16 @@ public sealed partial class SiteService
         }
 
         var held = cursors.ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        var fences = sites
+            .SelectMany(s => s.RetiredIncarnations.Select(r => KeyValuePair.Create(new OriginStream(s.Id, r.Key), r.Value)))
+            .ToDictionary();
+        Sequence Needed(OriginStream stream, Sequence head) =>
+            fences.TryGetValue(stream, out var fence) && fence < head ? fence : head;
         foreach (var peer in peers.Where(p => p.IsPeer && !named.Contains(p.Site)))
         {
             var unservable = peer.LastReportedIncarnations.Any(i =>
-                i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
+                i.Stream != counter?.Stream
+                && PrunedHistoryCheck.CannotServe(Needed(i.Stream, i.Head), i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
             if (unservable)
             {
                 alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });

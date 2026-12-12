@@ -106,7 +106,8 @@ public sealed partial class SiteService
     /// which writes nothing replicated: I-9), and keeps at the load what the adoption needs besides
     /// the rows: that a seed was loaded, and from which exporter. Then the adoption (step 2), as a
     /// restore's: the read-only incarnation call to the exporter, the peer's adoption HLCs merged
-    /// (I-6), the time judged by T-5 against the seed's clock, every earlier incarnation of this
+    /// (I-6), the time judged by T-5 against the seed's clock raised by the adoption HLC the rows
+    /// give for an incarnation of this site (decision 84), every earlier incarnation of this
     /// site retired with the highest fence known, the exporter registered as an enabled peer (K-4),
     /// and the high-water mark captured; the replay is next. A refused adoption leaves the site
     /// loaded and not adopted, and completing the restore or starting the service attempts it again.
@@ -211,15 +212,17 @@ public sealed partial class SiteService
                 cancellationToken);
 
             // No incarnation yet (I-9); the clock starts at the HLC the rows were exported under (T-3),
-            // and the alert of an HLC ahead names the site written in it when it is ahead of the wall
-            // clock at the load, and no one otherwise, until an event gives the site's HLC a later
-            // physical time (T-8; decisions 52 and 53, the fuzzer's 108 and 115).
+            // raised by the adoption HLC the rows give for an incarnation of this site (I-6; decision
+            // 84), and the alert of an HLC ahead names the site written in it when it is ahead of the
+            // wall clock at the load, and no one otherwise, until an event gives the site's HLC a
+            // later physical time (T-8; decisions 52 and 53, the fuzzer's 108 and 115).
+            var last = LoadedLastHlc(seed.Clock, seed.Rows.Sites.FirstOrDefault(s => s.Id == self));
             return TransactionEnd<bool>.Committed(true, new SiteCounter
             {
                 Site = self,
                 NextSequence = new Sequence(1),
-                LastHlc = seed.Clock,
-                ClockAheadOrigin = SiteCounter.LoadedOrigin(seed.Clock, now),
+                LastHlc = last,
+                ClockAheadOrigin = SiteCounter.LoadedOrigin(last, now),
                 RunTime = RunningTime.Zero,
             });
         }
