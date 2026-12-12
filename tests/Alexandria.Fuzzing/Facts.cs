@@ -188,6 +188,28 @@ public static class Facts
             : "alerts " + string.Join(", ", report.Alerts.Select(a => $"{a.Kind} of {a.Changes.Count}").Order(StringComparer.Ordinal));
     };
 
+    /// <summary>
+    /// What the site's report alerts, by kind, each with the site it names (A, B, or none). Round twenty-one: decision 84,
+    /// where the alert of an HLC ahead at a seeded site names the site written in the last HLC its load took (T-8).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> AlertsNaming(string site) => async (world, _) =>
+    {
+        var names = new Dictionary<SiteId, string>();
+        foreach (var name in new[] { "A", "B" })
+        {
+            if (world.Site(name) is { } instance)
+            {
+                names[(await world.Observe.Replication(instance)).Site] = name;
+            }
+        }
+
+        var report = await world.Observe.Report(world.Site(site)!);
+        return report.Alerts.Count == 0 ? "no alert"
+            : "alerts " + string.Join(", ", report.Alerts
+                .Select(a => $"{a.Kind} naming {(a.Origin is { } origin ? names.GetValueOrDefault(origin, "another") : "none")}")
+                .Order(StringComparer.Ordinal));
+    };
+
     /// <summary>The site's running time (K-2) as its clocks show it. Round eighteen, part seven.</summary>
     public static Func<WorldRun, StepResult, Task<string>> RunningTime(string site) => async (world, _) =>
     {
@@ -231,6 +253,25 @@ public static class Facts
         var count = log.Changes.Count(c => c.Envelope.EntityType == EntityKind.AuditEvent && c.Envelope.Payload is { } payload
             && payload.Contains('"' + action + '"', StringComparison.Ordinal));
         return $"{action} logged {count} times";
+    };
+
+    /// <summary>
+    /// The changes of one type the step's exchanges released from the buffer, in their order, each with what became of it
+    /// and whether its one entry says it moved the clock. Round twenty-one: M88, where a set released from skew waits for
+    /// a generation released after it in the same transaction, and its entry says it moved the clock (the contract on
+    /// <c>MovedClock</c>, decision 84).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Released(string type) => (_, result) =>
+    {
+        IEnumerable<DeliveryReport> reports = result.Outcome switch
+        {
+            DeliveryReport one => [one],
+            ValueList<DeliveryReport> many => many,
+            _ => [],
+        };
+        var released = reports.SelectMany(r => r.FromBuffer).Where(c => c.Type.ToString() == type)
+            .Select(c => $"{c.Disposition?.ToString() ?? "-"}, {(c.MovedClock ? "moved the clock" : "moved nothing")}").ToList();
+        return Task.FromResult(released.Count == 0 ? $"no {type} released" : $"released {type} " + string.Join("; ", released));
     };
 
     /// <summary>Several facts of one step, in order.</summary>

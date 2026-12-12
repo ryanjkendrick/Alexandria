@@ -1915,6 +1915,170 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(123, "b121", false, false, false, true, null),
             new ConvergeStep(131),
         ])),
+
+        // F155 (seed 6001 reduced, and shortened under the fault I14-I6; decision 84, finding 155): A's clock runs three hours
+        // ahead; A is seeded twice from B, the second seed adopting an incarnation of A three hours ahead, which B learns by
+        // report; B is restored, rejoining, stopped before its replay. The convergence point seeds A from B#2, still replaying,
+        // which does not answer the incarnation call: A adopts above the adoption HLC its own rows give for its site all the
+        // same (T-5, I-6, decision 84).
+        ("f155", new History(6001UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ForgeStep(5, "B", "c2.0", "Extra"),
+            new CreateChunkingConfigurationStep(27, "A", "k27", 0),
+            new PullStep(37, "B", "A", "RandomOrder", [], 0, 123L, 3, false, null),
+            new ForgeStep(38, "B", "c31.1", "Extra"),
+            new CreatePageStep(39, "A", "g39", "r39", "p2", null, "text 39"),
+            new CreatePageStep(40, "B", "g40", "r40", "p2", null, "shape 40"),
+            new SettleStep(41, 20),
+            new DeleteStep(45, "A", "g40"),
+            new PublishEmbeddingsStep(64, "A", "r60", "g60", "n63", "s29", false, 3),
+            new AddRevisionStep(65, "B", "r65", "g60", "r60", [], true, "newer 65"),
+            new LinkStep(66, "A", "B", true),
+            new SettleStep(67, 20),
+            new ClockChangeStep(68, "A", "Elapse", 10800L, false, 0L),
+            new TakeBackupStep(82, "A", "b82"),
+            new ClockChangeStep(83, null, "Elapse", 3600L, false, 0L),
+            new CreatePageStep(84, "A", "g84", "r84", "p2", null, "after the backup 84"),
+            new SettleStep(85, 20),
+            new ExportSeedStep(86, "B", "e86"),
+            new SeedSiteStep(87, "e86", "A", true, null),
+            new PullStep(88, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(89, "A"),
+            new ClockChangeStep(90, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(91, 20),
+            new RunJobStep(92, "A", SiteJob.Retention),
+            new RunJobStep(93, "B", SiteJob.Retention),
+            new RunJobStep(94, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(95, "B", SiteJob.ChangeLogPruning),
+            new UpdateProjectStep(96, "B#2", "p2", "docs", null, null, true),
+            new CreatePageStep(97, "B", "g97", "r97", "p2", null, "shape 97"),
+            new SettleStep(98, 20),
+            new LinkStep(99, "A", "B", false),
+            new PublishGenerationStep(100, "B", "n100", "r97", "g97", 1, 1, "k27", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(101, "A", "n101", "r97", "g97", 1, 1, "k27", ["chunk one", "other two"]),
+            new PublishEmbeddingsStep(102, "A", "r97", "g97", "n101", "s29", false, 0),
+            new LinkStep(103, "A", "B", true),
+            new SettleStep(104, 20),
+            new DeleteStep(105, "B", "g97"),
+            new CreateProjectStep(106, "A", "p106", "ops"),
+            new DeleteStep(107, "A", "g70"),
+            new LinkStep(108, "A", "B", false),
+            new SeedSiteStep(112, "e86", "A", true, null),
+            new SettleStep(129, 20),
+            new TakeBackupStep(130, "B", "b130"),
+            new PublishEmbeddingsStep(137, "A", "r128", "g128", "n134", "s29", false, 2),
+            new SettleStep(138, 20),
+            new RestoreBackupStep(139, "b130", true, true, true, false, null),
+            new PublishEmbeddingsStep(149, "B", "r143", "g143", "n145", "s29", false, 1),
+            new SettleStep(150, 20),
+            new ConvergeStep(151),
+        ])),
+
+        // F156 (seed 6341 reduced, and shortened under the fault I15-I7; decision 84, finding 156): a backup of A holds A's
+        // stream to a lower sequence than A goes on to write; B, after its pruning, is restored from a later backup, rejoining,
+        // stopped before its replay; A is restored from its backup beside its old instance, opened degraded, and knows its old
+        // incarnation as retired at the backup's fence. B's pull reports that stream further, served from above the fence: A
+        // needs nothing above the fence it knows, so it raises no alert of pruned history (I-7, decision 84).
+        ("f156", new History(6341UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(36, "B", "b36"),
+            new RestoreBackupStep(38, "b36", false, false, false, true, null),
+            new ClockChangeStep(60, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(61, 20),
+            new RunJobStep(65, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(68, "A", "b68"),
+            new CreateProjectStep(69, "A", "p69", "docs"),
+            new ConvergeStep(77),
+            new TakeBackupStep(114, "B", "b114"),
+            new RestoreBackupStep(123, "b114", true, true, true, false, null),
+            new RestoreBackupStep(147, "b68", true, false, false, true, null),
+            new PullStep(148, "B", "A", "Everything", [], 0, 0L, 3, false, 2),
+        ])),
+
+        // M88 (seed 5722 reduced, and shortened under the fault T8-T3; decision 84): A is restored rejoining beside its old
+        // instance, which goes on holding for skew B's generation and the new instance's set of embeddings for it. 31 days
+        // later a settle judges the old instance's buffer again: the set passes the skew check, waits for its generation, which
+        // passes after it in the same transaction, and is applied; its one entry says it moved the clock (the contract on
+        // MovedClock, decision 84).
+        ("m88", new History(5722UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new ClockChangeStep(5, "B", "Elapse", 3600L, false, 0L),
+            new CreateChunkingConfigurationStep(20, "A", "k20", 0),
+            new CreateEmbeddingSpaceStep(22, "A", "s22", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(23, "A", "f23", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s22"),
+            new SetEmbeddingRoleStep(25, "A", "s22", "f23", EmbeddingSpaceRole.Active),
+            new TakeBackupStep(28, "A", "b28"),
+            new CreatePageStep(30, "A", "g30", "r30", "p2", null, "after the backup 30"),
+            new SettleStep(31, 20),
+            new RestoreBackupStep(32, "b28", true, false, false, true, null),
+            new PublishGenerationStep(69, "B", "n69", "r30", "g30", 1, 2, "k20", ["chunk 69"]),
+            new ConvergeStep(73),
+            new PublishEmbeddingsStep(77, "A", "r30", "g30", "n69", "s22", false, 3),
+            new SettleStep(116, 20),
+            new ClockChangeStep(126, null, "Elapse", 2678400L, false, 0L),
+            new SettleStep(128, 20),
+        ])),
+
+        // M89 (seed 5658 reduced, and shortened under the fault T6-T5; decision 84): A's clock is put 300 s ahead and A writes a
+        // page; B defers its changes for skew and expunges the revision, which it holds only in its buffer, leaving a stub that
+        // keeps the revision's HLC. A is restored and stopped at pruned history; the convergence point seeds it from B: A adopts
+        // at the exporter's clock, not above the stub's HLC, and accepts its own old changes' skew (T-5, decision 84).
+        ("m89", new History(5658UL, false,
+        [
+            new TakeBackupStep(14, "B", "b14"),
+            new RestoreBackupStep(16, "b14", true, false, false, true, null),
+            new CreateProjectStep(25, "A", "p25", "OPS"),
+            new SettleStep(32, 20),
+            new TakeBackupStep(33, "A", "b33"),
+            new RestoreBackupStep(38, "b33", true, true, true, false, null),
+            new CompleteRestoreStep(40, "A"),
+            new SettleStep(65, 20),
+            new ClockChangeStep(66, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(68, "B", SiteJob.ChangeLogPruning),
+            new ClockChangeStep(79, "A", "Elapse", 300L, false, 0L),
+            new CreatePageStep(93, "A", "g93", "r93", "p25", null, "purged 93"),
+            new SettleStep(96, 20),
+            new ExpungeStep(98, "B", ["r93"]),
+            new RestoreBackupStep(100, "b33", true, false, true, true, null),
+            new ConvergeStep(116),
+        ])),
+
+        // M90 (seed 6062 reduced; decision 84): B is restored isolated and opened; 91 days later a rejoining restore of the same
+        // backup adopts as B#3. B#2 reboots with its clock 91 days past its last HLC and the flag off, so its time awaits
+        // corroboration. The convergence point enables B#2, open isolated: the answer to the enable's call shows it A's clock,
+        // its time is accepted on it, and its fresh adoption is judged as a write is and adopts, retiring B#3 (T-5, decision 84).
+        ("m90", new History(6062UL, true,
+        [
+            new TakeBackupStep(48, "B", "b48"),
+            new RestoreBackupStep(52, "b48", false, true, true, true, null),
+            new CompleteRestoreStep(55, "B"),
+            new ClockChangeStep(56, null, "Elapse", 7862400L, false, 0L),
+            new RestoreBackupStep(62, "b48", true, true, true, false, null),
+            new ConvergeStep(73),
+            new ClockChangeStep(82, "B#2", "Reboot", 30L, false, 0L),
+            new TakeBackupStep(89, "A", "b89"),
+            new RestoreBackupStep(90, "b89", true, false, false, true, null),
+            new ConvergeStep(123),
+        ])),
+
+        // M91 (seed 6527 reduced; decision 84): B's page g62 with its attachment t63; A creates another page under the same
+        // symbol, which the generator gave twice, so g62 now names A's page; B publishes a generation of t63 naming g62 as its
+        // root, not the page t63 belongs to: refused as invalid (the contract on PublishGeneration, decision 84).
+        ("m91", new History(6527UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateChunkingConfigurationStep(13, "B", "k13", 0),
+            new CreatePageStep(62, "B", "g62", "r62", "p2", null, "purged 62"),
+            new AddAttachmentStep(63, "B", "t63", "g62", "file"),
+            new CreatePageStep(62, "A", "g62", "r62", "p2", null, "derived 62"),
+            new PublishGenerationStep(121, "B", "n121", "t63", "g62", 1, 2, "k4", ["chunk 121"]),
+        ])),
     ];
 
     /// <summary>
@@ -2243,6 +2407,24 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(131, Fuzzing.Facts.All(Fuzzing.Facts.Buffer("B#2"), Fuzzing.Facts.Restore("B#2")),
                 "buffer Page.Purge UnknownOperation; mode Maintenance, restore Replaying, high-water mark of 0 streams")],
         },
+        ["f155"] = new(43, 8)
+        {
+            Facts = [(151, Fuzzing.Facts.All(Fuzzing.Facts.AlertsNaming("A"), Fuzzing.Facts.Incarnations("A")),
+                "alerts GenerationOutputDiffers naming none, HlcAheadOfWallClock naming A; own incarnations 1 current, 3 retired, writes under the current one")],
+        },
+        ["f156"] = new(13, 0)
+        {
+            Facts = [(148, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A#2"), Fuzzing.Facts.Restore("A#2")), "no alert; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams")],
+        },
+        ["m88"] = new(16, 0) { Facts = [(128, Fuzzing.Facts.Released("EmbeddingSet.PublishEmbeddings"), "released EmbeddingSet.PublishEmbeddings Applied, moved the clock")] },
+        ["m89"] = new(16, 0) { Facts = [(116, Fuzzing.Facts.AlertsNaming("A"), "alerts HlcAheadOfWallClock naming A, SkewAccepted naming A")] },
+        ["m90"] = new(10, 0)
+        {
+            Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.Incarnations("B#2"), Fuzzing.Facts.Clock("B#2")),
+                "A Open, read-only IncarnationRetired, A#2 Open, B Stopped, B#2 Open, B#3 Open, read-only IncarnationRetired; "
+                + "own incarnations 1 current, 3 retired, writes under the current one; corroborated 00:00:00, read-only no")],
+        },
+        ["m91"] = new(8, 0) { Facts = [(121, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
