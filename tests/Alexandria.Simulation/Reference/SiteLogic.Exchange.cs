@@ -337,7 +337,7 @@ internal sealed partial class SiteLogic
                     var after = Received(entry.Stream);
                     if (after < through && after.Value + 1 < entry.Low.Value)
                     {
-                        peer.Pruned[entry.Stream] = entry.Low;
+                        peer.Pruned[entry.Stream] = new PrunedStream(entry.Low, through);
                     }
                 }
             }
@@ -535,7 +535,7 @@ internal sealed partial class SiteLogic
                 {
                     if (notesPruned)
                     {
-                        peer!.Pruned[entry.Stream] = entry.Low;
+                        peer!.Pruned[entry.Stream] = new PrunedStream(entry.Low, through);
                     }
 
                     shownPruned.Add(entry.Stream);

@@ -125,11 +125,12 @@ internal sealed partial class SiteLogic
     /// peer that may not write when it starts, its restore unfinished, accepts nothing at that start: the
     /// acceptance waits, as it does for the exhausted counter, for the first write the site makes, with
     /// the event first in it." A time the guard corroborates at a start, within the bound or on the flag,
-    /// is still accepted there without a write (decision 50).
+    /// is still accepted there without a write (decision 50). Decision 83 (M85): an instance that has adopted no incarnation has no time of its own to accept at a start;
+    /// the start attempts its adoption, which judges the time as the load did (<see cref="AdoptAtStart"/>).
     /// </summary>
     public void OnStart()
     {
-        if (Store.Incarnation is null || Store.AcceptedBoot == Monotonic.CurrentBoot)
+        if (AdoptedNone || Store.AcceptedBoot == Monotonic.CurrentBoot)
         {
             return;
         }
@@ -175,8 +176,10 @@ internal sealed partial class SiteLogic
     /// it (<see cref="GuardState.CounterExhausted"/>), and a write that appends nothing, refused after it began or writing nothing, accepts nothing.
     /// Decision 66 (round sixteen, M24): until then the time still awaits, and that write is judged as any write is, on what it finds then: where the operating system
     /// reports its clock synchronised then, the time is accepted on that report and no event is written. The flag is read here, at the write, and not at the refused
-    /// writes before it. The other way a write accepts an awaiting time, a wall clock back within the bound of the last stamped HLC, cannot hold here: the start found
-    /// the wall clock beyond that bound and behind the exhausted millisecond, and this write is stamped past that millisecond (and this write's own stamp is taken by now).
+    /// writes before it. Decision 83 (M86): "and where the wall clock, set back since, is by then no further ahead of the last HLC than the skew bound, the time is
+    /// accepted without corroboration, as any such time is, and no event is written either", at a site with no peer whose acceptance waited for its restore (decision 69)
+    /// as at one that waited for the exhausted counter. The last HLC is the last one the site stamped before this write, as at a start (<see cref="OnStart"/>): this
+    /// write's own stamp is taken by now.
     /// </summary>
     private void PayAcceptanceOwed(Transaction tx)
     {
@@ -185,13 +188,28 @@ internal sealed partial class SiteLogic
             return;
         }
 
-        var onTheFlag = Context.Sources.Synchronisation.IsSynchronised;
+        var withoutEvent = WouldAcceptTheOwedTimeWithoutAnEvent();
         Accept();
-        if (!onTheFlag)
+        if (!withoutEvent)
         {
             AddClockAcceptedWithoutPeer(tx);
         }
     }
+
+    /// <summary>
+    /// T-5, decisions 66 and 83 (M86): a write that settles an acceptance owed is judged on what it finds then: the operating system's flag, or a wall clock no further
+    /// ahead than the skew bound of the last HLC the site stamped before this write. Either accepts the time with no event.
+    /// </summary>
+    private bool WouldAcceptTheOwedTimeWithoutAnEvent() =>
+        Context.Sources.Synchronisation.IsSynchronised
+        || (LastStampedBeforeThisWrite is { } last && WallMilliseconds - last.PhysicalMilliseconds <= BoundMilliseconds);
+
+    /// <summary>The last HLC the site stamped before the first stamp of the work this logic runs: before this write's own stamp, where it has taken one.</summary>
+    private Hlc? LastStampedBeforeThisWrite => _stampedAny ? _stampedBefore : Store.LastStamped;
+
+    private bool _stampedAny;
+
+    private Hlc? _stampedBefore;
 
     /// <summary>
     /// T-5: while a time awaits corroboration the site looks again at every write: a wall clock back within the bound, or the flag. Decision 66 (round sixteen, M26): "A
@@ -294,6 +312,11 @@ internal sealed partial class SiteLogic
     /// <summary>T-2, T-3: one HLC for a transaction, above the last the site stamped or accepted.</summary>
     public Hlc Stamp()
     {
+        if (!_stampedAny)
+        {
+            (_stampedAny, _stampedBefore) = (true, Store.LastStamped); // T-5, decision 83 (M86): what the write that settles an acceptance owed is judged against.
+        }
+
         var last = Store.LastHlc;
         var wall = WallMilliseconds;
         var physical = Math.Max(wall, last?.PhysicalMilliseconds ?? 0);

@@ -118,12 +118,13 @@ internal sealed partial class SiteLogic
     /// <summary>
     /// T-5, decision 68 (round seventeen, M29): "The event of an acceptance without a peer is itself a change, so a site with no peer writes it in the first write it can
     /// stamp even where that write would change nothing else, and accepts the time there." A write that commits and would change nothing, at a site whose acceptance is
-    /// owed, writes that event as its only change, stamped with the write's own HLC. Where the operating system reports its clock synchronised then, no event is owed
-    /// (decision 66) and the write changes nothing, so it accepts nothing either (the host keeps no acceptance of a write that commits no change).
+    /// owed, writes that event as its only change, stamped with the write's own HLC. Where the operating system reports its clock synchronised then, or the wall clock
+    /// is by then within the skew bound of the last HLC (decisions 66 and 83), no event is owed and the write changes nothing, so it accepts nothing either (the host
+    /// keeps no acceptance of a write that commits no change).
     /// </summary>
     private WriteOutcome<T> WithAcceptanceOwed<T>(WriteOutcome<T> outcome)
     {
-        if (outcome.Refusal is not null || outcome.Changes.Count != 0 || !Store.AcceptanceOwed || Context.Sources.Synchronisation.IsSynchronised)
+        if (outcome.Refusal is not null || outcome.Changes.Count != 0 || !Store.AcceptanceOwed || WouldAcceptTheOwedTimeWithoutAnEvent())
         {
             return outcome;
         }
