@@ -2,7 +2,7 @@
 
 **State: merged (pull request 88).** Before this round the fuzzer itself was reviewed for the
 first time, by a reviewer given the code and what to attack and none of the lead's conclusions
-(Opus, high). The review made ten findings against the instrument: floors counted on steps that
+(Opus, xhigh). The review made ten findings against the instrument: floors counted on steps that
 were never compared, races replayed on one schedule for the model, the dispositions of an
 exchange of several streams not compared, lists compared without their order below the first
 level, identifiers that paired by accident, and seeded faults caught by something other than what
