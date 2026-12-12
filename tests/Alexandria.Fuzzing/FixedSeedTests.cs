@@ -1823,6 +1823,98 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ConfigurePeerStep(170, "A", "B", PeerAction.Deregister),
             new PullStep(171, "B", "A", "Everything", [], 0, 0L, null, false, null),
         ]) { Unregistered = true }),
+
+        // F154 (seed 4861 reduced; decision 57, finding 154): B#2 runs a build of an older removal version for pages; its page
+        // is cited by a message and expunged; A pulls the message alone, which waits for skew; 31 days later a settle releases
+        // it, applied redacted, and brings the purge, which waits as unknown. The report of the purge names the message alone
+        // with it where the bound has not passed since the message was applied (D-10: the bound runs from then).
+        ("f154", new History(4861UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(58, "B", "b58"),
+            new RestoreBackupStep(60, "b58", true, false, false, true, null),
+            new SetBuildStep(109, "B", "Removal:Page:2"),
+            new ClockChangeStep(110, "B#2", "Elapse", 61L, false, 0L),
+            new CreatePageStep(119, "B", "g119", "r119", "p2", null, "shape 119"),
+            new CreateConversationStep(120, "B", "c120", ConversationKind.General, null),
+            new SettleStep(121, 20),
+            new AddMessageStep(122, "B", "x122", "c120", MessageRole.User, "draws 122", ["r119|g119"], [], null, null),
+            new ExpungeStep(123, "B", ["g119"]),
+            new PullStep(124, "A", "B", "InOrder", ["c122.0"], 0, 0L, null, false, null),
+            new ClockChangeStep(125, null, "Elapse", 2678400L, false, 0L),
+            new SettleStep(126, 20),
+        ])),
+
+        // M85 (seed 4546 reduced; decision 83): A's page reaches B and is forged there at the largest logical counter; B is
+        // backed up and restored rejoining, beside, degraded, and B#2's adoption is refused for the exhausted counter. Two
+        // hours later B's service restarts: the start attempts the adoption again and adopts (T-5, decision 83).
+        ("m85", new History(4546UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new ClockChangeStep(17, "A", "Elapse", 61L, false, 0L),
+            new CreatePageStep(66, "A", "g66", "r66", "p2", null, "shape 66"),
+            new PullStep(67, "B", "A", "Through", ["c66.0"], 0, 0L, null, false, null),
+            new ForgeStep(68, "B", "c66.0", "MaximalCounter"),
+            new ClockChangeStep(70, null, "Elapse", 1L, false, 0L),
+            new SettleStep(72, 20),
+            new TakeBackupStep(89, "B", "b89"),
+            new RestoreBackupStep(91, "b89", true, false, false, true, null),
+            new ClockChangeStep(96, "B", "Restart", 7200L, false, 0L),
+        ])),
+
+        // M86 (seed 5419 reduced; decision 83): in a world with no peers, A is restored over itself, rejoining, stopped before
+        // its replay; 91 days pass; A reboots with its clock 90 s behind, so its acceptance is owed (decision 69). The convergence
+        // point sets A's wall clock to its last HLC's millisecond and opens it; its first write accepts the time within the skew
+        // bound with no event (T-5, decision 83).
+        ("m86", new History(5419UL, true,
+        [
+            new TakeBackupStep(15, "A", "b15"),
+            new RestoreBackupStep(20, "b15", true, true, true, false, null),
+            new ClockChangeStep(49, null, "Elapse", 7862400L, false, 0L),
+            new CreateConversationStep(59, "B", "c59", ConversationKind.General, null),
+            new ClockChangeStep(62, "A", "Reboot", 0L, false, -90L),
+            new ConvergeStep(167),
+        ]) { Unregistered = true }),
+
+        // M87 (seed 5520 reduced again, under the fault I13-I7; decision 83): B prunes after 91 days; A is restored rejoining,
+        // beside; B's backup is restored rejoining, beside, degraded, as B#2; A is restored again, stopped before its replay, as
+        // A#4, whose pull shows B#2 the streams of A it needs and A#4 has pruned, so B#2 raises the alert of pruned history. In
+        // the settle B#2 receives those changes from A, open but fenced as retired, whose answer is not credited to A's current
+        // incarnation: the alert ends, since need is judged against what the site holds when it is asked (I-7, decision 83).
+        ("m87", new History(5520UL, true,
+        [
+            new TakeBackupStep(16, "A", "b16"),
+            new ClockChangeStep(23, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(24, 20),
+            new RunJobStep(27, "B", SiteJob.ChangeLogPruning),
+            new StopInstanceStep(29, "B"),
+            new RestoreBackupStep(38, "b16", true, false, false, true, null),
+            new TakeBackupStep(47, "B", "b47"),
+            new ConvergeStep(67),
+            new TakeBackupStep(91, "A", "b91"),
+            new RestoreBackupStep(96, "b91", true, true, true, false, null),
+            new RestoreBackupStep(111, "b47", true, false, false, true, null),
+            new PullStep(115, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new SettleStep(123, 20),
+        ])),
+
+        // Ruling F-15 (seed 5025 reduced): B holds A's purge as unknown under an older build; its backup restored isolated
+        // beside it adopts nothing, refused for the logical counter a forgery exhausted, and still holds the purge at the
+        // convergence point, where its completion is refused again for the counter. Left out at rest and counted.
+        ("f15-unknown-held", new History(5025UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(67, "A", "g67", "r67", "p2", null, "shape 67"),
+            new PullStep(68, "B", "A", "Through", ["c67.0"], 0, 0L, null, false, null),
+            new ForgeStep(69, "B", "c67.0", "MaximalCounter"),
+            new SetBuildStep(111, "B", "Unknown:Page.Purge"),
+            new CreatePageStep(112, "A", "g112", "r112", "p2", null, "shape 112"),
+            new ExpungeStep(115, "A", ["g112"]),
+            new PullStep(116, "B", "A", "InOrder", ["c113.0", "c114.0", "c115.0"], 0, 0L, null, false, null),
+            new TakeBackupStep(121, "B", "b121"),
+            new RestoreBackupStep(123, "b121", false, false, false, true, null),
+            new ConvergeStep(131),
+        ])),
     ];
 
     /// <summary>
@@ -2130,6 +2222,27 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m82"] = new(27, 0) { Facts = [(87, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: DerivationGeneration.PublishGeneration Superseded, EmbeddingSet.PublishEmbeddings Discarded(step 3), EmbeddingSet.PublishEmbeddings Discarded(step 3); alerts GenerationOutputDiffers of 0")] },
         ["m83"] = new(14, 0) { Facts = [(122, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")] },
         ["m84"] = new(6, 0) { Facts = [(171, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Clock("B")), "no alert; corroborated 00:00:00, read-only Maintenance")] },
+        ["f154"] = new(13, 0) { Facts = [(126, Fuzzing.Facts.Alerts("A"), "alerts BufferedUnknown of 1")] },
+        ["m85"] = new(10, 0)
+        {
+            Counters = [Oracle.AdoptedAtAStartKey],
+            Facts = [(96, Fuzzing.Facts.All(Fuzzing.Facts.Restore("B"), Fuzzing.Facts.Incarnations("B")),
+                "mode Maintenance, restore Adopted, high-water mark of 0 streams; own incarnations 1 current, 1 retired, writes under the current one")],
+        },
+        ["m86"] = new(6, 0) { Facts = [(167, Fuzzing.Facts.All(Fuzzing.Facts.AuditLogged("A", "ClockAcceptedWithoutPeer"), Fuzzing.Facts.Clock("A")), "ClockAcceptedWithoutPeer logged 0 times; corroborated 00:00:00, read-only no")] },
+        ["m87"] = new(13, 0)
+        {
+            Counters = [Oracle.PrunedHistoryEndedKey],
+            Facts = [(115, Fuzzing.Facts.Alerts("B#2"), "alerts PrunedHistory of 0"),
+                (123, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B#2"), Fuzzing.Facts.Instances()),
+                    "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Stopped, A#4 Maintenance, B Open, read-only IncarnationRetired, B#2 OpenDegraded")],
+        },
+        ["f15-unknown-held"] = new(11, 0)
+        {
+            Counters = [Oracle.UnknownHeldCounterRefusedKey],
+            Facts = [(131, Fuzzing.Facts.All(Fuzzing.Facts.Buffer("B#2"), Fuzzing.Facts.Restore("B#2")),
+                "buffer Page.Purge UnknownOperation; mode Maintenance, restore Replaying, high-water mark of 0 streams")],
+        },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],

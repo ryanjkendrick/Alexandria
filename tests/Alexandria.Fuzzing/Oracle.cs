@@ -225,6 +225,12 @@ public static partial class Oracle
     public const string AdoptedAtAStartKey = "Restore adopted at a start of the service";
 
     /// <summary>
+    /// The coverage key of an alert of pruned history that an instance showed active at the step before and no longer shows
+    /// (round twenty, seed 5520, decision 83, M87: the need is judged against what the instance holds when it is asked).
+    /// </summary>
+    public const string PrunedHistoryEndedKey = "Alert PrunedHistory ended";
+
+    /// <summary>
     /// The coverage key of ruling F-15 (round twenty, seed 5025): a change buffered as an unknown operation, left out at rest
     /// at an instance that has adopted no incarnation, its adoption refused because the logical counter cannot stamp and its
     /// wall clock not moved since (decision 61).
@@ -3339,6 +3345,13 @@ public static partial class Oracle
                 foreach (var kind in active.Where(a => !wasActive.Contains(a)).Select(a => a.Kind))
                 {
                     coverage.Count("Alert " + kind);
+                }
+
+                // Round twenty (seed 5520, decision 83, M87): an alert of pruned history ends once the instance has received
+                // what it needed, from whichever instance of the peer and whether or not its answer is credited (I-7).
+                if (wasActive.Any(a => a.Item1 == AlertKind.PrunedHistory && !active.Contains(a)))
+                {
+                    coverage.Count(PrunedHistoryEndedKey);
                 }
 
                 _activeAlerts[key] = active;

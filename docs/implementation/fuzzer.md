@@ -234,7 +234,8 @@ instance it was forged at, and the claim of convergence is over what streams car
 compared as before; each record left out is counted as `Excluded F-7: ...`, ceiling 0.
 
 **Ceilings.** Every `Excluded` counter has a ceiling over the fixed set (`Floors.Ceilings`, ruling V6): F63
-at 2, every other at 0 (F-6 and F-7 among them), what the fixed set gave when they were set. The floors test fails when one rises
+at 2, F-15 at 1 (round twenty: the fixed history `f15-unknown-held`), every other at 0 (F-6 and F-7 among them), what the
+fixed set gave when they were set. The floors test fails when one rises
 above its ceiling, and a counter not named there has a ceiling of 0.
 
 **Invariants.** After every step: every stream every instance stores runs without a gap from its
@@ -255,7 +256,10 @@ active generation to keep (G-6; ruling F-11, round eighteen's part fourteen b, s
 projection does not hold is still reported. At every convergence point: nothing is buffered as unknown (except, by
 ruling F-12 of round eighteen's part fourteen b, seed 3393, at an instance that is not the newest of its site and is
 stopped at pruned history: the convergence point's remedy, a seed, goes to the newest, so it never completes an
-exchange and never judges its buffer again, R9's reason; counted as `Excluded F-12: ...`, ceiling 0), nor for skew at an
+exchange and never judges its buffer again, R9's reason; counted as `Excluded F-12: ...`, ceiling 0; and, by ruling F-15 of
+round twenty, seed 5025, at an instance that has adopted no incarnation, its adoption refused because the logical counter
+cannot stamp and its wall clock not moved since, the counterpart of the excuse a restore left replaying has under decision
+61: it takes part in no exchange and can release nothing, I-9 and T-5; counted as `Excluded F-15: ...`, ceiling 1), nor for skew at an
 instance that could run the override (one fenced as retired cannot, I-8; nor, by ruling F-1 of round
 eighteen's part ten, one that has adopted no incarnation and whose acceptance of the skew at the
 convergence point the world refused `NotAdopted`, I-9, counted as `Excluded F-1: ...`, ceiling 0), and no newest instance is
@@ -278,7 +282,10 @@ together in one expunge or a principal's conversations (neither X-4 nor the cont
 suffix one implementation lost and the other kept, not one both lost); and at an instance refused by the
 pruned-history check, or loaded and not adopted, anything but its restore step, its alert of pruned
 history and its current incarnation (E11, with decision 73: the contract defines nothing else there; its refusals and that it takes part in no exchange
-are compared in the outcomes). Since round eighteen's part ten the coverage key `E11 left: an instance compared
+are compared in the outcomes). Whether an instance has adopted is the world's record: set from every restore report, and
+since round twenty also after every start of the service (a start, a restart or a reboot), where an instance recorded as not
+adopted now shows a current incarnation (decision 83: a start attempts a refused adoption again and reports nothing).
+Since round eighteen's part ten the coverage key `E11 left: an instance compared
 in full after E11 applied to it or to the instance its backup came from` counts, once per instance, the day an
 instance E11 applied to, or one restored from a backup of such an instance, is compared in full.
 ## The reducer (deliverable 3)

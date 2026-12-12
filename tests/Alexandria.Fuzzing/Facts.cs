@@ -220,6 +220,19 @@ public static class Facts
             : "removals " + string.Join(", ", removals.Select(r => $"{r.Cause} of {r.PurgedEntity?.Kind.ToString() ?? "nothing"} {r.Row?.Kind.ToString() ?? "-"}"));
     };
 
+    /// <summary>
+    /// How many audit events of the site's log record the action, whichever site wrote them. Round twenty: M86, where the
+    /// write that settles an acceptance owed at a site with no peer, its wall clock by then within the skew bound of the
+    /// last HLC, writes no event of the acceptance (T-5, decision 83).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> AuditLogged(string site, string action) => async (world, _) =>
+    {
+        var log = await world.Observe.Log(world.Site(site)!);
+        var count = log.Changes.Count(c => c.Envelope.EntityType == EntityKind.AuditEvent && c.Envelope.Payload is { } payload
+            && payload.Contains('"' + action + '"', StringComparison.Ordinal));
+        return $"{action} logged {count} times";
+    };
+
     /// <summary>Several facts of one step, in order.</summary>
     public static Func<WorldRun, StepResult, Task<string>> All(params Func<WorldRun, StepResult, Task<string>>[] facts) => async (world, result) =>
     {
