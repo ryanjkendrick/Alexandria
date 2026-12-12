@@ -19,9 +19,10 @@ public sealed record RestoreOptions(bool Rejoin, bool OpenDegradedIfUnreachable,
 //
 // 1. Load. The engine or the operator's tooling puts the database in place; the load transaction
 //    writes only site-local rows (I-9): the counter loses its incarnation and its elapsed-time
-//    evidence (T-5 judges a restored instance as after a reboot), the site keeps a cursor for the
-//    incarnation the database last wrote under at what it holds of it (I-7), and SiteState records
-//    the load, the options, and the phase Loaded.
+//    evidence (T-5 judges a restored instance as after a reboot), its clock merges the adoption HLC
+//    the site's own row gives (I-6), the site keeps a cursor for the incarnation the database last
+//    wrote under at what it holds of it (I-7), and SiteState records the load, the options, and the
+//    phase Loaded.
 // 2. Adopt. The read-only incarnation call; for a restore that rejoins, step 3 first, on what the
 //    call reports, so that a restore that cannot be made coherent writes nothing; the adoption
 //    HLCs the peer reports for this site's own incarnations merged into the clock (I-6); the time
@@ -296,11 +297,13 @@ public sealed partial class SiteService
 
         // I-6: the adoption HLCs the peer reports for incarnations of this site are merged into the
         // clock before adopting, so that a slow clock adopts above every other incarnation of the
-        // site, which is all the contest of I-5 needs. Another site's adoption HLC is learned with
-        // its incarnation and reaches the clock only through changes that pass the skew check (T-3,
-        // T-4; lead's ruling). T-5 judges a loaded instance as after a reboot against the last HLC
-        // its loaded rows hold, before that merge; the fresh adoption of an instance that has been
-        // running is judged as any of its writes is.
+        // site, which is all the contest of I-5 needs. The adoption HLC the loaded rows give for an
+        // incarnation of this site is in the clock already, merged at the load whether or not anyone
+        // answers (decision 84). Another site's adoption HLC is learned with its incarnation and
+        // reaches the clock only through changes that pass the skew check (T-3, T-4; lead's ruling).
+        // T-5 judges a loaded instance as after a reboot against the last HLC its loaded rows hold,
+        // before the peer's are merged; the fresh adoption of an instance that has been running is
+        // judged as any of its writes is.
         var loaded = fresh ? counter : counter.AsAfterReboot();
         var merged = loaded;
         foreach (var incarnation in reported.Where(i => i.Site == self))
@@ -552,7 +555,8 @@ public sealed partial class SiteService
     /// <summary>
     /// Step 1 of a restore from a backup, writing site-local rows only (I-9): the counter loses its
     /// incarnation, so that nothing can be written under the old one, and the elapsed-time evidence
-    /// of the database it was taken from (T-5); the site keeps a cursor for the incarnation the
+    /// of the database it was taken from (T-5), and its clock merges the adoption HLC the site's own
+    /// row gives (<see cref="LoadedLastHlc"/>); the site keeps a cursor for the incarnation the
     /// backup last wrote under, at the sequence it reached (I-7); and the state records the load, the
     /// operator's options and the phase. Peer registrations are kept: the backup's peer is this
     /// site's peer still.
@@ -593,6 +597,7 @@ public sealed partial class SiteService
             // So does it keep a deregistered refusal the state holds for a site with no peer row,
             // the fence and the alert, as a backup's peer rows keep theirs (K-4; decision 61).
             var loaded = await writer.State(cancellationToken);
+            var last = LoadedLastHlc(counter.LastHlc, await writer.Find<SiteRow>(new EntityId(self.Value), cancellationToken));
             await writer.Put(
                 new SiteStateRow
                 {
@@ -615,10 +620,26 @@ public sealed partial class SiteService
             {
                 Incarnation = null,
                 NextSequence = new Sequence(1),
-                ClockAheadOrigin = SiteCounter.LoadedOrigin(counter.LastHlc, site._environment.WallClock.GetUtcNow()),
+                LastHlc = last,
+                ClockAheadOrigin = SiteCounter.LoadedOrigin(last, site._environment.WallClock.GetUtcNow()),
             });
         }
     }
+
+    /// <summary>
+    /// The last HLC a load's rows hold (T-5, I-6; decision 84), which the clock starts from, the
+    /// adoption is judged against and stamped above, and the alert of an HLC ahead names the site
+    /// of (T-8). It is the last HLC of the instance the rows were taken from, which a backup's
+    /// counter and a seed's clock carry, raised by one thing the rows hold: the adoption HLC the
+    /// loading site's own <c>Site</c> row gives for its incarnation, which that instance may have
+    /// learned by report (I-5) without its clock moving. The instance knows that incarnation as
+    /// surely as if its peer had reported it, so it adopts above it whether or not anyone answers
+    /// the incarnation call. No other HLC of any row counts: not a stub's, which moved no clock
+    /// where the rows were taken (T-3), nor another site's adoption HLC, which reaches the clock only
+    /// through changes that pass the skew check (T-4).
+    /// </summary>
+    private static Hlc? LoadedLastHlc(Hlc? taken, SiteRow? own) =>
+        own is { CurrentIncarnationHlc: var adoption } && (taken is not { } last || adoption > last) ? adoption : taken;
 
     /// <summary>Step 2 after a load, under the exclusion: once, and only after a load.</summary>
     private sealed class AdoptTransaction(SiteService site, IncarnationCall? call, bool deregistered) : ISiteTransaction<RestoreProgress>
