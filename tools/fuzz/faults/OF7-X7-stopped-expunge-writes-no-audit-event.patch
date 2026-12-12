@@ -1,0 +1,19 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Writes.cs b/src/Alexandria.Replication/Sites/SiteService.Writes.cs
+index 20a8fb7..49a809a 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Writes.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Writes.cs
+@@ -223,12 +223,8 @@ public sealed partial class SiteService
+             return LocalWriteOutcome<IReadOnlyList<EntityRef>>.Refused(stopped);
+         }
+ 
+-        var written = await audit();
+-        if (written.IsCommitted)
+-        {
+-            changes.AddRange(written.Changes);
+-        }
+-
++        _ = audit;
++        await Task.CompletedTask;
+         return new LocalWriteOutcome<IReadOnlyList<EntityRef>>(purged, stopped, changes, null);
+     }
+ 

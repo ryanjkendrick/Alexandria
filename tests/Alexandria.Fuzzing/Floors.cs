@@ -1,0 +1,209 @@
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// The floors of the coverage counters over the core fixed seeds (deliverable 5; the gate's list: every
+/// step of D-4, every case of D-7, every reason for buffering, every branch of X-2, the alerts, and the
+/// restore shapes). A floor is about two thirds of what the core seeds reached on compared steps when they were
+/// chosen (round fourteen), at least one, so that a generator that stops reaching something fails here. A
+/// counter that no clean history compared to its end reaches keeps a floor of one and fails, so that the gap
+/// shows; docs/implementation/fuzzer.md names the difference in its way. The fixed histories built by hand or
+/// kept from a reduction (<see cref="FixedSeedRuns.Histories"/>) count with the core seeds: since round fifteen
+/// three counters no core seed reaches are reached by them.
+/// </summary>
+public static class Floors
+{
+    public static IReadOnlyDictionary<string, int> All { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["E11 current incarnation compared"] = 1,  // round eighteen: held by the fixed history m46-pruned
+        ["Alert BufferedUnknown"] = 4,
+        ["Alert ChangeRejected"] = 6,
+        ["Alert ClockJumped"] = 2,
+        ["Alert ClockSkewDeferred"] = 4,
+        ["Alert ClockUncorroborated"] = 1,
+        ["Alert DeregisteredByPeer"] = 1,
+        ["Alert GenerationOutputDiffers"] = 5,
+        ["Alert HlcAheadOfWallClock"] = 13,
+        ["Alert LogicalCounterExhausted"] = 1,
+        ["Alert LostHistory"] = 1,
+        ["Alert NoChunksWithRecordedHash"] = 5,
+        ["Alert PeerBelowMinimumRuleVersion"] = 1,
+        ["Alert PeerNotRegistered"] = 2,
+        ["Alert PrunedHistory"] = 1,
+        ["Alert RedactionWithoutExpunge"] = 1,
+        ["Alert RowKeptForEmbeddingSet"] = 2,
+        ["Alert SelfFenced"] = 6,
+        ["Alert SkewAccepted"] = 5,
+        ["Alert StubWithoutPurge"] = 2,
+        ["Alert WaitingForUnknownPurge"] = 1,
+        ["Alert WallClockParted"] = 5,
+        ["Buffer entered AwaitingGeneration"] = 2,
+        ["Buffer entered ClockSkew"] = 23,
+        ["Buffer entered MissingDependencies"] = 2,
+        ["Buffer entered UnknownOperation"] = 4,
+        ["Buffer left AwaitingGeneration"] = 2,
+        ["Buffer left ClockSkew"] = 15,
+        ["Buffer left MissingDependencies"] = 1,
+        ["Buffer left UnknownOperation"] = 4,
+        ["D-4 Rejected(CoordinatesReused)"] = 1,
+        ["D-4 Superseded"] = 1,  // no core seed reaches it; the fixed history e31 does (round fifteen)
+        ["D-4 deferred before judgement (ClockSkew)"] = 1,
+        ["D-4 deferred before judgement (UnknownOperation)"] = 1,
+        ["D-4 step 2 buffered"] = 1,
+        ["D-4 step 3 discarded"] = 8,
+        ["D-4 step 4 discarded"] = 2,
+        ["D-4 step 5 discarded"] = 1,
+        ["D-4 step 6 applied"] = 11,
+        ["D-4 step 7 discarded"] = 1,
+        ["D-4 step 8 discarded"] = 1,
+        ["D-4 step 9 buffered"] = 3,
+        ["D-4 stub"] = 1,
+        ["D-7 Applied"] = 740,
+        ["D-7 Applied (from the buffer)"] = 18,
+        ["D-7 Discarded(step 3)"] = 6,
+        ["D-7 Discarded(step 3) (from the buffer)"] = 1,
+        ["D-7 Discarded(step 4)"] = 1,
+        ["D-7 Discarded(step 4) (from the buffer)"] = 1,
+        ["D-7 Discarded(step 5)"] = 1,
+        ["D-7 Discarded(step 7)"] = 1,
+        ["D-7 Discarded(step 8)"] = 1,
+        ["D-7 Merged"] = 10,
+        ["D-7 Merged (from the buffer)"] = 1,  // no core seed reaches it; the fixed history n61 does (round fifteen)
+        ["D-7 NoOpPurged"] = 1,
+        ["D-7 NoOpPurged (from the buffer)"] = 1,
+        ["D-7 NoOpStub"] = 27,
+        ["D-7 Rejected(AboveFence)"] = 1,
+        ["D-7 Rejected(CoordinatesReused)"] = 2,
+        ["D-7 Rejected(Fault)"] = 1,
+        ["D-7 Rejected(Fault) (from the buffer)"] = 1,
+        ["D-7 Rejected(SecondWrite)"] = 1,
+        ["D-7 Replayed"] = 2,
+        ["D-7 Superseded"] = 8,
+        ["D-7 Superseded (from the buffer)"] = 1,
+        ["D-7 buffered AwaitingGeneration"] = 3,
+        ["D-7 buffered ClockSkew"] = 20,
+        ["D-7 buffered MissingDependencies"] = 9,
+        ["D-7 buffered UnknownOperation"] = 4,
+        ["Exchange Completed"] = 941,
+        ["Exchange NotRegistered"] = 7,
+        ["Exchange PullerStopped"] = 1,
+        ["Exchange RefusedDeregistered"] = 6,
+        ["Exchange RefusedRuleVersion"] = 2,
+        ["Exchange Unreachable"] = 20,
+        ["G-5 vectors removed"] = 2,
+        ["G-6 chunks collected"] = 6,
+        ["G-7 queued for local embedding"] = 2,
+        ["G-8 chunk set obtained"] = 1,
+        ["I-8 puller fenced in the exchange"] = 1,
+        ["I-8 responder fenced in the exchange"] = 5,
+        ["Job ChangeLogPruning"] = 43,
+        ["Job ChangeLogPruning after a restore or a seed"] = 27,
+        ["Job ChunkCollection"] = 10,
+        ["Job EmbeddingReconciler"] = 4,
+        ["Job Retention"] = 34,
+        ["Job Retention after a restore or a seed"] = 24,
+        ["K-1 pruned"] = 31,
+        ["Mode Maintenance"] = 196,
+        ["Mode OpenDegraded"] = 14,
+        ["Mode OpenIsolated"] = 54,
+        ["Refusal Invalid"] = 23,
+        ["Refusal NotAdopted"] = 2,
+        ["Refusal Purged"] = 7,
+        ["Refusal ReadOnly/ClockJumped"] = 7,
+        ["Refusal ReadOnly/ClockUncorroborated"] = 1,
+        ["Refusal ReadOnly/DeregisteredByPeer"] = 1,
+        ["Refusal ReadOnly/IncarnationRetired"] = 2,
+        ["Refusal ReadOnly/LogicalCounterExhausted"] = 4,
+        ["Refusal ReadOnly/Maintenance"] = 18,
+        ["Refusal ReadOnly/Stopped"] = 15,
+        ["Restore Adopted"] = 14,
+        ["Restore Adopted refused Invalid"] = 1,
+        ["Restore Open"] = 27,
+        ["Restore Open refused Invalid"] = 2,
+        ["Restore OpenDegraded"] = 2,
+        ["Restore OpenIsolated"] = 4,
+        ["Restore PrunedHistory"] = 1,
+        ["Restore Replaying"] = 12,
+        ["Restore Replaying refused ReadOnly/IncarnationRetired"] = 2,
+        ["Restore mode isolated, stopped before the replay, beside"] = 1,
+        ["Restore mode isolated, stopped before the replay, replacing"] = 1,
+        ["Restore mode isolated, through, beside"] = 1,
+        ["Restore mode isolated, through, replacing"] = 1,
+        ["Restore mode rejoining, stopped before the replay, beside"] = 1,
+        ["Restore mode rejoining, stopped before the replay, replacing"] = 12,
+        ["Restore mode rejoining, through, beside"] = 3,
+        ["Restore mode rejoining, through, replacing"] = 4,
+        ["Restore of a backup aged a day to 90 days"] = 2,
+        ["Restore of a backup aged over 90 days"] = 2,
+        ["Restore of a backup aged under a day"] = 18,
+        ["T-3 moved the clock"] = 783,
+        ["X-2 buffered change became a stub"] = 1,
+        ["X-2 local write refused as purged"] = 7,
+        ["X-2 purge Applied"] = 40,
+        ["X-2 purge Merged"] = 10,
+        ["X-2 stub received"] = 27,
+        ["X-2 whole change with a purged scope"] = 1,
+        ["X-3 retention purged"] = 4,
+        ["X-7 expunge stopped part-way kept its purges"] = 1,  // no core seed reaches it; the fixed history x7 does (round fifteen)
+    };
+
+    /// <summary>
+    /// Ruling V6 of the second review: the ceilings of the counters of what the oracle leaves out ("Excluded"), over
+    /// the fixed seeds and histories, each what they gave when it was set. A floor holds a counter up; a ceiling holds
+    /// an exclusion down, so that a change that made the oracle leave out more fails the floors test. An exclusion not
+    /// named here has a ceiling of zero. The P-8 tie (F-F of the review: the derived consequences of a tie are not
+    /// compared) is not reached by the fixed set: its ceiling of zero is what shows the day a fixed history reaches it.
+    /// </summary>
+    public static IReadOnlyDictionary<string, int> Ceilings { get; } = new Dictionary<string, int>(StringComparer.Ordinal)
+    {
+        ["Excluded F63: two restores would wait on each other"] = 2,
+        ["Excluded F73: a rejoining restore whose only peer waits to be seeded"] = 0,
+        ["Excluded F104: embeddings for a source that is not embeddable"] = 0,
+        ["Excluded F105: an exchange or completion of an instance with no incarnation"] = 0,
+        ["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] = 0,
+        ["Excluded: a pair of sites left out while one holds skew on an acceptance the counter cannot stamp"] = 0,
+
+        // Ruling F7 (round eighteen): the excuse of decision 57, two newest instances replaying and waiting on each
+        // other with no open instance of either site in reach to hold what the other's mark needs; the fixed set does
+        // not reach it.
+        ["Excluded: a restore left replaying under decision 57's limit"] = 0,
+
+        // Round eighteen, part nine (seed 1085): finding 63's shape reached past the executor's check, a rejoining restore
+        // left replaying beside its peer's isolated restore, whose enable at the convergence point was not answered; the
+        // fixed set does not reach it.
+        [Oracle.F63AtRest] = 0,
+
+        // Round eighteen, part ten (ruling F-1, seed 1300): skew held at rest by an instance that adopted no incarnation,
+        // its acceptance at the convergence point refused as not adopted; the fixed set does not reach it.
+        [Oracle.SkewHeldNotAdopted] = 0,
+
+        // Round eighteen, part ten (ruling F-3, seed 1347): an older instance left out of the comparison of sites while no
+        // instance of the other site answers; the fixed set does not reach it.
+        [Oracle.OlderWithNoPeerAnswering] = 0,
+
+        // Round eighteen, part twelve (ruling F-6, seed 1466): removals of the rows of tied generations a chunk collection
+        // removed, left out of the comparison of the record of removals; the fixed set does not reach it.
+        [Oracle.TiedRemovals] = 0,
+
+        // Round eighteen, part twelve (ruling F-7, seed 1973): a delete record at the coordinates of a forgery at other
+        // coordinates, left out of the comparison of sites; ceiling 0 until a fixed item meets it.
+        [Oracle.ForgedDeletes] = 0,
+
+        // Round eighteen, part twelve (ruling F-8, seed 1970): a restore left replaying beside its peer's retired newest
+        // instance, the peer's current incarnation held by no running instance; ceiling 0 until a fixed item meets it.
+        [Oracle.RetiredPeerHolderGoneKey] = 0,
+
+        // Round eighteen, part thirteen (ruling F-9, seed 2631): a restore left replaying whose mark needs only what it holds
+        // for skew, its acceptance of the skew refused because the logical counter cannot stamp and its wall clock not moved
+        // since; ceiling 0 until a fixed item meets it.
+        [Oracle.ReplayHeldForCounterKey] = 0,
+
+        // Round eighteen, part fourteen b (ruling F-12, seed 3393): an unknown operation held at rest by an instance that is
+        // not the newest of its site and is stopped at pruned history; ceiling 0 until a fixed item meets it.
+        [Oracle.UnknownAtOlderPrunedKey] = 0,
+    };
+
+    /// <summary>The excluded counters above their ceilings in a coverage, each as "name: value > ceiling".</summary>
+    public static List<string> AboveCeilings(Coverage coverage) =>
+        [.. coverage.Counts.Where(c => c.Key.StartsWith("Excluded", StringComparison.Ordinal) && c.Value > Ceilings.GetValueOrDefault(c.Key))
+            .Select(c => $"{c.Key}: {c.Value} > {Ceilings.GetValueOrDefault(c.Key)}")];
+}

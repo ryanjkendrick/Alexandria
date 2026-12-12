@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+index e4aca74..0fd452a 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -376,7 +376,7 @@ internal static class RetentionTargets
+         var pages = await reader.PagesProjected(null, cancellationToken);
+         foreach (var page in await reader.All<PageRow>(cancellationToken))
+         {
+-            if (pages.TryGetValue(page.Id, out var projected) && projected is { IsDeleted: true, IsDeleteConflicted: false }
++            if (pages.TryGetValue(page.Id, out var projected) && projected is { IsDeleted: true }
+                 && !purged.Contains(page.ProjectId)
+                 && await Allows(reader, facts, page.Entity, page.Deletes.Select(d => (d.DeletedHlc, d.Origin, d.CreatedAt)), minimumAge, cancellationToken))
+             {

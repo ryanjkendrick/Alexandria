@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Storage/SiteLocalRows.cs b/src/Alexandria.Core/Storage/SiteLocalRows.cs
+index 9d6b48e..234b943 100644
+--- a/src/Alexandria.Core/Storage/SiteLocalRows.cs
++++ b/src/Alexandria.Core/Storage/SiteLocalRows.cs
+@@ -144,7 +144,7 @@ public sealed record SiteCounter
+     /// </summary>
+     public SiteCounter Observed(Hlc observed, DateTimeOffset wallClock)
+     {
+-        if (LastHlc is { } last && observed <= last)
++        if (LastHlc is not null)
+         {
+             return this;
+         }

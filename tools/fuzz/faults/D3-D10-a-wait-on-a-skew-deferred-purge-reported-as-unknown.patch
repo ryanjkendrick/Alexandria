@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -330,7 +330,7 @@
+         {
+             var missing = waiting.Entry.MissingDependencies;
+             var unknownPurges = waitingPurges
+-                .Where(p => p.Purge.Entry.Reason == BufferReason.UnknownOperation && missing.Any(m => m.Id == p.Entity))
++                .Where(p => p.Purge.Entry.Reason is BufferReason.UnknownOperation or BufferReason.ClockSkew && missing.Any(m => m.Id == p.Entity))
+                 .Select(p => p.Purge)
+                 .ToList();
+             if (unknownPurges.Count != 0)

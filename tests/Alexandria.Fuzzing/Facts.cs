@@ -1,0 +1,304 @@
+using System.Globalization;
+using System.Reflection;
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// Ruling V3 of the fuzzer's second review: the facts a fixed history built by hand asserts at the step it was built for,
+/// read from each world after that step (<see cref="OracleOptions.Watch"/>). Each renders without identifiers, so the
+/// product's text and the model's can both be held to one expected text; the comparisons already hold the two worlds
+/// to each other, and these hold the history to its situation, so that a change of guards or of a step's meaning that
+/// turned its key step into one skipped or refused in both worlds fails the history.
+/// </summary>
+public static class Facts
+{
+    private static readonly string[] AuditActionNames = [.. typeof(AuditActions)
+        .GetFields(BindingFlags.Public | BindingFlags.Static)
+        .Where(f => f.IsLiteral && f.FieldType == typeof(string))
+        .Select(f => (string)f.GetRawConstantValue()!)];
+
+    /// <summary>
+    /// The step's outcome: skipped; a write committed or refused, with what it logged, each change as its audit action
+    /// or as its entity's kind and operation, and the number of dependencies it lists; a pull with each change's
+    /// disposition or buffering; a restore's step and refusal.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Outcome(string site) => (world, result) => OutcomeOf(world, result, site);
+
+    /// <summary>The site's clock: its last corroboration (the time of day of the wall clock) and why it is read-only.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Clock(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        var corroborated = state.Clocks.LastCorroboratedWallClock is { } at ? at.ToString("HH:mm:ss", CultureInfo.InvariantCulture) : "never";
+        return $"corroborated {corroborated}, read-only {state.ReadOnly?.ToString() ?? "no"}";
+    };
+
+    /// <summary>The site's mode, restore step and how many streams its high-water mark names.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Restore(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        return $"mode {state.Mode}, restore {state.RestoreStep?.ToString() ?? "none"}, high-water mark of {state.HighWaterMark.Count} streams";
+    };
+
+    /// <summary>What the site's buffer holds: each change's type and reason.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Buffer(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        return state.Buffer.Count == 0 ? "buffer empty" : "buffer " + string.Join(", ", state.Buffer.Select(b => $"{b.Type} {b.Reason}"));
+    };
+
+    /// <summary>
+    /// The entities a write's purges name, in the order its outcome lists them, or those a retention run issued, in its
+    /// order (round eighteen, part fifteen: M72): each by its symbol among those given, otherwise by its kind. Where
+    /// identifiers of one millisecond fall as minted, X-4's order of a project's pages and documents is the reverse of the
+    /// order the history created them in.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Purged(string site, params string[] symbols) => async (world, result) =>
+    {
+        var named = new Dictionary<EntityId, string>();
+        foreach (var symbol in symbols)
+        {
+            if (world.Entity(symbol) is { } entity)
+            {
+                named[entity.Id] = symbol;
+            }
+        }
+
+        if (result.Outcome is JobReport job)
+        {
+            return "purged " + string.Join(", ", job.PurgesIssued.Select(e => named.TryGetValue(e.Id, out var symbol) ? symbol : e.Kind.ToString()));
+        }
+
+        var logged = await Logged(world, result, site);
+        return "purged " + string.Join(", ", logged.Where(e => e.Operation == OperationKind.Purge)
+            .Select(e => named.TryGetValue(e.EntityId, out var symbol) ? symbol : e.EntityType.ToString()));
+    };
+
+    /// <summary>
+    /// How many sources the site's reconciler has queued for local embedding, as the site holds the queue now (G-7). Round
+    /// eighteen, part fifteen: M68, where the site's own publication takes an entry off before the next pass.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Due(string site) => async (world, _) =>
+    {
+        var derived = await world.Observe.Derived(world.Site(site)!);
+        return derived.DueForLocalEmbedding.Count == 0 ? "nothing due" : $"{derived.DueForLocalEmbedding.Count} due";
+    };
+
+    /// <summary>The kind of the principal of the symbol as the site holds it (N-2). Round eighteen, part fifteen: M75.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> PrincipalKind(string site, string symbol) => async (world, _) =>
+    {
+        var state = await world.Observe.State(world.Site(site)!);
+        return world.Entity(symbol) is { } e && state.Registers.Principals.TryGetValue(e.Id, out var held) ? $"{symbol} {held.Kind} at {site}" : $"{symbol} not held at {site}";
+    };
+
+    /// <summary>
+    /// Every instance of both sites, by name and instance: its mode, and why it is read-only where it is but for its
+    /// mode (a stopped instance or one in maintenance is read-only for that). Ruling F7 (round eighteen).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Instances() => async (world, _) =>
+    {
+        var texts = new List<string>();
+        foreach (var site in world.Sim.Sites.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Instance))
+        {
+            var state = await world.Observe.Replication(site);
+            var readOnly = state.ReadOnly is { } reason && reason.ToString() != state.Mode.ToString() ? $", read-only {reason}" : string.Empty;
+            texts.Add($"{site} {state.Mode}{readOnly}");
+        }
+
+        return string.Join(", ", texts);
+    };
+
+    /// <summary>The instances, open or degraded, that hold the revision of the symbol. Ruling F7 (round eighteen).</summary>
+    public static Func<WorldRun, StepResult, Task<string>> RevisionHeld(string symbol) => async (world, _) =>
+    {
+        var id = world.Entity(symbol)!.Value.Id;
+        var holders = new List<string>();
+        foreach (var site in world.Sim.Sites.OrderBy(s => s.Name, StringComparer.Ordinal).ThenBy(s => s.Instance))
+        {
+            if ((await world.Observe.Replication(site)).Mode is SiteMode.Open or SiteMode.OpenDegraded
+                && (await world.Observe.State(site)).Registers.Revisions.ContainsKey(id))
+            {
+                holders.Add(site.ToString());
+            }
+        }
+
+        return $"{symbol} held at " + (holders.Count == 0 ? "no open instance" : string.Join(", ", holders));
+    };
+
+    /// <summary>
+    /// Whether the site holds each generation's chunk set (G-6, G-8), by symbol: an empty set is held as well as one with
+    /// chunks. Decisions 70 and 71 (round eighteen).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> ChunksHeld(string site, params string[] generations) => async (world, _) =>
+    {
+        var derived = await world.Observe.Derived(world.Site(site)!);
+        return string.Join(", ", generations.Select(g => world.Entity(g) is { } e && derived.Generations.TryGetValue(e.Id, out var held)
+            ? $"{g} {(held.ChunksPresent ? "held" : "absent")}"
+            : $"{g} no row"));
+    };
+
+    /// <summary>
+    /// The incarnations of its own site an instance knows, current and retired, whether it writes under the current one,
+    /// and whether it has none (decision 73: an instance that has adopted no incarnation shows none). Decision 72 (round
+    /// eighteen): a fresh adoption at a completion's answer adds one.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Incarnations(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        var own = state.Incarnations.Where(i => i.Site == state.Site).ToList();
+        var writes = state.CurrentIncarnation == default ? "none"
+            : own.Any(i => i.IsCurrent && i.Incarnation == state.CurrentIncarnation) ? "the current one" : "a retired one";
+        return $"own incarnations {own.Count(i => i.IsCurrent)} current, {own.Count(i => !i.IsCurrent)} retired, writes under {writes}";
+    };
+
+    /// <summary>Whether the site's purge set holds each entity, by symbol (X-2). Round eighteen.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> InPurgeSet(string site, params string[] symbols) => async (world, _) =>
+    {
+        var state = await world.Observe.State(world.Site(site)!);
+        return string.Join(", ", symbols.Select(s => world.Entity(s) is { } e && state.Registers.PurgeSet.ContainsKey(e.Id) ? $"{s} purged" : $"{s} not purged"));
+    };
+
+    /// <summary>The form the site stores a change in (X-2, X-5, X-7), by its symbol. Decision 74 (round eighteen).</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Stored(string site, string change) => async (world, _) =>
+    {
+        var id = world.Change(change)?.Id;
+        var stored = (await world.Observe.Log(world.Site(site)!)).Changes.FirstOrDefault(c => c.Envelope.Id == id);
+        return $"{change} stored " + (stored is null ? "nowhere" : stored.Form.ToString());
+    };
+
+    /// <summary>
+    /// A race of a creation against a purge, run by run in the order the race ran them: how many entities the second
+    /// step purged, and whether the entity the first created was among them (X-8, decision 73: a request for a principal's
+    /// conversations looks again after each purge, so one created between its purges is purged with the rest).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> RacePurges() => (_, result) => Task.FromResult(result.Outcome is RaceOutcome race
+        ? string.Join("; ", race.Runs.Select((run, i) =>
+        {
+            var created = Property(run.First, "Result");
+            var purged = (Property(Property(run.Second, "Result"), "Purged") as System.Collections.IEnumerable)?.Cast<object>().ToList() ?? [];
+            return $"run {i + 1}: {purged.Count} purged, " + (created is not null && purged.Contains(created) ? "the created one among them" : "not the created one");
+        }))
+        : "no race");
+
+    /// <summary>What the site's report alerts, by kind, each with the number of changes it names. Round eighteen.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> Alerts(string site) => async (world, _) =>
+    {
+        var report = await world.Observe.Report(world.Site(site)!);
+        return report.Alerts.Count == 0 ? "no alert"
+            : "alerts " + string.Join(", ", report.Alerts.Select(a => $"{a.Kind} of {a.Changes.Count}").Order(StringComparer.Ordinal));
+    };
+
+    /// <summary>The site's running time (K-2) as its clocks show it. Round eighteen, part seven.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> RunningTime(string site) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        return "running time " + state.Clocks.RunningTime.Elapsed.ToString("c", CultureInfo.InvariantCulture);
+    };
+
+    /// <summary>
+    /// The heads the site's record of a peer shows that peer reported, one per stream, in ascending order (identifiers
+    /// left out). Round eighteen, part seven: seed 1089's race, where the head reported follows the interleaving.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> ReportedHeads(string site, string peer) => async (world, _) =>
+    {
+        var state = await world.Observe.Replication(world.Site(site)!);
+        var peerId = (await world.Observe.Replication(world.Site(peer)!)).Site;
+        return state.Peers.FirstOrDefault(p => p.Peer == peerId) is { } record
+            ? "heads reported " + string.Join(", ", record.ReportedHeads.Values.Select(h => h.Value).Order())
+            : "no record of the peer";
+    };
+
+    /// <summary>
+    /// The site's record of removals (K-3), each as its cause, the kind of the entity purged and the kind of the row
+    /// removed, in the record's order. Round eighteen, part eight: seed 1148, where a revision that only waited in the
+    /// buffer left no row to remove (M66).
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> Removals(string site) => async (world, _) =>
+    {
+        var removals = await world.Observe.Removals(world.Site(site)!);
+        return removals.Count == 0 ? "no removal"
+            : "removals " + string.Join(", ", removals.Select(r => $"{r.Cause} of {r.PurgedEntity?.Kind.ToString() ?? "nothing"} {r.Row?.Kind.ToString() ?? "-"}"));
+    };
+
+    /// <summary>Several facts of one step, in order.</summary>
+    public static Func<WorldRun, StepResult, Task<string>> All(params Func<WorldRun, StepResult, Task<string>>[] facts) => async (world, result) =>
+    {
+        var texts = new List<string>();
+        foreach (var fact in facts)
+        {
+            texts.Add(await fact(world, result));
+        }
+
+        return string.Join("; ", texts);
+    };
+
+    private static async Task<string> OutcomeOf(WorldRun world, StepResult result, string site)
+    {
+        if (result.Skipped is not null)
+        {
+            return "skipped";
+        }
+
+        switch (result.Outcome)
+        {
+            case null:
+                return "no outcome";
+            case DeliveryReport pull:
+                return $"pull {pull.Result}: " + Delivered(pull.Delivered) + (pull.FromBuffer.Count > 0 ? "; from the buffer " + Delivered(pull.FromBuffer) : string.Empty);
+            case RestoreReport restore:
+                return $"restore {restore.Step}" + (restore.Refusal is { } refusal ? ", refused " + Text(refusal) : string.Empty);
+            case JobReport job:
+                return $"job {job.Job}: {job.PurgesIssued.Count} purged, {job.ChangesPruned.Count} pruned, {job.GenerationsCollected.Count} collected, "
+                    + $"{job.VectorsRemoved.Count} vectors removed, {job.QueuedForLocalEmbedding.Count} queued";
+        }
+
+        var type = result.Outcome.GetType();
+        if (!type.IsGenericType || type.GetGenericTypeDefinition() != typeof(WriteOutcome<>))
+        {
+            return type.Name;
+        }
+
+        var refused = (Refusal?)type.GetProperty(nameof(WriteOutcome<object>.Refusal))!.GetValue(result.Outcome);
+        var changes = (ValueList<ChangeRef>)type.GetProperty(nameof(WriteOutcome<object>.Changes))!.GetValue(result.Outcome)!;
+        var head = refused is null ? "committed" : "refused " + Text(refused);
+        if (changes.Count == 0)
+        {
+            return head + ", nothing logged";
+        }
+
+        var log = (await world.Observe.Log(world.Site(site)!)).Changes.ToDictionary(c => c.Envelope.Id, c => c.Envelope);
+        return head + ": " + string.Join(", ", changes.Select(c => log.TryGetValue(c.Id, out var envelope) ? Describe(envelope) : "a change not in the log"));
+    }
+
+    /// <summary>The envelopes a write's outcome lists, in its order; none for anything else.</summary>
+    private static async Task<List<ChangeEnvelope>> Logged(WorldRun world, StepResult result, string site)
+    {
+        var type = result.Outcome?.GetType();
+        if (type is null || !type.IsGenericType || type.GetGenericTypeDefinition() != typeof(WriteOutcome<>))
+        {
+            return [];
+        }
+
+        var changes = (ValueList<ChangeRef>)type.GetProperty(nameof(WriteOutcome<object>.Changes))!.GetValue(result.Outcome)!;
+        var log = (await world.Observe.Log(world.Site(site)!)).Changes.ToDictionary(c => c.Envelope.Id, c => c.Envelope);
+        return [.. changes.Where(c => log.ContainsKey(c.Id)).Select(c => log[c.Id])];
+    }
+
+    private static object? Property(object? value, string name) => value?.GetType().GetProperty(name)?.GetValue(value);
+
+    private static string Delivered(IEnumerable<DeliveredChange> changes) =>
+        string.Join(", ", changes.Select(c => c.Buffered is { } reason ? $"{c.Type} buffered {reason}" : $"{c.Type} {c.Disposition?.ToString() ?? "-"}"));
+
+    private static string Text(Refusal refusal) => refusal.ReadOnlyReason is { } reason ? $"{refusal.Kind}/{reason}" : refusal.Kind.ToString();
+
+    private static string Describe(ChangeEnvelope envelope)
+    {
+        // A purge's payload names its reason (an expunge's is "Expunge", as is the expunge's audit action), so a purge is
+        // described by what it purges.
+        var action = envelope.Operation != OperationKind.Purge && envelope.Payload is { } payload
+            ? AuditActionNames.FirstOrDefault(a => payload.Contains('"' + a + '"', StringComparison.Ordinal))
+            : null;
+        var what = action ?? $"{envelope.EntityType} {envelope.Operation}";
+        return envelope.Dependencies.Count == 0 ? what : $"{what} listing {envelope.Dependencies.Count}";
+    }
+}

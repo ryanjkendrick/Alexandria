@@ -52,8 +52,12 @@ jobs:
         run: dotnet build --no-restore -warnaserror
       - name: Check formatting
         run: dotnet format --verify-no-changes --no-restore
+      # One test project at a time (-m:1). Started together, the fuzzer's suite and the replication
+      # tests leave a small runner's other test processes without a processor: on the Windows runner
+      # one of them did not answer the test host within its 60 seconds, and the job failed with no
+      # test failing. Each project still runs its own tests in parallel.
       - name: Test
-        run: dotnet test --no-build --logger trx
+        run: dotnet test --no-build --logger trx -m:1
       # A test that is skipped by anything but the pending list would count as covering its case
       # without running. The framework can skip in ways no static check sees, so the results are
       # read: any skip whose reason is not the pending list's fails the job.
@@ -165,7 +169,7 @@ jobs:
   windows:
     name: Build and test (Windows)
     runs-on: windows-2025
-    timeout-minutes: 30
+    timeout-minutes: 45
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -179,8 +183,12 @@ jobs:
         run: dotnet build --no-restore -warnaserror
       - name: Check formatting
         run: dotnet format --verify-no-changes --no-restore
+      # One test project at a time (-m:1). Started together, the fuzzer's suite and the replication
+      # tests leave a small runner's other test processes without a processor: on the Windows runner
+      # one of them did not answer the test host within its 60 seconds, and the job failed with no
+      # test failing. Each project still runs its own tests in parallel.
       - name: Test
-        run: dotnet test --no-build --logger trx
+        run: dotnet test --no-build --logger trx -m:1
       # A test that is skipped by anything but the pending list would count as covering its case
       # without running. The framework can skip in ways no static check sees, so the results are
       # read: any skip whose reason is not the pending list's fails the job.

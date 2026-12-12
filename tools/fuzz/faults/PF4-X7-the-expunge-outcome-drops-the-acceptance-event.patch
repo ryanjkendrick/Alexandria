@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Writes.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Writes.cs
+@@ -179,7 +179,7 @@
+                 }
+ 
+                 purged.Add(issued.Purged);
+-                changes.AddRange(step.Changes);
++                changes.AddRange(step.Changes.Where(c => c.Operation == OperationKind.Purge)); // Review fault PF4: the acceptance's event left out of the outcome.
+                 done = issued.TargetDone;
+             }
+         }

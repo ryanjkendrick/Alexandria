@@ -18,6 +18,7 @@
     <Project Path="tests/Alexandria.Assistant.Tests/Alexandria.Assistant.Tests.csproj" />
     <Project Path="tests/Alexandria.Core.Tests/Alexandria.Core.Tests.csproj" />
     <Project Path="tests/Alexandria.Documents.Tests/Alexandria.Documents.Tests.csproj" />
+    <Project Path="tests/Alexandria.Fuzzing/Alexandria.Fuzzing.csproj" />
     <Project Path="tests/Alexandria.Inference.Tests/Alexandria.Inference.Tests.csproj" />
     <Project Path="tests/Alexandria.Infrastructure.Tests/Alexandria.Infrastructure.Tests.csproj" />
     <Project Path="tests/Alexandria.Jobs.Tests/Alexandria.Jobs.Tests.csproj" />

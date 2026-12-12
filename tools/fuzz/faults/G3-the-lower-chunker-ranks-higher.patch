@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Core/Projections/DerivedSelection.cs b/src/Alexandria.Core/Projections/DerivedSelection.cs
+--- a/src/Alexandria.Core/Projections/DerivedSelection.cs
++++ b/src/Alexandria.Core/Projections/DerivedSelection.cs
+@@ -42,7 +42,7 @@ public static class LexicalSelection
+             return byExtractor;
+         }
+ 
+-        var byChunker = a.ChunkerVersion.CompareTo(b.ChunkerVersion);
++        var byChunker = b.ChunkerVersion.CompareTo(a.ChunkerVersion);
+         return byChunker != 0 ? byChunker : a.ConfigId.CompareTo(b.ConfigId);
+     }
+ 

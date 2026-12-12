@@ -1,0 +1,29 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Writes.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Writes.cs
+@@ -265,9 +265,10 @@
+ 
+         var purged = new List<EntityRef>();
+         var changes = new List<ChangeEnvelope>();
++        var named = await _store.Read(async reader => (await reader.ConversationsOwnedBy(request.Principal, cancellationToken)).Select(c => c.Entity).ToHashSet(), cancellationToken);
+         while (true)
+         {
+-            var step = await Run(new ConversationRequestWrite(_environment, CurrentRunTime, _build, actor.Id, request, reason, [.. purged], auditOnly: false), cancellationToken);
++            var step = await Run(new ConversationRequestWrite(_environment, CurrentRunTime, _build, actor.Id, request, reason, [.. purged], auditOnly: false) { Named = named }, cancellationToken);
+             if (step.Refusal is { } stopped)
+             {
+                 return await StoppedPartWay(
+--- a/src/Alexandria.Replication/Sites/Writes.Conversations.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Conversations.cs
+@@ -243,9 +243,12 @@
+ {
+     private EntityRef? _next;
+ 
++    public IReadOnlySet<EntityRef>? Named { get; init; }
++
+     protected override async Task<WriteRefusal?> Validate(ISiteReader reader, CancellationToken cancellationToken)
+     {
+         _next = auditOnly ? null : await ConversationRequests.NextHeld(reader, request, cancellationToken);
++        _next = _next is { } next && Named is { } named && !named.Contains(next) ? null : _next;
+         return null;
+     }
+ 

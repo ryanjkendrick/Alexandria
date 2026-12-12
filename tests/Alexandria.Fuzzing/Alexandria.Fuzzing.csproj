@@ -1,0 +1,23 @@
+<Project Sdk="Microsoft.NET.Sdk">
+
+  <!-- The oracle and the fuzzer of P0-17 (docs/implementation/fuzzer.md): random histories written
+       through the simulation contract, run against the product and the reference model. A project of
+       its own so that its fixed seeds run beside the specification suite, not inside it. -->
+
+  <ItemGroup>
+    <PackageReference Include="Microsoft.NET.Test.Sdk" />
+    <PackageReference Include="xunit.v3.mtp-off" />
+    <PackageReference Include="xunit.runner.visualstudio" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <Using Include="Xunit" />
+    <Using Include="Alexandria.Core" />
+  </ItemGroup>
+
+  <ItemGroup>
+    <ProjectReference Include="..\..\src\Alexandria.Core\Alexandria.Core.csproj" />
+    <ProjectReference Include="..\..\tests\Alexandria.Simulation\Alexandria.Simulation.csproj" />
+  </ItemGroup>
+
+</Project>

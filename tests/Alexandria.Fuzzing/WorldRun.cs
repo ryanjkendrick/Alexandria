@@ -1,0 +1,867 @@
+using System.Globalization;
+using Alexandria.Simulation;
+using Alexandria.Simulation.Engine;
+using Alexandria.Simulation.Hosting;
+using Alexandria.Simulation.Product;
+using Alexandria.Simulation.Reference;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>Which implementation a world runs.</summary>
+public enum Implementation
+{
+    Product,
+    Model,
+}
+
+/// <summary>What became of one step in one world: the contract's outcome, or why it was not performed.</summary>
+public sealed record StepResult(object? Outcome, string? Skipped = null)
+{
+    /// <summary>The single action the step performed, when it performed one.</summary>
+    public SimulationAction? Action { get; init; }
+
+    /// <summary>An exception from the contract: the harness, or one of the implementations, broke.</summary>
+    public Exception? Error { get; init; }
+
+    public static StepResult Skip(string why) => new(null, why);
+}
+
+/// <summary>
+/// One world running one history: the simulation and the symbol tables that turn the history's
+/// symbols into this world's identifiers. Every step is turned into contract actions here; nothing
+/// here decides anything a rule decides.
+/// </summary>
+public sealed class WorldRun : IAsyncDisposable
+{
+    /// <summary>The dependency a forgery of lost history names: an entity that never arrives anywhere.</summary>
+    public static readonly EntityRef NeverArrives = new(EntityKind.Page, new EntityId(Guid.Parse("0000f022-0000-4000-8000-00000000d10a")));
+
+    private readonly Dictionary<string, EntityRef> _entities = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, ChangeRef> _changes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, BackupRef> _backups = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, SeedRef> _seeds = new(StringComparer.Ordinal);
+    private readonly Dictionary<int, IReadOnlyList<ChangeRef>> _written = [];
+
+    private WorldRun(Implementation implementation, ISimulation simulation)
+    {
+        Implementation = implementation;
+        Sim = simulation;
+    }
+
+    public Implementation Implementation { get; }
+
+    public ISimulation Sim { get; }
+
+    public ISimulationObserver Observe => Sim.Observe;
+
+    public IReadOnlyDictionary<string, EntityRef> Entities => _entities;
+
+    /// <summary>
+    /// The highest removal version any instance has run for each kind in this world (D-9). A purge an
+    /// instance issued under a higher version waits as unknown at every instance that runs a lower one,
+    /// so the build a convergence point puts every instance on implements these.
+    /// </summary>
+    public Dictionary<EntityKind, RemovalVersion> HighestRemovalVersions { get; } = [];
+
+    /// <summary>The build of a world at rest: the current one, with the highest removal versions run in it.</summary>
+    public SiteBuild RestBuild => HighestRemovalVersions.Count == 0
+        ? SiteBuild.Current
+        : SiteBuild.Current with { RemovalVersions = new ValueMap<EntityKind, RemovalVersion>(HighestRemovalVersions) };
+
+    public static ISimulationFactory FactoryFor(Implementation implementation) => implementation switch
+    {
+        Implementation.Product => new SimulationEngine(new ProductSite(), new SqliteMemoryDatabaseProvider()),
+        _ => new SimulationEngine(new ReferenceProduct(), new ReferenceDatabaseProvider()),
+    };
+
+    public static WorldSpec SpecFor(History history)
+    {
+        var low = new SiteId(Guid.Parse("00000000-0000-0000-0000-000000000001"));
+        var high = new SiteId(Guid.Parse("ffffffff-0000-0000-0000-000000000001"));
+        var a = new SiteSpec("A") { Id = history.LowerSiteIsA ? low : high };
+        var b = new SiteSpec("B") { Id = history.LowerSiteIsA ? high : low };
+        return new WorldSpec(new ValueList<SiteSpec>([a, b]))
+        {
+            Seed = history.Seed,
+            RegisterPeers = !history.Unregistered,
+            OrderedIdentifiers = true,
+            OrderedIncarnationsFall = IncarnationsFall(history.Seed),
+            OrderedIdentifiersFall = IdentifiersFall(history)
+        };
+    }
+
+    /// <summary>
+    /// Ruling F5: whether a history's incarnations sort falling as they are adopted, drawn from its seed, the same in
+    /// both worlds, so that over the seeds both orders are run.
+    /// </summary>
+    public static bool IncarnationsFall(ulong seed) => (new SeededRandom(SeededRandom.Derive(seed, "incarnation order")).NextUInt64() & 1) == 1;
+
+    /// <summary>
+    /// Ruling V1 of the second review: whether a history's identifiers of one millisecond sort falling as they are
+    /// minted, drawn from its seed apart from <see cref="IncarnationsFall"/>, the same in both worlds, so that over the
+    /// seeds both orders are run. The generator's draws do not read it.
+    /// </summary>
+    public static bool IdentifiersFall(ulong seed) => (new SeededRandom(SeededRandom.Derive(seed, "identifier order")).NextUInt64() & 1) == 1;
+
+    /// <summary>A hand-built history may name its identifier order; otherwise it is drawn from the seed.</summary>
+    public static bool IdentifiersFall(History history) => history.IdentifiersFall ?? IdentifiersFall(history.Seed);
+
+    public static async Task<WorldRun> Create(Implementation implementation, History history, Func<Implementation, ISimulation, ISimulation>? plant = null)
+    {
+        var simulation = await FactoryFor(implementation).CreateAsync(SpecFor(history));
+        return new(implementation, plant is null ? simulation : plant(implementation, simulation));
+    }
+
+    public ValueTask DisposeAsync() => Sim.DisposeAsync();
+
+    // ---- Resolution -----------------------------------------------------------------------------
+
+    /// <summary>"A" is the newest instance of site A; "A#2" that instance.</summary>
+    public SiteRef? Site(string? name)
+    {
+        if (name is null)
+        {
+            return null;
+        }
+
+        var sites = Sim.Sites;
+        var hash = name.IndexOf('#', StringComparison.Ordinal);
+        if (hash >= 0)
+        {
+            var wanted = new SiteRef(name[..hash], int.Parse(name[(hash + 1)..], CultureInfo.InvariantCulture));
+            return sites.Contains(wanted) ? wanted : null;
+        }
+
+        return sites.Where(s => s.Name == name).OrderBy(s => s.Instance).LastOrDefault();
+    }
+
+    public EntityRef? Entity(string? symbol) => symbol is not null && _entities.TryGetValue(symbol, out var e) ? e : null;
+
+    public ChangeRef? Change(string symbol) => _changes.TryGetValue(symbol, out var c) ? c : null;
+
+    public IReadOnlyList<ChangeRef>? Written(int step) => _written.GetValueOrDefault(step);
+
+    public async Task<bool> IsRunning(SiteRef site) => (await Observe.Replication(site)).Mode != SiteMode.Stopped;
+
+    /// <summary>
+    /// Ruling F7: how many times a convergence point replayed the newest instance of a site from an older instance
+    /// of the other site, because the other site's newest was not in reach; the oracle counts and clears it after
+    /// each convergence point.
+    /// </summary>
+    public int OlderPeerReplays { get; set; }
+
+    /// <summary>
+    /// Ruling F-10: how many times a convergence point seeded a site from an instance of the other site other than its
+    /// newest, because the newest did not answer or was fenced as retired; the oracle counts and clears it after each
+    /// convergence point.
+    /// </summary>
+    public int SeedsFromOtherThanNewest { get; set; }
+
+    /// <summary>
+    /// Ruling F-13: how many times a convergence point's first put-right pass set the wall clock of an instance in
+    /// maintenance; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int PutRightsInMaintenance { get; set; }
+
+    /// <summary>
+    /// Ruling F-14: how many times a convergence point pulled explicitly at a site fenced as deregistered whose row for its
+    /// peer is held but not enabled; the oracle counts and clears it after each convergence point.
+    /// </summary>
+    public int FencedPullsWithPeerNotEnabled { get; set; }
+
+    // ---- Steps ------------------------------------------------------------------------------------
+
+    /// <summary>Performs one step (a race or a convergence is the oracle's) and records its symbols.</summary>
+    public async Task<StepResult> Execute(Step step)
+    {
+        var action = await Build(step);
+        if (action.Skipped is not null)
+        {
+            return StepResult.Skip(action.Skipped);
+        }
+
+        object? outcome;
+        try
+        {
+            outcome = await Perform(action.Action!);
+        }
+        catch (Exception e) when (e is not OutOfMemoryException)
+        {
+            return new StepResult(null) { Action = action.Action, Error = e };
+        }
+
+        Record(step, outcome);
+        if (action.Action is SetBuild { Build: var build })
+        {
+            foreach (var (kind, version) in build.RemovalVersions)
+            {
+                if (!HighestRemovalVersions.TryGetValue(kind, out var held) || version > held)
+                {
+                    HighestRemovalVersions[kind] = version;
+                }
+            }
+        }
+
+        return new StepResult(outcome) { Action = action.Action };
+    }
+
+    /// <summary>Performs a contract action whatever its result type.</summary>
+    public async Task<object?> Perform(SimulationAction action)
+    {
+        var resultType = ResultType(action.GetType());
+        var method = typeof(WorldRun).GetMethod(nameof(Act), System.Reflection.BindingFlags.NonPublic | System.Reflection.BindingFlags.Instance)!
+            .MakeGenericMethod(resultType);
+        var task = (Task<object?>)method.Invoke(this, [action])!;
+        var result = await task;
+        // Round fifteen (the shape enable-not-adopted): a command refused outright (invalid, or not adopted) changes
+        // nothing, so it leaves what is known of the instance's adoption as it was.
+        if (result is RestoreReport report && report.Refusal is not { Kind: RefusalKind.Invalid or RefusalKind.NotAdopted })
+        {
+            // Whether the instance has adopted an incarnation: ExportSeed is defined only then (decision 49).
+            _adopted[report.Instance] = report.Incarnation is not null;
+
+            // Decision 61 (T-5, l62): an adoption the logical counter cannot stamp is refused, and attempted
+            // again at each completion; it can succeed only once the instance's clock has moved.
+            if (report.Incarnation is null && report.Refusal is { ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted })
+            {
+                _counterRefusedAt[report.Instance] = (await Observe.Replication(report.Instance)).Clocks.WallClock;
+            }
+            else
+            {
+                _counterRefusedAt.Remove(report.Instance);
+            }
+
+            if (action is RestoreBackup restore)
+            {
+                _isolated[report.Instance] = !restore.Rejoin;
+            }
+            else if (action is SeedSite seed)
+            {
+                _seededFrom[report.Instance] = seed.Seed.Exporter;
+            }
+        }
+
+        // Round eighteen, part nine (seed 1213): the changes a forged second write delivered, whose held form is each
+        // adapter's (the product's forges a payload of its own, the model's the original's body with other content).
+        if (action is DeliverForged { Forgery: Forgery.SecondWrite } && result is DeliveryReport forgedReport)
+        {
+            foreach (var delivered in forgedReport.Delivered)
+            {
+                _forgedSecondWrites.Add(delivered.Change.Id);
+            }
+        }
+
+        // Round fifteen (seed 91, M4, T-5): an acceptance of the skew whose audit event the logical counter cannot
+        // stamp is refused read-only, and what waits for skew waits on until the instance's clock has moved.
+        if (action is AcceptSkew accept && result is WriteOutcome<Done> accepted)
+        {
+            if (accepted.Refusal is { ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted })
+            {
+                _skewRefusedForCounterAt[accept.Site] = (await Observe.Replication(accept.Site)).Clocks.WallClock;
+            }
+            else if (accepted.IsCommitted)
+            {
+                _skewRefusedForCounterAt.Remove(accept.Site);
+            }
+        }
+
+        return result;
+    }
+
+    private readonly Dictionary<SiteRef, DateTimeOffset> _skewRefusedForCounterAt = [];
+
+    private readonly HashSet<ChangeId> _forgedSecondWrites = [];
+
+    /// <summary>Whether a change was delivered by a forged second write (<see cref="Forgery.SecondWrite"/>) in this world.</summary>
+    public bool IsForgedSecondWrite(ChangeId change) => _forgedSecondWrites.Contains(change);
+
+    /// <summary>
+    /// The wall clock at which this instance last had an acceptance of the skew refused because the logical counter
+    /// could not stamp its audit event (T-5, round fourteen's M4), while no later acceptance there has committed.
+    /// </summary>
+    public DateTimeOffset? SkewRefusedForCounterAt(SiteRef site) => _skewRefusedForCounterAt.TryGetValue(site, out var at) ? at : null;
+
+    private readonly Dictionary<SiteRef, bool> _adopted = [];
+    private readonly Dictionary<SiteRef, bool> _isolated = [];
+    private readonly Dictionary<SiteRef, SiteRef> _seededFrom = [];
+    private readonly Dictionary<SiteRef, DateTimeOffset> _counterRefusedAt = [];
+
+    /// <summary>
+    /// The wall clock at which this instance's adoption was last refused because the logical counter could
+    /// not stamp (decision 61, T-5), while no later completion has adopted; null otherwise.
+    /// </summary>
+    public DateTimeOffset? AdoptionRefusedForCounterAt(SiteRef site) => _counterRefusedAt.TryGetValue(site, out var at) ? at : null;
+
+    /// <summary>The instance whose seed rebuilt this one, if a seed did.</summary>
+    public SiteRef? SeededFrom(SiteRef site) => _seededFrom.TryGetValue(site, out var exporter) ? exporter : null;
+
+    /// <summary>Whether an instance has adopted an incarnation; one the world built has.</summary>
+    public bool HasAdopted(SiteRef site) => _adopted.GetValueOrDefault(site, true);
+
+    /// <summary>Whether an instance was made by a restore or seed that was not rejoining (isolated).</summary>
+    public bool IsIsolatedRestore(SiteRef site) => _isolated.GetValueOrDefault(site);
+
+    private readonly HashSet<SiteRef> _enableLeftIsolated = [];
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1085): whether the last convergence point's latest enable of this instance left it
+    /// opened isolated with no refusal, that is its call to the peer was not answered.
+    /// </summary>
+    public bool ConvergenceEnableLeftIsolated(SiteRef site) => _enableLeftIsolated.Contains(site);
+
+    /// <summary>Notes what a convergence point's enable of an instance left (<see cref="ConvergenceEnableLeftIsolated"/>).</summary>
+    public void NoteConvergenceEnable(SiteRef site, bool leftIsolated)
+    {
+        if (leftIsolated)
+        {
+            _enableLeftIsolated.Add(site);
+        }
+        else
+        {
+            _enableLeftIsolated.Remove(site);
+        }
+    }
+
+    private readonly HashSet<SiteRef> _skewRefusedNotAdopted = [];
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-1, seed 1300): whether the last convergence point's latest acceptance of the skew
+    /// at this instance was refused as not adopted (I-9), as the world answered it.
+    /// </summary>
+    public bool ConvergenceSkewRefusedNotAdopted(SiteRef site) => _skewRefusedNotAdopted.Contains(site);
+
+    /// <summary>Notes what a convergence point's acceptance of the skew at an instance answered (<see cref="ConvergenceSkewRefusedNotAdopted"/>).</summary>
+    public void NoteConvergenceSkew(SiteRef site, object? outcome)
+    {
+        if (outcome is WriteOutcome<Done> { Refusal.Kind: RefusalKind.NotAdopted })
+        {
+            _skewRefusedNotAdopted.Add(site);
+        }
+        else
+        {
+            _skewRefusedNotAdopted.Remove(site);
+        }
+    }
+
+    /// <summary>Forgets the enables and acceptances of the convergence point before, as a new one begins.</summary>
+    public void ClearConvergenceEnables()
+    {
+        _enableLeftIsolated.Clear();
+        _skewRefusedNotAdopted.Clear();
+    }
+
+    /// <summary>
+    /// Exclusion F63 (decision 49): a restore that would leave two sites restored at once, one isolated and
+    /// one rejoining, each waiting for the other (the backup document's known limit, for the restore tool of
+    /// phase 1A). True when the other site's newest instance is still restoring (in maintenance or opened
+    /// isolated) and one of the two restores is isolated.
+    /// </summary>
+    private async Task<bool> WouldWaitOnEachOther(SiteRef site, bool isolated)
+    {
+        if (Site(site.Name == "A" ? "B" : "A") is not { } other)
+        {
+            return false;
+        }
+
+        var mode = (await Observe.Replication(other)).Mode;
+        if (mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated))
+        {
+            return false;
+        }
+
+        return isolated || mode == SiteMode.OpenIsolated || _isolated.GetValueOrDefault(other);
+    }
+
+    /// <summary>
+    /// Exclusion F73, with F63 (decision 50): a rejoining restore whose only peer is itself waiting to be
+    /// seeded or restored, that is the other site's newest instance has adopted no incarnation or was
+    /// refused by the pruned-history check. It takes part in no exchange, so the replay would wait for good.
+    /// </summary>
+    private async Task<bool> PeerWaitsToBeSeeded(SiteRef site)
+    {
+        if (Site(site.Name == "A" ? "B" : "A") is not { } other || !await IsRunning(other))
+        {
+            return false;
+        }
+
+        return !HasAdopted(other) || (await Observe.Replication(other)).RestoreStep == RestoreStep.PrunedHistory;
+    }
+
+    private async Task<object?> Act<T>(SimulationAction<T> action) => await Sim.Act(action);
+
+    public static Type ResultType(Type actionType)
+    {
+        for (var t = actionType; t is not null; t = t.BaseType)
+        {
+            if (t.IsGenericType && t.GetGenericTypeDefinition() == typeof(SimulationAction<>))
+            {
+                return t.GetGenericArguments()[0];
+            }
+        }
+
+        throw new ArgumentException($"{actionType.Name} is not an action with a result.");
+    }
+
+    /// <summary>Records the symbols a step produced from its outcome.</summary>
+    public void Record(Step step, object? outcome)
+    {
+        switch (outcome)
+        {
+            case WriteOutcome<EntityRef> w:
+                RecordChanges(step.Id, w.Changes);
+                if (w.IsCommitted && SymbolOf(step) is { } sym)
+                {
+                    _entities[sym] = w.Value;
+                }
+
+                break;
+            case WriteOutcome<PageCreated> w:
+                RecordChanges(step.Id, w.Changes);
+                if (w.IsCommitted && step is CreatePageStep page)
+                {
+                    _entities[page.Sym] = w.Value.Page;
+                    _entities[page.RevisionSym] = w.Value.Revision;
+                }
+
+                break;
+            case WriteOutcome<DocumentCreated> w:
+                RecordChanges(step.Id, w.Changes);
+                if (w.IsCommitted && step is CreateDocumentStep document)
+                {
+                    _entities[document.Sym] = w.Value.Document;
+                    _entities[document.VersionSym] = w.Value.Version;
+                }
+
+                break;
+            case WriteOutcome<GenerationPublished> w:
+                RecordChanges(step.Id, w.Changes);
+                if (w.IsCommitted && step is PublishGenerationStep generation)
+                {
+                    _entities[generation.Sym] = w.Value.Generation;
+                }
+
+                break;
+            case BackupRef backup when step is TakeBackupStep take:
+                _backups[take.Sym] = backup;
+                break;
+            case SeedRef seed when step is ExportSeedStep export:
+                _seeds[export.Sym] = seed;
+                break;
+            default:
+                if (outcome?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>))
+                {
+                    RecordChanges(step.Id, (ValueList<ChangeRef>)type.GetProperty(nameof(WriteOutcome<Done>.Changes))!.GetValue(outcome)!);
+                }
+
+                break;
+        }
+    }
+
+    private void RecordChanges(int step, ValueList<ChangeRef> changes)
+    {
+        _written[step] = changes;
+        for (var i = 0; i < changes.Count; i++)
+        {
+            _changes[string.Create(CultureInfo.InvariantCulture, $"c{step}.{i}")] = changes[i];
+        }
+    }
+
+    private static string? SymbolOf(Step step) => step switch
+    {
+        CreateProjectStep s => s.Sym,
+        AddRevisionStep s => s.Sym,
+        AddAttachmentStep s => s.Sym,
+        CreateLabelStep s => s.Sym,
+        CreatePrincipalStep s => s.Sym,
+        SetMemberStep s => s.Sym,
+        CreateModelProfileStep s => s.Sym,
+        WriteAuditEventStep s => s.Sym,
+        CreateChunkingConfigurationStep s => s.Sym,
+        CreateEmbeddingSpaceStep s => s.Sym,
+        CreateConversationStep s => s.Sym,
+        AddMessageStep s => s.Sym,
+        _ => null,
+    };
+
+    private sealed record Built(SimulationAction? Action, string? Skipped)
+    {
+        public static Built Of(SimulationAction action) => new(action, null);
+
+        public static Built Skip(string why) => new(null, why);
+    }
+
+    /// <summary>The contract action a step stands for in this world, or why it cannot be built here.</summary>
+    public async Task<(SimulationAction? Action, string? Skipped)> BuildAction(Step step)
+    {
+        var built = await Build(step);
+        return (built.Action, built.Skipped);
+    }
+
+    private async Task<Built> Build(Step step)
+    {
+        var admin = Sim.Administrator;
+        string? missing = null;
+
+        SiteRef At(string name)
+        {
+            var site = Site(name);
+            if (site is null)
+            {
+                missing ??= "no instance " + name;
+                return new SiteRef(name);
+            }
+
+            return site;
+        }
+
+        EntityRef E(string symbol)
+        {
+            if (Entity(symbol) is { } e)
+            {
+                return e;
+            }
+
+            missing ??= "unresolved " + symbol;
+            return default;
+        }
+
+        EntityRef? Opt(string? symbol) => symbol is null ? null : E(symbol);
+
+        EntityRef ActorOr(string? symbol) => symbol is null ? admin : E(symbol);
+
+        SimulationAction? action = step switch
+        {
+            CreateProjectStep s => new CreateProject(At(s.Site), admin, s.Key, "Project " + s.Key),
+            UpdateProjectStep s => new UpdateProject(At(s.Site), admin, E(s.Project))
+            {
+                RequestedKey = s.Key is null ? Edit<string>.Unchanged : s.Key,
+                Name = s.Name is null ? Edit<string>.Unchanged : s.Name,
+                Visibility = s.Visibility is { } v ? v : Edit<ProjectVisibility>.Unchanged,
+                IsArchived = s.Archived is { } a ? a : Edit<bool>.Unchanged,
+            },
+            CreatePageStep s => new CreatePage(At(s.Site), admin, E(s.Project), "Page " + s.Sym, s.Text) { RequestedParent = Opt(s.Parent) },
+            UpdatePageStep s => new UpdatePage(At(s.Site), admin, E(s.Page))
+            {
+                Title = s.Title is null ? Edit<string>.Unchanged : s.Title,
+                Position = s.Position is null ? Edit<string>.Unchanged : s.Position,
+                RequestedParent = s.Parent is null ? Edit<EntityRef?>.Unchanged : Edit<EntityRef?>.To(s.Parent.Length == 0 ? null : E(s.Parent)),
+            },
+            CreateDocumentStep s => new CreateDocument(At(s.Site), admin, E(s.Project), "Document " + s.Sym, s.Sym + ".txt", s.Content),
+            UpdateDocumentStep s => new UpdateDocument(At(s.Site), admin, E(s.Document))
+            {
+                Title = s.Title is null ? Edit<string>.Unchanged : s.Title,
+                FolderPath = s.Folder is null ? Edit<string>.Unchanged : s.Folder,
+            },
+            MoveStep s => new Move(At(s.Site), admin, E(s.Target), E(s.Project)) { RequestedParent = Opt(s.Parent), WithDescendants = s.WithDescendants },
+            AddRevisionStep s => new AddRevision(At(s.Site), admin, E(s.Target), E(s.Parent), s.Content)
+            {
+                MergedFrom = new ValueList<EntityRef>(s.MergedFrom.Select(E)),
+                ThroughEditor = s.ThroughEditor,
+                FileName = Entity(s.Target)?.Kind == EntityKind.Document ? s.Sym + ".txt" : null,
+            },
+            AddAttachmentStep s => new AddAttachment(At(s.Site), admin, E(s.Page), s.Sym + ".bin", s.Content),
+            DeleteStep s => new Delete(At(s.Site), admin, E(s.Target)),
+            RestoreEntityStep s => new Restore(At(s.Site), admin, E(s.Target)),
+            CreateLabelStep s => new CreateLabel(At(s.Site), admin, s.Name),
+            CreatePrincipalStep s => new CreatePrincipal(At(s.Site), admin, s.Kind switch
+            {
+                "LocalUser" => new PrincipalSpec.LocalUser(s.Name),
+                "LocalGroup" => new PrincipalSpec.LocalGroup(s.Name),
+                "DirectoryGroup" => new PrincipalSpec.DirectoryGroup("idp", "realm", s.ExternalId ?? s.Name, s.Name),
+                _ => new PrincipalSpec.DirectoryUser("idp", "realm", s.ExternalId ?? s.Name, s.Name),
+            }),
+            UpdatePrincipalStep s => new UpdatePrincipal(At(s.Site), admin, E(s.Principal))
+            {
+                DisplayName = s.DisplayName is null ? Edit<string>.Unchanged : s.DisplayName,
+                IsDisabled = s.Disabled is { } d ? d : Edit<bool>.Unchanged,
+            },
+            SetCredentialStep s => new SetCredential(At(s.Site), admin, E(s.Principal))
+            {
+                Password = s.Password is null ? Edit<string>.Unchanged : s.Password,
+                IsEnabled = s.Enabled is { } en ? en : Edit<bool>.Unchanged,
+                IsBreakGlass = s.BreakGlass is { } bg ? bg : Edit<bool>.Unchanged,
+                MustChangePassword = s.MustChange is { } mc ? mc : Edit<bool>.Unchanged,
+            },
+            SetMemberStep s => new SetMember(At(s.Site), admin, s.Relation switch
+            {
+                "ProjectMembership" => new Relation.ProjectMembership(E(s.Subject), E(s.Object!), s.Role ?? ProjectRole.None),
+                "LocalGroupMembership" => new Relation.LocalGroupMembership(E(s.Subject), E(s.Object!), s.Flag),
+                "LabelAssignment" => new Relation.LabelAssignment(E(s.Subject), E(s.Object!), s.Flag),
+                "RoleAssignment" => new Relation.RoleAssignment(E(s.Subject), s.SystemRole ?? SystemRole.ProjectCreator, s.Flag),
+                "ProjectModelPolicyEntry" => new Relation.ProjectModelPolicyEntry(E(s.Subject), E(s.Object!), s.Flag),
+                _ => new Relation.ModelProfileAccessEntry(E(s.Subject), E(s.Object!), s.Flag),
+            }),
+            CreateModelProfileStep s => new CreateModelProfile(At(s.Site), admin, new ModelProfileSpec(s.Name, s.Role, s.Backend, s.Identity) { EmbeddingSpace = Opt(s.Space) }),
+            UpdateModelProfileStep s => new UpdateModelProfile(At(s.Site), admin, E(s.Profile))
+            {
+                IsRetired = s.Retired is { } r ? r : Edit<bool>.Unchanged,
+                IdentityVerified = s.Verified is { } ver ? ver : Edit<bool>.Unchanged,
+            },
+            SetProjectPolicyStep s => new SetPolicy(At(s.Site), admin, new Policy.ProjectModelPolicy(E(s.Project))
+            {
+                IsRestricted = s.Restricted is { } r ? r : Edit<bool>.Unchanged,
+                DefaultProfile = s.DefaultProfile is null ? Edit<EntityRef?>.Unchanged : Edit<EntityRef?>.To(s.DefaultProfile.Length == 0 ? null : E(s.DefaultProfile)),
+            }),
+            SetProfileAccessStep s => new SetPolicy(At(s.Site), admin, new Policy.ModelProfileAccess(E(s.Profile), s.Restricted)),
+            WriteAuditEventStep s => new WriteAuditEvent(At(s.Site), admin, s.Class, s.Action) { Target = Opt(s.Target) },
+            CreateChunkingConfigurationStep s => new CreateChunkingConfiguration(At(s.Site), admin, new ChunkingSettings("cl100k", 200 + (100 * s.Variant), 400 + (100 * s.Variant), 20)),
+            CreateEmbeddingSpaceStep s => new CreateEmbeddingSpace(At(s.Site), admin, new EmbeddingSpaceSpec(s.Backend, s.Identity, "cosine", s.Dimensions)),
+            SetActiveConfigurationStep s => new SetGlobalSetting(At(s.Site), admin, SettingKeys.ActiveChunkingConfigurationId, E(s.Configuration).Id.ToString()),
+            SetEmbeddingRoleStep s => new SetEmbeddingRole(At(s.Site), admin, E(s.Space), E(s.Profile), s.Role),
+            PublishGenerationStep s => new PublishGeneration(At(s.Site), Sim.Jobs, E(s.Source), E(s.Root), s.Extractor, s.Chunker, E(s.Configuration), new ValueList<string>(s.Chunks)),
+            PublishEmbeddingsStep s => new PublishEmbeddings(At(s.Site), Sim.Jobs, E(s.Source), E(s.Root), E(s.Generation), E(s.Space))
+            {
+                EmbeddedOutputHash = s.OtherHash ? GenerationOutput.Of(["another text " + s.Id.ToString(CultureInfo.InvariantCulture)]) : null,
+                VectorSeed = s.VectorSeed,
+            },
+            CreateConversationStep s => new CreateConversation(At(s.Site), ActorOr(s.Owner), s.Kind),
+            AddMessageStep s => new AddMessage(At(s.Site), ActorOr(s.Actor), E(s.Conversation), s.Role, s.Content)
+            {
+                InReplyTo = Opt(s.InReplyTo),
+                PromptSources = new ValueList<PromptSource>(s.Sources.Select(x => x.Split('|')).Select(p => new PromptSource(E(p[0]), E(p[1])))),
+                Citations = new ValueList<CitationSpec>(s.Citations.Select(x => x.Split('|')).Select(p =>
+                    new CitationSpec(E(p[0]), E(p[1]), E(p[2]), int.Parse(p[3], CultureInfo.InvariantCulture), "quoted " + s.Sym))),
+            },
+            DeleteConversationStep s => new DeleteConversation(At(s.Site), ActorOr(s.Actor), E(s.Conversation)),
+            ExpungeStep s => new Expunge(At(s.Site), admin, new ExpungeTarget.Entities(new ValueList<EntityRef>(s.Targets.Select(E))), "reason " + s.Id.ToString(CultureInfo.InvariantCulture)),
+            ExpungeConversationsOfStep s => new Expunge(At(s.Site), admin, new ExpungeTarget.ConversationsOf(E(s.Principal))
+            {
+                Kind = s.Kind,
+                ActiveFrom = s.FromDay is { } from ? Sim.Spec.Start.AddDays(from) : null,
+                ActiveTo = s.ToDay is { } to ? Sim.Spec.Start.AddDays(to) : null,
+            }, "conversations " + s.Id.ToString(CultureInfo.InvariantCulture)),
+            DismissFlagStep s => await Dismiss(s, At(s.Site), E(s.Conversation)),
+            ConfigurePeerStep s => new ConfigurePeer(At(s.Site), admin, At(s.Peer), s.Action),
+            AcceptSkewStep s => new AcceptSkew(At(s.Site), admin, At(s.Origin)),
+            RunJobStep s => new RunJob(At(s.Site), s.Job),
+            SetBuildStep s => new SetBuild(At(s.Site), BuildOf(s.Build)),
+            ClockChangeStep s => new ChangeClock(s.Site is null ? null : At(s.Site), ClockOf(s)),
+            LinkStep s => new SetLink(At(s.A), At(s.B), s.Up),
+            PullStep s => PullOf(s, At(s.Puller), At(s.Responder), ref missing),
+            SettleStep s => new Settle { MaxRounds = s.MaxRounds },
+            ForgeStep s => Change(s.Change) is { } original
+                ? new DeliverForged(At(s.Receiver), original, s.Forgery switch
+                {
+                    "Reused" => new Forgery.ReusedCoordinates(),
+                    "Other" => new Forgery.OtherCoordinates(),
+                    "Second" => new Forgery.SecondWrite(),
+                    "MaximalCounter" => new Forgery.MaximalCounter(),
+                    _ => new Forgery.ExtraDependency(NeverArrives),
+                })
+                : null,
+            TakeBackupStep s => new TakeBackup(At(s.Site)),
+            RestoreBackupStep s => _backups.TryGetValue(s.Backup, out var backup)
+                ? new RestoreBackup(backup)
+                {
+                    Rejoin = s.Rejoin,
+                    StopBeforeReplay = s.Stop,
+                    ReplaceInstance = s.Replace,
+                    OpenDegradedIfUnreachable = s.Degraded,
+                    WallClockOffset = s.OffsetSeconds is { } o ? TimeSpan.FromSeconds(o) : null,
+                }
+                : null,
+            EnableReplicationStep s => new EnableReplication(At(s.Site)) { StopBeforeReplay = s.Stop },
+            CompleteRestoreStep s => new CompleteRestore(At(s.Site)),
+            ExportSeedStep s => new ExportSeed(At(s.Site)),
+            SeedSiteStep s => _seeds.TryGetValue(s.Seed, out var seed)
+                ? new SeedSite(seed, At(s.Rebuild)) { StopBeforeReplay = s.Stop, WallClockOffset = s.OffsetSeconds is { } o ? TimeSpan.FromSeconds(o) : null }
+                : null,
+            StopInstanceStep s => new StopInstance(At(s.Site)),
+            StartInstanceStep s => new StartInstance(At(s.Site)),
+            _ => throw new NotSupportedException($"The world does not perform {step.GetType().Name} itself."),
+        };
+
+        if (missing is not null)
+        {
+            return Built.Skip(missing);
+        }
+
+
+        if (action is null)
+        {
+            return Built.Skip("unresolved reference");
+        }
+
+        return await Guard(action) is { } why ? Built.Skip(why) : Built.Of(action);
+    }
+
+    /// <summary>
+    /// What the contract says a test must not ask (the harness would throw, which is no rule's
+    /// answer): a job or a build on a stopped instance, a pull between instances of one site, a
+    /// forgery of a change no instance holds, a seed rebuilding the site that exported it.
+    /// </summary>
+    private async Task<string?> Guard(SimulationAction action)
+    {
+        switch (action)
+        {
+            case RunJob run when !await IsRunning(run.Site):
+                return "stopped " + run.Site;
+            case SetBuild set when !await IsRunning(set.Site):
+                return "stopped " + set.Site;
+            case EnableReplication enable when !await IsRunning(enable.Site):
+                return "stopped " + enable.Site;
+            case CompleteRestore complete when !await IsRunning(complete.Site):
+                return "stopped " + complete.Site;
+            case ExportSeed export when !await IsRunning(export.Exporter):
+                return "stopped " + export.Exporter;
+            case ExportSeed export when !HasAdopted(export.Exporter) || (await Observe.Replication(export.Exporter)).RestoreStep == RestoreStep.PrunedHistory:
+                // Decision 49: exporting a seed is defined only for an instance that has adopted an incarnation.
+                return "not adopted " + export.Exporter;
+            case RestoreBackup restore when await WouldWaitOnEachOther(restore.Backup.Site, !restore.Rejoin):
+                return "excluded by F63: two restores would wait on each other";
+            case RestoreBackup { Rejoin: true } restore when await PeerWaitsToBeSeeded(restore.Backup.Site):
+                return "excluded by F73: a rejoining restore whose only peer waits to be seeded or restored";
+            case DeliverForged { Forgery: Forgery.SecondWrite } second when !await IsCreationOfHistory(second.Original):
+                // Decision 49: SecondWrite is defined only for a creation of a row of user history.
+                return "not a creation of user history";
+            case Pull pull when pull.Puller.Name == pull.Responder.Name:
+                return "one site";
+            case SetLink link when link.A.Name == link.B.Name:
+                return "one site";
+            case ConfigurePeer peer when peer.Peer.Name == peer.Site.Name:
+                return "one site";
+            case SeedSite seed when seed.Seed.Exporter.Name == seed.Rebuild.Name:
+                return "seed of itself";
+            case DeliverForged forged when !await AnyHolds(forged.Original):
+                return "no instance holds the original";
+            case DeliverForged forged when !(await Observe.Log(forged.Receiver)).Changes.Any(c => c.Envelope.Id == forged.Original.Id):
+                // A forgery of a change its receiver has not received yet creates the row there under
+                // the forged coordinates, and the genuine creation is then the fault: the two sites
+                // differ by design of the attack. The fuzzer forges only changes the receiver holds.
+                return "the receiver does not hold the original";
+            default:
+                return null;
+        }
+    }
+
+    /// <summary>The name of the site a backup was taken of, if the history took it.</summary>
+    public string? BackupSite(string sym) => _backups.TryGetValue(sym, out var backup) ? backup.Site.Name : null;
+
+    /// <summary>An instance refused by the pruned-history check, or loaded and not adopted (decision 51, finding 86).</summary>
+    public async Task<bool> HasNoIncarnation(SiteRef site) =>
+        await IsRunning(site) && (!HasAdopted(site) || (await Observe.Replication(site)).RestoreStep == RestoreStep.PrunedHistory);
+
+    private async Task<bool> IsCreationOfHistory(ChangeRef change)
+    {
+        foreach (var site in Sim.Sites)
+        {
+            if ((await Observe.Log(site)).Changes.FirstOrDefault(c => c.Envelope.Id == change.Id) is { } stored)
+            {
+                var type = stored.Envelope.Type;
+                return (type.Entity.IsRevisionKind && type.Operation == OperationKind.AddRevision)
+                    || (type.Operation == OperationKind.Create && (type.Entity == EntityKind.Message || type.Entity == EntityKind.AuditEvent));
+            }
+        }
+
+        return false;
+    }
+
+    private async Task<bool> AnyHolds(ChangeRef change)
+    {
+        foreach (var site in Sim.Sites)
+        {
+            if ((await Observe.Log(site)).Changes.Any(c => c.Envelope.Id == change.Id))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>The entity a change wrote, read from the log of whichever instance holds it.</summary>
+    public async Task<EntityRef?> EntityOfChange(ChangeRef change)
+    {
+        foreach (var site in Sim.Sites)
+        {
+            if ((await Observe.Log(site)).Changes.FirstOrDefault(c => c.Envelope.Id == change.Id) is { } stored)
+            {
+                return stored.Envelope.Entity;
+            }
+        }
+
+        return null;
+    }
+
+    private async Task<SimulationAction?> Dismiss(DismissFlagStep step, SiteRef site, EntityRef conversation)
+    {
+        if (Written(step.Request) is not { Count: > 0 } changes || await EntityOfChange(changes[^1]) is not { } request)
+        {
+            return null;
+        }
+
+        return new DismissConversationFlag(site, Sim.Administrator, conversation, request);
+    }
+
+    private Pull? PullOf(PullStep step, SiteRef puller, SiteRef responder, ref string? missing)
+    {
+        PullSelection selection;
+        switch (step.Selection)
+        {
+            case "Handshake":
+                selection = new PullSelection.HandshakeOnly();
+                break;
+            case "Through" or "InOrder" or "Batch":
+                var refs = new List<ChangeRef>();
+                foreach (var symbol in step.Changes)
+                {
+                    if (Change(symbol) is { } change)
+                    {
+                        refs.Add(change);
+                    }
+                }
+
+                if (refs.Count == 0)
+                {
+                    missing ??= "unresolved changes";
+                    return null;
+                }
+
+                selection = step.Selection switch
+                {
+                    "Through" => new PullSelection.Through(refs[0]),
+                    "InOrder" => new PullSelection.InOrder(new ValueList<ChangeRef>(refs)),
+                    _ => new PullSelection.Batch(refs[0].Coordinates.Stream, Math.Max(1, step.Count)),
+                };
+                break;
+            case "RandomOrder":
+                selection = new PullSelection.RandomOrder((ulong)step.Seed);
+                break;
+            default:
+                selection = new PullSelection.Everything();
+                break;
+        }
+
+        return new Pull(puller, responder, selection) { BatchSize = step.BatchSize, DeliverTwice = step.Twice, StopAfterApplying = step.StopAfter };
+    }
+
+    private ClockStep ClockOf(ClockChangeStep step) => step.Kind switch
+    {
+        "Jump" => new ClockStep.JumpWallClock(TimeSpan.FromSeconds(step.Seconds)),
+        "Set" => new ClockStep.SetWallClock(Sim.Spec.Start.AddSeconds(step.Seconds)),
+        "Suspend" => new ClockStep.Suspend(TimeSpan.FromSeconds(step.Seconds)),
+        "Restart" => new ClockStep.RestartService(TimeSpan.FromSeconds(step.Seconds)),
+        "Reboot" => new ClockStep.Reboot(TimeSpan.FromSeconds(step.Seconds), step.Flag) { WallClockError = TimeSpan.FromSeconds(step.ErrorSeconds) },
+        "OsFlag" => new ClockStep.SetOperatingSystemSynchronised(step.Flag),
+        _ => new ClockStep.Elapse(TimeSpan.FromSeconds(step.Seconds)),
+    };
+
+    public static SiteBuild BuildOf(string build)
+    {
+        var parts = build.Split(':');
+        return parts[0] switch
+        {
+            "Unknown" => SiteBuild.Current with
+            {
+                UnknownChangeTypes = new ValueSet<ChangeType>([new ChangeType(new EntityKind(parts[1].Split('.')[0]), new OperationKind(parts[1].Split('.')[1]))]),
+            },
+            "Removal" => SiteBuild.Current with
+            {
+                RemovalVersions = new ValueMap<EntityKind, RemovalVersion>([new(new EntityKind(parts[1]), new RemovalVersion(int.Parse(parts[2], CultureInfo.InvariantCulture)))]),
+            },
+            "Rules" => new SiteBuild(new RuleVersions(
+                new RuleVersion(int.Parse(parts[1], CultureInfo.InvariantCulture)), new RuleVersion(int.Parse(parts[2], CultureInfo.InvariantCulture)))),
+            _ => SiteBuild.Current,
+        };
+    }
+}

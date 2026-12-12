@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..74efb4c 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -639,7 +639,7 @@ public sealed partial class SiteService
+ 
+             var held = (await writer.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+             var needed = PrunedHistoryCheck.Unservable(reported, held, counter.Stream)
+-                .Where(s => state.MarkPending || state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
++                .Where(s => state.HighWaterMark.GetValueOrDefault(s, Sequence.Zero) > held.GetValueOrDefault(s, Sequence.Zero));
+             if (needed.Any())
+             {
+                 await writer.Put(state with { PrunedHistory = true, PrunedHistoryPeer = peer }, cancellationToken);

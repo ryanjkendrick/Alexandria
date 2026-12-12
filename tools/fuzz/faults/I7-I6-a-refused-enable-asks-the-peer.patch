@@ -1,0 +1,27 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d987b52..2e9fa6a 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -80,11 +80,6 @@ public sealed partial class SiteService
+     public async Task<RestoreProgress> EnableReplication(IPeerLink peer, CancellationToken cancellationToken = default)
+     {
+         ArgumentNullException.ThrowIfNull(peer);
+-        if (!await _store.Read(async reader => OpenedIsolated(await reader.State(cancellationToken), await reader.Counter(cancellationToken)), cancellationToken))
+-        {
+-            return await _transactions.Run(new EnableTransaction(this, null), cancellationToken);
+-        }
+-
+         var (call, deregistered) = await LeftWithNoPeer(cancellationToken) ? (null, false) : await AskIncarnations(peer, cancellationToken);
+         if (deregistered)
+         {
+@@ -156,10 +151,6 @@ public sealed partial class SiteService
+ 
+     private static bool NoPeerLeft(IReadOnlyList<ReplicationPeerRow> peers) => peers.Count != 0 && peers.All(p => !p.IsPeer);
+ 
+-    /// <summary>Whether <c>replication enable</c> applies: the site is opened isolated and writes under an incarnation.</summary>
+-    private static bool OpenedIsolated(SiteStateRow? state, SiteCounter? counter) =>
+-        state?.Mode == ServiceMode.OpenIsolated && counter?.Stream is not null;
+-
+     /// <summary>
+     /// The read-only incarnation call: the answer, or none when the peer cannot be reached, refuses it,
+     /// or the link or the answer fails, which is a transport's failure and so a peer out of reach

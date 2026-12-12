@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+index eb6757b..8bab581 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -377,7 +377,7 @@ internal static class RetentionTargets
+     {
+         var purged = (await reader.All<PurgedEntityRow>(cancellationToken)).Select(p => p.EntityId).ToHashSet();
+         var pages = await reader.PagesProjected(null, cancellationToken);
+-        foreach (var page in await reader.All<PageRow>(cancellationToken))
++        foreach (var page in (await reader.All<PageRow>(cancellationToken)).OrderBy(p => p.OriginSequence))
+         {
+             if (pages.TryGetValue(page.Id, out var projected) && projected is { IsDeleted: true, IsDeleteConflicted: false }
+                 && !purged.Contains(page.ProjectId)

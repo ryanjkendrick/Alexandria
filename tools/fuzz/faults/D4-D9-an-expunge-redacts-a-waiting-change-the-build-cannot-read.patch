@@ -1,0 +1,10 @@
+--- a/src/Alexandria.Replication/Apply/PurgeEffects.cs
++++ b/src/Alexandria.Replication/Apply/PurgeEffects.cs
+@@ -68,7 +68,6 @@
+             {
+                 // Waiting as a change this build cannot read: its form is derived when it is
+                 // judged again by a build that can (D-9).
+-                continue;
+             }
+ 
+             if (PurgeForms.RewrittenPayload(change, entity, expunged) is { } rewritten)

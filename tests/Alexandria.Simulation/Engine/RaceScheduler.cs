@@ -21,6 +21,12 @@ internal sealed class WorldInterleaving : IInterleaving
         set => _raceRunning = value;
     }
 
+    /// <summary>
+    /// An instrument's hook (<see cref="SimulatedWorld.BeforeEachTransaction"/>): called at every yield
+    /// outside a race, so before every transaction any instance of the world begins. Never inside a race.
+    /// </summary>
+    public Func<ValueTask>? Observer { get; set; }
+
     public ValueTask Yield()
     {
         if (ThreadedParticipant.Current is { } threaded)
@@ -35,11 +41,14 @@ internal sealed class WorldInterleaving : IInterleaving
 
         // Work that lost the action's flow would run unparked, beside the other action, and make
         // the database work of the race concurrent: refuse it rather than interleave wrongly.
-        return RaceRunning
-            ? ValueTask.FromException(new InvalidOperationException(
+        if (RaceRunning)
+        {
+            return ValueTask.FromException(new InvalidOperationException(
                 "A yield came from work outside the race's two actions, so it cannot be scheduled: a host must not "
-                + "suppress the flow of the execution context inside a race action."))
-            : ValueTask.CompletedTask;
+                + "suppress the flow of the execution context inside a race action."));
+        }
+
+        return Observer is { } observer ? observer() : ValueTask.CompletedTask;
     }
 
     public void Sending(SiteRef site, string statement, int? session) => ThreadedParticipant.Current?.Sending(site, statement, session);

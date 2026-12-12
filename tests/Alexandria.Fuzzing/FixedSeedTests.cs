@@ -1,0 +1,2363 @@
+using System.Diagnostics;
+using System.Globalization;
+using System.Text;
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// The fixed seeds of the ordinary suite (deliverable 6): each history drawn from one of them runs
+/// against the product and the reference model in lockstep with every comparison, once per test run
+/// (the fixture), and each seed is a test of its own that fails with the finding. The coverage
+/// counters over all of them are held to their floors. Budget: about a minute on SQLite on a
+/// developer's machine (docs/implementation/fuzzer.md gives the measured time).
+/// </summary>
+public sealed class FixedSeedRuns : IAsyncLifetime
+{
+    /// <summary>
+    /// The core seeds of the suite, with the weights below (every family, both families of macros and the
+    /// world whose sites are not registered included). Fixed seeds are regression seeds: chosen clean and
+    /// replaced when the code under them changes; the evidence not chosen is the surveys and the long run.
+    /// Chosen again in round fourteen, after the generator's widening, from the histories of 1 to 150 that
+    /// run clean and compared to their end against both implementations with nothing excused: the fewest, cheapest first,
+    /// that reach between them every counter a clean history reaches (every step of D-4, every case of D-7,
+    /// every reason for buffering, every branch of X-2, every alert of the gate but one), every mode of
+    /// restore, seeds, backups of every age and the jobs after them. docs/implementation/fuzzer.md says
+    /// which holds what. Round seventeen took out 21 and 125, the first finders of no seeded fault, whose only
+    /// counters held alone are now held by the fixed histories <c>g8-chunks</c> and <c>d4-stub</c>, and what they gave
+    /// toward floors above 1 by <c>floors17</c>. The second review (ruling V8) took out 72, the first finder of no
+    /// seeded fault, which alone held the floor of <c>Refusal ReadOnly/Stopped</c>, now also held by <c>floors17</c>
+    /// (two writes at a stopped instance), to keep the fixture within its target. Round eighteen (ruling V8 again) took
+    /// out 26, 63, 107 and 150, the first finders of no seeded fault, after the histories of decisions 70 to 74 joined:
+    /// what they gave toward the floors is held by <c>floors18</c>, <c>floors18-derived</c> and the second completion of
+    /// <c>fresh-adoption-pull-first</c>.
+    /// </summary>
+    public static readonly ulong[] Seeds = [148, 110, 31, 20, 79, 66, 135, 50, 56, 136, 124, 132, 16];
+
+    /// <summary>
+    /// The extended seeds, run beside the core by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), not by
+    /// the suite: histories that find a seeded fault the core does not, kept out of the suite's time budget.
+    /// 22 finds C1 and 198 (from a search of 151 to 300) finds G3; nothing the suite runs finds either. Ruling V4 of
+    /// the second review: D2, which 3 found once, is found first by the fixed history <c>x7b</c> (product against
+    /// model), and also by <c>relation-absent-row</c> through the product's own check; 3 was the first finder of no
+    /// seeded fault and left.
+    /// </summary>
+    public static readonly ulong[] ExtendedSeeds = [22, 198];
+
+    public static readonly Weights Weights = new() { Steps = 40, ConvergeEvery = 20 };
+
+    /// <summary>
+    /// The fixed histories (round fifteen), built by hand or kept from a reduction: run beside the core by the suite and
+    /// after the extended seeds by the faults script (<c>ALEXANDRIA_FUZZ_SEEDS=fixed</c>), each for a seeded fault or a
+    /// counter that no core seed reaches. Their counters count toward the floors.
+    /// <list type="bullet">
+    /// <item><c>of2b</c> (OF2b, X-3 and K-4): a page at A, settled; A deletes it; 91 days pass; A pulls from B, so B is a
+    /// current peer that has not received the delete; retention at A must not purge the page.</item>
+    /// <item><c>x7</c> (the counter <c>X-7 expunge stopped part-way kept its purges</c>): round fourteen's F-R1a, reduced
+    /// (seed 75 of round thirteen's core): three pages of a project at A; backup A; A restored rejoining, degraded, beside;
+    /// a race of a pull by the retired A#1 against an expunge of the project at A#1.</item>
+    /// <item><c>x7b</c> (X-7): round fourteen's F-R1b, reduced (seed 77 of round thirteen's core): the same at B, where
+    /// the expunge at the retired B#1 purges the three pages and the project and is stopped before its audit event.</item>
+    /// <item><c>e31</c> (the counter <c>D-4 Superseded</c>): seed 31 drawn with the core's weights and no macros, as
+    /// the survey "e" draws it; no core seed reaches the counter.</item>
+    /// <item><c>n61</c> (the counter <c>D-7 Merged (from the buffer)</c>): round fourteen's n61 reduced (seed 61 of round
+    /// nine's generator), which no longer differs.</item>
+    /// <item><c>t5-unstampable</c> (T-5, decision 65): a world not registered, so A has no peer; A stamps a label; five
+    /// minutes; B's clock 50 s ahead; B's page reaches A, then its forgery at the largest logical counter, which moves A's
+    /// clock; A reboots with its clock right, beyond the bound of its own last stamp and short of the forged one. A refuses
+    /// writes for the exhausted counter, and once its clock has passed the forged stamp accepts the time, the audit event
+    /// of the acceptance first, in the first write it can stamp. Built in round fifteen; the product did so before the
+    /// ruling and the model since.</item>
+    /// <item><c>t5-osflag</c> (T-5, decision 66): the same, with the operating system's flag set after the reboot while
+    /// the counter cannot stamp. The write refused for the counter accepts no time; the first write it can stamp finds
+    /// the flag and accepts the time on it, with no audit event. Round fifteen's shape (d).</item>
+    /// <item><c>t5-peer-osflag</c> (T-5, decision 66): a site with a peer out of reach, its time awaiting
+    /// corroboration after a reboot and its counter exhausted by a forgery: the flag set, a write refused for the
+    /// counter, the flag cleared, the clock past the forged stamp, a write, which is refused as uncorroborated. Round
+    /// fifteen's shape D.</item>
+    /// <item><c>l62-probe</c> (T-5, I-7, decision 66): round fifteen's probe of l62, reduced: a restore whose adoption
+    /// was refused for the counter is completed after 91 days and its peer's pruning; the adoption attempted again
+    /// makes the pruned-history check and stops there.</item>
+    /// <item><c>d4-stub</c> (the counter <c>D-4 stub</c>, held by seed 125 until round seventeen): a page at A, a
+    /// generation and an embedding set for it, the page expunged before B has any of it; B receives the set's change
+    /// as a stub.</item>
+    /// <item><c>g8-chunks</c> (the counter <c>G-8 chunk set obtained</c>, held by seed 21 until round seventeen): a
+    /// generation at A, settled; a newer revision; its chunks collected at A after 91 days; the revision expunged, so
+    /// the older is current again; A derives the generation again with other text, stores nothing and obtains the
+    /// recorded chunks from B.</item>
+    /// <item><c>floors17</c> (what 21 and 125 gave toward floors above 1: <c>Alert GenerationOutputDiffers</c>,
+    /// <c>D-7 Merged</c>, <c>G-7 queued for local embedding</c>, <c>Mode OpenDegraded</c>, <c>Restore OpenDegraded</c>,
+    /// <c>Restore mode rejoining, through, replacing</c>, <c>X-3 retention purged</c>): one generation published at
+    /// both sites with differing text; another superseded after B embedded it, so B embeds locally after the grace
+    /// period; one page expunged at both; one deleted and purged by retention after 91 days; A restored rejoining
+    /// with B out of reach, opened degraded, and written at while degraded; then B stopped and written at twice
+    /// (<c>Refusal ReadOnly/Stopped</c>, what 72 gave; ruling V8 of the second review).</item>
+    /// <item><c>awaiting-invalid-peer</c> (T-5, decision 67): a site with a peer out of reach, its time awaiting after
+    /// a reboot, the flag set, a write refused as invalid, the flag cleared, an ordinary write.</item>
+    /// <item><c>empty-update-peer</c> (T-5, decision 68): the same with an update of a project that changes
+    /// nothing in place of the invalid write.</item>
+    /// <item><c>empty-update-nopeer</c> (T-5, decision 68): a site with no peer whose acceptance is owed after a
+    /// forgery at the largest counter and a reboot; an update that changes nothing writes the acceptance's event
+    /// alone.</item>
+    /// <item><c>nopeer-label</c> (T-5, decision 69): the same site; the creation of a label that is there writes the
+    /// acceptance's event alone and accepts the time.</item>
+    /// <item><c>credential-update</c> (D-1, decision 69): a local user, its password set, then its credential
+    /// disabled; the update lists no dependency.</item>
+    /// <item><c>relation-absent-row</c> (D-1, decision 69): a membership created at A after a backup and written again
+    /// at B; A restored rejoining pulls B's write alone, which waits for its row, then the creation, which releases
+    /// it.</item>
+    /// <item><c>completion</c> and <c>completion-nopeer</c> (T-5, decision 69): a restore stopped before its replay,
+    /// the instance rebooted, the flag set, the completion opening it and writing nothing, the flag cleared, a
+    /// write; with a peer out of reach and in a world with no peer.</item>
+    /// <item><c>nopeer-expunge-first</c> (T-5, decision 69): at the no-peer site whose acceptance is owed, an expunge
+    /// is the first thing done; the first purge's transaction writes the event first, and the expunge's outcome lists
+    /// every change it logged.</item>
+    /// <item><c>nopeer-adoption-first</c> (T-5, I-6): the no-peer site's backup after the forgery restored isolated,
+    /// its adoption refused for the counter; a reboot; the completion adopts at a second attempt and leaves no
+    /// high-water mark.</item>
+    /// <item><c>awaiting-invalid-nopeer</c> (T-5, decision 67; ruling V3 of the second review): at the no-peer site whose
+    /// acceptance is owed, the flag set, a write refused by its own validation accepts no time; the next write writes
+    /// the acceptance's event first.</item>
+    /// <item><c>x4-one-ms</c> (X-4; ruling V1): three pages and two documents of a project created in one millisecond,
+    /// then the project expunged, with identifiers falling as minted, so that the order of identifiers X-4 asks for is
+    /// the reverse of the order the rows were inserted in.</item>
+    /// <item><c>x7-classes</c> (X-7, decision 62; ruling V2): an expunge naming a page before a revision of another page;
+    /// the revision's class is purged first.</item>
+    /// <item><c>d1-second-writes</c> (D-1, decision 69; ruling V2): a label assignment, a role assignment and a group
+    /// membership created at A, settled, and written again at B; a project's policy and a profile's access
+    /// restriction each written twice. Each later write lists nothing its row's creation listed.</item>
+    /// <item>Round eighteen's histories, from <c>replays-waiting-older-peer-open</c> on (ruling F7, decisions 70 to 74 and
+    /// ruling V8),
+    /// are each described where they stand.</item>
+    /// </list>
+    /// Identifier order (ruling V1): a history draws it from its seed unless it names it. <c>x4-one-ms</c> names falling;
+    /// <c>x7</c> and <c>x7b</c> name rising, the order under which they were found to catch OF7b and D2; every other
+    /// history's seed draws falling.
+    /// </summary>
+    public static readonly (string Name, History History)[] Histories =
+    [
+        ("of2b", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new SettleStep(4, 20),
+            new DeleteStep(6, "A", "g3"),
+            new ClockChangeStep(7, null, "Elapse", 91 * 86400, false, 0),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RunJobStep(9, "A", SiteJob.Retention),
+        ])),
+        ("x7", new History(75UL, false,
+        [
+            new CreateProjectStep(37, "A", "p37", "ops-2"),
+            new CreatePageStep(38, "A", "g38", "r38", "p37", null, "shape 38"),
+            new CreatePageStep(39, "A", "g39", "r39", "p37", null, "shape 39"),
+            new CreatePageStep(40, "A", "g40", "r40", "p37", null, "shape 40"),
+            new TakeBackupStep(42, "A", "b42"),
+            new RestoreBackupStep(43, "b42", true, false, false, true, null),
+            new RaceStep(47, new PullStep(45, "A#1", "B", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(46, "A#1", ["p37"]), 2, 154L),
+        ]) { IdentifiersFall = false }),
+        ("x7b", new History(77UL, true,
+        [
+            new CreateProjectStep(34, "B", "p34", "ops-2"),
+            new CreatePageStep(35, "B", "g35", "r35", "p34", null, "shape 35"),
+            new CreatePageStep(36, "B", "g36", "r36", "p34", null, "shape 36"),
+            new CreatePageStep(37, "B", "g37", "r37", "p34", null, "shape 37"),
+            new TakeBackupStep(39, "B", "b39"),
+            new RestoreBackupStep(40, "b39", true, false, false, true, null),
+            new PullStep(41, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new RaceStep(44, new PullStep(42, "B#1", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(43, "B#1", ["p34"]), 1, 457L),
+        ]) { IdentifiersFall = false }),
+        ("t5-unstampable", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(13, "A", "l13", "once the clock passes the forged stamp"),
+        ]) { Unregistered = true }),
+        ("t5-osflag", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, "A", "OsFlag", 0, true, 0),
+            new CreateLabelStep(13, "A", "l13", "still short of the forged stamp"),
+            new ClockChangeStep(14, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(15, "A", "l15", "once the clock passes the forged stamp"),
+            new ConvergeStep(16),
+        ]) { Unregistered = true }),
+        ("t5-peer-osflag", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new LinkStep(10, "A", "B", false),
+            new ClockChangeStep(11, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(12, "A", "l12", "after the reboot"),
+            new ClockChangeStep(13, "A", "OsFlag", 0, true, 0),
+            new CreateLabelStep(14, "A", "l14", "with the flag set"),
+            new ClockChangeStep(15, "A", "OsFlag", 0, false, 0),
+            new ClockChangeStep(16, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(17, "A", "l17", "once the clock passes the forged stamp"),
+            new ConvergeStep(18),
+        ])),
+        ("l62-probe", new History(62UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ClockChangeStep(4, "A", "Restart", 60L, false, 0L),
+            new CreatePageStep(6, "A", "g6", "r6", "p2", null, "purged 6"),
+            new AddAttachmentStep(7, "A", "t7", "g6", "file"),
+            new SetProfileAccessStep(81, "A", "f9", true),
+            new CreatePageStep(82, "A", "g82", "r82", "p2", null, "shape 82"),
+            new PullStep(83, "B", "A", "Through", ["c82.0"], 0, 0L, null, false, null),
+            new ForgeStep(84, "B", "c82.0", "MaximalCounter"),
+            new CreatePageStep(85, "B", "g85", "r85", "p2", null, "shape 85"),
+            new ClockChangeStep(86, null, "Elapse", 1L, false, 0L),
+            new PullStep(101, "B", "A", "InOrder", ["c100.0"], 0, 0L, null, false, null),
+            new ExpungeStep(102, "B", ["g97"]),
+            new SettleStep(103, 20),
+            new UpdateModelProfileStep(104, "A#1", "f9", null, true),
+            new TakeBackupStep(105, "B", "b105"),
+            new CreatePageStep(106, "B", "g106", "r106", "p2", null, "before 106"),
+            new RestoreBackupStep(107, "b105", true, true, false, true, null),
+            new AddRevisionStep(108, "B#3", "r108", "g106", "r106", [], true, "stale 108"),
+            new PullStep(109, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+            new AddRevisionStep(121, "A", "r121", "g82", "r82", [], false, "edit 121"),
+            new CreateLabelStep(122, "B", "l122", "Urgent "),
+            new CreateDocumentStep(123, "B", "d123", "v123", "p2", "bytes 123"),
+            new RestoreEntityStep(124, "A", "g66"),
+            new UpdateProjectStep(125, "B#2", "p20", "dev", "Renamed", null, true),
+            new ConvergeStep(126),
+            new ClockChangeStep(127, "A#1", "OsFlag", 0L, false, 0L),
+            new ClockChangeStep(128, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(129, 20),
+            new RunJobStep(130, "B", SiteJob.Retention),
+            new RunJobStep(131, "A", SiteJob.Retention),
+            new RunJobStep(132, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(133, "A", SiteJob.ChangeLogPruning),
+            new CreatePageStep(134, "A", "g134", "r134", "p2", null, "shape 134"),
+            new SettleStep(135, 20),
+            new SettleStep(165, 20),
+            new CreateProjectStep(166, "A", "p166", "dev"),
+            new UpdateDocumentStep(167, "B", "d123", "Doc 167", null),
+            new ExpungeStep(168, "A#2", ["c5"]),
+            new CompleteRestoreStep(200, "B"),
+            new ConvergeStep(169),
+        ])),
+        ("e31", Generator.Draw(31, Weights with { Shapes = 0, MoreShapes = 0 })),
+        ("n61", new History(61UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, 2, false, null),
+            new TakeBackupStep(5, "B", "b5"),
+            new CreatePageStep(6, "B", "g6", "r6", "p2", null, "before 6"),
+            new RestoreBackupStep(7, "b5", false, true, false, true, null),
+            new AddRevisionStep(8, "B#1", "r8", "g6", "r6", [], true, "stale 8"),
+            new AddRevisionStep(17, "B", "r17", "g15", "r15", [], true, "second"),
+            new SettleStep(18, 20),
+            new ExpungeStep(19, "B", ["t16"]),
+            new ExpungeStep(20, "B", ["r17"]),
+            new SettleStep(21, 20),
+            new CreateChunkingConfigurationStep(22, "A", "k22", 0),
+            new SetActiveConfigurationStep(23, "A", "k22"),
+            new CreateEmbeddingSpaceStep(24, "A", "s24", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(25, "A", "f25", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s24"),
+            new SetMemberStep(26, "A", "m26", "ProjectModelPolicyEntry", "p2", "f25", null, true, null),
+            new SetEmbeddingRoleStep(27, "A", "s24", "f25", EmbeddingSpaceRole.Active),
+            new SettleStep(28, 20),
+            new SetEmbeddingRoleStep(29, "B", "s24", "f25", EmbeddingSpaceRole.Active),
+            new ClockChangeStep(30, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(31, 20),
+            new RunJobStep(32, "B", SiteJob.Retention),
+            new PullStep(49, "A", "B", "InOrder", ["c46.0", "c43.0"], 0, 0L, null, false, null),
+            new CompleteRestoreStep(50, "A"),
+            new SettleStep(51, 20),
+            new PublishEmbeddingsStep(52, "A", "r37", "g37", "n43", "s24", true, 2),
+            new ClockChangeStep(53, "A", "Restart", 7200L, false, 0L),
+            new PullStep(54, "B#2", "A#1", "Everything", [], 0, 0L, 2, false, 2),
+            new UpdatePageStep(55, "A", "g6", "Title 55", "pos3", "g37"),
+            new CreatePageStep(56, "A", "g56", "r56", "p2", null, "derived 56"),
+            new ConvergeStep(73),
+            new ClockChangeStep(74, "B", "Reboot", 30L, false, 90L),
+            new ClockChangeStep(75, "B#2", "Set", 86400L, false, 0L),
+            new CreatePageStep(76, "B", "g76", "r76", "p2", null, "purged 76"),
+            new AddAttachmentStep(77, "B", "t77", "g76", "file"),
+            new AddRevisionStep(78, "B", "r78", "g76", "r76", [], true, "second"),
+            new SettleStep(79, 20),
+            new ExpungeStep(80, "A", ["t77"]),
+            new ExpungeStep(81, "A", ["r76"]),
+            new SettleStep(82, 20),
+            new AcceptSkewStep(83, "A#2", "B"),
+            new CreatePageStep(84, "A", "g84", "r84", "p2", null, "derived 84"),
+            new SettleStep(85, 20),
+            new PublishGenerationStep(86, "A", "n86", "r84", "g84", 1, 1, "k22", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(87, "B", "n87", "r84", "g84", 1, 1, "k22", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(88, "A", "n88", "r84", "g84", 2, 1, "k22", ["chunk one", "chunk three"]),
+            new SettleStep(89, 20),
+            new PublishEmbeddingsStep(90, "A", "r84", "g84", "n86", "s24", false, 1),
+            new SettleStep(91, 20),
+            new CreateProjectStep(92, "A", "p92", "OPS"),
+            new CreatePageStep(93, "A", "g93", "r93", "p92", null, "shape 93"),
+            new CreatePageStep(94, "A", "g94", "r94", "p92", null, "shape 94"),
+            new SettleStep(95, 20),
+            new RaceStep(98, new AddRevisionStep(96, "B", "r96", "g93", "r93", [], true, "raced 96"), new ExpungeStep(97, "A", ["p92"]), 1, 307L),
+            new ExpungeStep(99, "A", ["p92"]),
+            new SettleStep(100, 20),
+            new PullStep(101, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(102, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(103, 20),
+            new RunJobStep(104, "B", SiteJob.Retention),
+            new RunJobStep(105, "A", SiteJob.Retention),
+            new RunJobStep(106, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(107, "A", SiteJob.ChangeLogPruning),
+            new ConfigurePeerStep(108, "A#1", "B", PeerAction.Deregister),
+            new AddRevisionStep(109, "A", "r109", "g66", "r68", [], true, "edit 109"),
+            new PublishEmbeddingsStep(110, "B", "r56", "g56", "n60", "s24", true, 3),
+            new ClockChangeStep(111, "B", "Suspend", 259200L, false, 0L),
+            new SetBuildStep(112, "B", "Rules:2:1"),
+            new CreateLabelStep(113, "A#2", "l113", "urgent"),
+            new ConfigurePeerStep(114, "B", "A", PeerAction.Deregister),
+        ])),
+        ("d4-stub", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreateEmbeddingSpaceStep(5, "A", "s5", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(6, "A", "f6", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s5"),
+            new SetEmbeddingRoleStep(7, "A", "s5", "f6", EmbeddingSpaceRole.Active),
+            new CreatePageStep(8, "A", "g8", "r8", "p2", null, "shape 8"),
+            new PublishGenerationStep(9, "A", "n9", "r8", "g8", 1, 1, "k3", ["chunk one", "chunk two"]),
+            new PublishEmbeddingsStep(10, "A", "r8", "g8", "n9", "s5", false, 0),
+            new ExpungeStep(11, "A", ["g8"]),
+            new SettleStep(12, 20),
+        ])),
+        ("g8-chunks", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "shape 5"),
+            new SettleStep(6, 20),
+            new PublishGenerationStep(7, "A", "n7", "r5", "g5", 1, 1, "k3", ["chunk ex"]),
+            new SettleStep(8, 20),
+            new AddRevisionStep(9, "A", "r9", "g5", "r5", [], true, "at the origin 9"),
+            new ClockChangeStep(10, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(11, "A", SiteJob.ChunkCollection),
+            new ExpungeStep(12, "A", ["r9"]),
+            new PublishGenerationStep(13, "A", "n13", "r5", "g5", 1, 1, "k3", ["chunk zed"]),
+            new SettleStep(14, 20),
+        ])),
+        ("floors17", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreateEmbeddingSpaceStep(5, "A", "s5", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(6, "A", "f6", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s5"),
+            new SetEmbeddingRoleStep(7, "A", "s5", "f6", EmbeddingSpaceRole.Active),
+            new CreatePageStep(8, "A", "g8", "r8", "p2", null, "text 8"),
+            new CreatePageStep(9, "A", "g9", "r9", "p2", null, "text 9"),
+            new CreatePageStep(10, "A", "g10", "r10", "p2", null, "text 10"),
+            new CreatePageStep(11, "A", "g11", "r11", "p2", null, "text 11"),
+            new SettleStep(12, 20),
+            new SetEmbeddingRoleStep(13, "B", "s5", "f6", EmbeddingSpaceRole.Active),
+            new PublishGenerationStep(14, "A", "n14", "r8", "g8", 1, 1, "k3", ["chunk one"]),
+            new PublishGenerationStep(15, "B", "n15", "r8", "g8", 1, 1, "k3", ["chunk other"]),
+            new PublishGenerationStep(16, "A", "n16", "r9", "g9", 1, 1, "k3", ["chunk one"]),
+            new DeleteStep(17, "A", "g10"),
+            new SettleStep(18, 20),
+            new PublishEmbeddingsStep(19, "B", "r9", "g9", "n16", "s5", false, 1),
+            new PublishGenerationStep(20, "A", "n20", "r9", "g9", 2, 1, "k3", ["chunk two"]),
+            new ExpungeStep(21, "A", ["g11"]),
+            new ExpungeStep(22, "B", ["g11"]),
+            new SettleStep(23, 20),
+            new ClockChangeStep(24, null, "Elapse", 91 * 86400, false, 0),
+            new SettleStep(25, 20),
+            new RunJobStep(26, "B", SiteJob.EmbeddingReconciler),
+            new RunJobStep(27, "A", SiteJob.Retention),
+            new TakeBackupStep(28, "A", "b28"),
+            new LinkStep(29, "A", "B", false),
+            new RestoreBackupStep(30, "b28", true, false, true, true, null),
+            new CreateLabelStep(31, "A", "l31", "degraded 31"),
+            new CreateLabelStep(32, "B", "l32", "beside 32"),
+            new ClockChangeStep(33, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(34, "A", "l34", "degraded 34"),
+            new ClockChangeStep(35, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(36, "A", "l36", "degraded 36"),
+            new ClockChangeStep(37, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(38, "A", "l38", "degraded 38"),
+            new ClockChangeStep(39, null, "Elapse", 60, false, 0),
+            new StopInstanceStep(40, "B"),
+            new CreateLabelStep(41, "B", "l41", "stopped 41"),
+            new CreateLabelStep(42, "B", "l42", "stopped 42"),
+            new ConvergeStep(43),
+        ])),
+        ("awaiting-invalid-peer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new LinkStep(6, "A", "B", false),
+            new ClockChangeStep(7, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(8, "A", "l8", "after the reboot"),
+            new ClockChangeStep(9, "A", "OsFlag", 0, true, 0),
+            new CreateProjectStep(10, "A", "p10", "Not a key!"),
+            new ClockChangeStep(11, "A", "OsFlag", 0, false, 0),
+            new CreateLabelStep(12, "A", "l12", "an ordinary write"),
+            new ConvergeStep(13),
+        ])),
+        ("empty-update-peer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new LinkStep(6, "A", "B", false),
+            new ClockChangeStep(7, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(8, "A", "l8", "after the reboot"),
+            new ClockChangeStep(9, "A", "OsFlag", 0, true, 0),
+            new UpdateProjectStep(10, "A", "p3", null, null, null, null),
+            new ClockChangeStep(11, "A", "OsFlag", 0, false, 0),
+            new CreateLabelStep(12, "A", "l12", "an ordinary write"),
+            new ConvergeStep(13),
+        ])),
+        ("empty-update-nopeer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new UpdateProjectStep(13, "A", "p3", null, null, null, null),
+            new CreateLabelStep(14, "A", "l14", "an ordinary write"),
+            new ConvergeStep(15),
+        ]) { Unregistered = true }),
+        ("nopeer-label", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new CreateLabelStep(13, "A", "l13", "own stamp"),
+            new CreateLabelStep(14, "A", "l14", "an ordinary write"),
+            new ConvergeStep(15),
+        ]) { Unregistered = true }),
+        ("credential-update", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreatePrincipalStep(2, "A", "u2", "LocalUser", "Sam", null),
+            new SetCredentialStep(3, "A", "u2", "pw3", true, null, null),
+            new SetCredentialStep(4, "A", "u2", null, false, null, null),
+            new ConvergeStep(5),
+        ])),
+        ("relation-absent-row", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePrincipalStep(3, "A", "u3", "LocalUser", "Sam", null),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b5"),
+            new SetMemberStep(6, "A", "m6", "ProjectMembership", "p2", "u3", ProjectRole.Viewer, false, null),
+            new SettleStep(7, 20),
+            new SetMemberStep(8, "B", "m8", "ProjectMembership", "p2", "u3", ProjectRole.Editor, false, null),
+            new SettleStep(9, 20),
+            new RestoreBackupStep(10, "b5", true, true, true, false, null),
+            new PullStep(11, "A", "B", "InOrder", ["c8.0"], 0, 0L, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CompleteRestoreStep(13, "A"),
+            new ConvergeStep(14),
+        ])),
+        ("nopeer-expunge-first", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new CreatePageStep(20, "A", "g20", "r20", "p3", null, "text 20"),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new ExpungeStep(13, "A", ["g20"]),
+            new CreateLabelStep(14, "A", "l14", "an ordinary write"),
+            new ConvergeStep(15),
+        ]) { Unregistered = true }),
+        ("nopeer-adoption-first", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new TakeBackupStep(12, "A", "b12"),
+            new RestoreBackupStep(13, "b12", false, true, true, false, null),
+            new ClockChangeStep(16, "A", "Reboot", 0, false, 0),
+            new ClockChangeStep(17, null, "Elapse", 60, false, 0),
+            new CompleteRestoreStep(18, "A"),
+            new CreateLabelStep(19, "A", "l19", "an ordinary write"),
+            new ConvergeStep(20),
+        ]) { Unregistered = true }),
+        ("completion", new History(1UL, true, CompletionAfterReboot()) { Unregistered = false }),
+        ("completion-nopeer", new History(1UL, true, CompletionAfterReboot()) { Unregistered = true }),
+        ("awaiting-invalid-nopeer", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateLabelStep(2, "A", "l2", "own stamp"),
+            new CreateProjectStep(3, "B", "p3", "ops"),
+            new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(5, null, "Elapse", 300, false, 0),
+            new ClockChangeStep(6, "B", "Jump", 50, false, 0),
+            new CreatePageStep(7, "B", "g7", "r7", "p3", null, "text 7"),
+            new PullStep(8, "A", "B", "Through", ["c7.0"], 0, 0L, null, false, null),
+            new ForgeStep(9, "A", "c7.0", "MaximalCounter"),
+            new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+            new CreateLabelStep(11, "A", "l11", "after the reboot"),
+            new ClockChangeStep(12, null, "Elapse", 60, false, 0),
+            new ClockChangeStep(13, "A", "OsFlag", 0, true, 0),
+            new CreateProjectStep(14, "A", "p14", "Not a key!"),
+            new ClockChangeStep(15, "A", "OsFlag", 0, false, 0),
+            new CreateLabelStep(16, "A", "l16", "an ordinary write"),
+            new ConvergeStep(17),
+        ]) { Unregistered = true }),
+        ("x4-one-ms", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "text 5"),
+            new CreateDocumentStep(6, "A", "d6", "v6", "p2", "bytes 6"),
+            new CreateDocumentStep(7, "A", "d7", "v7", "p2", "bytes 7"),
+            new ExpungeStep(8, "A", ["p2"]),
+            new ConvergeStep(9),
+        ]) { IdentifiersFall = true }),
+        ("x7-classes", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new AddRevisionStep(5, "A", "r5", "g4", "r4", [], true, "second"),
+            new SettleStep(6, 20),
+            new ExpungeStep(7, "A", ["g3", "r5"]),
+            new ConvergeStep(8),
+        ])),
+        ("d1-second-writes", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreateLabelStep(4, "A", "l4", "topic"),
+            new SetMemberStep(5, "A", "m5", "LabelAssignment", "l4", "g3", null, true, null),
+            new CreatePrincipalStep(6, "A", "u6", "LocalUser", "Sam", null),
+            new SetMemberStep(7, "A", "m7", "RoleAssignment", "u6", null, null, false, SystemRole.ProjectCreator),
+            new CreatePrincipalStep(8, "A", "k8", "LocalGroup", "Readers", null),
+            new SetMemberStep(9, "A", "m9", "LocalGroupMembership", "k8", "u6", null, true, null),
+            new SetProjectPolicyStep(10, "A", "p2", true, null),
+            new CreateEmbeddingSpaceStep(11, "A", "s11", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(12, "A", "f12", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s11"),
+            new SetProfileAccessStep(13, "A", "f12", true),
+            new SettleStep(14, 20),
+            new SetMemberStep(15, "B", "m15", "LabelAssignment", "l4", "g3", null, false, null),
+            new SetMemberStep(16, "B", "m16", "RoleAssignment", "u6", null, null, true, SystemRole.ProjectCreator),
+            new SetMemberStep(17, "B", "m17", "LocalGroupMembership", "k8", "u6", null, false, null),
+            new SetProjectPolicyStep(18, "B", "p2", false, null),
+            new SetProfileAccessStep(19, "B", "f12", false),
+            new SettleStep(20, 20),
+            new ConvergeStep(21),
+        ])),
+
+        // Round eighteen, ruling F7: seed 1013 of the long run, reduced. A restores replacing and stops before its
+        // replay (A#2); B restores beside its old instance, opens degraded (B#2), and is restored again replacing
+        // (B#3), which waits on A#2 as A#2 waits on B#3 (decision 57's limit); B#2 is started again and writes r66.
+        // The convergence point replays A#2 from B#2, the newest instance of B in reach, and everything comes to rest.
+        ("replays-waiting-older-peer-open", new History(1013UL, true,
+        [
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateProjectStep(5, "A", "p5", "ops-2"),
+            new SettleStep(6, 20),
+            new CreatePageStep(7, "B", "g7", "r7", "p5", null, "late 7"),
+            new RestoreBackupStep(9, "b4", true, true, true, false, null),
+            new TakeBackupStep(12, "B", "b12"),
+            new RestoreBackupStep(14, "b12", true, false, false, true, null),
+            new TakeBackupStep(53, "B", "b53"),
+            new RestoreBackupStep(54, "b53", true, false, true, false, null),
+            new StartInstanceStep(62, "B#2"),
+            new AddRevisionStep(66, "B#2", "r66", "g7", "r7", [], false, "edit 66"),
+            new ConvergeStep(69),
+        ])),
+
+        // Round eighteen, decision 70 (seed 1001 of the long run): a generation published with no chunks for a revision
+        // already superseded, and one with a chunk beside it; 91 days; a chunk collection takes the second and keeps the
+        // first, whose empty set stays held.
+        ("empty-generation-kept", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "before 4"),
+            new AddRevisionStep(5, "A", "r5", "g4", "r4", [], true, "stale 5"),
+            new PublishGenerationStep(6, "A", "n6", "r4", "g4", 1, 1, "k3", []),
+            new CreatePageStep(7, "A", "g7", "r7", "p2", null, "before 7"),
+            new AddRevisionStep(8, "A", "r8", "g7", "r7", [], true, "stale 8"),
+            new PublishGenerationStep(9, "A", "n9", "r7", "g7", 1, 1, "k3", ["chunk nine"]),
+            new ClockChangeStep(10, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(11, "A", SiteJob.ChunkCollection),
+        ])),
+
+        // Round eighteen, decision 71: three generations of one revision, the lexically active one with a chunk, one with
+        // no chunks and one with a chunk below it; B seeded from A holds the active set and the empty one, not the third.
+        ("seed-holds-empty-sets", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(3, "A", "k3", 0),
+            new SetActiveConfigurationStep(4, "A", "k3"),
+            new CreatePageStep(5, "A", "g5", "r5", "p2", null, "text 5"),
+            new PublishGenerationStep(6, "A", "n6", "r5", "g5", 3, 1, "k3", ["chunk six"]),
+            new PublishGenerationStep(7, "A", "n7", "r5", "g5", 1, 1, "k3", []),
+            new PublishGenerationStep(8, "A", "n8", "r5", "g5", 2, 1, "k3", ["chunk eight"]),
+            new ExportSeedStep(9, "A", "e9"),
+            new SeedSiteStep(10, "e9", "B", false, null),
+        ])),
+
+        // Round eighteen, decision 72 (the pending mark, taken at a completion's answer and nowhere else). q5: e139
+        // reduced to nine steps; A#3, its mark pending, pulls everything from the retired, open B#1 and is completed.
+        ("mark-q5", new History(139UL, false,
+        [
+            new TakeBackupStep(43, "A", "b43"),
+            new RestoreBackupStep(52, "b43", true, false, false, true, 86400),
+            new TakeBackupStep(53, "A", "b53"),
+            new TakeBackupStep(70, "B", "b70"),
+            new RestoreBackupStep(72, "b70", true, false, false, true, null),
+            new SettleStep(83, 20),
+            new RestoreBackupStep(84, "b53", true, true, false, true, 86400),
+            new PullStep(88, "A", "B#1", "Everything", [], 0, 0, null, false, null),
+            new CompleteRestoreStep(89, "A"),
+        ])),
+
+        // q4: the same with B#1 writing first and the pull a handshake only.
+        ("mark-q4", new History(139UL, false,
+        [
+            new TakeBackupStep(43, "A", "b43"),
+            new RestoreBackupStep(52, "b43", true, false, false, true, 86400),
+            new TakeBackupStep(53, "A", "b53"),
+            new CreateProjectStep(60, "B#1", "p60", "ops"),
+            new TakeBackupStep(70, "B", "b70"),
+            new RestoreBackupStep(72, "b70", true, false, false, true, null),
+            new SettleStep(83, 20),
+            new RestoreBackupStep(84, "b53", true, true, false, true, 86400),
+            new PullStep(88, "A", "B#1", "Handshake", [], 0, 0, null, false, null),
+            new CompleteRestoreStep(89, "A"),
+        ])),
+
+        // Residual shape 1 without the acknowledgement: A restored while B was stopped pulls everything from B, B stops,
+        // A is completed with its call unanswered and stays replaying, its mark still pending.
+        ("mark-s1-unanswered", new History(7UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(6, "B", "g6", "r6", "p1", null, "text 6"),
+            new SettleStep(7, 20),
+            new StopInstanceStep(8, "B"),
+            new RestoreBackupStep(9, "b3", true, true, true, false, null),
+            new StartInstanceStep(10, "B"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new StopInstanceStep(12, "B"),
+            new CompleteRestoreStep(13, "A"),
+        ])),
+
+        // Residual shape 2 with the acknowledgement: the pull a handshake only; the completion unanswered opens degraded.
+        ("mark-s2-degraded", new History(7UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "b3"),
+            new CreatePageStep(6, "B", "g6", "r6", "p1", null, "text 6"),
+            new SettleStep(7, 20),
+            new StopInstanceStep(8, "B"),
+            new RestoreBackupStep(9, "b3", true, true, true, true, null),
+            new StartInstanceStep(10, "B"),
+            new PullStep(11, "A", "B", "Handshake", [], 0, 0, null, false, null),
+            new StopInstanceStep(12, "B"),
+            new CompleteRestoreStep(13, "A"),
+        ])),
+
+        // Residual shape 4: the older B#1 answers A's pull; B#2 is completed; A's completion asks B#1, which answered last.
+        ("mark-s4", new History(7UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "A", "bA"),
+            new CreatePageStep(6, "B", "g6", "r6", "p1", null, "text 6"),
+            new TakeBackupStep(7, "B", "bB"),
+            new CreatePageStep(8, "B", "g8", "r8", "p1", null, "text 8"),
+            new RestoreBackupStep(9, "bB", true, true, false, false, null),
+            new PullStep(10, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new PullStep(11, "B#1", "A", "Handshake", [], 0, 0, null, false, null),
+            new RestoreBackupStep(14, "bA", true, true, true, true, null),
+            new PullStep(15, "A", "B#1", "Everything", [], 0, 0, null, false, null),
+            new CompleteRestoreStep(16, "B"),
+            new CompleteRestoreStep(17, "A"),
+        ])),
+
+        // The fresh adoption (I-6, decision 72): A#2 adopts a day ahead and B hears of it; A#3, restored beside while B
+        // was stopped, adopts lower with its mark pending; the completion's answer shows A#2's incarnation above its own,
+        // and A#3 adopts afresh.
+        ("fresh-adoption", new History(7UL, false, FreshAdoption(false))),
+
+        // The same with a pull answered first: it tells A#3 it is retired, and the completion makes no fresh adoption (I-8).
+        // Completed again, refused again (what 26 gave toward the floor of the refused completion; ruling V8).
+        ("fresh-adoption-pull-first", new History(7UL, false, FreshAdoption(true))),
+
+        // Round eighteen, decision 73 (the product's tests run against the model). M41: a conversations request whose
+        // period ends before it begins is refused as invalid; one whose period is whole commits.
+        ("m41-period", new History(7UL, false,
+        [
+            new CreatePrincipalStep(2, "A", "u1", "LocalUser", "Pat", null),
+            new CreateConversationStep(3, "A", "c1", ConversationKind.General, "u1"),
+            new ExpungeConversationsOfStep(5, "A", "u1", null, 10, 5),
+            new ExpungeConversationsOfStep(6, "A", "u1", null, 0, 1),
+        ])),
+
+        // M42: a conversation created at the issuing site raced against a request for every conversation of its owner,
+        // under the race seed at which the old model was reported; the request looks again and purges it too.
+        ("m42-race", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreatePrincipalStep(2, "A", "u1", "LocalUser", "Pat", null),
+            new SettleStep(3, 20),
+            new CreateConversationStep(4, "A", "c1", ConversationKind.Documents, "u1"),
+            new CreateConversationStep(5, "A", "c2", ConversationKind.General, "u1"),
+            new RaceStep(8, new CreateConversationStep(6, "A", "c3", ConversationKind.Documents, "u1"), new ExpungeConversationsOfStep(7, "A", "u1", null, null, null), 3, 12),
+            new SettleStep(9, 20),
+        ])),
+
+        // M44: A deregisters B, is backed up and restored isolated; replication enabled, it opens; a write commits.
+        ("m44", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new ConfigurePeerStep(3, "A", "B", PeerAction.Deregister),
+            new TakeBackupStep(4, "A", "b1"),
+            new RestoreBackupStep(5, "b1", false, false, true, false, null),
+            new EnableReplicationStep(6, "A", false),
+            new CompleteRestoreStep(7, "A"),
+            new CreateProjectStep(8, "A", "p2", "after"),
+        ])),
+
+        // M45: a rejoining restore of a backup older than B's seed point, its mark pending; the peer back in reach, the
+        // completion takes the mark and makes the pruned-history check, which stops it there.
+        ("m45", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b1"),
+            new UpdatePageStep(6, "A", "g1", "after the backup", null, null),
+            new SettleStep(7, 20),
+            new ExportSeedStep(8, "A", "e1"),
+            new SeedSiteStep(9, "e1", "B", false, null),
+            new LinkStep(10, "A", "B", false),
+            new RestoreBackupStep(11, "b1", true, false, true, false, null),
+            new LinkStep(12, "A", "B", true),
+            new CompleteRestoreStep(13, "A"),
+            new CompleteRestoreStep(14, "A"),
+            new CreateProjectStep(15, "A", "p2", "refused"),
+        ])),
+
+        // M46 (excuse E11 narrowed): a rejoin from a backup older than the peer's seed point, stopped by the pruned-history
+        // check; the instance has adopted no incarnation and shows none, in both worlds, which the oracle now compares.
+        ("m46-pruned", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b1"),
+            new UpdatePageStep(6, "A", "g1", "after the backup 1", null, null),
+            new SettleStep(8, 20),
+            new ExportSeedStep(9, "A", "e1"),
+            new SeedSiteStep(10, "e1", "B", false, null),
+            new RestoreBackupStep(11, "b1", true, false, true, false, null),
+            new CompleteRestoreStep(12, "A"),
+            new CreateProjectStep(13, "A", "p2", "refused"),
+        ])),
+
+        // M47: r3 waits at B for r2, whose purge (A's expunge, A two hours ahead) is deferred for skew; past the bound the
+        // waiting change joins that purge's report of skew, and no report of lost history's shape is made.
+        ("m47", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new LinkStep(5, "A", "B", false),
+            new AddRevisionStep(6, "A", "r2", "g1", "r1", [], false, "rev 2"),
+            new AddRevisionStep(7, "A", "r3", "g1", "r2", [], false, "rev 3"),
+            new ClockChangeStep(8, "A", "Reboot", 0, true, 7200),
+            new ExpungeStep(9, "A", ["r2"]),
+            new LinkStep(10, "A", "B", true),
+            new PullStep(11, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new ClockChangeStep(12, "B", "Elapse", 86399, false, 0),
+            new ClockChangeStep(13, "B", "Elapse", 2, false, 0),
+        ])),
+
+        // M48: a message from B, 90 s ahead, waits at A for skew under a build that cannot read it; its source is expunged;
+        // the build made current, the override judges it under that build and applies it redacted.
+        ("m48", new History(7UL, false,
+        [
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new CreateConversationStep(4, "A", "c1", ConversationKind.Documents, null),
+            new SettleStep(5, 20),
+            new SetBuildStep(6, "A", "Unknown:Message.Create"),
+            new ClockChangeStep(7, "B", "Reboot", 0, true, 90),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "override-unread", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new ExpungeStep(10, "A", ["g1"]),
+            new SetBuildStep(11, "A", "Current"),
+            new AcceptSkewStep(12, "A", "B"),
+        ])),
+
+        // M49: cut off, B moves the page into a project A expunges meanwhile and embeds it there; A's pull discards B's
+        // set at step 4 of D-4, its source orphaned.
+        ("m49", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new CreateProjectStep(12, "A", "p2", "other"),
+            new PublishGenerationStep(13, "A", "n1", "r1", "g1", 1, 1, "k1", ["text"]),
+            new SettleStep(14, 20),
+            new LinkStep(15, "A", "B", false),
+            new PublishEmbeddingsStep(16, "A", "r1", "g1", "n1", "s1", false, 0),
+            new MoveStep(17, "B", "g1", "p2", null, true),
+            new PublishEmbeddingsStep(18, "B", "r1", "g1", "n1", "s1", false, 1),
+            new ExpungeStep(19, "A", ["p2"]),
+            new LinkStep(20, "A", "B", true),
+            new PullStep(21, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // M50: three generations of r1 at A, collected after 91 days with r2 current; gx derived again; r2 expunged, so r1
+        // is current again; another configuration made active; a collection at once takes gx alone, its minimum age
+        // running from when it last was active, not from when its chunks were stored again.
+        ("m50", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new CreateChunkingConfigurationStep(12, "A", "k2", 1),
+            new PublishGenerationStep(13, "A", "nx", "r1", "g1", 1, 1, "k1", ["x"]),
+            new PublishGenerationStep(14, "A", "ng", "r1", "g1", 2, 1, "k1", ["g"]),
+            new PublishGenerationStep(15, "A", "nc", "r1", "g1", 1, 1, "k2", ["c"]),
+            new SettleStep(16, 20),
+            new PublishEmbeddingsStep(17, "B", "r1", "g1", "ng", "s1", false, 0),
+            new LinkStep(18, "A", "B", false),
+            new AddRevisionStep(19, "A", "r2", "g1", "r1", [], false, "second"),
+            new ClockChangeStep(20, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(21, "A", SiteJob.ChunkCollection),
+            new PublishGenerationStep(22, "A", "nx2", "r1", "g1", 1, 1, "k1", ["x"]),
+            new ExpungeStep(23, "A", ["r2"]),
+            new SetActiveConfigurationStep(25, "A", "k2"),
+            new RunJobStep(26, "A", SiteJob.ChunkCollection),
+        ])),
+
+        // M51: g's chunks collected at both sites, B's set of g waiting at A under step 9 of D-4; A's build then cannot
+        // read a set, and a handshake judges the buffer again: the set shows as unknown.
+        ("m51", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new PublishGenerationStep(12, "A", "n1", "r1", "g1", 1, 1, "k1", ["X"]),
+            new SettleStep(13, 20),
+            new PublishEmbeddingsStep(14, "B", "r1", "g1", "n1", "s1", false, 0),
+            new LinkStep(15, "A", "B", false),
+            new AddRevisionStep(16, "A", "r2", "g1", "r1", [], false, "at A"),
+            new AddRevisionStep(17, "B", "r3", "g1", "r1", [], false, "at B"),
+            new RunJobStep(18, "B", SiteJob.EmbeddingReconciler),
+            new ClockChangeStep(19, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(20, "A", SiteJob.ChunkCollection),
+            new RunJobStep(21, "B", SiteJob.ChunkCollection),
+            new ExpungeStep(22, "A", ["r2"]),
+            new ExpungeStep(23, "B", ["r3"]),
+            new LinkStep(24, "A", "B", true),
+            new SettleStep(25, 20),
+            new SetBuildStep(26, "A", "Unknown:EmbeddingSet.PublishEmbeddings"),
+            new PullStep(27, "A", "B", "Handshake", [], 0, 0, null, false, null),
+            new AddRevisionStep(28, "B", "r4", "g1", "r1", [], false, "B moves its stream"),
+            new SettleStep(29, 20),
+        ])),
+
+        // M52: only A serves the space; B seeded from A; 91 days; at B, not yet told what it serves, a collection keeps the
+        // chunks under the vectors its seed carried.
+        ("m52", new History(7UL, false,
+        [
+            .. DerivedSetup(false),
+            new PublishGenerationStep(11, "A", "n1", "r1", "g1", 1, 1, "k1", ["chunk one", "chunk two"]),
+            new PublishEmbeddingsStep(12, "A", "r1", "g1", "n1", "s1", false, 0),
+            new ExportSeedStep(13, "A", "e1"),
+            new SeedSiteStep(14, "e1", "B", false, null),
+            new PublishGenerationStep(15, "A", "n2", "r1", "g1", 2, 1, "k1", ["chunk one", "chunk three"]),
+            new PullStep(16, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new ClockChangeStep(17, null, "Elapse", 91 * 86400, false, 0),
+            new RunJobStep(18, "B", SiteJob.EmbeddingReconciler),
+            new RunJobStep(19, "B", SiteJob.ChunkCollection),
+        ])),
+
+        // Round eighteen, ruling V8: what core seeds 26, 63 and 150 gave toward the floors, now they have left. Two writes
+        // to an expunged page, refused as purged; eight pulls from B stopped; B deregistered at A and refused three times; A
+        // restored isolated, through, beside, and written at while isolated.
+        ("floors18", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new SettleStep(4, 20),
+            new ExpungeStep(5, "A", ["g3"]),
+            new AddRevisionStep(6, "A", "r6", "g3", "r3", [], false, "after 6"),
+            new AddRevisionStep(7, "A", "r7", "g3", "r3", [], false, "after 7"),
+            new StopInstanceStep(8, "B"),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(12, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(14, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(15, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(16, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new StartInstanceStep(17, "B"),
+            new ConfigurePeerStep(18, "A", "B", PeerAction.Deregister),
+            new PullStep(19, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new PullStep(20, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new PullStep(21, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new TakeBackupStep(22, "A", "b22"),
+            new RestoreBackupStep(23, "b22", false, false, false, false, null),
+            new CreateLabelStep(24, "A", "l24", "isolated 24"),
+        ])),
+
+        // Round eighteen, ruling V8: what core seed 107 gave toward the floors (D-4's rejection of reused coordinates). Two generations and their embedding sets at
+        // A, pulled by B; a copy of the first set delivered to B again at its own coordinates; B stopped and written at
+        // three times.
+        ("floors18-derived", new History(7UL, false,
+        [
+            .. DerivedSetup(true),
+            new PublishGenerationStep(12, "A", "n1", "r1", "g1", 1, 1, "k1", ["chunk one"]),
+            new PublishEmbeddingsStep(13, "A", "r1", "g1", "n1", "s1", false, 0),
+            new PublishGenerationStep(14, "A", "n2", "r1", "g1", 2, 1, "k1", ["chunk two"]),
+            new PublishEmbeddingsStep(15, "A", "r1", "g1", "n2", "s1", false, 1),
+            new PullStep(16, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new ForgeStep(17, "B", "c13.0", "Reused"),
+            new StopInstanceStep(18, "B"),
+            new CreateLabelStep(19, "B", "l19", "stopped 19"),
+            new CreateLabelStep(20, "B", "l20", "stopped 20"),
+            new CreateLabelStep(21, "B", "l21", "stopped 21"),
+        ])),
+
+        // Round eighteen, decision 74 (X-7): an expunge that names no entity is refused as invalid and keeps nothing.
+        ("n1-empty", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new SettleStep(3, 20),
+            new ExpungeStep(4, "A", []),
+            new SettleStep(5, 20),
+        ])),
+
+        // Decision 74 (D-9): a message waits at A for its conversation's creation; A's build is lowered to one that cannot
+        // read messages; the message's source is expunged there. The waiting change is neither redacted nor blanked.
+        ("n2-oracle", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new CreateConversationStep(5, "B", "c1", ConversationKind.Documents, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "waits-for-c", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Unknown:Message.Create"),
+            new ExpungeStep(11, "A", ["g1"]),
+        ])),
+
+        // The same with the build raised again before the expunge (the lead's history): redacted at once.
+        ("n2-raised-then-expunge", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new SettleStep(4, 20),
+            new CreateConversationStep(5, "B", "c1", ConversationKind.Documents, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "waits-for-c", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Unknown:Message.Create"),
+            new SetBuildStep(12, "A", "Current"),
+            new ExpungeStep(11, "A", ["g1"]),
+        ])),
+
+        // The same with the source expunged while the build is low, then the build raised and an unrelated page expunged (the
+        // lead's history): a change of build judges nothing, and the unrelated purge leaves the waiting change whole.
+        ("n2-unrelated-purge", new History(7UL, false,
+        [
+            new SettleStep(1, 20),
+            new CreateProjectStep(2, "A", "p1", "ops"),
+            new CreatePageStep(3, "A", "g1", "r1", "p1", null, "page text"),
+            new CreatePageStep(20, "A", "g2", "r2", "p1", null, "second page"),
+            new SettleStep(4, 20),
+            new CreateConversationStep(5, "B", "c1", ConversationKind.Documents, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new AddMessageStep(8, "B", "x1", "c1", MessageRole.Assistant, "waits-for-c", ["r1|g1"], [], null, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Unknown:Message.Create"),
+            new ExpungeStep(11, "A", ["g1"]),
+            new SetBuildStep(21, "A", "Current"),
+            new ExpungeStep(22, "A", ["g2"]),
+        ])),
+
+        // Decision 75 (M57; long-run seed 1049 reduced): a copy of a policy entry's write, forged to B at other coordinates
+        // with the HLC the row holds, is replayed (D-7, R-1), as for every kind of row.
+        ("m57", new History(1049UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateEmbeddingSpaceStep(13, "A", "s13", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(14, "A", "f14", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s13"),
+            new SetMemberStep(15, "A", "m15", "ProjectModelPolicyEntry", "p2", "f14", null, true, null),
+            new SettleStep(17, 20),
+            new ForgeStep(22, "B", "c15.0", "Other"),
+        ])),
+
+        // Decision 75 (M58; the lead's local-write shape): B#2's change of a membership waits at A for the row, which A
+        // then creates itself; a write of the site's own judges nothing in the buffer (D-5), so the change waits on until
+        // the next exchange judges it superseded.
+        ("m58", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePrincipalStep(3, "A", "u3", "LocalUser", "Sam", null),
+            new SettleStep(4, 20),
+            new SetMemberStep(5, "B", "m5", "ProjectMembership", "p2", "u3", ProjectRole.Viewer, false, null),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, true, false, null),
+            new SetMemberStep(8, "B", "m8", "ProjectMembership", "p2", "u3", ProjectRole.Editor, false, null),
+            new PullStep(9, "A", "B", "InOrder", ["c8.0"], 0, 0, null, false, null),
+            new SetMemberStep(11, "A", "m11", "ProjectMembership", "p2", "u3", ProjectRole.Viewer, false, null),
+            new CreateLabelStep(12, "A", "l12", "local 12"),
+            new PullStep(13, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // Decision 75 (M59; long-run seed 1052 reduced): B restored beside, B#1 holds B#2's later changes for skew; a copy
+        // of an earlier purge forged to B#1 at a later sequence, missing a dependency, is judged on its own time (T-4):
+        // it passes the skew check, moves the clock and waits for the dependency.
+        ("m59", new History(1052UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(6, "b4", true, false, false, true, null),
+            new CreatePageStep(28, "B", "g28", "r28", "p2", null, "shape 28"),
+            new AddRevisionStep(34, "B", "r34", "g28", "r28", [], true, "at the origin 34"),
+            new ExpungeStep(40, "B", ["r34"]),
+            new ClockChangeStep(71, null, "Elapse", 7862400, false, 0),
+            new ClockChangeStep(87, "A", "Jump", -3600, false, 0),
+            new WriteAuditEventStep(102, "B", "a102", AuditClass.Administrative, "Viewed", null),
+            new ConvergeStep(103),
+            new ForgeStep(105, "B#1", "c40.0", "Extra"),
+        ])),
+
+        // Decision 75 (M60; the policy shape, B the lower site): B#2's update of a project's model policy waits at A for the row,
+        // which A then creates itself at a later HLC; released, the update loses every register to the creation and is superseded
+        // (D-7, N-3): it holds no place of the row's.
+        ("m60", new History(1UL, false,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new SetProjectPolicyStep(4, "B", "p2", true, null),
+            new TakeBackupStep(5, "B", "b5"),
+            new RestoreBackupStep(6, "b5", true, false, true, false, null),
+            new SetProjectPolicyStep(7, "B", "p2", false, null),
+            new PullStep(8, "A", "B", "InOrder", ["c7.0"], 0, 0, null, false, null),
+            new SetProjectPolicyStep(9, "A", "p2", false, null),
+            new CreateLabelStep(10, "A", "l10", "local 10"),
+            new PullStep(11, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // Decision 75 (M61; the lead's variant of the 1031 shape): B#2's purge of its own revision is applied at B#1 before B#1's
+        // clock steps back, so only A's purge of the page waits for skew; the stub of the revision, accounted for by the purge set,
+        // joins no report (D-10).
+        ("m61", new History(1031UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new AddRevisionStep(6, "B", "r6", "g2", "r2", [], true, "rev 6"),
+            new ExpungeStep(7, "B", ["r6"]),
+            new SettleStep(8, 20),
+            new ClockChangeStep(9, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(10, null, "Elapse", 120, false, 0),
+            new ExpungeStep(11, "A", ["g2"]),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62; seed 1031's shape): a stub beside two purges deferred for skew, of different origins, each naming an
+        // entity of its scope: reported once, with the first of them in D-5's order (D-10).
+        ("m62-stub", new History(1031UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new AddRevisionStep(6, "B", "r6", "g2", "r2", [], true, "rev 6"),
+            new ClockChangeStep(7, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(8, null, "Elapse", 120, false, 0),
+            new ExpungeStep(9, "B", ["r6"]),
+            new ExpungeStep(10, "A", ["g2"]),
+            new SettleStep(11, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62): a stub beside a purge buffered as unknown (A's, under a removal version B#1 does not read) and one
+        // deferred for skew (B#2's), A the lower site: reported once, with the first, the unknown one (D-10).
+        ("m62-kinds", new History(1031UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new AddRevisionStep(6, "B", "r6", "g2", "r2", [], true, "rev 6"),
+            new SetBuildStep(7, "A", "Removal:Page:2"),
+            new ExpungeStep(8, "A", ["g2"]),
+            new ClockChangeStep(9, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(10, null, "Elapse", 120, false, 0),
+            new ExpungeStep(11, "B", ["r6"]),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62): a message held redacted (X-7) beside two purges deferred for skew, of different origins, each naming
+        // the page its prompt source belongs to: reported once, with the first (D-10).
+        ("m62-message", new History(1031UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "shape 2"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", true, false, false, true, null),
+            new CreateConversationStep(6, "B", "c6", ConversationKind.Documents, null),
+            new AddMessageStep(7, "B", "x7", "c6", MessageRole.Assistant, "cites 7", ["r2|g2"], [], null, null),
+            new ClockChangeStep(8, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(9, null, "Elapse", 120, false, 0),
+            new ExpungeStep(10, "B", ["g2"]),
+            new ExpungeStep(11, "A", ["g2"]),
+            new SettleStep(12, 20),
+            new ClockChangeStep(13, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M62): a change waiting for a dependency beside a purge buffered as unknown and one deferred for skew, both
+        // naming what it waits for: reported only beside the unknown purge, in the alert of its own (D-10).
+        ("m62-waiting", new History(1031UL, true,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new SettleStep(2, 20),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, false, true, null),
+            new CreatePageStep(5, "A", "g5", "r5", "p1", null, "shape 5"),
+            new PullStep(6, "B", "A", "Everything", [], 0, 0, null, false, null),
+            new AddRevisionStep(7, "B", "r7", "g5", "r5", [], true, "rev 7"),
+            new PullStep(8, "A", "B", "Everything", [], 0, 0, null, false, null),
+            new PullStep(9, "B#1", "A", "InOrder", ["c7.0"], 0, 0, null, false, null),
+            new SetBuildStep(10, "A", "Removal:Page:2"),
+            new ExpungeStep(11, "A", ["g5"]),
+            new ClockChangeStep(12, "B#1", "Jump", -3600, false, 0),
+            new ClockChangeStep(13, null, "Elapse", 120, false, 0),
+            new ExpungeStep(14, "B", ["g5"]),
+            new SettleStep(15, 20),
+            new ClockChangeStep(16, null, "Elapse", 90000, false, 0),
+        ])),
+
+        // Decision 75 (M63; the lead's principal shape, A the lower site): B#2's renaming of a directory principal waits at A
+        // for the row, which A then creates itself (the same directory key) at a later HLC; released, the update loses both
+        // registers to the creation and is superseded (D-7, N-3).
+        ("m63", new History(1UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreatePrincipalStep(2, "B", "u2", "DirectoryUser", "Pat", "ext0"),
+            new TakeBackupStep(3, "B", "b3"),
+            new RestoreBackupStep(4, "b3", true, false, true, false, null),
+            new UpdatePrincipalStep(5, "B", "u2", "Renamed", null),
+            new PullStep(6, "A", "B", "InOrder", ["c5.0"], 0, 0, null, false, null),
+            new CreatePrincipalStep(7, "A", "u7", "DirectoryUser", "Sam", "ext0"),
+            new CreateLabelStep(8, "A", "l8", "local 8"),
+            new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null),
+        ])),
+
+        // Decision 76 (M64; seed 1097 reduced): a build of another rule version carries the re-projection step (P-9), a
+        // transaction the site commits, which stores the running-time counter (K-2); the backup taken after the build is set
+        // back holds the ten seconds that passed between the two re-projections.
+        ("m64", new History(1097UL, true,
+        [
+            new ClockChangeStep(4, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(5, 20),
+            new SetBuildStep(11, "A", "Rules:2:1"),
+            new ClockChangeStep(49, null, "Elapse", 10L, false, 0L),
+            new SetBuildStep(50, "A", "Current"),
+            new TakeBackupStep(54, "A", "b54"),
+            new RestoreBackupStep(59, "b54", true, true, true, false, null),
+        ])),
+
+        // Decision 76 (M65; seed 1091 reduced): B#2 writes a message in one conversation as the answer to a message the site
+        // holds in another; the write is refused as invalid and logs nothing (D-1).
+        ("m65", new History(1091UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateConversationStep(15, "B", "c15", ConversationKind.General, null),
+            new CreatePageStep(37, "A", "g37", "r37", "p2", null, "derived 37"),
+            new PublishGenerationStep(41, "A", "n41", "r37", "g37", 2, 1, "k4", ["chunk one", "chunk three"]),
+            new SettleStep(42, 20),
+            new TakeBackupStep(45, "B", "b45"),
+            new CreatePageStep(46, "B", "g46", "r46", "p2", null, "before 46"),
+            new RestoreBackupStep(47, "b45", false, true, false, true, null),
+            new AddRevisionStep(48, "B#2", "r48", "g46", "r46", [], true, "stale 48"),
+            new SettleStep(51, 20),
+            new AddMessageStep(52, "A", "x52", "c15", MessageRole.User, "message 52", ["r46|g46"], ["r37|g37|n41|0"], null, null),
+            new CreateConversationStep(54, "A", "c54", ConversationKind.General, null),
+            new ConvergeStep(72),
+            new AddMessageStep(113, "B", "x113", "c54", MessageRole.User, "message 113", [], [], "x52", null),
+        ])),
+
+        // Round eighteen, part seven (seed 1089 reduced): a race of A#2's pull of B#2, in batches of 3, delivered twice and
+        // stopped after one batch, against B#2's expunge of the project, run twice. The outcomes agree at the race's seed and
+        // the head A#2 records for B#2's stream does not (5 in the product, 6 in the model): the two worlds yield at their own
+        // transactions. The comparison of a race's state settles it with another schedule of the model.
+        ("race-1089", new History(1089UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "purged 4"),
+            new CreatePageStep(22, "B", "g22", "r22", "p2", null, "shape 22"),
+            new SettleStep(23, 20),
+            new TakeBackupStep(24, "B", "b24"),
+            new RestoreBackupStep(33, "b24", true, true, true, false, null),
+            new CompleteRestoreStep(35, "B"),
+            new TakeBackupStep(40, "A", "b40"),
+            new RestoreBackupStep(41, "b40", true, false, true, false, null),
+            new SettleStep(53, 20),
+            new RaceStep(56, new PullStep(54, "A", "B", "Everything", [], 0, 0L, 3, true, 1), new ExpungeStep(55, "B", ["p2"]), 2, 146L),
+        ])),
+
+        // Decision 77 (M67; seed 1216 reduced): A serves space s6 with profile f7, which it retires; B adds another embedding
+        // profile, f40, for s6, and publishes a generation of a page. A then publishes the generation's embeddings in s6: the
+        // source is embeddable there through f40, but A may not compute them, since the profile it runs for s6 is retired
+        // (G-5). The publication is refused as invalid and logs nothing.
+        ("m67", new History(1216UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SetEmbeddingRoleStep(9, "A", "s6", "f7", EmbeddingSpaceRole.Active),
+            new UpdateModelProfileStep(30, "A", "f7", true, null),
+            new SettleStep(39, 20),
+            new CreateModelProfileStep(40, "B", "f40", "profile 40", ModelRole.Embedding, ModelBackend.External, "https://endpoint", "s6"),
+            new CreatePageStep(112, "B", "g112", "r112", "p2", null, "shape 112"),
+            new PublishGenerationStep(114, "B", "n114", "r112", "g112", 1, 1, "k4", ["chunk ex"]),
+            new SettleStep(115, 20),
+            new PublishEmbeddingsStep(116, "A", "r112", "g112", "n114", "s6", false, 2),
+        ])),
+
+        // Decision 77 (finding 147; seed 1198 reduced): A is backed up; 91 days pass and B prunes its log; A is restored
+        // rejoining from the old backup, and the pruned-history check stops A#2 (I-7). Replication is then enabled at A#2,
+        // which is not opened isolated: the enable is refused as invalid, changes nothing, and its report says where the
+        // restore stands, at pruned history, as the instance shows afterwards.
+        ("f147", new History(1198UL, false,
+        [
+            new TakeBackupStep(28, "A", "b28"),
+            new ClockChangeStep(52, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(53, 20),
+            new RunJobStep(57, "B", SiteJob.ChangeLogPruning),
+            new RestoreBackupStep(82, "b28", true, false, true, true, null),
+            new EnableReplicationStep(94, "A", true),
+        ])),
+
+        // Decision 77 (M66; seed 1148 reduced): B#1, a retired instance beside B's restore, holds A#2's creation of page g78
+        // and its revision buffered for the project; A expunges g78, and at a settle the purge applies at B#1 and releases
+        // both as no-ops for a purged entity. B#1 never held a row of the revision, so the purge removes none (X-5, K-3).
+        ("m66", new History(1148UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateLabelStep(5, "A", "l5", "Urgent "),
+            new TakeBackupStep(6, "B", "b6"),
+            new CreatePageStep(7, "B", "g7", "r7", "p2", null, "before 7"),
+            new RestoreBackupStep(8, "b6", true, false, false, true, null),
+            new ClockChangeStep(13, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(14, 20),
+            new RunJobStep(17, "B", SiteJob.ChangeLogPruning),
+            new RunJobStep(18, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(57, "A", "b57"),
+            new CreateProjectStep(58, "A", "p58", "ops"),
+            new SettleStep(59, 20),
+            new CreatePageStep(60, "B", "g60", "r60", "p58", null, "late 60"),
+            new SettleStep(61, 20),
+            new RestoreBackupStep(62, "b57", true, true, true, false, null),
+            new SettleStep(73, 20),
+            new ConvergeStep(74),
+            new DeleteStep(75, "A#2", "g4"),
+            new ClockChangeStep(76, "A", "Elapse", 30L, false, 0L),
+            new AddRevisionStep(77, "B", "r77", "g60", "r60", [], false, "edit 77"),
+            new CreatePageStep(78, "A", "g78", "r78", "p2", null, "shape 78"),
+            new CreateConversationStep(79, "A", "c79", ConversationKind.General, null),
+            new SettleStep(80, 20),
+            new AddMessageStep(81, "A", "x81", "c79", MessageRole.User, "draws 81", ["r78|g78"], [], null, null),
+            new ExpungeStep(82, "A", ["g78"]),
+            new PullStep(83, "B", "A", "InOrder", ["c81.0"], 0, 0L, null, false, null),
+            new ClockChangeStep(84, null, "Elapse", 2678400L, false, 0L),
+            new SettleStep(85, 20),
+            new AddRevisionStep(86, "B", "r86", "g4", "r4", [], false, "edit 86"),
+            new PullStep(87, "B#2", "A", "Batch", ["c56.1"], 2, 0L, null, false, null),
+        ]) { Unregistered = true }),
+
+        // Round eighteen, part fifteen: one history for each correction of decisions 78 to 81, each a drawn seed's reduction.
+        // Finding 148 (seed 1637 reduced): B publishes two generations of a page and embeds the older; the page's project is
+        // deleted, which ends the source's embeddability and so the older generation's semantic activity (G-5, G-6); 91 days
+        // later chunk collection at B collects it, its minimum age counted from the delete.
+        ("f148", new History(1637UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(10, "A", "f10", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s9"),
+            new SettleStep(13, 20),
+            new SetEmbeddingRoleStep(14, "B", "s9", "f10", EmbeddingSpaceRole.Active),
+            new CreatePageStep(20, "B", "g20", "r20", "p2", null, "derived 20"),
+            new PublishGenerationStep(22, "B", "n22", "r20", "g20", 1, 1, "k7", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(24, "B", "n24", "r20", "g20", 2, 1, "k7", ["chunk one", "chunk three"]),
+            new PublishEmbeddingsStep(26, "B", "r20", "g20", "n22", "s9", false, 1),
+            new DeleteStep(43, "B", "p2"),
+            new ClockChangeStep(84, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(85, "B", SiteJob.ChunkCollection),
+        ])),
+
+        // Finding 149 (seed 1686 reduced): A is restored from an old backup, rejoining, with its mark pending, while B, which
+        // has pruned its log, is stopped; B is then restored and A#2 pulls it. A stream B can serve only from above what A#2
+        // holds stops the restore at pruned history, since a pending mark will ask for every stream (I-7).
+        ("f149", new History(1686UL, false,
+        [
+            new CreateEmbeddingSpaceStep(7, "A", "s7", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(8, "A", "f8", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s7"),
+            new SettleStep(11, 20),
+            new SetEmbeddingRoleStep(12, "B", "s7", "f8", EmbeddingSpaceRole.Active),
+            new TakeBackupStep(13, "A", "b13"),
+            new ClockChangeStep(36, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(37, 20),
+            new RunJobStep(40, "B", SiteJob.ChangeLogPruning),
+            new StopInstanceStep(43, "B"),
+            new RestoreBackupStep(45, "b13", true, false, true, false, 120L),
+            new TakeBackupStep(78, "B", "b78"),
+            new RestoreBackupStep(82, "b78", true, false, false, true, null),
+            new PullStep(99, "A", "B", "InOrder", ["c12.1", "c70.1", "c22.0"], 0, 0L, null, false, null),
+        ])),
+
+        // Finding 150 (seed 1890 reduced): B deregisters A; A, open and not isolated, enables replication: the enable is
+        // refused as invalid and asks B nothing, so A records no deregistration and raises no alert (the contract).
+        ("f150", new History(1890UL, true,
+        [
+            new ConfigurePeerStep(100, "B", "A", PeerAction.Deregister),
+            new EnableReplicationStep(168, "A", false),
+        ])),
+
+        // Finding 151 (seed 1890 reduced again): B is restored isolated beside its old instance and deregisters A; A meets
+        // the refusal; B is restored again from a later backup. At the settle A's pulls are answered by an instance of B other
+        // than its current incarnation: an answer of another kind than the refusal ends the deregistered alert and lifts no
+        // fence (K-4, decision 58).
+        ("f151", new History(1890UL, true,
+        [
+            new TakeBackupStep(74, "B", "b74"),
+            new RestoreBackupStep(78, "b74", false, true, false, true, null),
+            new ConvergeStep(92),
+            new ConfigurePeerStep(100, "B", "A", PeerAction.Deregister),
+            new SettleStep(102, 20),
+            new TakeBackupStep(111, "B", "b111"),
+            new RestoreBackupStep(169, "b111", false, false, true, false, null),
+            new SettleStep(172, 20),
+        ])),
+
+        // Finding 152 (seed 1530 reduced): A's page and its generation reach B; B adds a revision; 91 days later B's chunk
+        // collection collects the older revision's generation; B expunges its revision, so the older is current again. B's
+        // reconciler does not queue it: B holds none of its chunks (G-7, decision 79).
+        ("f152", new History(1530UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SettleStep(10, 20),
+            new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
+            new CreatePageStep(111, "A", "g111", "r111", "p2", null, "shape 111"),
+            new PublishGenerationStep(113, "A", "n113", "r111", "g111", 1, 1, "k4", ["chunk ex"]),
+            new SettleStep(114, 20),
+            new AddRevisionStep(118, "B", "r118", "g111", "r111", [], true, "at the other 118"),
+            new ClockChangeStep(120, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(122, "B", SiteJob.ChunkCollection),
+            new ExpungeStep(124, "B", ["r118"]),
+            new RunJobStep(144, "B", SiteJob.EmbeddingReconciler),
+        ])),
+
+        // Finding 153 (seed 2896 reduced): A publishes a generation with chunks; B publishes a higher-ranked generation of
+        // the same source with none. A's publication of vectors of its own generation is refused as invalid: the source's
+        // lexically active generation is empty, so it is not embeddable (G-5, decision 80).
+        ("f153", new History(2896UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(16, "A", "k16", 0),
+            new CreateEmbeddingSpaceStep(18, "A", "s18", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(19, "A", "f19", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s18"),
+            new SetEmbeddingRoleStep(21, "A", "s18", "f19", EmbeddingSpaceRole.Active),
+            new CreatePageStep(53, "A", "g53", "r53", "p2", null, "derived 53"),
+            new SettleStep(54, 20),
+            new PublishGenerationStep(55, "A", "n55", "r53", "g53", 1, 1, "k16", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(118, "B", "n118", "r53", "g53", 2, 2, "k16", []),
+            new SettleStep(119, 20),
+            new PublishEmbeddingsStep(123, "A", "r53", "g53", "n55", "s18", false, 3),
+        ])),
+
+        // M68 (seed 1248 reduced): B's reconciler queues A's source for local embedding; B then publishes the vectors itself,
+        // which takes the entry off the queue at once (G-7, decision 78).
+        ("m68", new History(1248UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(5, "A", "k5", 0),
+            new CreateEmbeddingSpaceStep(7, "A", "s7", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(8, "A", "f8", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s7"),
+            new SettleStep(11, 20),
+            new SetEmbeddingRoleStep(12, "B", "s7", "f8", EmbeddingSpaceRole.Active),
+            new CreatePageStep(38, "A", "g38", "r38", "p2", null, "shape 38"),
+            new PublishGenerationStep(41, "A", "n41", "r38", "g38", 2, 1, "k5", ["chunk one", "chunk three"]),
+            new SettleStep(42, 20),
+            new RunJobStep(103, "B", SiteJob.EmbeddingReconciler),
+            new PublishEmbeddingsStep(114, "B#1", "r38", "g38", "n41", "s7", false, 0),
+        ])),
+
+        // M69 (seed 1530 reduced): B first holds A's generation; B's own revision supersedes it for 91 days and is expunged, so
+        // the source is current again and lacks vectors at B. B's reconciler queues it at once: the grace period runs from
+        // when B first held the generation, not from when the source last began lacking (G-7, decision 78).
+        ("m69", new History(1530UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SetEmbeddingRoleStep(9, "A", "s6", "f7", EmbeddingSpaceRole.Active),
+            new SettleStep(10, 20),
+            new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
+            new CreatePageStep(111, "A", "g111", "r111", "p2", null, "shape 111"),
+            new PublishGenerationStep(113, "A", "n113", "r111", "g111", 1, 1, "k4", ["chunk ex"]),
+            new SettleStep(114, 20),
+            new AddRevisionStep(118, "B", "r118", "g111", "r111", [], true, "at the other 118"),
+            new ClockChangeStep(120, null, "Elapse", 7862400L, false, 0L),
+            new ExpungeStep(124, "B", ["r118"]),
+            new SettleStep(127, 20),
+            new RunJobStep(144, "B", SiteJob.EmbeddingReconciler),
+        ])),
+
+        // M70 (seed 1801 reduced): A expunges B's attachment; A is seeded from B, so it holds of the attachment only its purge
+        // row, which does not name its page. A second expunge of the attachment at A is refused as invalid (X-6, X-7,
+        // decision 78).
+        ("m70", new History(1801UL, true,
+        [
+            new CreateProjectStep(13, "A", "p13", "ops"),
+            new SettleStep(118, 20),
+            new CreatePageStep(119, "B", "g119", "r119", "p13", null, "purged 119"),
+            new AddAttachmentStep(120, "B", "t120", "g119", "file"),
+            new SettleStep(122, 20),
+            new ExpungeStep(123, "A", ["t120"]),
+            new SettleStep(144, 20),
+            new ExportSeedStep(145, "B", "e145"),
+            new SeedSiteStep(146, "e145", "A", true, null),
+            new CompleteRestoreStep(148, "A"),
+            new ExpungeStep(157, "A", ["t120"]),
+        ])),
+
+        // M71 (seed 1519 reduced): a page of A's project p2 and A's second project reach B; B creates a page in the second
+        // project under the page of p2. The creation is refused as invalid: the requested parent is held in another project
+        // (D-1, decision 78).
+        ("m71", new History(1519UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(24, "A", "g24", "r24", "p2", null, "shape 24"),
+            new CreateProjectStep(44, "A", "p44", "OPS"),
+            new SettleStep(56, 20),
+            new CreatePageStep(67, "B", "g67", "r67", "p44", "g24", "text 67"),
+        ])),
+
+        // M72 (seed 1543's cause, built by hand): two pages of one project created at A in one millisecond, identifiers
+        // falling as minted, so that their order by identifier is the reverse of their creation; both deleted, settled, and
+        // 91 days later retention at A purges them in order of identifier (X-3, decision 78); B then pulls one batch of
+        // two changes of A's stream, the first purge's transaction, so that the order shows in what B holds.
+        ("m72", new History(1543UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreatePageStep(3, "A", "g3", "r3", "p2", null, "text 3"),
+            new CreatePageStep(4, "A", "g4", "r4", "p2", null, "text 4"),
+            new DeleteStep(5, "A", "g3"),
+            new DeleteStep(6, "A", "g4"),
+            new SettleStep(7, 20),
+            new ClockChangeStep(8, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(9, 20),
+            new RunJobStep(10, "A", SiteJob.Retention),
+            new PullStep(11, "B", "A", "Batch", ["c3.0"], 2, 0L, null, false, null),
+        ]) { IdentifiersFall = true }),
+
+        // M73 (seed 1900 reduced): A is restored twice, with logs pruned between; at the convergence point B pulls A's oldest
+        // instance, whose incarnation B holds retired. That answer is not credited to A's current incarnation and leaves what
+        // B noted of A's pruned history (X-3, K-1, I-7).
+        ("m73", new History(1900UL, false,
+        [
+            new TakeBackupStep(5, "A", "b5"),
+            new RestoreBackupStep(9, "b5", true, false, false, true, null),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null),
+            new ClockChangeStep(25, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(29, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(30, "B", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(37, "A", "b37"),
+            new RestoreBackupStep(42, "b37", true, true, true, false, null),
+            new ConvergeStep(56),
+        ]) { Unregistered = true }),
+
+        // M74 (seed 2490 reduced): B creates and expunges a project; A expunges it again; B pulls A in batches of one, told to
+        // stop after two changes, so the batch holding only A's purge stops before the purge's transaction commits (the
+        // contract's Pull.StopAfterApplying, decision 79).
+        ("m74", new History(2490UL, false,
+        [
+            new CreateProjectStep(14, "B", "p14", "OPS"),
+            new ExpungeStep(21, "B", ["p14"]),
+            new SettleStep(22, 20),
+            new ExpungeStep(23, "A", ["p14"]),
+            new PullStep(25, "B", "A", "Everything", [], 0, 0L, 1, false, 2),
+        ])),
+
+        // M75 (seed 2466 reduced): one directory principal created at A as a user and at B as a group; at the convergence
+        // point both sites hold it with the kind of the creation from the lowest site id (N-2, decision 79).
+        ("m75", new History(2466UL, false,
+        [
+            new CreatePrincipalStep(70, "A", "u70", "DirectoryUser", "Sam", "ext0"),
+            new CreatePrincipalStep(74, "B", "u74", "DirectoryGroup", "Sam", "ext0"),
+            new ConvergeStep(123),
+        ])),
+
+        // M76 (seed 2076 reduced): 91 days pass; a month later a restore is completed at B, which was never restored: the
+        // completion stores nothing, the running-time counter included, so a backup taken then and restored holds the
+        // running time B last stored (K-2, decision 79).
+        ("m76", new History(2076UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ClockChangeStep(19, null, "Elapse", 7862400L, false, 0L),
+            new CreatePageStep(83, "B", "g83", "r83", "p2", null, "shape 83"),
+            new ClockChangeStep(88, null, "Elapse", 2678400L, false, 0L),
+            new CompleteRestoreStep(92, "B"),
+            new TakeBackupStep(94, "B", "b94"),
+            new RestoreBackupStep(98, "b94", true, false, true, true, null),
+        ])),
+
+        // M77 (seed 1385 reduced): at the convergence point a restore of A pulls an instance of B, which shows what A's
+        // replay needs pruned; the restore stops at that handshake, whichever instance answers (I-7, decision 80).
+        ("m77", new History(1385UL, true,
+        [
+            new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new ExportSeedStep(12, "B", "e12"),
+            new CreateChunkingConfigurationStep(13, "A", "k13", 0),
+            new SetActiveConfigurationStep(14, "A", "k13"),
+            new CreateEmbeddingSpaceStep(15, "A", "s15", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(16, "A", "f16", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s15"),
+            new SetMemberStep(17, "A", "m17", "ProjectModelPolicyEntry", "p2", "f16", null, true, null),
+            new SetEmbeddingRoleStep(18, "A", "s15", "f16", EmbeddingSpaceRole.Active),
+            new SettleStep(19, 20),
+            new SetEmbeddingRoleStep(20, "B", "s15", "f16", EmbeddingSpaceRole.Active),
+            new SetEmbeddingRoleStep(21, "B", "s15", "f16", EmbeddingSpaceRole.Active),
+            new CreateEmbeddingSpaceStep(22, "A", "s22", ModelBackend.Builtin, "model-0", 8),
+            new ClockChangeStep(23, null, "Elapse", 7862400L, false, 0L),
+            new RunJobStep(27, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(28, "B", SiteJob.ChangeLogPruning),
+            new SetProfileAccessStep(29, "A", "f16", false),
+            new ClockChangeStep(72, "A", "Set", 86400L, false, 0L),
+            new TakeBackupStep(73, "B", "b73"),
+            new CreatePageStep(74, "B", "g74", "r74", "p52", null, "before 74"),
+            new RestoreBackupStep(75, "b73", true, false, false, true, null),
+            new AddRevisionStep(76, "B#2", "r76", "g74", "r74", [], true, "stale 76"),
+            new PullStep(77, "A", "B#2", "Everything", [], 0, 0L, null, false, null),
+            new RunJobStep(124, "B", SiteJob.ChangeLogPruning),
+            new CreatePageStep(125, "B", "g125", "r125", "p2", null, "shape 125"),
+            new SettleStep(126, 20),
+            new LinkStep(127, "A", "B", false),
+            new PublishGenerationStep(128, "B", "n128", "r125", "g125", 1, 1, "k13", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(129, "A", "n129", "r125", "g125", 1, 1, "k13", ["chunk one", "other two"]),
+            new ClockChangeStep(153, "B", "Jump", -120L, false, 0L),
+            new SettleStep(154, 20),
+            new SeedSiteStep(155, "e12", "A", true, null),
+            new SettleStep(159, 20),
+            new SetBuildStep(171, "A", "Current"),
+            new SettleStep(172, 20),
+            new CreateLabelStep(173, "B#1", "l173", "urgent"),
+            new RestoreBackupStep(174, "b63", false, true, false, false, null),
+            new ConvergeStep(175),
+        ])),
+
+        // M78 (seed 2727 reduced): B holds A's page and its own generation of it; B deregisters A; B's reconciler queues the
+        // source at once, waiting for no vectors from an origin it has deregistered (G-7, decision 80).
+        ("m78", new History(2727UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+            new CreateEmbeddingSpaceStep(6, "A", "s6", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(7, "A", "f7", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s6"),
+            new SetEmbeddingRoleStep(9, "A", "s6", "f7", EmbeddingSpaceRole.Active),
+            new SettleStep(10, 20),
+            new SetEmbeddingRoleStep(11, "B", "s6", "f7", EmbeddingSpaceRole.Active),
+            new CreatePageStep(26, "A", "g26", "r26", "p2", null, "derived 26"),
+            new SettleStep(27, 20),
+            new PublishGenerationStep(30, "B", "n30", "r26", "g26", 2, 1, "k4", ["chunk one", "chunk three"]),
+            new ConfigurePeerStep(40, "B", "A", PeerAction.Deregister),
+            new RunJobStep(49, "B", SiteJob.EmbeddingReconciler),
+        ])),
+
+        // M80 (seed 3148 reduced): B's page reaches A; B expunges its revision and the page; B's clock is set two days ahead,
+        // so A defers both purges for skew. At the convergence point one acceptance of the skew releases both: each purge
+        // records the stub rows it removes as it happens, the revision's stub row among them (the contract, decision 58).
+        ("m80", new History(3148UL, true,
+        [
+            new CreateProjectStep(13, "A", "p13", "docs"),
+            new SettleStep(14, 20),
+            new CreatePageStep(15, "B", "g15", "r15", "p13", null, "late 15"),
+            new PullStep(18, "A", "B", "InOrder", ["c15.0", "c13.0"], 0, 0L, 1, false, null),
+            new ClockChangeStep(23, null, "Elapse", 2592000L, false, 0L),
+            new ExpungeStep(35, "B", ["r15", "g15"]),
+            new ClockChangeStep(40, "B", "Set", 172800L, false, 0L),
+            new ConvergeStep(61),
+        ])),
+
+        // M81 (seed 2843 reduced): a restore of A whose peer registration was refused in maintenance pulls an instance of B
+        // that serves none of a stream the restore's mark needs: the restore stops at pruned history with no peer row (I-7,
+        // decision 80).
+        ("m81", new History(2843UL, false,
+        [
+            new WriteAuditEventStep(5, "A", "a5", AuditClass.Administrative, "Viewed", null),
+            new TakeBackupStep(6, "A", "b6"),
+            new CreateProjectStep(7, "A", "p7", "ops"),
+            new SettleStep(8, 20),
+            new CreatePageStep(9, "B", "g9", "r9", "p7", null, "late 9"),
+            new SettleStep(10, 20),
+            new RestoreBackupStep(11, "b6", true, true, true, false, null),
+            new PullStep(12, "A", "B", "InOrder", ["c9.0", "c7.0"], 0, 0L, 1, false, null),
+            new SettleStep(17, 20),
+            new ExpungeStep(18, "B", ["t15"]),
+            new RunJobStep(46, "A", SiteJob.ChangeLogPruning),
+            new TakeBackupStep(47, "A", "b47"),
+            new RestoreBackupStep(52, "b47", true, true, true, false, null),
+            new PullStep(53, "A", "B", "InOrder", ["c50.0", "c48.0"], 0, 0L, 1, false, null),
+            new CompleteRestoreStep(54, "A"),
+            new PullStep(55, "B", "A", "Everything", [], 0, 0L, null, false, null),
+            new PullStep(60, "B", "A", "InOrder", ["c56.0", "c33.0", "c35.1"], 0, 0L, null, false, null),
+            new TakeBackupStep(61, "B", "b61"),
+            new CreatePageStep(62, "B", "g62", "r62", "p2", null, "before 62"),
+            new RestoreBackupStep(63, "b61", true, false, false, true, null),
+            new ConvergeStep(68),
+            new ClockChangeStep(69, null, "Elapse", 10L, false, 0L),
+            new CreateDocumentStep(70, "A", "d70", "v70", "p2", "bytes 70"),
+            new CreateLabelStep(71, "B", "l71", "Urgent "),
+            new CreateChunkingConfigurationStep(72, "A#2", "k72", 1),
+            new ClockChangeStep(73, "A#2", "Restart", 0L, false, 0L),
+            new CreatePageStep(74, "A", "g74", "r74", "p2", null, "derived 74"),
+            new SettleStep(75, 20),
+            new PullStep(84, "A", "B", "Through", ["c28.1"], 0, 0L, null, false, null),
+            new CreatePageStep(85, "A", "g85", "r85", "p48", "g50", "text 85"),
+            new ClockChangeStep(86, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(87, 20),
+            new RunJobStep(88, "B", SiteJob.Retention),
+            new RunJobStep(89, "A", SiteJob.Retention),
+            new RunJobStep(90, "B", SiteJob.ChangeLogPruning),
+            new PublishGenerationStep(100, "A", "n100", "r96", "g96", 2, 1, "k21", ["chunk one", "chunk three"]),
+            new CreateConversationStep(105, "B", "c105", ConversationKind.General, null),
+            new TakeBackupStep(106, "A", "b106"),
+            new CreateProjectStep(107, "A", "p107", "ops"),
+            new SettleStep(108, 20),
+            new CreatePageStep(109, "B", "g109", "r109", "p107", null, "late 109"),
+            new SettleStep(110, 20),
+            new RestoreBackupStep(111, "b106", true, true, true, false, null),
+            new PullStep(112, "A", "B", "InOrder", ["c109.0", "c107.0"], 0, 0L, 1, false, null),
+            new CompleteRestoreStep(113, "A"),
+            new CreateDocumentStep(114, "A", "d114", "v114", "p48", "bytes 114"),
+            new PullStep(115, "B", "A", "InOrder", ["c72.0", "c64.0", "c15.0"], 0, 0L, null, false, null),
+            new ConvergeStep(116),
+            new SetBuildStep(117, "A", "Rules:2:1"),
+        ]) { Unregistered = true }),
+
+        // M82 (seed 3439 reduced): B disables A; both sites publish one generation with different output while cut off; B
+        // prunes its log, folding its own publication away; B then pulls A's publication explicitly, which loses to the
+        // row B holds and differs from its hash: B alerts, read from what it holds and not from the log (G-3, decision 80).
+        ("m82", new History(3439UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(5, "A", "k5", 0),
+            new CreateEmbeddingSpaceStep(7, "A", "s7", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(8, "A", "f8", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s7"),
+            new SetEmbeddingRoleStep(10, "A", "s7", "f8", EmbeddingSpaceRole.Active),
+            new SettleStep(22, 20),
+            new ConfigurePeerStep(33, "B", "A", PeerAction.Disable),
+            new CreatePageStep(35, "B", "g35", "r35", "p2", null, "shape 35"),
+            new SettleStep(36, 20),
+            new LinkStep(37, "A", "B", false),
+            new PublishGenerationStep(38, "B", "n38", "r35", "g35", 1, 1, "k5", ["chunk one", "chunk two"]),
+            new PublishGenerationStep(39, "A", "n39", "r35", "g35", 1, 1, "k5", ["chunk one", "other two"]),
+            new PublishEmbeddingsStep(40, "A", "r35", "g35", "n39", "s7", false, 0),
+            new PublishEmbeddingsStep(41, "B", "r35", "g35", "n38", "s7", false, 0),
+            new LinkStep(42, "A", "B", true),
+            new ClockChangeStep(61, null, "Elapse", 7862400L, false, 0L),
+            new SettleStep(62, 20),
+            new RunJobStep(63, "A", SiteJob.ChangeLogPruning),
+            new RunJobStep(64, "B", SiteJob.ChangeLogPruning),
+            new CreateConversationStep(71, "B", "c71", ConversationKind.Documents, null),
+            new CreatePageStep(72, "B", "g72", "r72", "p2", null, "shape 72"),
+            new SettleStep(73, 20),
+            new PublishGenerationStep(74, "B", "n74", "r72", "g72", 1, 1, "k5", ["chunk ex"]),
+            new SettleStep(75, 20),
+            new PublishEmbeddingsStep(76, "A", "r72", "g72", "n74", "s7", false, 1),
+            new PullStep(87, "B", "A", "Through", ["c76.0"], 0, 0L, null, false, null),
+            new SettleStep(88, 20),
+        ])),
+
+        // M83 (seed 2556 reduced; decision 81): A's page and its generation reach B; the link is cut; B is restored from a
+        // backup, rejoining, stopped before its replay, so that it adopts with no answer from A. B#2's reconciler waits for A:
+        // the restore keeps what its backup holds of when B last reached A (G-7, decision 81).
+        ("m83", new History(2556UL, false,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new CreateChunkingConfigurationStep(7, "A", "k7", 0),
+            new CreateEmbeddingSpaceStep(9, "A", "s9", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(10, "A", "f10", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s9"),
+            new SetEmbeddingRoleStep(12, "A", "s9", "f10", EmbeddingSpaceRole.Active),
+            new SettleStep(13, 20),
+            new SetEmbeddingRoleStep(14, "B", "s9", "f10", EmbeddingSpaceRole.Active),
+            new CreatePageStep(77, "A", "g77", "r77", "p2", null, "derived 77"),
+            new PublishGenerationStep(81, "A", "n81", "r77", "g77", 2, 1, "k7", ["chunk one", "chunk three"]),
+            new SettleStep(82, 20),
+            new LinkStep(85, "B", "A", false),
+            new TakeBackupStep(102, "B", "b102"),
+            new RestoreBackupStep(107, "b102", true, true, true, false, null),
+            new RunJobStep(122, "B", SiteJob.EmbeddingReconciler),
+        ])),
+
+        // M84 (seed 4296 reduced; decision 82): B is restored from a backup taken before the convergence, opened beside
+        // its old instance, and A, which never registered B#2, deregisters B. B#2's pull is refused as deregistered: that
+        // refusal ends the alert of a refusal as not registered, whichever instance of A answers it (K-4, decision 82).
+        ("m84", new History(4296UL, true,
+        [
+            new SettleStep(69, 20),
+            new TakeBackupStep(70, "B", "b70"),
+            new ConvergeStep(91),
+            new RestoreBackupStep(99, "b70", false, true, false, false, null),
+            new ConfigurePeerStep(170, "A", "B", PeerAction.Deregister),
+            new PullStep(171, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        ]) { Unregistered = true }),
+    ];
+
+    /// <summary>
+    /// As the product's tests' derived setup: a space and profile, an active configuration, a project with a page (g1,
+    /// revision r1) at A, and the space served at A, and at B where asked. Steps 1 to 11 (to 10 where B serves nothing).
+    /// </summary>
+    private static Step[] DerivedSetup(bool servedAtB) =>
+    [
+        new SettleStep(1, 20),
+        new CreateEmbeddingSpaceStep(2, "A", "s1", ModelBackend.Builtin, "model-0", 8),
+        new CreateModelProfileStep(3, "A", "f1", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s1"),
+        new CreateChunkingConfigurationStep(4, "A", "k1", 0),
+        new SetActiveConfigurationStep(5, "A", "k1"),
+        new CreateProjectStep(6, "A", "p1", "ops"),
+        new CreatePageStep(7, "A", "g1", "r1", "p1", null, "page text"),
+        new SettleStep(8, 20),
+        new SetEmbeddingRoleStep(9, "A", "s1", "f1", EmbeddingSpaceRole.Active),
+        .. servedAtB ? [new SetEmbeddingRoleStep(10, "B", "s1", "f1", EmbeddingSpaceRole.Active), new SettleStep(11, 20)] : new Step[] { new SettleStep(10, 20) },
+    ];
+
+    /// <summary>
+    /// Decision 72's fresh adoption (I-6): A#2 adopts a day ahead and B hears of it; A#3 is restored beside, rejoining,
+    /// stopped before its replay while B is stopped, so that it adopts below A#2 with its mark pending; B is started; then
+    /// A#3 is completed, with a pull answered before the completion, and a second completion, where asked.
+    /// </summary>
+    private static Step[] FreshAdoption(bool pullFirst) =>
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new SettleStep(2, 20),
+        new TakeBackupStep(3, "A", "b3"),
+        new RestoreBackupStep(4, "b3", true, false, false, false, 86400),
+        new SettleStep(5, 20),
+        new StopInstanceStep(6, "B"),
+        new RestoreBackupStep(7, "b3", true, true, false, false, null),
+        new StartInstanceStep(8, "B"),
+        .. pullFirst
+            ? [new PullStep(9, "A", "B", "Everything", [], 0, 0, null, false, null), new CompleteRestoreStep(10, "A"), new CompleteRestoreStep(11, "A")]
+            : new Step[] { new CompleteRestoreStep(9, "A") },
+    ];
+
+    /// <summary>
+    /// Ruling V3 of the second review: what each fixed history must show besides finding nothing. The steps it performed
+    /// and skipped, exactly; for a history built for a counter, that counter reached; and for a history built by hand in
+    /// rounds fifteen to seventeen (and after), each world's fact at the step it was built for (<see cref="Facts"/>),
+    /// the same text in both. A change to guards or to a step's meaning that turned the key step into one skipped or
+    /// refused in both worlds then fails the history rather than leaving it a sole holder of nothing.
+    /// </summary>
+    public sealed record Expectation(int Performed, int Skipped)
+    {
+        public string[] Counters { get; init; } = [];
+
+        public (int Step, Func<WorldRun, StepResult, Task<string>> Fact, string Wanted)[] Facts { get; init; } = [];
+    }
+
+    public static readonly Dictionary<string, Expectation> Expected = new(StringComparer.Ordinal)
+    {
+        ["of2b"] = new(8, 0) { Facts = [(9, Fuzzing.Facts.Outcome("A"), "job Retention: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")] },
+        ["x7"] = new(7, 0) { Counters = ["X-7 expunge stopped part-way kept its purges"] },
+        ["x7b"] = new(8, 0) { Counters = ["X-7 expunge stopped part-way kept its purges"] },
+        ["t5-unstampable"] = new(13, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/LogicalCounterExhausted, nothing logged"),
+                (13, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+        },
+        ["t5-osflag"] = new(16, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/LogicalCounterExhausted, nothing logged"),
+                (15, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed: Label Create; corroborated 00:06:01, read-only no")],
+        },
+        ["t5-peer-osflag"] = new(18, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/LogicalCounterExhausted, nothing logged"),
+                (17, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["l62-probe"] = new(32, 10) { Facts = [(200, Fuzzing.Facts.Outcome("B"), "restore PrunedHistory")] },
+        ["e31"] = new(63, 0) { Counters = ["D-4 Superseded"] },
+        ["n61"] = new(62, 10) { Counters = ["D-7 Merged (from the buffer)"] },
+        ["d4-stub"] = new(12, 0) { Counters = ["D-4 stub"] },
+        ["g8-chunks"] = new(14, 0) { Counters = ["G-8 chunk set obtained"] },
+        ["floors17"] = new(43, 0)
+        {
+            Counters = ["Alert GenerationOutputDiffers", "D-7 Merged", "G-7 queued for local embedding", "Mode OpenDegraded", "Restore OpenDegraded",
+                "Restore mode rejoining, through, replacing", "X-3 retention purged"],
+        },
+        ["awaiting-invalid-peer"] = new(13, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "refused Invalid, nothing logged; corroborated 00:00:01, read-only no"),
+                (12, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["empty-update-peer"] = new(13, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed, nothing logged; corroborated 00:00:01, read-only no"),
+                (12, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["empty-update-nopeer"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed: ClockAcceptedWithoutPeer; corroborated 00:06:01, read-only no")],
+        },
+        ["nopeer-label"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "committed: ClockAcceptedWithoutPeer; corroborated 00:06:01, read-only no")],
+        },
+        ["credential-update"] = new(5, 0) { Facts = [(4, Fuzzing.Facts.Outcome("A"), "committed: LocalCredential Update")] },
+        ["relation-absent-row"] = new(14, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "pull Completed: ProjectMembership.SetMember buffered MissingDependencies; buffer ProjectMembership.SetMember MissingDependencies"),
+                (12, Fuzzing.Facts.Buffer("A"), "buffer empty")],
+        },
+        ["nopeer-expunge-first"] = new(16, 0) { Facts = [(13, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Page Purge, Expunge")] },
+        ["nopeer-adoption-first"] = new(18, 0)
+        {
+            Facts = [(18, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")),
+                "restore OpenIsolated; mode OpenIsolated, restore OpenIsolated, high-water mark of 0 streams")],
+        },
+        ["completion"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 2 streams"),
+                (15, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/ClockUncorroborated, nothing logged")],
+        },
+        ["completion-nopeer"] = new(15, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 2 streams"),
+                (15, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+        },
+        ["awaiting-invalid-nopeer"] = new(17, 0)
+        {
+            Facts = [(14, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Clock("A")), "refused Invalid, nothing logged; corroborated 00:05:01, read-only no"),
+                (16, Fuzzing.Facts.Outcome("A"), "committed: ClockAcceptedWithoutPeer, Label Create")],
+        },
+        ["x4-one-ms"] = new(9, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4", "g5", "d6", "d7", "p2")),
+                "committed: Page Purge, Page Purge, Page Purge, Document Purge, Document Purge, Project Purge, Expunge; purged g5, g4, g3, d7, d6, p2")],
+        },
+        ["x7-classes"] = new(8, 0)
+        {
+            Facts = [(7, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4", "r5")),
+                "committed: PageRevision Purge, Page Purge, Expunge; purged r5, g3")],
+        },
+        ["d1-second-writes"] = new(21, 0)
+        {
+            Facts = [(15, Fuzzing.Facts.Outcome("B"), "committed: LabelAssignment SetMember"),
+                (16, Fuzzing.Facts.Outcome("B"), "committed: RoleAssignment SetMember, PermissionChanged"),
+                (17, Fuzzing.Facts.Outcome("B"), "committed: LocalGroupMembership SetMember, PermissionChanged"),
+                (18, Fuzzing.Facts.Outcome("B"), "committed: ProjectModelPolicy Update, PermissionChanged"),
+                (19, Fuzzing.Facts.Outcome("B"), "committed: ModelProfileAccess Update, PermissionChanged")],
+        },
+        ["replays-waiting-older-peer-open"] = new(12, 0)
+        {
+            Counters = ["Convergence F7: a newest instance replayed from an older instance of its peer"],
+            Facts = [(69, Fuzzing.Facts.All(Fuzzing.Facts.Instances(), Fuzzing.Facts.RevisionHeld("r66")),
+                "A Stopped, A#2 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded, read-only IncarnationRetired, B#3 Open; "
+                + "r66 held at A#2, B, B#2, B#3")],
+        },
+        ["empty-generation-kept"] = new(11, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.ChunksHeld("A", "n6", "n9")), "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; n6 held, n9 absent")],
+        },
+        ["seed-holds-empty-sets"] = new(10, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n6", "n7", "n8")), "restore Open; n6 held, n7 held, n8 absent")] },
+        ["mark-q5"] = new(9, 0)
+        {
+            Facts = [(89, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 4 streams")],
+        },
+        ["mark-q4"] = new(10, 0)
+        {
+            Facts = [(89, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 4 streams")],
+        },
+        ["mark-s1-unanswered"] = new(11, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Replaying; mode Maintenance, restore Replaying, high-water mark of 0 streams")],
+        },
+        ["mark-s2-degraded"] = new(11, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore OpenDegraded; mode OpenDegraded, restore OpenDegraded, high-water mark of 0 streams")],
+        },
+        ["mark-s4"] = new(13, 0)
+        {
+            Facts = [(17, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 3 streams")],
+        },
+        ["fresh-adoption"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Restore("A")),
+                "restore Replaying; own incarnations 1 current, 3 retired, writes under the current one; mode Maintenance, restore Replaying, high-water mark of 4 streams")],
+        },
+        ["fresh-adoption-pull-first"] = new(11, 0)
+        {
+            Counters = ["Restore Replaying refused ReadOnly/IncarnationRetired"],
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A"), Fuzzing.Facts.Restore("A")),
+                "restore Replaying, refused ReadOnly/IncarnationRetired; own incarnations 1 current, 2 retired, writes under a retired one; mode Maintenance, restore Replaying, high-water mark of 3 streams")],
+        },
+        ["m41-period"] = new(4, 0) { Facts = [(5, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged"), (6, Fuzzing.Facts.Outcome("A"), "committed: ConversationsOfExpunged")] },
+        ["m42-race"] = new(7, 0)
+        {
+            Facts = [(8, Fuzzing.Facts.RacePurges(), "run 1: 3 purged, the created one among them; run 2: 1 purged, the created one among them; run 3: 0 purged, not the created one")],
+        },
+        ["m44"] = new(7, 0)
+        {
+            Facts = [(6, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore Open; mode Open, restore Open, high-water mark of 1 streams"), (8, Fuzzing.Facts.Outcome("A"), "committed: Project Create")],
+        },
+        ["m45"] = new(14, 0) { Facts = [(13, Fuzzing.Facts.Outcome("A"), "restore PrunedHistory"), (15, Fuzzing.Facts.Outcome("A"), "refused ReadOnly/Maintenance, nothing logged")] },
+        ["m46-pruned"] = new(11, 0)
+        {
+            Counters = ["E11 current incarnation compared"],
+            Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Incarnations("A")), "restore PrunedHistory; own incarnations 1 current, 0 retired, writes under none")],
+        },
+        ["m47"] = new(12, 0)
+        {
+            Facts = [(13, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Buffer("B")),
+                "alerts ClockSkewDeferred of 4; buffer PageRevision.AddRevision MissingDependencies, PageRevision.Purge ClockSkew, AuditEvent.Create ClockSkew")],
+        },
+        ["m48"] = new(11, 0) { Facts = [(12, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0")), "committed: SkewAccepted; c8.0 stored Redacted")] },
+        ["m49"] = new(21, 0) { Facts = [(21, Fuzzing.Facts.Outcome("A"), "pull Completed: Page.Move Applied, EmbeddingSet.PublishEmbeddings Discarded(step 4)")] },
+        ["m50"] = new(25, 0)
+        {
+            Facts = [(26, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.ChunksHeld("A", "nx", "ng", "nc", "nx2")),
+                "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; nx absent, ng absent, nc absent, nx2 absent")],
+        },
+        ["m51"] = new(29, 0) { Facts = [(27, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")), "pull Completed: ; buffer EmbeddingSet.PublishEmbeddings UnknownOperation")] },
+        ["m52"] = new(19, 0)
+        {
+            Facts = [(19, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n1", "n2")), "job ChunkCollection: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n1 held, n2 held")],
+        },
+        ["n1-empty"] = new(5, 0) { Facts = [(4, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["n2-oracle"] = new(11, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
+                "committed: Page Purge, Expunge; c8.0 stored Whole; buffer Message.Create MissingDependencies")],
+        },
+        ["n2-raised-then-expunge"] = new(12, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
+                "committed: Page Purge, Expunge; c8.0 stored Redacted; buffer Message.Create MissingDependencies")],
+        },
+        ["n2-unrelated-purge"] = new(14, 0)
+        {
+            Facts = [(22, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Stored("A", "c8.0"), Fuzzing.Facts.Buffer("A")),
+                "committed: Page Purge, Expunge; c8.0 stored Whole; buffer Message.Create MissingDependencies")],
+        },
+        ["m57"] = new(6, 0)
+        {
+            Facts = [(22, Fuzzing.Facts.Outcome("B"), "pull Completed: ProjectModelPolicyEntry.SetMember Replayed")],
+        },
+        ["m58"] = new(12, 0)
+        {
+            Facts =
+            [
+                (11, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "committed: ProjectMembership SetMember listing 2, PermissionChanged; buffer ProjectMembership.SetMember MissingDependencies"),
+                (12, Fuzzing.Facts.Buffer("A"), "buffer ProjectMembership.SetMember MissingDependencies"),
+                (13, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Buffer("A")),
+                    "pull Completed: AuditEvent.Create Applied, ProjectMembership.SetMember Superseded, AuditEvent.Create Applied; "
+                    + "from the buffer ProjectMembership.SetMember Superseded; buffer empty"),
+            ],
+        },
+        ["m59"] = new(11, 0)
+        {
+            Facts = [(105, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B#1"), Fuzzing.Facts.Alerts("B#1")),
+                "pull Completed: PageRevision.Purge buffered MissingDependencies; alerts ClockSkewDeferred of 1, ClockSkewDeferred of 1, SelfFenced of 0")],
+        },
+        ["m60"] = new(11, 0)
+        {
+            Facts = [(11, Fuzzing.Facts.Outcome("A"),
+                "pull Completed: AuditEvent.Create Applied, ProjectModelPolicy.Create Applied, AuditEvent.Create Applied; from the buffer ProjectModelPolicy.Update Superseded")],
+        },
+        ["m61"] = new(13, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts ClockSkewDeferred of 2, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-stub"] = new(12, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts ClockSkewDeferred of 2, ClockSkewDeferred of 3, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-kinds"] = new(13, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts BufferedUnknown of 2, ClockSkewDeferred of 2, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-message"] = new(13, 0) { Facts = [(13, Fuzzing.Facts.Alerts("B#1"), "alerts ClockSkewDeferred of 2, ClockSkewDeferred of 3, SelfFenced of 0, WallClockParted of 0")] },
+        ["m62-waiting"] = new(16, 0)
+        {
+            Facts = [(16, Fuzzing.Facts.Alerts("B#1"), "alerts BufferedUnknown of 3, ClockSkewDeferred of 2, SelfFenced of 0, WaitingForUnknownPurge of 2, WallClockParted of 0")],
+        },
+        ["m63"] = new(9, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.Outcome("A"),
+                "pull Completed: Site.Create Applied, AuditEvent.Create Applied, AuditEvent.Create Applied, Principal.Create Superseded; "
+                + "from the buffer Principal.Update Superseded, Site.Update Applied")],
+        },
+        ["m64"] = new(7, 0) { Facts = [(59, Fuzzing.Facts.RunningTime("A"), "running time 91.00:00:10")] },
+        ["m65"] = new(15, 0) { Facts = [(113, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
+        ["race-1089"] = new(12, 0) { Facts = [(56, Fuzzing.Facts.ReportedHeads("A", "B"), "heads reported 2, 5, 5, 10")] },
+        ["m66"] = new(27, 4) { Facts = [(85, Fuzzing.Facts.Removals("B#1"), "no removal")] },
+        ["m67"] = new(12, 0) { Facts = [(116, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["f147"] = new(6, 0) { Facts = [(94, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "restore PrunedHistory, refused Invalid; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
+        ["f148"] = new(13, 0) { Facts = [(85, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n22", "n24")), "job ChunkCollection: 0 purged, 0 pruned, 1 collected, 0 vectors removed, 0 queued; n22 absent, n24 held")] },
+        ["f149"] = new(13, 0) { Facts = [(99, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Restore("A")), "pull Completed: ; mode Maintenance, restore PrunedHistory, high-water mark of 0 streams")] },
+        ["f150"] = new(2, 0) { Facts = [(168, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Alerts("A")), "restore Open, refused Invalid; no alert")] },
+        ["f151"] = new(8, 0) { Facts = [(172, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("A"), Fuzzing.Facts.Clock("A")), "no alert; corroborated 00:00:00, read-only DeregisteredByPeer")] },
+        ["f152"] = new(14, 0) { Facts = [(144, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.ChunksHeld("B", "n113")), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; n113 absent")] },
+        ["f153"] = new(11, 0) { Facts = [(123, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["m68"] = new(11, 0) { Facts = [(103, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued"), (114, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Due("B")), "committed: EmbeddingSet PublishEmbeddings listing 2; nothing due")] },
+        ["m69"] = new(15, 0) { Facts = [(144, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued")] },
+        ["m70"] = new(11, 0) { Facts = [(157, Fuzzing.Facts.Outcome("A"), "refused Invalid, nothing logged")] },
+        ["m71"] = new(5, 0) { Facts = [(67, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
+        ["m72"] = new(11, 0) { Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("A"), Fuzzing.Facts.Purged("A", "g3", "g4")), "job Retention: 2 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued; purged g4, g3")] },
+        ["m73"] = new(9, 0) { Facts = [(56, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Instances()), "no alert; A Open, read-only IncarnationRetired, A#2 Stopped, A#3 Open, B Stopped, B#2 Open")] },
+        ["m74"] = new(5, 0) { Facts = [(25, Fuzzing.Facts.Outcome("B"), "pull PullerStopped: ")] },
+        ["m75"] = new(3, 0) { Facts = [(123, Fuzzing.Facts.All(Fuzzing.Facts.PrincipalKind("A", "u70"), Fuzzing.Facts.PrincipalKind("B", "u74")), "u70 Group at A; u74 Group at B")] },
+        ["m76"] = new(8, 0) { Facts = [(92, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.RunningTime("B")), "restore Open; running time 122.00:00:00"), (98, Fuzzing.Facts.RunningTime("B"), "running time 91.00:00:00")] },
+        ["m77"] = new(36, 3) { Facts = [(175, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 3 streams; A Stopped, A#2 Stopped, A#3 Open, B Open, read-only IncarnationRetired, B#2 Open")] },
+        ["m78"] = new(12, 0) { Facts = [(49, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 1 queued")] },
+        ["m80"] = new(8, 0) { Facts = [(61, Fuzzing.Facts.Removals("A"), "removals Purge of Page PageRevision, Purge of Page Page")] },
+        ["m81"] = new(38, 11) { Facts = [(116, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 5 streams; A Stopped, A#2 Maintenance, read-only IncarnationRetired, A#3 Stopped, A#4 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded")] },
+        ["m82"] = new(27, 0) { Facts = [(87, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: DerivationGeneration.PublishGeneration Superseded, EmbeddingSet.PublishEmbeddings Discarded(step 3), EmbeddingSet.PublishEmbeddings Discarded(step 3); alerts GenerationOutputDiffers of 0")] },
+        ["m83"] = new(14, 0) { Facts = [(122, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")] },
+        ["m84"] = new(6, 0) { Facts = [(171, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Clock("B")), "no alert; corroborated 00:00:00, read-only Maintenance")] },
+        ["floors18-derived"] = new(21, 0)
+        {
+            Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
+        },
+        ["floors18"] = new(24, 0)
+        {
+            Counters = ["Exchange RefusedDeregistered", "Exchange Unreachable", "Mode OpenIsolated", "Refusal Purged", "Restore mode isolated, through, beside",
+                "X-2 local write refused as purged"],
+        },
+    };
+
+    /// <summary>
+    /// A restore rejoining, stopped before its replay; 300 s; the peer out of reach; a reboot; a write refused for
+    /// maintenance; the flag set; the completion, which opens and writes nothing; the flag cleared; a write.
+    /// </summary>
+    private static Step[] CompletionAfterReboot() =>
+    [
+        new ClockChangeStep(1, null, "Elapse", 1, false, 0),
+        new CreateLabelStep(2, "A", "l2", "own stamp"),
+        new CreateProjectStep(3, "B", "p3", "ops"),
+        new PullStep(4, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new TakeBackupStep(5, "A", "b5"),
+        new RestoreBackupStep(6, "b5", true, true, true, false, null),
+        new ClockChangeStep(8, null, "Elapse", 300, false, 0),
+        new LinkStep(9, "A", "B", false),
+        new ClockChangeStep(10, "A", "Reboot", 0, false, 0),
+        new CreateLabelStep(11, "A", "l11", "after the reboot"),
+        new ClockChangeStep(12, "A", "OsFlag", 0, true, 0),
+        new CompleteRestoreStep(13, "A"),
+        new ClockChangeStep(14, "A", "OsFlag", 0, false, 0),
+        new CreateLabelStep(15, "A", "l15", "an ordinary write"),
+        new ConvergeStep(16),
+    ];
+
+    /// <summary>
+    /// How many runs the fixture makes at once (round eighteen): two lanes, each taking the next seed or history
+    /// in the set's order. Every run builds its own worlds, product and model, and what the simulation keeps for the
+    /// whole process (the names of its in-memory databases and stores, the model's vault of seeds) is a set of keys
+    /// taken by atomic increments, which no comparison reads; so a run's result does not depend on what runs beside
+    /// it, as it does not when the test classes of this assembly run beside each other. The results are gathered,
+    /// and the counters summed, in the set's order whichever lane ran them. A fixed number, not the machine's.
+    /// </summary>
+    public const int Lanes = 2;
+
+    private readonly int _lanes;
+
+    public FixedSeedRuns()
+        : this(Lanes)
+    {
+    }
+
+    /// <summary>The fixture with another number of lanes: one runs the set one item at a time, in its order.</summary>
+    internal FixedSeedRuns(int lanes)
+    {
+        ArgumentOutOfRangeException.ThrowIfLessThan(lanes, 1);
+        _lanes = lanes;
+    }
+
+    public Dictionary<ulong, RunReport> Reports { get; } = [];
+
+    public Dictionary<string, RunReport> HistoryReports { get; } = [];
+
+    public Coverage Coverage { get; } = new();
+
+    public Coverage ModelCoverage { get; } = new();
+
+    public TimeSpan Elapsed { get; private set; }
+
+    public async ValueTask InitializeAsync()
+    {
+        var clock = Stopwatch.StartNew();
+        var runs = Seeds.Select(seed => (Func<Task<RunReport>>)(() => Oracle.Run(Generator.Draw(seed, Weights))))
+            .Concat(Histories.Select(h => (Func<Task<RunReport>>)(() => Oracle.Run(h.History, new OracleOptions { Watch = WatchOf(h.Name) }))))
+            .ToArray();
+        var reports = new RunReport[runs.Length];
+        var next = -1;
+        async Task Lane()
+        {
+            for (var i = Interlocked.Increment(ref next); i < runs.Length; i = Interlocked.Increment(ref next))
+            {
+                reports[i] = await runs[i]();
+            }
+        }
+
+        await Task.WhenAll(Enumerable.Range(0, _lanes).Select(_ => Task.Run(Lane)));
+
+        for (var i = 0; i < Seeds.Length; i++)
+        {
+            Reports[Seeds[i]] = Gathered(reports[i]);
+        }
+
+        for (var i = 0; i < Histories.Length; i++)
+        {
+            HistoryReports[Histories[i].Name] = Gathered(reports[Seeds.Length + i]);
+        }
+
+        Elapsed = clock.Elapsed;
+    }
+
+    private static Dictionary<int, Func<WorldRun, StepResult, Task<string>>>? WatchOf(string name) =>
+        Expected.TryGetValue(name, out var expected) && expected.Facts.Length > 0 ? expected.Facts.ToDictionary(f => f.Step, f => f.Fact) : null;
+
+    private RunReport Gathered(RunReport report)
+    {
+        Coverage.Add(report.Coverage);
+        ModelCoverage.Add(report.ModelCoverage);
+        return report;
+    }
+
+    public ValueTask DisposeAsync() => ValueTask.CompletedTask;
+}
+
+public sealed class FixedSeedTests(FixedSeedRuns runs, ITestOutputHelper output) : IClassFixture<FixedSeedRuns>
+{
+    public static TheoryData<ulong> Seeds => [.. FixedSeedRuns.Seeds];
+
+    [Theory]
+    [MemberData(nameof(Seeds))]
+    public void A_fixed_seed_finds_nothing_but_the_known_disagreements(ulong seed)
+    {
+        var report = runs.Reports[seed];
+        output.WriteLine(report.Summary());
+        Assert.False(report.Failed, report.Summary() + Environment.NewLine + "The history, to replay or reduce:" + Environment.NewLine + report.History.ToJson());
+
+        // R1 of the review: every fixed seed compares product and model to its end.
+        Assert.True(report.CrossStopped is null, $"seed {seed} compared product and model only until {report.CrossStopped}");
+    }
+
+    public static TheoryData<string> Histories => [.. FixedSeedRuns.Histories.Select(h => h.Name)];
+
+    /// <summary>Each fixed history built by hand runs clean and compared to its end, as a fixed seed does (round fifteen).</summary>
+    [Theory]
+    [MemberData(nameof(Histories))]
+    public void A_fixed_history_finds_nothing(string name)
+    {
+        var report = runs.HistoryReports[name];
+        output.WriteLine(report.Summary());
+        Assert.False(report.Failed, report.Summary());
+        Assert.True(report.CrossStopped is null, $"the fixed history {name} compared product and model only until {report.CrossStopped}");
+    }
+
+    /// <summary>
+    /// Ruling V3 of the second review: each fixed history still reaches what it was built for: its steps performed and
+    /// skipped exactly, its counters reached, and at each watched step the same fact in both worlds as expected.
+    /// </summary>
+    [Theory]
+    [MemberData(nameof(Histories))]
+    public void A_fixed_history_reaches_what_it_was_built_for(string name)
+    {
+        var report = runs.HistoryReports[name];
+        Assert.True(FixedSeedRuns.Expected.TryGetValue(name, out var expected), $"the fixed history {name} states nothing it reaches");
+        var facts = expected.Facts.Select(f => (f.Step, Wanted: f.Wanted, Got: report.Facts.GetValueOrDefault(f.Step) ?? [])).ToList();
+        foreach (var (step, wanted, got) in facts)
+        {
+            output.WriteLine($"step {step}: wanted {wanted}");
+            foreach (var line in got)
+            {
+                output.WriteLine($"  {line}");
+            }
+        }
+
+        Assert.Equal((expected.Performed, expected.Skipped), (report.StepsPerformed, report.StepsSkipped));
+        foreach (var counter in expected.Counters)
+        {
+            Assert.True(report.Coverage[counter] > 0, $"the fixed history {name} no longer reaches {counter}");
+        }
+
+        foreach (var (step, wanted, got) in facts)
+        {
+            Assert.Equal(["product: " + wanted, "model: " + wanted], got);
+        }
+    }
+
+    /// <summary>Ruling V3: every fixed history states what it reaches, and nothing is stated of a history not in the set.</summary>
+    [Fact]
+    public void Every_fixed_history_states_what_it_reaches()
+    {
+        Assert.Equal(FixedSeedRuns.Histories.Select(h => h.Name).Order(StringComparer.Ordinal), FixedSeedRuns.Expected.Keys.Order(StringComparer.Ordinal));
+        Assert.All(FixedSeedRuns.Histories.Where(h => h.Name != "e31"), h => Assert.True(
+            FixedSeedRuns.Expected[h.Name].Facts.Length > 0 || FixedSeedRuns.Expected[h.Name].Counters.Length > 0, $"{h.Name} asserts no fact of its situation"));
+    }
+
+    /// <summary>Deliverable 5: every counter is at or above its floor over the fixed seeds, counting only steps at which product and model were compared (R1).</summary>
+    [Fact]
+    public void Every_counter_reaches_its_floor_over_the_fixed_seeds()
+    {
+        output.WriteLine(string.Create(CultureInfo.InvariantCulture, $"{FixedSeedRuns.Seeds.Length} fixed seeds in {runs.Elapsed.TotalSeconds:0} s"));
+        output.WriteLine(runs.Coverage.Describe(Floors.All));
+        var below = Floors.All.Where(f => runs.Coverage[f.Key] < f.Value).Select(f => $"{f.Key}: {runs.Coverage[f.Key]} < {f.Value}").ToList();
+        Assert.True(below.Count == 0, "Counters below their floors: " + string.Join("; ", below));
+
+        // Ruling V6 of the second review: what the oracle leaves out stays at or under its ceiling.
+        var above = Floors.AboveCeilings(runs.Coverage);
+        Assert.True(above.Count == 0, "Exclusions above their ceilings: " + string.Join("; ", above));
+    }
+
+    /// <summary>The two proofs that a clean run searched something: the floors above, and the seeded faults (tools/fuzz).</summary>
+    [Fact]
+    public void The_fixed_seeds_compared_product_and_model_and_reached_every_family()
+    {
+        var text = new StringBuilder();
+        foreach (var family in Enum.GetValues<Family>())
+        {
+            text.Append(family).Append(' ');
+        }
+
+        Assert.All(runs.Reports.Values, r => Assert.True(r.StepsPerformed > 10, $"seed {r.History.Seed} performed only {r.StepsPerformed} steps"));
+        Assert.All(runs.Reports.Values, r => Assert.True(r.CrossStopped is null, $"seed {r.History.Seed} compared product and model only until {r.CrossStopped}"));
+        foreach (var step in new[]
+        {
+            "CreatePage", "AddRevision", "Expunge", "PublishGeneration", "PublishEmbeddings", "AddMessage", "TakeBackup", "RestoreBackup",
+            "CompleteRestore", "EnableReplication", "ExportSeed", "SeedSite", "Pull", "Settle", "Race", "SetBuild", "Forge", "Converge",
+        })
+        {
+            Assert.True(runs.Coverage["Step " + step] > 0, $"No fixed seed performed {step}. {text}");
+        }
+
+        // Every mode of restore, with and without replacing the instance (round six).
+        foreach (var rejoin in new[] { "rejoining", "isolated" })
+        {
+            foreach (var stop in new[] { "through", "stopped before the replay" })
+            {
+                foreach (var where in new[] { "replacing", "beside" })
+                {
+                    var key = $"Restore mode {rejoin}, {stop}, {where}";
+                    Assert.True(runs.Coverage[key] > 0, $"No fixed seed made a restore: {key}.");
+                }
+            }
+        }
+    }
+}

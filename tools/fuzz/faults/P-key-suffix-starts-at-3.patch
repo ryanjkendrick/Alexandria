@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Projections/ProjectKeys.cs b/src/Alexandria.Core/Projections/ProjectKeys.cs
+index 91ad86d..529fe28 100644
+--- a/src/Alexandria.Core/Projections/ProjectKeys.cs
++++ b/src/Alexandria.Core/Projections/ProjectKeys.cs
+@@ -65,7 +65,7 @@ public static class ProjectKeys
+                 continue;
+             }
+ 
+-            for (var n = 2L; ; n++)
++            for (var n = 3L; ; n++)
+             {
+                 var candidate = string.Create(System.Globalization.CultureInfo.InvariantCulture, $"{requested}-{n}");
+                 if (held.Add(candidate))

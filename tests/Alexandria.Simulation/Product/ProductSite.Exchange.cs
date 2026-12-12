@@ -124,12 +124,16 @@ public sealed partial class ProductSiteHost
             Forgery.OtherCoordinates => (beyond, original.Operation, original.Payload, original.Dependencies),
             Forgery.SecondWrite => (beyond, OperationKind.Update, original.IsStub ? null : "{\"Forged\":true}", original.Dependencies),
             Forgery.ExtraDependency extra => (beyond, original.Operation, original.Payload, original.Dependencies.Add(extra.Dependency)),
+            Forgery.MaximalCounter => (beyond, original.Operation, original.Payload, original.Dependencies),
             _ => throw new NotSupportedException($"The host does not know the forgery {forgery.GetType().Name}."),
         };
+        var hlc = forgery is Forgery.MaximalCounter
+            ? new Hlc(original.Hlc.PhysicalMilliseconds, uint.MaxValue, original.Hlc.Site, original.Hlc.Incarnation)
+            : original.Hlc;
         return new ChangeEnvelope(
             id,
             coordinates,
-            original.Hlc,
+            hlc,
             original.CreatedAt,
             original.EntityType,
             original.EntityId,

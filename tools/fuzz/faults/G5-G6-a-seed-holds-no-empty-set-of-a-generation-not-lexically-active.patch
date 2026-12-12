@@ -1,0 +1,20 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Seed.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Seed.cs
+@@ -156,6 +156,8 @@
+             var runTime = site.CurrentRunTime();
+             var withChunks = seed.Rows.Chunks.Select(c => c.GenerationId).ToHashSet();
+             var activity = new ActivityNotes();
++            var lexicalConfiguration = await DerivedFacts.ActiveConfiguration(new ReaderReads(writer, cancellationToken));
++            var lexical = seed.Rows.Generations.GroupBy(g => g.Source).Select(s => DerivedFacts.LexicallyActive([.. s], lexicalConfiguration)?.Id).ToHashSet();
+             foreach (var generation in seed.Rows.Generations)
+             {
+                 await writer.Put(
+@@ -163,7 +165,7 @@
+                     {
+                         GenerationId = generation.Id,
+                         Source = generation.Source,
+-                        ChunksPresent = withChunks.Contains(generation.Id) || !GenerationOutput.HasChunks(generation.OutputHash),
++                        ChunksPresent = withChunks.Contains(generation.Id) || (!GenerationOutput.HasChunks(generation.OutputHash) && lexical.Contains(generation.Id)),
+                         HeldSinceRunTime = runTime,
+                     },
+                     cancellationToken);

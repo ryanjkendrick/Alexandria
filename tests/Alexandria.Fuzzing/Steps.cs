@@ -1,0 +1,437 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+// A history is data: a list of steps, each a value that names what it acts on symbolically, so
+// that one history runs against the product and against the reference model, whose identifiers
+// differ, and so that it can be printed, saved, replayed, edited and shrunk. Every step carries
+// its own Id; a step that creates something names its symbols itself, and a step that names a
+// symbol no earlier step produced (in this run) is skipped as unresolved, the same in every world.
+//
+// Sites are named "A" or "B" (the newest instance of that site) or "A#2" (one instance). Change
+// symbols are "c<step>.<index>": the index-th change the write of that step logged.
+
+/// <summary>One step of a history.</summary>
+[JsonPolymorphic(TypeDiscriminatorPropertyName = "op")]
+[JsonDerivedType(typeof(CreateProjectStep), "CreateProject")]
+[JsonDerivedType(typeof(UpdateProjectStep), "UpdateProject")]
+[JsonDerivedType(typeof(CreatePageStep), "CreatePage")]
+[JsonDerivedType(typeof(UpdatePageStep), "UpdatePage")]
+[JsonDerivedType(typeof(CreateDocumentStep), "CreateDocument")]
+[JsonDerivedType(typeof(UpdateDocumentStep), "UpdateDocument")]
+[JsonDerivedType(typeof(MoveStep), "Move")]
+[JsonDerivedType(typeof(AddRevisionStep), "AddRevision")]
+[JsonDerivedType(typeof(AddAttachmentStep), "AddAttachment")]
+[JsonDerivedType(typeof(DeleteStep), "Delete")]
+[JsonDerivedType(typeof(RestoreEntityStep), "Restore")]
+[JsonDerivedType(typeof(CreateLabelStep), "CreateLabel")]
+[JsonDerivedType(typeof(CreatePrincipalStep), "CreatePrincipal")]
+[JsonDerivedType(typeof(UpdatePrincipalStep), "UpdatePrincipal")]
+[JsonDerivedType(typeof(SetCredentialStep), "SetCredential")]
+[JsonDerivedType(typeof(SetMemberStep), "SetMember")]
+[JsonDerivedType(typeof(CreateModelProfileStep), "CreateModelProfile")]
+[JsonDerivedType(typeof(UpdateModelProfileStep), "UpdateModelProfile")]
+[JsonDerivedType(typeof(SetProjectPolicyStep), "SetProjectPolicy")]
+[JsonDerivedType(typeof(SetProfileAccessStep), "SetProfileAccess")]
+[JsonDerivedType(typeof(WriteAuditEventStep), "WriteAuditEvent")]
+[JsonDerivedType(typeof(CreateChunkingConfigurationStep), "CreateChunkingConfiguration")]
+[JsonDerivedType(typeof(CreateEmbeddingSpaceStep), "CreateEmbeddingSpace")]
+[JsonDerivedType(typeof(SetActiveConfigurationStep), "SetActiveConfiguration")]
+[JsonDerivedType(typeof(SetEmbeddingRoleStep), "SetEmbeddingRole")]
+[JsonDerivedType(typeof(PublishGenerationStep), "PublishGeneration")]
+[JsonDerivedType(typeof(PublishEmbeddingsStep), "PublishEmbeddings")]
+[JsonDerivedType(typeof(CreateConversationStep), "CreateConversation")]
+[JsonDerivedType(typeof(AddMessageStep), "AddMessage")]
+[JsonDerivedType(typeof(DeleteConversationStep), "DeleteConversation")]
+[JsonDerivedType(typeof(ExpungeStep), "Expunge")]
+[JsonDerivedType(typeof(ExpungeConversationsOfStep), "ExpungeConversationsOf")]
+[JsonDerivedType(typeof(DismissFlagStep), "DismissFlag")]
+[JsonDerivedType(typeof(ConfigurePeerStep), "ConfigurePeer")]
+[JsonDerivedType(typeof(AcceptSkewStep), "AcceptSkew")]
+[JsonDerivedType(typeof(RunJobStep), "RunJob")]
+[JsonDerivedType(typeof(SetBuildStep), "SetBuild")]
+[JsonDerivedType(typeof(ClockChangeStep), "Clock")]
+[JsonDerivedType(typeof(LinkStep), "Link")]
+[JsonDerivedType(typeof(PullStep), "Pull")]
+[JsonDerivedType(typeof(SettleStep), "Settle")]
+[JsonDerivedType(typeof(ForgeStep), "Forge")]
+[JsonDerivedType(typeof(TakeBackupStep), "TakeBackup")]
+[JsonDerivedType(typeof(RestoreBackupStep), "RestoreBackup")]
+[JsonDerivedType(typeof(EnableReplicationStep), "EnableReplication")]
+[JsonDerivedType(typeof(CompleteRestoreStep), "CompleteRestore")]
+[JsonDerivedType(typeof(ExportSeedStep), "ExportSeed")]
+[JsonDerivedType(typeof(SeedSiteStep), "SeedSite")]
+[JsonDerivedType(typeof(StopInstanceStep), "StopInstance")]
+[JsonDerivedType(typeof(StartInstanceStep), "StartInstance")]
+[JsonDerivedType(typeof(RaceStep), "Race")]
+[JsonDerivedType(typeof(ConvergeStep), "Converge")]
+public abstract record Step(int Id)
+{
+    /// <summary>The family the step belongs to, for the weights and the counters.</summary>
+    [JsonIgnore]
+    public abstract Family Family { get; }
+}
+
+/// <summary>The families of the generator, each with a weight that a run may set.</summary>
+public enum Family
+{
+    Content,
+    Access,
+    Derived,
+    Conversations,
+    Purge,
+    Retention,
+    Clocks,
+    Builds,
+    Restore,
+    Exchange,
+    Races,
+    Converge,
+
+    /// <summary>The macros of round eight: short shapes of the review lists the other families do not reach.</summary>
+    Shapes,
+
+    /// <summary>The macros of round nine (D-4 step 9, an expunge stopped part-way, an unknown purge), drawn apart so that the fixed seeds' histories stay as chosen.</summary>
+    MoreShapes,
+}
+
+// ---- Content ------------------------------------------------------------------------------------
+
+public sealed record CreateProjectStep(int Id, string Site, string Sym, string Key) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record UpdateProjectStep(int Id, string Site, string Project, string? Key, string? Name, ProjectVisibility? Visibility, bool? Archived) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record CreatePageStep(int Id, string Site, string Sym, string RevisionSym, string Project, string? Parent, string Text) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+/// <summary>Parent: null unchanged, "" the root, otherwise a page symbol.</summary>
+public sealed record UpdatePageStep(int Id, string Site, string Page, string? Title, string? Position, string? Parent) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record CreateDocumentStep(int Id, string Site, string Sym, string VersionSym, string Project, string Content) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record UpdateDocumentStep(int Id, string Site, string Document, string? Title, string? Folder) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record MoveStep(int Id, string Site, string Target, string Project, string? Parent, bool WithDescendants) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record AddRevisionStep(int Id, string Site, string Sym, string Target, string Parent, string[] MergedFrom, bool ThroughEditor, string Content) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record AddAttachmentStep(int Id, string Site, string Sym, string Page, string Content) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record DeleteStep(int Id, string Site, string Target) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record RestoreEntityStep(int Id, string Site, string Target) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+public sealed record CreateLabelStep(int Id, string Site, string Sym, string Name) : Step(Id)
+{
+    public override Family Family => Family.Content;
+}
+
+// ---- Access -------------------------------------------------------------------------------------
+
+/// <summary>Kind: LocalUser, LocalGroup, DirectoryUser or DirectoryGroup.</summary>
+public sealed record CreatePrincipalStep(int Id, string Site, string Sym, string Kind, string Name, string? ExternalId) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+public sealed record UpdatePrincipalStep(int Id, string Site, string Principal, string? DisplayName, bool? Disabled) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+public sealed record SetCredentialStep(int Id, string Site, string Principal, string? Password, bool? Enabled, bool? BreakGlass, bool? MustChange) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+/// <summary>
+/// Relation: ProjectMembership (Role), LocalGroupMembership, LabelAssignment, RoleAssignment
+/// (SystemRole, Flag is the revoked flag), ProjectModelPolicyEntry or ModelProfileAccessEntry.
+/// </summary>
+public sealed record SetMemberStep(int Id, string Site, string Sym, string Relation, string Subject, string? Object, ProjectRole? Role, bool Flag, SystemRole? SystemRole) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+public sealed record CreateModelProfileStep(int Id, string Site, string Sym, string Name, ModelRole Role, ModelBackend Backend, string Identity, string? Space) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+public sealed record UpdateModelProfileStep(int Id, string Site, string Profile, bool? Retired, bool? Verified) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+/// <summary>DefaultProfile: null unchanged, "" none, otherwise a profile symbol.</summary>
+public sealed record SetProjectPolicyStep(int Id, string Site, string Project, bool? Restricted, string? DefaultProfile) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+public sealed record SetProfileAccessStep(int Id, string Site, string Profile, bool Restricted) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+public sealed record WriteAuditEventStep(int Id, string Site, string Sym, AuditClass Class, string Action, string? Target) : Step(Id)
+{
+    public override Family Family => Family.Access;
+}
+
+// ---- Derived data -------------------------------------------------------------------------------
+
+public sealed record CreateChunkingConfigurationStep(int Id, string Site, string Sym, int Variant) : Step(Id)
+{
+    public override Family Family => Family.Derived;
+}
+
+public sealed record CreateEmbeddingSpaceStep(int Id, string Site, string Sym, ModelBackend Backend, string Identity, int Dimensions) : Step(Id)
+{
+    public override Family Family => Family.Derived;
+}
+
+public sealed record SetActiveConfigurationStep(int Id, string Site, string Configuration) : Step(Id)
+{
+    public override Family Family => Family.Derived;
+}
+
+public sealed record SetEmbeddingRoleStep(int Id, string Site, string Space, string Profile, EmbeddingSpaceRole Role) : Step(Id)
+{
+    public override Family Family => Family.Derived;
+}
+
+public sealed record PublishGenerationStep(int Id, string Site, string Sym, string Source, string Root, int Extractor, int Chunker, string Configuration, string[] Chunks) : Step(Id)
+{
+    public override Family Family => Family.Derived;
+}
+
+/// <summary>OtherHash: the set carries the hash of a text other than the one held (G-3, D-4 step 7).</summary>
+public sealed record PublishEmbeddingsStep(int Id, string Site, string Source, string Root, string Generation, string Space, bool OtherHash, int VectorSeed) : Step(Id)
+{
+    public override Family Family => Family.Derived;
+}
+
+// ---- Conversations ------------------------------------------------------------------------------
+
+/// <summary>Owner: a principal symbol, or null for the administrator.</summary>
+public sealed record CreateConversationStep(int Id, string Site, string Sym, ConversationKind Kind, string? Owner) : Step(Id)
+{
+    public override Family Family => Family.Conversations;
+}
+
+/// <summary>Sources are "source|root"; citations "source|root|generation|ordinal".</summary>
+public sealed record AddMessageStep(int Id, string Site, string Sym, string Conversation, MessageRole Role, string Content, string[] Sources, string[] Citations, string? InReplyTo, string? Actor) : Step(Id)
+{
+    public override Family Family => Family.Conversations;
+}
+
+public sealed record DeleteConversationStep(int Id, string Site, string Conversation, string? Actor) : Step(Id)
+{
+    public override Family Family => Family.Conversations;
+}
+
+// ---- Purge --------------------------------------------------------------------------------------
+
+public sealed record ExpungeStep(int Id, string Site, string[] Targets) : Step(Id)
+{
+    public override Family Family => Family.Purge;
+}
+
+/// <summary>The period is in days from the world's start; null bounds are open.</summary>
+public sealed record ExpungeConversationsOfStep(int Id, string Site, string Principal, ConversationKind? Kind, int? FromDay, int? ToDay) : Step(Id)
+{
+    public override Family Family => Family.Purge;
+}
+
+/// <summary>Request: the Id of the step whose expunge of a principal's conversations wrote the request.</summary>
+public sealed record DismissFlagStep(int Id, string Site, string Conversation, int Request) : Step(Id)
+{
+    public override Family Family => Family.Purge;
+}
+
+// ---- Administration, jobs, builds ---------------------------------------------------------------
+
+public sealed record ConfigurePeerStep(int Id, string Site, string Peer, PeerAction Action) : Step(Id)
+{
+    public override Family Family => Family.Retention;
+}
+
+public sealed record AcceptSkewStep(int Id, string Site, string Origin) : Step(Id)
+{
+    public override Family Family => Family.Clocks;
+}
+
+public sealed record RunJobStep(int Id, string Site, SiteJob Job) : Step(Id)
+{
+    public override Family Family => Family.Retention;
+}
+
+/// <summary>Build: "Current", "Unknown:Kind.Operation", "Removal:Kind:n" or "Rules:n:m".</summary>
+public sealed record SetBuildStep(int Id, string Site, string Build) : Step(Id)
+{
+    public override Family Family => Family.Builds;
+}
+
+// ---- Clocks -------------------------------------------------------------------------------------
+
+/// <summary>
+/// Kind: Elapse, Jump, Set (to the world's start plus Seconds), Suspend, Restart, Reboot (with
+/// Flag and ErrorSeconds) or OsFlag (Flag). Site null is every instance.
+/// </summary>
+public sealed record ClockChangeStep(int Id, string? Site, string Kind, long Seconds, bool Flag, long ErrorSeconds) : Step(Id)
+{
+    public override Family Family => Family.Clocks;
+}
+
+// ---- Network and delivery -----------------------------------------------------------------------
+
+public sealed record LinkStep(int Id, string A, string B, bool Up) : Step(Id)
+{
+    public override Family Family => Family.Exchange;
+}
+
+/// <summary>
+/// Selection: Everything, Handshake, Through (Changes[0]), InOrder (Changes), Batch (the stream of
+/// Changes[0], Count) or RandomOrder (Seed).
+/// </summary>
+public sealed record PullStep(int Id, string Puller, string Responder, string Selection, string[] Changes, int Count, long Seed, int? BatchSize, bool Twice, int? StopAfter) : Step(Id)
+{
+    public override Family Family => Family.Exchange;
+}
+
+public sealed record SettleStep(int Id, int MaxRounds) : Step(Id)
+{
+    public override Family Family => Family.Exchange;
+}
+
+/// <summary>Forgery: Reused, Other, Second, MaximalCounter or Extra (with Dependency, an entity symbol that never arrives).</summary>
+public sealed record ForgeStep(int Id, string Receiver, string Change, string Forgery) : Step(Id)
+{
+    public override Family Family => Family.Exchange;
+}
+
+// ---- Backup, restore, seed, instances -----------------------------------------------------------
+
+public sealed record TakeBackupStep(int Id, string Site, string Sym) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record RestoreBackupStep(int Id, string Backup, bool Rejoin, bool Stop, bool Replace, bool Degraded, long? OffsetSeconds) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record EnableReplicationStep(int Id, string Site, bool Stop) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record CompleteRestoreStep(int Id, string Site) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record ExportSeedStep(int Id, string Site, string Sym) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record SeedSiteStep(int Id, string Seed, string Rebuild, bool Stop, long? OffsetSeconds) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record StopInstanceStep(int Id, string Site) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+public sealed record StartInstanceStep(int Id, string Site) : Step(Id)
+{
+    public override Family Family => Family.Restore;
+}
+
+// ---- Races and the convergence point ------------------------------------------------------------
+
+/// <summary>Two steps run against each other through the contract's scheduler.</summary>
+public sealed record RaceStep(int Id, Step First, Step Second, int Repetitions, long Seed) : Step(Id)
+{
+    public override Family Family => Family.Races;
+}
+
+/// <summary>
+/// Brings the world to rest (clocks put right, builds current, links up, peers registered,
+/// restores completed, skew accepted, settled) and compares site against site (deliverable 2).
+/// What it does is decided at run time from what each world observes, by fixed rules.
+/// </summary>
+public sealed record ConvergeStep(int Id) : Step(Id)
+{
+    public override Family Family => Family.Converge;
+}
+
+/// <summary>
+/// A whole history: the world's seed and options, then the steps. With <see cref="Unregistered"/> the world
+/// starts with the first site registering no peer (<c>WorldSpec.RegisterPeers = false</c>, as the frozen case
+/// C-008 builds it), so that an exchange meets NotRegistered until a step registers the peer (round ten).
+/// </summary>
+public sealed record History(ulong Seed, bool LowerSiteIsA, IReadOnlyList<Step> Steps)
+{
+    public bool Unregistered { get; init; }
+
+    /// <summary>
+    /// Whether identifiers of one millisecond sort falling as minted (<c>WorldSpec.OrderedIdentifiersFall</c>, ruling
+    /// V1 of the second review). Null, as every drawn history leaves it, draws it from the seed; a hand-built history
+    /// may name it, so that the fixed histories run both orders.
+    /// </summary>
+    public bool? IdentifiersFall { get; init; }
+
+    private static readonly JsonSerializerOptions s_json = new()
+    {
+        WriteIndented = true,
+        DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
+        Converters = { new JsonStringEnumConverter() },
+    };
+
+    public string ToJson() => JsonSerializer.Serialize(this, s_json);
+
+    public static History FromJson(string json) =>
+        JsonSerializer.Deserialize<History>(json, s_json) ?? throw new ArgumentException("Not a history.", nameof(json));
+
+    public History WithSteps(IEnumerable<Step> steps) => this with { Steps = [.. steps] };
+}

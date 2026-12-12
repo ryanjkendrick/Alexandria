@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Writes.cs b/src/Alexandria.Replication/Sites/SiteService.Writes.cs
+index ad9c1a5..ee2a462 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Writes.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Writes.cs
+@@ -161,7 +161,7 @@ public sealed partial class SiteService
+         var payload = new PurgePayload(PurgeReason.Expunge, reason);
+         var purged = new List<EntityRef>();
+         var changes = new List<ChangeEnvelope>();
+-        foreach (var target in named.OrderBy(t => t.Kind == EntityKind.Project ? 2 : t.Kind == EntityKind.Page || t.Kind == EntityKind.Document ? 1 : 0))
++        foreach (var target in named) // Review mutant MX7: purges issued in the order named, not in the three classes of X-7
+         {
+             var done = false;
+             while (!done)

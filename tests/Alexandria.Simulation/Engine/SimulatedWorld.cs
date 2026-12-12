@@ -27,6 +27,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     private readonly List<Backup> _backups = [];
     private readonly List<HeldSeed> _seeds = [];
     private readonly List<string> _trace = [];
+    private readonly WorldIdentifierCounter _identifierCounter = new();
     private SiteDirectory _directory = new([]);
     private DateTimeOffset _worldTime; // under _gate: a clock step of one action of a race and a restore of the other may meet
     private EntityRef? _administrator;
@@ -63,6 +64,20 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
     public EntityRef Jobs => _jobs ?? throw new InvalidOperationException("The world is not built.");
 
     public ISimulationObserver Observe => this;
+
+    /// <summary>
+    /// An instrument's hook, not part of the contract: awaited at the interleaving point every host
+    /// passes immediately before it begins a transaction at any instance of this world (<see
+    /// cref="IInterleaving.Yield"/>), outside a race only. It may only observe, through
+    /// <see cref="Observe"/>; what it observes there is what every earlier transaction committed. The
+    /// fuzzer's trace uses it to show what each transaction recorded, so that a change released from
+    /// the buffer is shown in the transaction that released it (P0-17, round thirteen).
+    /// </summary>
+    public Func<ValueTask>? BeforeEachTransaction
+    {
+        get => _interleaving.Observer;
+        set => _interleaving.Observer = value;
+    }
 
     /// <summary>World time, from which a new instance's machine is set (see <see cref="ChangeClock"/>).</summary>
     private DateTimeOffset WorldTime
@@ -263,12 +278,19 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             CopyLinks(linksFrom.Ref, instance.Ref);
         }
 
-        var random = new SeededRandom(SeededRandom.Derive(Spec.Seed, "instance " + name, instance.Ref.Instance));
+        IRandomSource random = new SeededRandom(SeededRandom.Derive(Spec.Seed, "instance " + name, instance.Ref.Instance));
+        if (Spec.OrderedIdentifiers)
+        {
+            random = new WorldOrderedRandomSource(random, _identifierCounter, Spec.OrderedIncarnationsFall);
+        }
+
         var sources = new SiteSources(
             instance.Clock.WallClock,
             instance.Clock,
             instance.Clock,
-            new Version7IdentifierSource(instance.Clock.WallClock, random),
+            Spec.OrderedIdentifiers
+                ? new WorldOrderedIdentifierSource(instance.Clock.WallClock, random, _identifierCounter, Spec.OrderedIdentifiersFall)
+                : new Version7IdentifierSource(instance.Clock.WallClock, random),
             random);
         var context = new SiteHostContext(
             instance.Ref, instance.Site, _directory, database, sources, build, Spec.Settings, _interleaving);

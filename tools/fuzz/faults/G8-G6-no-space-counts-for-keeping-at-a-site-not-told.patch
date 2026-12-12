@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Derived/DerivedFacts.cs
++++ b/src/Alexandria.Replication/Derived/DerivedFacts.cs
+@@ -229,7 +229,7 @@
+         var embeddable = facts is null ? new HashSet<EntityId>() : await EmbeddableIn(rows, facts, LexicallyActive(generations, activeConfiguration));
+         var roles = await rows.SpaceRoles();
+         var served = roles.Where(r => r.Role is EmbeddingSpaceRole.Active or EmbeddingSpaceRole.Warming).Select(r => r.SpaceId).ToHashSet();
+-        var everySpace = everySpaceUntilTold && roles.Count == 0;
++        var everySpace = everySpaceUntilTold && roles.Count < 0;
+         foreach (var generation in generations)
+         {
+             var spaces = (await rows.EmbeddingsOf(generation.Id)).Select(v => v.EmbeddingSpaceId).Distinct()

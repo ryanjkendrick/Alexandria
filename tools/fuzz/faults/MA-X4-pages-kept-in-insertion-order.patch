@@ -1,0 +1,18 @@
+--- a/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
++++ b/src/Alexandria.Infrastructure/Persistence/SiteDataAccess.cs
+@@ -220,13 +220,13 @@
+     public async Task<IReadOnlyList<PageRow>> PagesIn(EntityId project, CancellationToken cancellationToken)
+     {
+         var rows = await context.Set<PageRow>().AsNoTracking().Where(p => p.ProjectId == project).ToListAsync(cancellationToken);
+-        return [.. rows.OrderBy(r => r.Id)];
++        return [.. rows];
+     }
+ 
+     public async Task<IReadOnlyList<DocumentRow>> DocumentsIn(EntityId project, CancellationToken cancellationToken)
+     {
+         var rows = await context.Set<DocumentRow>().AsNoTracking().Where(d => d.ProjectId == project).ToListAsync(cancellationToken);
+-        return [.. rows.OrderBy(r => r.Id)];
++        return [.. rows];
+     }
+ 
+     public async Task<IReadOnlyList<PageRevisionRow>> RevisionsOf(EntityId page, CancellationToken cancellationToken)

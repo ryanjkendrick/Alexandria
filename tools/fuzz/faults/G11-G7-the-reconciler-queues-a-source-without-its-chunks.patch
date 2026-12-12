@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Derived.cs b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
+index 85b87dc..cabb105 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Derived.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Derived.cs
+@@ -415,7 +415,7 @@ public sealed partial class SiteService
+                 // lexically active generation. Without them there is nothing to embed, and a local
+                 // publication would be refused; a source current again after its chunks were
+                 // collected gets them back first (G-8).
+-                if (facts is null || lexical is null || await context.GenerationStore(lexical.Id) is not { ChunksPresent: true })
++                if (facts is null || lexical is null)
+                 {
+                     continue;
+                 }

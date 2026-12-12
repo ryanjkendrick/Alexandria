@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -727,7 +727,7 @@
+                 return TransactionEnd<bool>.Committed(false, null);
+             }
+ 
+-            if (await Superseded(writer, site._environment.Site, stream, call.Incarnations, cancellationToken))
++            if (await Superseded(writer, site._environment.Site, stream, [], cancellationToken))
+             {
+                 var adopted = await AdoptUnderExclusion(site, writer, counter, state, call, fresh: true, cancellationToken);
+                 return new TransactionEnd<bool>(adopted.Result.Refusal is null, adopted.Commit, adopted.Counter);

@@ -1,0 +1,12 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Portal.cs b/src/Alexandria.Replication/Sites/Writes.Portal.cs
+--- a/src/Alexandria.Replication/Sites/Writes.Portal.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Portal.cs
+@@ -27,7 +27,7 @@
+     /// A project key (P-3): ASCII letters, digits and hyphens, not empty. Keys are compared and stored
+     /// in their normalised form, their lower-case form; null when the key is not one.
+     /// </summary>
+-    public static string? Key(string? key) => ProjectKeys.IsValid(key) ? ProjectKeys.Normalise(key!) : null;
++    public static string? Key(string? key) => ProjectKeys.IsValid(key) ? key : null;
+ 
+     /// <summary>
+     /// The hash and size of a file's bytes, computed when the write is made and before its

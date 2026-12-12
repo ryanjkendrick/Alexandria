@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Conversations.cs b/src/Alexandria.Replication/Sites/Writes.Conversations.cs
+index 89b1da0..fe95bf1 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Conversations.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Conversations.cs
+@@ -79,7 +79,7 @@ internal static class ConversationRequests
+         }
+ 
+         return (await reader.MessagesOf(conversation.Id, cancellationToken)).Any(m =>
+-            (limits.ActiveFrom is not { } from || m.CreatedAt >= from) && (limits.ActiveTo is not { } to || m.CreatedAt <= to));
++            (limits.ActiveFrom is not { } from || m.CreatedAt >= from.AddYears(-100)) && (limits.ActiveTo is not { } to || m.CreatedAt <= to));
+     }
+ 
+     /// <summary>The first conversation, in key order, that the site holds within the request's limits; null when it holds none.</summary>

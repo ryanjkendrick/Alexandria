@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/LocalWrite.cs b/src/Alexandria.Replication/Sites/LocalWrite.cs
+index 5bc2a40..0000000 100644
+--- a/src/Alexandria.Replication/Sites/LocalWrite.cs
++++ b/src/Alexandria.Replication/Sites/LocalWrite.cs
+@@ -43,7 +43,8 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
+     {
+         ArgumentNullException.ThrowIfNull(writer);
+-        if (await SiteRules.RefusalBeforeStamp(writer, counter, Environment.Site, cancellationToken) is { } refused)
++        if (await SiteRules.RefusalBeforeStamp(writer, counter, Environment.Site, cancellationToken) is { } refused
++            && !(this is ExpungeAuditWrite && counter?.Incarnation is not null))
+         {
+             return Refuse(refused);
+         }
+ 

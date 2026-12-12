@@ -1,0 +1,10 @@
+diff --git a/src/Alexandria.Replication/Apply/Receiver.cs b/src/Alexandria.Replication/Apply/Receiver.cs
+--- a/src/Alexandria.Replication/Apply/Receiver.cs
++++ b/src/Alexandria.Replication/Apply/Receiver.cs
+@@ -305,5 +305,5 @@
+         if (change.IsStub)
+         {
+-            return Outcome(change, ChangeDisposition.NoOpStub, moved: false);
++            return Outcome(change, ChangeDisposition.NoOpStub, moved: true);
+         }
+ 

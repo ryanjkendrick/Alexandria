@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Apply/ChangeRules.cs
++++ b/src/Alexandria.Replication/Apply/ChangeRules.cs
+@@ -106,7 +106,7 @@
+         (TRow Row, bool HeldThisWrite) Merge(TRow held, TRow written)
+         {
+             var (takes, same) = FieldMerge.Single(registerHlc(held), registerHlc(written));
+-            return (takes ? takeRegister(held, written) : held, same);
++            return (takes ? takeRegister(held, written) : held, same && entity != EntityKind.ProjectModelPolicyEntry);
+         }
+ 
+         return new Rule(

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs b/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs
+index 5a220f2..6b91f5c 100644
+--- a/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs
++++ b/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs
+@@ -42,7 +42,7 @@ public static class IncarnationUpdate
+         var retired = new Dictionary<IncarnationId, Sequence>();
+         foreach (var (incarnation, fence) in storedRetired.Concat(incomingRetired))
+         {
+-            retired[incarnation] = retired.TryGetValue(incarnation, out var known) && known > fence ? known : fence;
++            retired[incarnation] = retired.TryGetValue(incarnation, out var known) && known < fence ? known : fence;
+         }
+ 
+         foreach (var incarnation in retired.Keys.ToList())

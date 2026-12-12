@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Portal.cs b/src/Alexandria.Replication/Sites/Writes.Portal.cs
+index 077952f..5700ac8 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Portal.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Portal.cs
+@@ -203,7 +203,7 @@ public sealed class CreatePageWrite(
+             return WriteRefusal.Invalid;
+         }
+ 
+-        return parent is { } id && (await reader.Find<PageRow>(id, cancellationToken))?.ProjectId != project ? WriteRefusal.Invalid : null;
++        return parent is { } id && await reader.Find<PageRow>(id, cancellationToken) is null ? WriteRefusal.Invalid : null;
+     }
+ 
+     protected override async Task<(EntityRef Page, EntityRef Revision)> Write(StampedWriter writer, CancellationToken cancellationToken)

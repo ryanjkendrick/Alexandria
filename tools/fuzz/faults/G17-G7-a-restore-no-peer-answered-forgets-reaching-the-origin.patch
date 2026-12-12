@@ -1,0 +1,19 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index d987b52..82c2d98 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+@@ -311,6 +311,14 @@ public sealed partial class SiteService
+             }
+         }
+ 
++        if (call is null && !isSeed)
++        {
++            foreach (var peerRow in await writer.Peers(cancellationToken))
++            {
++                await writer.Put(peerRow with { LastSuccessRunTime = null }, cancellationToken);
++            }
++        }
++
+         var adopted = IncarnationId.NewRandom(environment.Random);
+         var candidate = merged with
+         {

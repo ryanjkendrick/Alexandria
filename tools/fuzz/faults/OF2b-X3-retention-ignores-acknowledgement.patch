@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Retention.cs b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+index e4aca74..1c2d3e4 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Retention.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Retention.cs
+@@ -434,8 +434,7 @@ internal static class RetentionTargets
+         }
+ 
+         var latest = records.MaxBy(d => d.DeletedHlc);
+-        if (!facts.AcknowledgedByEveryPeer(latest.Origin)
+-            || await reader.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(entity, latest.Origin), cancellationToken) is not { } receipt)
++        if (await reader.Receipt(ReceiptKind.DeleteRecord, ReceiptKeys.Delete(entity, latest.Origin), cancellationToken) is not { } receipt)
+         {
+             return false;
+         }

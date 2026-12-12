@@ -1,0 +1,17 @@
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -363,7 +363,13 @@ internal static class LostHistory
+ 
+             var scope = change.PurgeScope.Entities;
+             var key = new ChangeKey(stub.Id, stub.Coordinates, stub.Hlc);
+-            if (!WithWaitingPurge(alerts, waitingPurges, scope.Select(e => e.Id), key))
++            var joined = false;
++            foreach (var purge in waitingPurges.Where(p => scope.Any(e => e.Id == p.Entity)))
++            {
++                joined |= WithWaitingPurge(alerts, [purge], [purge.Entity], key);
++            }
++
++            if (!joined)
+             {
+                 stubs.Add(stub.OriginSite, scope, [key]);
+             }

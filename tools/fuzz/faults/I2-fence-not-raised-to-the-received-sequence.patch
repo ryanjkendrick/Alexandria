@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs b/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs
+index 5a220f2..e66b8e9 100644
+--- a/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs
++++ b/src/Alexandria.Core/Incarnations/IncarnationUpdate.cs
+@@ -48,7 +48,7 @@ public static class IncarnationUpdate
+         foreach (var incarnation in retired.Keys.ToList())
+         {
+             var received = receivedSequence(incarnation);
+-            if (received > retired[incarnation])
++            if (received > retired[incarnation] && received < Sequence.Zero)
+             {
+                 retired[incarnation] = received;
+             }

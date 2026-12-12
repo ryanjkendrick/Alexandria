@@ -1,0 +1,10 @@
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -336,6 +336,7 @@ internal static class LostHistory
+             if (unknownPurges.Count != 0)
+             {
+                 waitingForUnknown.Add(waiting.Entry.OriginSite, missing, [Key(waiting), .. unknownPurges.Select(Key)]);
++                _ = WithWaitingPurge(alerts, skewedPurges, missing.Select(m => m.Id), Key(waiting));
+                 continue;
+             }
+ 

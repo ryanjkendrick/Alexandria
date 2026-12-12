@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Apply/IdentityRules.cs
++++ b/src/Alexandria.Replication/Apply/IdentityRules.cs
+@@ -201,7 +201,7 @@ internal static class IdentityRules
+     private static Task<ChangeDisposition> UpdatePrincipal(IRuleContext context, ChangeEnvelope change)
+     {
+         var p = Payload<PrincipalUpdatePayload>(change);
+-        return RowRules.Update<PrincipalRow>(context, change.EntityId, change, held => MergePrincipal(held, change.Hlc, p));
++        return RowRules.Update<PrincipalRow>(context, change.EntityId, change, held => MergePrincipal(change.Hlc < held.OriginHlc ? held with { Origin = change.Coordinates, OriginHlc = change.Hlc } : held, change.Hlc, p));
+     }
+ 
+     private static (PrincipalRow, bool) MergePrincipal(PrincipalRow held, Hlc hlc, PrincipalUpdatePayload p)

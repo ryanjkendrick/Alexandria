@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Sites/Retention.cs b/src/Alexandria.Replication/Sites/Retention.cs
+index eaea662..fb4285e 100644
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -209,11 +209,6 @@ internal static class Pruning
+             return false;
+         }
+ 
+-        if (!RemovalAge.HasPassed(minimumAge, TimesOf(row), facts.WallClock, facts.RunningTime))
+-        {
+-            return false;
+-        }
+-
+         var envelope = row.ToEnvelope();
+         return !LostHistory.UnaccountedStub(envelope, purged) && !LostHistory.UnaccountedRedaction(envelope, expunged);
+     }

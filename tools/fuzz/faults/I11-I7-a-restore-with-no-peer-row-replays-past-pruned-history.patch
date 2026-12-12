@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..da5696b 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -632,7 +632,8 @@ public sealed partial class SiteService
+         private static async Task StopReplayAtPrunedHistory(
+             ISiteWriter writer, SiteCounter counter, SiteId peer, IReadOnlyList<ReportedIncarnation> reported, CancellationToken cancellationToken)
+         {
+-            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state)
++            if (await writer.State(cancellationToken) is not { Mode: ServiceMode.Maintenance, RestorePhase: RestorePhase.Adopted or RestorePhase.Replaying, PrunedHistory: false } state
++                || !(await writer.Peers(cancellationToken)).Any(p => p.Site == peer))
+             {
+                 return;
+             }

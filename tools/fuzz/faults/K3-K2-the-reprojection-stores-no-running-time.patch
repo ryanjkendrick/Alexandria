@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/SiteService.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.cs
+@@ -160,7 +160,7 @@
+             public async Task<TransactionEnd<T>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
+             {
+                 var end = await transaction.UnderExclusion(writer, counter, cancellationToken);
+-                return end.Commit && (end.Counter ?? counter) is { } kept && now() is { } reading && kept.RunTime < reading
++                return transaction is not ReprojectTransaction && end.Commit && (end.Counter ?? counter) is { } kept && now() is { } reading && kept.RunTime < reading
+                     ? end with { Counter = kept with { RunTime = reading } }
+                     : end;
+             }

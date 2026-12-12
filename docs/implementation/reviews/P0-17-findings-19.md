@@ -1,6 +1,6 @@
 # P0-17, twentieth part: the fuzzer's nineteenth round, one seed of 600 never drawn
 
-**State: open (pull request 119).** Round eighteen closed with 2,400 histories on hosted runners
+**State: merged (pull request 119).** Round eighteen closed with 2,400 histories on hosted runners
 all clean at the combined head `005f8ae`. A fifth run at that head, of seeds no run had drawn, left
 one. The lead traced it and ruled; the sentence is decision 82. The modeller (Opus, high) changed
 the model. The product did not change.

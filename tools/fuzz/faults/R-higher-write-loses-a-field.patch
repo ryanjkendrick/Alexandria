@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Registers/FieldMerge.cs b/src/Alexandria.Core/Registers/FieldMerge.cs
+index 2bb771d..26a394a 100644
+--- a/src/Alexandria.Core/Registers/FieldMerge.cs
++++ b/src/Alexandria.Core/Registers/FieldMerge.cs
+@@ -44,7 +44,7 @@ public sealed class FieldMerge
+                 return false;
+             }
+ 
+-            if (_write < held)
++            if (_write > held)
+             {
+                 return false;
+             }

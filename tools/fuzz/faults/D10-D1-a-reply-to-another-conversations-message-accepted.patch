@@ -1,0 +1,11 @@
+--- a/src/Alexandria.Replication/Sites/Writes.Assistant.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Assistant.cs
+@@ -224,7 +224,7 @@
+             return WriteRefusal.Invalid;
+         }
+ 
+-        if (request.InReplyTo is { } question && (await reader.Find<MessageRow>(question, cancellationToken))?.ConversationId != request.Conversation)
++        if (request.InReplyTo is { } question && await reader.Find<MessageRow>(question, cancellationToken) is null)
+         {
+             return WriteRefusal.Invalid;
+         }

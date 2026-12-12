@@ -1,0 +1,17 @@
+--- a/src/Alexandria.Replication/Sites/StampedWriter.cs
++++ b/src/Alexandria.Replication/Sites/StampedWriter.cs
+@@ -102,11 +102,12 @@
+             _apply.Activity.Note(source);
+         }
+ 
+-        if (build is not null && _apply.GenerationEvents.Count != 0)
++        build ??= BuildProfile.Current;
++        if (build is not null)
+         {
+             await Data.Flush(_apply.CancellationToken);
+             var receiver = new Receiver(_apply, build, Environment.SkewBound, Stamp.WallClock, RunTime);
+-            await receiver.JudgeWaitingAgain();
++            await receiver.JudgeBufferAgain();
+             await receiver.UpdateWatermarks();
+         }
+ 

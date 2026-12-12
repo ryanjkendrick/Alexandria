@@ -85,6 +85,36 @@ public sealed record WorldSpec(ValueList<SiteSpec> Sites)
 
     public ReplicationSettings Settings { get; init; } = new();
 
+    /// <summary>
+    /// Off by default. On, every instance of the world draws its version 7 identifiers from one source that orders
+    /// them across the whole world as they were minted: the instance's wall clock as before, then a counter that
+    /// every instance shares and that only rises, then random bits (<see cref="Engine.WorldOrderedIdentifierSource"/>).
+    /// Two identifiers of one millisecond then order as minted, in both implementations alike, where the default
+    /// orders them by each instance's random bits. The fuzzer turns it on (round fifteen, ruling F1). Since ruling
+    /// F5 it also orders incarnation identifiers, which both implementations draw as one random fill of 16 bytes
+    /// (<see cref="Engine.WorldOrderedRandomSource"/>, <see cref="OrderedIncarnationsFall"/>); every other draw of
+    /// chance passes through.
+    /// </summary>
+    public bool OrderedIdentifiers { get; init; }
+
+    /// <summary>
+    /// Read only where <see cref="OrderedIdentifiers"/> is on: whether the values of 16-byte random fills, which are
+    /// incarnation identifiers (I-1), order across the world falling as they are drawn, so that the later incarnation
+    /// sorts lower, rather than rising (<see cref="Engine.WorldOrderedRandomSource"/>, ruling F5 of the fuzzer's round
+    /// fifteen). The fuzzer draws it from the world's seed, the same in both worlds, so that both orders are run.
+    /// </summary>
+    public bool OrderedIncarnationsFall { get; init; }
+
+    /// <summary>
+    /// Read only where <see cref="OrderedIdentifiers"/> is on: whether version 7 identifiers minted within one
+    /// millisecond order falling as they are minted, so that the later sorts lower, rather than rising
+    /// (<see cref="Engine.WorldOrderedIdentifierSource"/>, ruling V1 of the fuzzer's second review). The shipped source
+    /// orders such identifiers by random bits, so either order occurs in production; with this off, a product that keeps
+    /// insertion order where a rule asks for identifier order would agree with the model in every history. The fuzzer
+    /// draws it from the world's seed, the same in both worlds and apart from <see cref="OrderedIncarnationsFall"/>.
+    /// </summary>
+    public bool OrderedIdentifiersFall { get; init; }
+
     /// <summary>Two sites named A and B, peers of each other, connected.</summary>
     public static WorldSpec TwoSites { get; } = new(new ValueList<SiteSpec>([new SiteSpec("A"), new SiteSpec("B")]));
 }

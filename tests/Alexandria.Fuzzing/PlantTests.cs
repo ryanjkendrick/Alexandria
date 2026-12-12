@@ -1,0 +1,1775 @@
+using System.Globalization;
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// R2 of the review: an oracle that compares nothing must not pass. For each comparison the oracle makes, a short
+/// history with a difference planted in what the model's world reports (<see cref="PlantedWorld"/>; nothing in the
+/// product or the reference model is touched), which the named comparison must report by its kind and signature.
+/// Without the plant the same history runs clean, so each test fails when its comparison is switched off.
+/// </summary>
+public sealed class PlantTests(ITestOutputHelper output)
+{
+    /// <summary>Two sites, a project and two pages at A, settled; a label at A arms the plants; a convergence point.</summary>
+    private static History Plain(params Step[] before) => new(3UL, false,
+    [
+        new CreateProjectStep(1, "A", "p1", "ops"),
+        new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+        new CreatePageStep(3, "A", "g3", "r3", "p1", null, "text 3"),
+        new SettleStep(4, 20),
+        .. before,
+        new CreateLabelStep(20, "A", "l20", "planted"),
+        new ConvergeStep(21),
+    ]);
+
+    /// <summary>Plants in the model's world only, armed once the model has created the label (or from the start).</summary>
+    private sealed class Plant
+    {
+        public bool Armed { get; set; }
+
+        public Func<SimulationAction, object?, object?>? Outcome { get; init; }
+
+        public Func<SiteRef, ReplicatedState, ReplicatedState>? State { get; init; }
+
+        public Func<SiteRef, ProjectionState, ProjectionState>? Recomputed { get; init; }
+
+        public Func<SiteRef, DerivedDataState, DerivedDataState>? Derived { get; init; }
+
+        public Func<SiteRef, ReplicationState, ReplicationState>? Replication { get; init; }
+
+        public Func<SiteRef, ChangeLogState, ChangeLogState>? Log { get; init; }
+
+        public Func<SiteRef, SiteReport, SiteReport>? Report { get; init; }
+
+        public Func<SiteRef, ValueList<RowRemoval>, ValueList<RowRemoval>>? Removals { get; init; }
+
+        public ISimulation Wrap(Implementation implementation, ISimulation inner) => implementation != Implementation.Model ? inner : new PlantedWorld(inner)
+        {
+            Outcome = (action, result) =>
+            {
+                Armed |= action is CreateLabel;
+                return Armed && Outcome is not null ? Outcome(action, result) : result;
+            },
+            State = (site, value) => Armed && State is not null ? State(site, value) : value,
+            Recomputed = (site, value) => Armed && Recomputed is not null ? Recomputed(site, value) : value,
+            Derived = (site, value) => Armed && Derived is not null ? Derived(site, value) : value,
+            Replication = (site, value) => Armed && Replication is not null ? Replication(site, value) : value,
+            Log = (site, value) => Armed && Log is not null ? Log(site, value) : value,
+            Report = (site, value) => Armed && Report is not null ? Report(site, value) : value,
+            Removals = (site, value) => Armed && Removals is not null ? Removals(site, value) : value,
+        };
+    }
+
+    private async Task<RunReport> Run(History history, Plant? plant)
+    {
+        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant is null ? null : plant.Wrap });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    private async Task AssertReported(History history, Plant plant, string comparison, string signature)
+    {
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        var planted = await Run(history, plant);
+        Assert.Contains(planted.Findings, f => f.Comparison == comparison && f.Signature.StartsWith(signature, StringComparison.Ordinal));
+    }
+
+    /// <summary>A record cloned with one property set, for an outcome whose type argument the plant does not know.</summary>
+    private static object With(object value, string property, object? to)
+    {
+        var copy = value.GetType().GetMethod("<Clone>$")!.Invoke(value, null)!;
+        value.GetType().GetProperty(property)!.SetValue(copy, to);
+        return copy;
+    }
+
+    /// <summary>A purge's envelope naming another entity, its root moved with it where it locked itself.</summary>
+    private static ChangeEnvelope Naming(ChangeEnvelope e, EntityId entity) =>
+        new(e.Id, e.Coordinates, e.Hlc, e.CreatedAt, e.EntityType, entity, e.PurgeScope, e.Operation, e.Payload, e.Dependencies, e.ActorId, e.BlobHashes, e.IsStub,
+            e.RevisionGraph, e.RemovalVersion, e.PurgeRoot is { } root && root.Id == e.EntityId ? new EntityRef(root.Kind, entity) : e.PurgeRoot, e.PurgedRevision);
+
+    private static bool IsWrite(object? outcome) => outcome?.GetType() is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(WriteOutcome<>);
+
+    private static readonly SiteId Elsewhere = new(Guid.Parse("00000000-0000-0000-0000-0000000000aa"));
+
+    private static readonly IncarnationId ElsewhereIncarnation = new(Guid.Parse("019b76da-0000-7000-8000-0000000000aa"));
+
+    [Fact]
+    public Task An_outcome_planted_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(), new Plant { Outcome = (action, result) => action is CreateLabel && IsWrite(result) ? With(result!, "Hlc", null) : result },
+            "product-model", "outcome differs at");
+
+    [Fact]
+    public Task A_state_planted_is_reported_by_the_comparison_of_state() =>
+        AssertReported(Plain(), new Plant { State = (site, state) => state with { Registers = state.Registers with { Labels = ValueMap<EntityId, LabelView>.Empty } } },
+            "product-model", "State differs at");
+
+    [Fact]
+    public Task A_report_planted_is_reported_by_the_comparison_of_reports() =>
+        AssertReported(Plain(), new Plant { Report = (site, report) => report with { Alerts = new ValueList<Alert>([.. report.Alerts, new Alert(AlertKind.SkewAccepted, true)]) } },
+            "product-model", "Report differs at");
+
+    [Fact]
+    public Task A_replication_state_planted_is_reported_by_the_comparison_of_replication() =>
+        AssertReported(Plain(), new Plant { Replication = (site, state) => state with { Clocks = state.Clocks with { WallClock = state.Clocks.WallClock.AddSeconds(1) } } },
+            "product-model", "Replication differs at");
+
+    [Fact]
+    public Task A_log_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(Plain(), new Plant { Log = (site, log) => site.Name == "B" ? log with { Changes = new ValueList<StoredChange>([.. log.Changes.SkipLast(1)]) } : log },
+            "product-model", "Log differs at");
+
+    [Fact]
+    public Task Derived_rows_planted_are_reported_by_the_comparison_of_derived_rows() =>
+        AssertReported(Plain(), new Plant
+        {
+            Derived = (site, derived) => derived with
+            {
+                Generations = new ValueMap<EntityId, HeldGeneration>([.. derived.Generations,
+                    KeyValuePair.Create(new EntityId(Guid.Parse("019b76da-0000-7000-8000-0000000000bb")),
+                        new HeldGeneration(new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("019b76da-0000-7000-8000-0000000000bc"))), true, false))]),
+            },
+        },
+            "product-model", "Derived differs at");
+
+    [Fact]
+    public Task A_removal_planted_is_reported_by_the_comparison_of_removals() =>
+        AssertReported(Plain(), new Plant { Removals = (site, removals) => new ValueList<RowRemoval>([.. removals, new RowRemoval("planted", RemovalKind.DerivedRows)]) },
+            "product-model", "Removals differs at");
+
+    [Fact]
+    public Task A_recomputation_planted_is_reported_by_the_comparison_of_projections() =>
+        AssertReported(Plain(), new Plant { Recomputed = (site, projections) => projections with { Projects = ValueMap<EntityId, ProjectProjection>.Empty } },
+            "incremental", "Model projections differ from their recomputation");
+
+    [Fact]
+    public Task One_site_planted_apart_is_reported_by_the_comparison_of_sites() =>
+        AssertReported(Plain(), new Plant { State = (site, state) => site.Name == "B" ? state with { Registers = state.Registers with { Labels = ValueMap<EntityId, LabelView>.Empty } } : state },
+            "site-site", "Model sites differ after settling");
+
+    /// <summary>
+    /// Ruling V5 of the second review: while one open instance holds changes for skew on an acceptance the counter
+    /// cannot stamp, only the pairs that include it are left out of the comparison of sites. A is backed up and restored
+    /// isolated beside, so A#1, A#2 and B are open; in the model's world B's acceptance of the skew is reported refused
+    /// for the counter and B shows a change held for skew at a wall clock that stands still, and A#2 shows no pages.
+    /// A#1 is retired once A#2's adoption reaches it, so the plant also shows A#1 as not retired, to leave three open
+    /// instances (two sites hold no pair without the one holding skew). The comparison of A#1 and A#2 reports the
+    /// difference; before the ruling the whole comparison was left out.
+    /// </summary>
+    [Fact]
+    public Task Two_sites_planted_apart_beside_one_holding_skew_are_reported_by_the_comparison_of_sites()
+    {
+        var pinned = new DateTimeOffset(2026, 1, 1, 1, 0, 0, TimeSpan.Zero);
+        var history = new History(3UL, false,
+        [
+            new CreateProjectStep(1, "A", "p1", "ops"),
+            new CreatePageStep(2, "A", "g2", "r2", "p1", null, "text 2"),
+            new CreatePageStep(3, "A", "g3", "r3", "p1", null, "text 3"),
+            new SettleStep(4, 20),
+            new TakeBackupStep(5, "A", "b5"),
+            new RestoreBackupStep(6, "b5", false, false, false, false, null),
+            new CompleteRestoreStep(7, "A"),
+            new CreateLabelStep(20, "B", "l20", "planted"),
+            new AcceptSkewStep(21, "B", "A"),
+            new ConvergeStep(22),
+        ]);
+        return AssertReported(history, new Plant
+        {
+            Outcome = (action, result) => action is AcceptSkew { Site.Name: "B" }
+                ? new WriteOutcome<Done>(default, new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.LogicalCounterExhausted }, ValueList<ChangeRef>.Empty)
+                : result,
+            Replication = (site, state) => site == new SiteRef("A", 1) ? state with { ReadOnly = null } : site.Name != "B" ? state : state with
+            {
+                Clocks = state.Clocks with { WallClock = pinned },
+                Buffer = new ValueList<BufferEntry>([.. state.Buffer, new BufferEntry(
+                    new ChangeRef(new ChangeId(Guid.Parse("019b76da-0000-7000-8000-0000000000cd")), new Coordinates(Elsewhere, ElsewhereIncarnation, new Sequence(1)), new Hlc(1000, 0, Elsewhere, ElsewhereIncarnation)),
+                    new ChangeType(EntityKind.Page, OperationKind.Update), BufferReason.ClockSkew, pinned, default)]),
+            },
+            State = (site, state) => site == new SiteRef("A", 2) ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } } : state,
+        },
+            "site-site", "Model sites differ after settling");
+    }
+
+    /// <summary>
+    /// Ruling F7 (round eighteen): the convergence point replays a newest instance from an older open instance of its
+    /// peer, and the comparison of sites must still report two open instances of one site that differ once everything
+    /// has been exchanged. The history is seed 1013's, reduced (the fixed history replays-waiting-older-peer-open): at
+    /// rest A#2 and B#3 are open and B and B#2 are retired. In the model's world B is shown not retired and without its
+    /// pages, so that two open instances of B differ after the convergence point; the label at A (refused, A#2 is in
+    /// maintenance) arms the plant.
+    /// </summary>
+    [Fact]
+    public async Task Two_open_instances_of_one_site_planted_apart_after_an_older_peer_replay_are_reported_by_the_comparison_of_sites()
+    {
+        var history = new History(1013UL, true,
+        [
+            new TakeBackupStep(4, "A", "b4"),
+            new CreateProjectStep(5, "A", "p5", "ops-2"),
+            new SettleStep(6, 20),
+            new CreatePageStep(7, "B", "g7", "r7", "p5", null, "late 7"),
+            new RestoreBackupStep(9, "b4", true, true, true, false, null),
+            new TakeBackupStep(12, "B", "b12"),
+            new RestoreBackupStep(14, "b12", true, false, false, true, null),
+            new TakeBackupStep(53, "B", "b53"),
+            new RestoreBackupStep(54, "b53", true, false, true, false, null),
+            new StartInstanceStep(62, "B#2"),
+            new AddRevisionStep(66, "B#2", "r66", "g7", "r7", [], false, "edit 66"),
+            new CreateLabelStep(67, "A", "l67", "planted"),
+            new ConvergeStep(69),
+        ]);
+        var plant = new Plant
+        {
+            Replication = (site, state) => site == new SiteRef("B", 1) ? state with { ReadOnly = null } : state,
+            State = (site, state) => site == new SiteRef("B", 1) ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } } : state,
+        };
+
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        Assert.True(clean.Coverage["Convergence F7: a newest instance replayed from an older instance of its peer"] > 0, "the convergence point no longer replays from an older instance");
+        var planted = await Run(history, plant);
+        Assert.Contains(planted.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling", StringComparison.Ordinal)
+            && f.Detail.Contains("B only:", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Round eighteen (decision 73, excuse E11 narrowed): an instance that has adopted no incarnation shows none as its
+    /// current one, and that alone of its replication state is compared beside its restore step. The fixed history
+    /// <c>m46-pruned</c> leaves A#2 stopped by the pruned-history check; in the model's world it is planted as showing an
+    /// incarnation. Without the comparison E11 leaves the plant out and the history runs clean.
+    /// </summary>
+    [Fact]
+    public Task An_incarnation_planted_at_an_instance_that_adopted_none_is_reported_by_the_comparison_of_replication() =>
+        AssertReported(FixedSeedRuns.Histories.Single(h => h.Name == "m46-pruned").History, new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => state.RestoreStep == RestoreStep.PrunedHistory ? state with { CurrentIncarnation = ElsewhereIncarnation } : state,
+        },
+            "product-model", "Replication differs at");
+
+    [Fact]
+    public Task A_change_planted_in_the_buffer_at_rest_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant
+        {
+            Replication = (site, state) => site.Name != "A" ? state : state with
+            {
+                Buffer = new ValueList<BufferEntry>([.. state.Buffer, new BufferEntry(
+                    new ChangeRef(new ChangeId(Guid.Parse("019b76da-0000-7000-8000-0000000000cc")), new Coordinates(Elsewhere, ElsewhereIncarnation, new Sequence(1)), new Hlc(1000, 0, Elsewhere, ElsewhereIncarnation)),
+                    new ChangeType(EntityKind.Page, OperationKind.Update), BufferReason.UnknownOperation, state.Clocks.WallClock, default)]),
+            },
+        },
+            "invariant", "Model buffered at rest for UnknownOperation");
+
+    [Fact]
+    public Task A_restore_planted_as_left_replaying_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant { Replication = (site, state) => site.Name == "A" ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Round eighteen, part nine: seed 1085 reduced. B is restored isolated and stopped before its replay, then stopped; A
+    /// is restored rejoining, which the executor's check of finding 63 lets through while B#2 is stopped; the convergence
+    /// point starts B#2, and A#2 and B#2 wait on each other (finding 63).
+    /// </summary>
+    private static History F63PastTheExecutor() => new(1085UL, true,
+    [
+        new TakeBackupStep(8, "B", "b8"),
+        new RestoreBackupStep(12, "b8", false, true, true, false, null),
+        new StopInstanceStep(36, "B"),
+        new TakeBackupStep(38, "A", "b38"),
+        new RestoreBackupStep(43, "b38", true, true, true, false, null),
+        new ConvergeStep(52),
+    ]);
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1085): a restore left replaying beside its peer's isolated restore, whose enable at
+    /// the convergence point was not answered, is excused by the invariant and counted under a key of its own, in both
+    /// worlds.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_left_replaying_beside_its_peers_unanswered_isolated_restore_is_excused()
+    {
+        var report = await Run(F63PastTheExecutor(), null);
+        Assert.False(report.Failed, "Finding 63's shape must be excused: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+        Assert.True(report.Coverage[Oracle.F63AtRest] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine: the same history with the model's B#2 shown open, not opened isolated: A#2 left replaying
+    /// beside an open peer is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_an_open_peer_is_still_reported_by_the_invariant() =>
+        AssertReported(F63PastTheExecutor(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 2) && state.Mode == SiteMode.OpenIsolated ? state with { Mode = SiteMode.Open } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-1): seed 1300 reduced, to its convergence point. B#4, restored from a backup the
+    /// pruned-history check stops, adopts no incarnation and holds changes for skew; the convergence point's acceptance of
+    /// the skew there is refused as not adopted in both worlds (I-9).
+    /// </summary>
+    private static History SkewHeldAtAnInstanceThatAdoptedNone() => new(1300UL, false,
+    [
+        new ClockChangeStep(1, null, "Elapse", 1L, false, 0L),
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SettleStep(3, 20),
+        new CreatePageStep(4, "B", "g4", "r4", "p2", null, "text 4"),
+        new ClockChangeStep(5, "A", "Elapse", 3600L, false, 0L),
+        new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(7, 20),
+        new RunJobStep(8, "A", SiteJob.Retention),
+        new SetActiveConfigurationStep(21, "A", "k20"),
+        new CreateEmbeddingSpaceStep(22, "A", "s22", ModelBackend.Builtin, "model-0", 8),
+        new CreateModelProfileStep(23, "A", "f23", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s22"),
+        new SetMemberStep(24, "A", "m24", "ProjectModelPolicyEntry", "p2", "f23", null, true, null),
+        new SetEmbeddingRoleStep(25, "A", "s22", "f23", EmbeddingSpaceRole.Active),
+        new SettleStep(26, 20),
+        new SetEmbeddingRoleStep(27, "B", "s22", "f23", EmbeddingSpaceRole.Active),
+        new PullStep(28, "A", "B", "Everything", [], 0, 0L, 2, false, 1),
+        new ExpungeStep(29, "A", ["r4"]),
+        new TakeBackupStep(30, "B", "b30"),
+        new CreatePageStep(31, "B", "g31", "r31", "p2", null, "before 31"),
+        new RestoreBackupStep(32, "b30", true, true, false, true, null),
+        new PublishEmbeddingsStep(41, "A", "r38", "g38", "n40", "s22", false, 0),
+        new PullStep(42, "B", "A", "InOrder", ["c41.0", "c40.0"], 0, 0L, null, false, null),
+        new SettleStep(43, 20),
+        new TakeBackupStep(87, "B", "b87"),
+        new ClockChangeStep(88, null, "Elapse", 60L, false, 0L),
+        new CreatePageStep(89, "B", "g89", "r89", "p2", null, "after the backup 89"),
+        new SettleStep(90, 20),
+        new ExportSeedStep(91, "A", "e91"),
+        new SeedSiteStep(92, "e91", "B", false, null),
+        new PullStep(93, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(94, "B"),
+        new ClockChangeStep(95, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(96, 20),
+        new RunJobStep(97, "A", SiteJob.Retention),
+        new RunJobStep(98, "B", SiteJob.Retention),
+        new RunJobStep(99, "A", SiteJob.ChangeLogPruning),
+        new SettleStep(116, 20),
+        new LinkStep(117, "A", "B", false),
+        new ExpungeStep(118, "A", ["g112"]),
+        new AddMessageStep(119, "B", "x119", "c115", MessageRole.Assistant, "cites 119", [], ["r112|g112|n114|0"], null, null),
+        new LinkStep(120, "A", "B", true),
+        new SettleStep(121, 20),
+        new SetProfileAccessStep(122, "B", "f23", true),
+        new RestoreBackupStep(123, "b30", true, true, true, true, null),
+        new CreatePageStep(150, "B", "g150", "r150", "p148", null, "shape 150"),
+        new CreatePageStep(151, "B", "g151", "r151", "p148", null, "shape 151"),
+        new SettleStep(152, 20),
+        new TakeBackupStep(153, "B", "b153"),
+        new RestoreBackupStep(154, "b153", true, false, false, true, null),
+        new PullStep(155, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new RaceStep(158, new PullStep(156, "B#5", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(157, "B#5", ["p148"]), 1, 995L),
+        new ExpungeStep(159, "B", ["p148"]),
+        new SettleStep(160, 20),
+        new ConvergeStep(161),
+    ]);
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-1): skew held at rest by an instance that adopted no incarnation, whose acceptance at
+    /// the convergence point was refused as not adopted, is excused in both worlds and counted under its own key.
+    /// </summary>
+    [Fact]
+    public async Task Skew_held_at_an_instance_that_adopted_none_and_was_refused_as_not_adopted_is_excused()
+    {
+        var report = await Run(SkewHeldAtAnInstanceThatAdoptedNone(), null);
+        Assert.False(report.Failed, "Seed 1300's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.SkewHeldNotAdopted] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>The model's acceptances of the skew answered otherwise than as the worlds answer them in seed 1300.</summary>
+    private static Plant SkewAcceptance(Refusal? refusal) => new()
+    {
+        Armed = true,
+        Outcome = (action, result) => action is AcceptSkew && result is WriteOutcome<Done> outcome && outcome.Refusal is { Kind: RefusalKind.NotAdopted }
+            ? outcome with { Refusal = refusal }
+            : result,
+    };
+
+    /// <summary>Round eighteen, part ten (ruling F-1): the same shape where the acceptance was refused for another reason is still reported.</summary>
+    [Fact]
+    public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_refused_otherwise_is_still_reported() =>
+        AssertReported(SkewHeldAtAnInstanceThatAdoptedNone(), SkewAcceptance(new Refusal(RefusalKind.Invalid)), "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-2): seed 1345 reduced. At the convergence point A#2's mark needs a stream of B that
+    /// B#2, the newest instance of B that answers, does not hold and B (#1), open and fenced as retired, does. A label at A
+    /// before the convergence point (refused there, A#2 being in maintenance in both worlds) arms a plant.
+    /// </summary>
+    private static History ReplayedFromAnInstanceThatHoldsNothingItNeeds(bool label) => new(1345UL, true,
+    [
+        new TakeBackupStep(139, "B", "b139"),
+        new CreatePageStep(140, "B", "g140", "r140", "p2", null, "before 140"),
+        new RestoreBackupStep(141, "b139", true, true, false, true, null),
+        new AddRevisionStep(142, "B#1", "r142", "g140", "r140", [], true, "stale 142"),
+        new PullStep(143, "A", "B#1", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(144, "B"),
+        new SettleStep(145, 20),
+        new PublishEmbeddingsStep(146, "A", "r81", "g81", "n105", "s7", false, 2),
+        new TakeBackupStep(147, "B", "b147"),
+        new ClockChangeStep(148, null, "Elapse", 3600L, false, 0L),
+        new CreatePageStep(149, "B", "g149", "r149", "p43", null, "after the backup 149"),
+        new SettleStep(150, 20),
+        new RestoreBackupStep(151, "b147", true, true, true, false, null),
+        new PullStep(152, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new PublishGenerationStep(163, "A", "n163", "r142", "g140", 2, 1, "k5", ["chunk one", "other two"]),
+        new AddMessageStep(164, "B", "x164", "c134", MessageRole.User, "message 164", ["r142|g140"], ["r81|g81|n105|0"], null, "u51"),
+        new ConvergeStep(165),
+        new TakeBackupStep(169, "A", "b169"),
+        new CreateProjectStep(170, "A", "p170", "docs"),
+        new SettleStep(171, 20),
+        new CreatePageStep(172, "B", "g172", "r172", "p170", null, "late 172"),
+        new SettleStep(173, 20),
+        new RestoreBackupStep(174, "b169", true, true, true, false, null),
+        new PullStep(175, "A", "B", "InOrder", ["c172.0", "c170.0"], 0, 0L, 1, false, null),
+        new CompleteRestoreStep(176, "A"),
+        new StartInstanceStep(177, "B#2"),
+        new SetBuildStep(187, "A", "Unknown:Page.Purge"),
+        new CreatePageStep(188, "B", "g188", "r188", "p2", null, "shape 188"),
+        new TakeBackupStep(189, "B", "b189"),
+        new RestoreBackupStep(190, "b189", true, false, true, false, null),
+        new SettleStep(219, 20),
+        new PublishGenerationStep(220, "A", "n220", "r203", "g203", 1, 1, "k5", ["chunk zed"]),
+        .. label ? new Step[] { new CreateLabelStep(221, "A", "l221", "planted") } : [],
+        new SettleStep(224, 20),
+        new ConvergeStep(225),
+    ]);
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-2): the convergence point replays A#2 from the newest instance of B that answers and
+    /// holds what its mark needs, so seed 1345's shape settles and is compared to its end.
+    /// </summary>
+    [Fact]
+    public async Task A_restore_is_replayed_from_the_newest_answering_instance_that_holds_what_its_mark_needs()
+    {
+        var report = await Run(ReplayedFromAnInstanceThatHoldsNothingItNeeds(false), null);
+        Assert.False(report.Failed, "Seed 1345's shape must settle: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-2): the same shape with the model's A#2 shown still replaying after the convergence
+    /// point, beside an answering instance of B that holds what its mark needs, is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_an_answering_holder_is_still_reported() =>
+        AssertReported(ReplayedFromAnInstanceThatHoldsNothingItNeeds(true), new Plant
+        {
+            Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Mode = SiteMode.Maintenance, RestoreStep = RestoreStep.Replaying } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-3): seed 1347 reduced, to its convergence point. Both sites' newest instances replay
+    /// under decision 57's limit and A's only other instance is stopped, so no instance of A answers; two older open instances
+    /// of B are never told they are retired. With <paramref name="label"/>, a label at A before the convergence point
+    /// (refused, A#2 being in maintenance in both worlds) arms a plant.
+    /// </summary>
+    private static History OlderInstancesWithNoPeerAnswering(bool label) => new(1347UL, true,
+    [
+        new CreateProjectStep(31, "B", "p31", "ops"),
+        new CreatePageStep(32, "B", "g32", "r32", "p31", null, "shape 32"),
+        new CreatePageStep(33, "B", "g33", "r33", "p31", null, "shape 33"),
+        new CreatePageStep(34, "B", "g34", "r34", "p31", null, "shape 34"),
+        new SettleStep(35, 20),
+        new TakeBackupStep(36, "B", "b36"),
+        new RestoreBackupStep(37, "b36", true, false, false, true, null),
+        new PullStep(38, "A", "B", "Everything", [], 0, 0L, null, false, null),
+        new RaceStep(41, new PullStep(39, "B#1", "A", "Everything", [], 0, 0L, null, false, null), new ExpungeStep(40, "B#1", ["p31"]), 2, 237L),
+        new ExpungeStep(42, "B", ["p31"]),
+        new SettleStep(43, 20),
+        new RestoreEntityStep(44, "A", "g33"),
+        new PullStep(45, "A", "B", "RandomOrder", [], 0, 53L, 2, false, null),
+        new SetProjectPolicyStep(46, "B", "p5", false, "f25"),
+        new TakeBackupStep(47, "B", "b47"),
+        new ExportSeedStep(51, "A", "e51"),
+        new SeedSiteStep(52, "e51", "B", true, null),
+        new PullStep(53, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new TakeBackupStep(61, "B", "b61"),
+        new CreatePageStep(62, "B", "g62", "r62", "p31", null, "before 62"),
+        new RestoreBackupStep(63, "b61", true, true, false, true, null),
+        new AddRevisionStep(64, "B#3", "r64", "g62", "r62", [], true, "stale 64"),
+        new PullStep(65, "A", "B#3", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(66, "B"),
+        new SettleStep(67, 20),
+        new TakeBackupStep(68, "B", "b68"),
+        new ClockChangeStep(69, null, "Elapse", 60L, false, 0L),
+        new CreatePageStep(70, "B", "g70", "r70", "p5", null, "after the backup 70"),
+        new SettleStep(71, 20),
+        new RestoreBackupStep(72, "b68", true, true, false, true, null),
+        new PullStep(73, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new CompleteRestoreStep(74, "B"),
+        new ClockChangeStep(75, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(79, "B", SiteJob.ChangeLogPruning),
+        new RunJobStep(80, "A", SiteJob.ChangeLogPruning),
+        new TakeBackupStep(81, "A", "b81"),
+        new CreateProjectStep(82, "A", "p82", "docs"),
+        new SettleStep(83, 20),
+        new CreatePageStep(84, "B", "g84", "r84", "p82", null, "late 84"),
+        new SettleStep(85, 20),
+        new RestoreBackupStep(86, "b81", true, true, true, false, null),
+        new PullStep(87, "A", "B", "InOrder", ["c84.0", "c82.0"], 0, 0L, null, false, null),
+        new CompleteRestoreStep(88, "A"),
+        new PullStep(89, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new RestoreEntityStep(90, "A", "g8"),
+        new PullStep(91, "B", "A", "RandomOrder", [], 0, 498L, 3, false, null),
+        new ForgeStep(92, "A", "c33.0", "Extra"),
+        new SetBuildStep(93, "A", "Unknown:Page.Purge"),
+        new CreatePageStep(94, "B", "g94", "r94", "p2", null, "shape 94"),
+        new TakeBackupStep(95, "B", "b95"),
+        new RestoreBackupStep(96, "b95", true, false, true, false, null),
+        new AddRevisionStep(97, "B", "r97", "g94", "r94", [], true, "after the restore 97"),
+        new PullStep(98, "A", "B", "InOrder", ["c97.0"], 0, 0L, null, false, null),
+        new ExpungeStep(99, "B", ["g94"]),
+        new PullStep(100, "A", "B", "InOrder", ["c99.0"], 0, 0L, null, false, null),
+        new ClockChangeStep(101, null, "Elapse", 2678400L, false, 0L),
+        new SetBuildStep(102, "A", "Current"),
+        new SettleStep(103, 20),
+        .. label ? new Step[] { new CreateLabelStep(104, "A", "l104", "planted"), new ConvergeStep(105) } : [new ConvergeStep(104)],
+    ])
+    { Unregistered = true };
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-3): an older instance, while no instance of the other site answers, is left out of
+    /// the comparison of sites in both worlds and counted under its own key.
+    /// </summary>
+    [Fact]
+    public async Task An_older_instance_while_no_instance_of_the_other_site_answers_is_left_out_of_the_comparison_of_sites()
+    {
+        var report = await Run(OlderInstancesWithNoPeerAnswering(false), null);
+        Assert.False(report.Failed, "Seed 1347's shape must be left out: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.OlderWithNoPeerAnswering] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-3): the same shape with an instance of A answering: once the convergence point has
+    /// settled for the third time (its last action here), the model's A#2 is shown open, so that it answers, and B (#1) is
+    /// shown without its pages; the older instances of B are compared, and the difference is found.
+    /// </summary>
+    [Fact]
+    public async Task An_older_instance_beside_an_answering_instance_of_the_other_site_is_still_compared()
+    {
+        var settles = 0;
+        var answering = false;
+        var history = OlderInstancesWithNoPeerAnswering(true);
+        var plant = new Plant
+        {
+            Outcome = (action, result) =>
+            {
+                answering |= action is Settle && ++settles >= 3;
+                return result;
+            },
+            Replication = (site, state) => answering && site == new SiteRef("A", 2) ? state with { Mode = SiteMode.Open, RestoreStep = null } : state,
+            State = (site, state) => answering && site == new SiteRef("B", 1) ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } } : state,
+        };
+        var clean = await Run(history, null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        Assert.True(clean.Coverage[Oracle.OlderWithNoPeerAnswering] > 0, "the exclusion was not counted");
+        var planted = await Run(history, plant);
+        Assert.Contains(planted.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling", StringComparison.Ordinal)
+            && f.Detail.Contains("B only:", StringComparison.Ordinal));
+    }
+
+    /// <summary>Round eighteen, part ten (ruling F-1): the same shape where the acceptance was not refused is still reported.</summary>
+    [Fact]
+    public Task Skew_held_at_an_instance_that_adopted_none_whose_acceptance_was_not_refused_is_still_reported() =>
+        AssertReported(SkewHeldAtAnInstanceThatAdoptedNone(), SkewAcceptance(null), "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>
+    /// Round eighteen, part nine: seed 1213 reduced. A project with a page is expunged at B; a message drawing on the page is
+    /// then written at B, stored redacted; a second write of the message's creation is forged to B and rejected in both
+    /// worlds, its held form the product's <c>Whole</c> and the model's <c>Redacted</c>, each from the payload its own
+    /// adapter forged.
+    /// </summary>
+    private static History ForgedSecondWriteOfARedactedMessage() => new(1213UL, false,
+    [
+        new CreatePrincipalStep(16, "B", "u16", "LocalUser", "Reader", null),
+        new ClockChangeStep(19, null, "Elapse", 2592000L, false, 0L),
+        new CreateConversationStep(20, "B", "c20", ConversationKind.General, "u16"),
+        new CreateProjectStep(25, "B", "p25", "docs"),
+        new CreatePageStep(27, "B", "g27", "r27", "p25", null, "shape 27"),
+        new ExpungeStep(32, "B", ["p25"]),
+        new AddMessageStep(36, "B", "x36", "c20", MessageRole.Assistant, "message 36", ["r27|g27"], [], null, "u16"),
+        new ForgeStep(46, "B", "c36.0", "Second"),
+    ]);
+
+    private static bool IsForgedMessage(StoredChange c) => c.Envelope.EntityType == EntityKind.Message && c.Envelope.Coordinates.Sequence.Value > 1_000_000;
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1213): the held form of a forged second write is left out of the comparison of its
+    /// log line, so the two adapters' forms compare equal.
+    /// </summary>
+    [Fact]
+    public async Task The_held_form_of_a_forged_second_write_is_not_compared()
+    {
+        var report = await Run(ForgedSecondWriteOfARedactedMessage(), null);
+        Assert.False(report.Failed, "The forged second write's form must not be compared: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>Round eighteen, part nine: anything else of a forged second write's log line (here its stored time) is still compared.</summary>
+    [Fact]
+    public Task Anything_else_of_a_forged_second_writes_log_line_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(ForgedSecondWriteOfARedactedMessage(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) => log with { Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => IsForgedMessage(c) ? c with { StoredAt = c.StoredAt.AddSeconds(1) } : c)]) },
+        },
+            "product-model", "Log differs at");
+
+    /// <summary>Round eighteen, part nine: the held form of a message's change that no forgery delivered is still compared.</summary>
+    [Fact]
+    public Task The_held_form_of_another_change_of_a_message_planted_is_reported_by_the_comparison_of_logs() =>
+        AssertReported(ForgedSecondWriteOfARedactedMessage(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) => log with
+            {
+                Changes = new ValueList<StoredChange>([.. log.Changes.Select(c => c.Envelope.EntityType == EntityKind.Message && !IsForgedMessage(c) && c.Form == StoredForm.Redacted ? c with { Form = StoredForm.Whole } : c)]),
+            },
+        },
+            "product-model", "Log differs at");
+
+    [Fact]
+    public Task A_gap_planted_in_a_stream_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant
+        {
+            Log = (site, log) =>
+            {
+                var stream = log.Changes.GroupBy(c => c.Envelope.Coordinates.Stream).FirstOrDefault(g => g.Count() >= 3);
+                if (stream is null)
+                {
+                    return log;
+                }
+
+                var second = stream.OrderBy(c => c.Envelope.Coordinates.Sequence.Value).ElementAt(1);
+                return log with { Changes = new ValueList<StoredChange>([.. log.Changes.Where(c => c != second)]) };
+            },
+        },
+            "invariant", "Model T-1 a stream stored with a gap");
+
+    [Fact]
+    public Task A_refused_write_planted_with_an_hlc_is_reported_by_the_invariant() =>
+        AssertReported(Plain(), new Plant { Outcome = (action, result) => action is CreateLabel && IsWrite(result) ? With(result!, "Refusal", new Refusal(RefusalKind.Invalid)) : result },
+            "invariant", "Model a refused write shows an HLC");
+
+    [Fact]
+    public Task A_retention_planted_to_purge_what_was_not_due_is_reported_by_the_invariant() =>
+        AssertReported(Plain(new RunJobStep(5, "A", SiteJob.Retention)), new Plant
+        {
+            Outcome = (action, result) => result is JobReport { Job: SiteJob.Retention } job
+                ? job with { PurgesIssued = new ValueList<EntityRef>([new EntityRef(EntityKind.Page, new EntityId(Guid.Parse("019b76da-0000-7000-8000-0000000000dd")))]) }
+                : result,
+            Armed = true,
+        },
+            "invariant", "Model X-3 retention purged what was not due");
+
+    /// <summary>
+    /// Round fifteen (M9, decision 62): X-7 fixes the order of an expunge's purges in full, each class in the order
+    /// named. The model's outcome of an expunge naming two pages reports its two purges swapped, its log untouched;
+    /// compared by the kinds of the purges alone, as before, the two would read alike.
+    /// </summary>
+    [Fact]
+    public Task An_expunge_of_named_entities_planted_in_another_order_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["g2", "g3"])), new Plant
+        {
+            Outcome = (action, result) =>
+            {
+                if (action is not Expunge || result is not WriteOutcome<ExpungeResult> { Result: { } purged } outcome || outcome.Changes.Count < 2 || purged.Purged.Count < 2)
+                {
+                    return result;
+                }
+
+                static ValueList<T> Swapped<T>(ValueList<T> list) => new([list[1], list[0], .. list.Skip(2)]);
+                return outcome with { Result = new ExpungeResult(Swapped(purged.Purged)), Changes = Swapped(outcome.Changes) };
+            },
+            Armed = true,
+        },
+            "product-model", "outcome differs at");
+
+    /// <summary>Round fifteen (M9): the invariant holds the order of named entities too; here two named pages swapped in the log.</summary>
+    [Fact]
+    public Task An_expunge_of_named_entities_planted_out_of_order_is_reported_by_the_invariant() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["g2", "g3"])), new Plant
+        {
+            Log = (site, log) =>
+            {
+                var pages = log.Changes.Where(c => c.Envelope.Operation == OperationKind.Purge && c.Envelope.EntityType == EntityKind.Page)
+                    .OrderBy(c => c.Envelope.Coordinates.Sequence.Value).ToList();
+                if (site.Name != "A" || pages.Count != 2)
+                {
+                    return log;
+                }
+
+                var (first, second) = (pages[0], pages[1]);
+                return log with
+                {
+                    Changes = new ValueList<StoredChange>([.. log.Changes.Select(c =>
+                        c == first ? c with { Envelope = Naming(c.Envelope, second.Envelope.EntityId) }
+                        : c == second ? c with { Envelope = Naming(c.Envelope, first.Envelope.EntityId) }
+                        : c)]),
+                };
+            },
+            Armed = true,
+        },
+            "invariant", "Model X-4 an expunge purged out of order");
+
+    [Fact]
+    public Task An_expunge_planted_out_of_order_is_reported_by_the_invariant() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["p1"])), new Plant
+        {
+            // The two page purges at A swap the pages they name, so the later purge names the lower page.
+            Log = (site, log) =>
+            {
+                var pages = log.Changes.Where(c => c.Envelope.Operation == OperationKind.Purge && c.Envelope.EntityType == EntityKind.Page)
+                    .OrderBy(c => c.Envelope.Coordinates.Sequence.Value).ToList();
+                if (site.Name != "A" || pages.Count != 2)
+                {
+                    return log;
+                }
+
+                var (first, second) = (pages[0], pages[1]);
+                return log with
+                {
+                    Changes = new ValueList<StoredChange>([.. log.Changes.Select(c =>
+                        c == first ? c with { Envelope = Naming(c.Envelope, second.Envelope.EntityId) }
+                        : c == second ? c with { Envelope = Naming(c.Envelope, first.Envelope.EntityId) }
+                        : c)]),
+                };
+            },
+            Armed = true,
+        },
+            "invariant", "Model X-4 an expunge purged out of order");
+
+    /// <summary>
+    /// Round fifteen (ruling F2, seed 151 reduced): two configurations, no active one, and a generation of one revision under
+    /// each with the same versions, so P-8 falls to <c>ConfigId</c>. The lexically active generation is not compared across the
+    /// worlds there (each derives its configurations' identifiers its own way, N-2), so the history runs clean; a model that
+    /// chooses the other generation of the tie is reported by the invariant that holds each world to its own identifiers.
+    /// </summary>
+    [Fact]
+    public Task A_tie_of_P8_decided_against_the_worlds_own_identifiers_is_reported_by_the_invariant() =>
+        AssertReported(new History(151UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new CreateChunkingConfigurationStep(22, "A", "k22", 0),
+            new CreateEmbeddingSpaceStep(24, "A", "s24", ModelBackend.Builtin, "model-0", 8),
+            new CreateModelProfileStep(25, "A", "f25", "embedder", ModelRole.Embedding, ModelBackend.Builtin, "model-0", "s24"),
+            new CreatePageStep(45, "B", "g45", "r45", "p2", null, "shape 45"),
+            new SettleStep(46, 20),
+            new PublishGenerationStep(47, "B", "n47", "r45", "g45", 1, 1, "k22", ["chunk one", "chunk two"]),
+            new CreateChunkingConfigurationStep(48, "A", "k48", 2),
+            new PublishGenerationStep(50, "A", "n50", "r45", "g45", 1, 1, "k48", ["chunk one", "chunk four"]),
+            new SettleStep(74, 20),
+            new ConvergeStep(75),
+        ]), new Plant
+        {
+            State = (site, state) =>
+            {
+                var ties = Oracle.ConfigurationTies(state);
+                return state with
+                {
+                    Projections = state.Projections with
+                    {
+                        Sources = new ValueMap<EntityId, SourceProjection>(state.Projections.Sources.Select(s =>
+                            KeyValuePair.Create(s.Key, ties.TryGetValue(s.Key, out var named)
+                                ? s.Value with { LexicallyActiveGeneration = state.Registers.Generations.Values.First(g => g.Source.Id == s.Key && g.Generation != named).Generation }
+                                : s.Value))),
+                    },
+                };
+            },
+            Armed = true,
+        },
+            "invariant", "Model P-8 chose against its own configuration identifiers");
+
+    /// <summary>
+    /// Round fifteen (ruling F1): the worlds mint identifiers of one millisecond in the order the history gives, so the
+    /// order of a project's pages in an expunge (X-4) is compared across the worlds in full, and decision 52's allowance
+    /// (that content compared by kind alone) is gone. Here the model's outcome lists the project's two pages swapped.
+    /// </summary>
+    [Fact]
+    public Task An_expunge_outcome_planted_with_a_projects_pages_swapped_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(new ExpungeStep(5, "A", ["p1"])), new Plant
+        {
+            Outcome = (action, result) =>
+            {
+                if (action is not Expunge || result is not WriteOutcome<ExpungeResult> { Result: { } expunged } outcome)
+                {
+                    return result;
+                }
+
+                var pages = expunged.Purged.Where(e => e.Kind == EntityKind.Page).ToList();
+                return pages.Count != 2 ? result : outcome with
+                {
+                    Result = new ExpungeResult(new ValueList<EntityRef>([.. expunged.Purged.Select(e => e == pages[0] ? pages[1] : e == pages[1] ? pages[0] : e)])),
+                };
+            },
+            Armed = true,
+        },
+            "product-model", "outcome differs at");
+
+    /// <summary>
+    /// Round eighteen, part seven: a race of two writes at two sites (a revision at B, an expunge of a page at A), whose
+    /// outcomes do not depend on the schedule. The plant hides the model's pages in its state once a race has run in its
+    /// world under a seed <paramref name="plantedFor"/> names: a difference of state after a race whose outcomes agree.
+    /// </summary>
+    private async Task<RunReport> RunRacePlanted(Func<ulong, bool>? plantedFor)
+    {
+        var history = Plain(new RaceStep(7, new AddRevisionStep(5, "B", "r5", "g2", "r2", [], false, "raced 5"), new ExpungeStep(6, "A", ["g3"]), 1, 307L));
+        Func<Implementation, ISimulation, ISimulation>? plant = plantedFor is null ? null : (implementation, inner) =>
+        {
+            if (implementation != Implementation.Model)
+            {
+                return inner;
+            }
+
+            ulong? raced = null;
+            return new PlantedWorld(inner)
+            {
+                Raced = seed => raced = seed,
+                State = (site, state) => raced is { } seed && plantedFor(seed)
+                    ? state with { Registers = state.Registers with { Pages = ValueMap<EntityId, PageView>.Empty } }
+                    : state,
+            };
+        };
+        var report = await Oracle.Run(history, new OracleOptions { MaxFindings = 50, Plant = plant });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    /// <summary>
+    /// Round eighteen, part seven: a state after a race that differs at the step's seed, where the outcomes agree, and that
+    /// another schedule of the model does not give, is settled: the model's world is replayed and the history goes on
+    /// compared to its end. The plant follows the step's own seed only.
+    /// </summary>
+    [Fact]
+    public async Task A_race_state_planted_at_the_steps_seed_only_is_settled_by_another_schedule()
+    {
+        var clean = await RunRacePlanted(null);
+        Assert.False(clean.Failed, "Without the plant the history must run clean: " + clean.Summary());
+        Assert.Equal(0, clean.RaceStatesReplayed);
+        Assert.Equal(0, clean.RacesReplayed);
+        var planted = await RunRacePlanted(seed => seed == 307UL);
+        Assert.False(planted.Failed, "A state another schedule gives must be settled: " + planted.Summary());
+        Assert.Null(planted.CrossStopped);
+        Assert.Equal(1, planted.RaceStatesReplayed);
+        Assert.Equal(1, planted.RaceStatesSettled);
+        Assert.Equal(0, planted.RacesReplayed);
+    }
+
+    /// <summary>
+    /// Round eighteen, part seven: a state after a race that differs under every schedule of the model is still reported, by
+    /// a finding of its own kind that shows the difference met at the step's seed, and the history ends there.
+    /// </summary>
+    [Fact]
+    public async Task A_race_state_planted_under_every_schedule_is_reported()
+    {
+        var planted = await RunRacePlanted(_ => true);
+        var finding = Assert.Single(planted.Findings);
+        Assert.Equal("race", finding.Comparison);
+        Assert.Equal("a race state the model did not produce in 24 schedules", finding.Signature);
+        Assert.Contains("State differs at", finding.Detail, StringComparison.Ordinal);
+        Assert.NotEmpty(finding.Product);
+        Assert.Equal(1, planted.RaceStatesReplayed);
+        Assert.Equal(0, planted.RaceStatesSettled);
+        Assert.Equal(24, planted.RaceStateSchedulesTried);
+    }
+
+    private static EntityRef Chunk(int n) => new(new EntityKind("Chunk"), new EntityId(Guid.Parse(string.Create(CultureInfo.InvariantCulture, $"019b76da-0000-7000-8000-0000000001{n:D2}"))));
+
+    private static RowRemoval Removal(RemovalKind cause, int chunk) => new("planted", cause) { Row = Chunk(chunk) };
+
+    /// <summary>
+    /// Round eighteen, part nine (seeds 1161 and 1199): items planted in both worlds' records of removals at A once each
+    /// world has created the label, the product's and the model's each of their own, with identifiers no step pairs.
+    /// </summary>
+    private async Task<RunReport> RunRemovalsPlanted(RowRemoval[] product, RowRemoval[] model)
+    {
+        Func<Implementation, ISimulation, ISimulation> plant = (implementation, inner) =>
+        {
+            var armed = false;
+            var planted = implementation == Implementation.Model ? model : product;
+            return new PlantedWorld(inner)
+            {
+                Outcome = (action, result) =>
+                {
+                    armed |= action is CreateLabel;
+                    return result;
+                },
+                Removals = (site, removals) => armed && site.Name == "A" ? new ValueList<RowRemoval>([.. removals, .. planted]) : removals,
+            };
+        };
+        var report = await Oracle.Run(Plain(), new OracleOptions { MaxFindings = 50, Plant = plant });
+        output.WriteLine(report.Summary());
+        foreach (var finding in report.Findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return report;
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine (seed 1199's shape): one chunk removed as a derived row and again under a purge, and a
+    /// second chunk removed under the purge. The two worlds hold the same multiset, and each world's identifiers sort
+    /// the two purges' chunks the other way (the product's first removed chunk sorts below its second, the model's
+    /// above), so ordering items alike under "?" by raw identifiers named them <c>?1, ?2</c> in one world and
+    /// <c>?2, ?1</c> in the other. They compare equal.
+    /// </summary>
+    [Fact]
+    public async Task One_record_of_removals_in_two_orders_of_unpaired_identifiers_compares_equal()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.Purge, 1), Removal(RemovalKind.Purge, 2)],
+            [Removal(RemovalKind.DerivedRows, 4), Removal(RemovalKind.Purge, 4), Removal(RemovalKind.Purge, 3)]);
+        Assert.False(report.Failed, "The same multiset must compare equal: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine (the lead's check of seed 1216 after M67): three chunks removed alike as derived rows, the
+    /// third of them removed again under a purge beside a chunk removed there only. Ordered by raw identifiers, the three
+    /// alike took their names in each world's own order, and the repeated one was <c>?3</c> in one world and <c>?2</c> in the
+    /// other. The same multiset in both worlds compares equal.
+    /// </summary>
+    [Fact]
+    public async Task A_record_of_removals_where_one_of_three_alike_repeats_compares_equal()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.DerivedRows, 2), Removal(RemovalKind.DerivedRows, 3), Removal(RemovalKind.Purge, 3), Removal(RemovalKind.Purge, 4)],
+            [Removal(RemovalKind.DerivedRows, 7), Removal(RemovalKind.DerivedRows, 5), Removal(RemovalKind.DerivedRows, 6), Removal(RemovalKind.Purge, 5), Removal(RemovalKind.Purge, 8)]);
+        Assert.False(report.Failed, "The same multiset must compare equal: " + report.Summary());
+        Assert.Null(report.CrossStopped);
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine: the same shape where the purge in the other world removes again no chunk removed as a
+    /// derived row (its two purged chunks removed there only) is still reported.
+    /// </summary>
+    [Fact]
+    public async Task A_record_of_removals_whose_repeat_falls_where_the_other_world_repeats_nothing_is_reported()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.DerivedRows, 2), Removal(RemovalKind.DerivedRows, 3), Removal(RemovalKind.Purge, 3), Removal(RemovalKind.Purge, 4)],
+            [Removal(RemovalKind.DerivedRows, 7), Removal(RemovalKind.DerivedRows, 5), Removal(RemovalKind.DerivedRows, 6), Removal(RemovalKind.Purge, 9), Removal(RemovalKind.Purge, 8)]);
+        Assert.Contains(report.Findings, f => f.Comparison == "product-model" && f.Signature.StartsWith("Removals differs at", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Round eighteen, part nine: records that differ only in which unpaired identifier repeats (the derived row's chunk
+    /// purged again, against a chunk purged that was not removed before) are still reported.
+    /// </summary>
+    [Fact]
+    public async Task Records_of_removals_that_differ_in_which_unpaired_identifier_repeats_are_reported()
+    {
+        var report = await RunRemovalsPlanted(
+            [Removal(RemovalKind.DerivedRows, 1), Removal(RemovalKind.Purge, 1), Removal(RemovalKind.Purge, 2)],
+            [Removal(RemovalKind.DerivedRows, 4), Removal(RemovalKind.Purge, 3), Removal(RemovalKind.Purge, 5)]);
+        Assert.Contains(report.Findings, f => f.Comparison == "product-model" && f.Signature.StartsWith("Removals differs at", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Round fifteen (ruling F5): R5's exception is gone. A pull that brings two incarnations of one site, B#1's page from
+    /// the backup B#2 was restored from and B#2's own, is compared on what became of every change, as any exchange is;
+    /// here the model's outcome records the last change it delivered as superseded. The exception compared such an
+    /// exchange only on which changes it brought where the two worlds ordered the incarnations differently by their own
+    /// identifiers, which a plant on what a world reports cannot make; that they no longer do is held by the instrument
+    /// test of ordered incarnations.
+    /// </summary>
+    [Fact]
+    public Task A_pull_of_two_incarnations_planted_with_another_disposition_is_reported_by_the_comparison_of_outcomes() =>
+        AssertReported(Plain(
+            new CreatePageStep(5, "B", "g5", "r5", "p1", null, "text 5"),
+            new TakeBackupStep(6, "B", "b6"),
+            new RestoreBackupStep(7, "b6", true, false, false, false, null),
+            new CompleteRestoreStep(8, "B"),
+            new CreatePageStep(9, "B", "g9", "r9", "p1", null, "text 9"),
+            new PullStep(10, "A", "B", "Everything", [], 0, 0L, null, false, null)), new Plant
+            {
+                Outcome = (action, result) => action is Pull { Puller.Name: "A" } && result is DeliveryReport report
+                    && report.Delivered.Select(d => d.Change.Coordinates.Incarnation).Distinct().Count() > 1
+                        ? report with
+                        {
+                            Delivered = new ValueList<DeliveredChange>([.. report.Delivered.SkipLast(1),
+                            report.Delivered[^1] with { Disposition = new ChangeDisposition(DispositionKind.Superseded) }]),
+                        }
+                        : result,
+                Armed = true,
+            },
+            "product-model", "outcome differs at");
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-4): seed 1466 reduced. Two generations of one source tie on everything but the
+    /// configuration identifier (no active configuration, equal versions); 91 days later a chunk collection at A, where each
+    /// world collects the generation its own identifiers leave inactive.
+    /// </summary>
+    private static History CollectionOfATiedSource() => new(1466UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(19, "A", "k19", 0),
+        new CreatePageStep(60, "A", "g60", "r60", "p2", null, "shape 60"),
+        new PublishGenerationStep(62, "A", "n62", "r60", "g60", 1, 1, "k19", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(63, "A", "k63", 2),
+        new SettleStep(64, 20),
+        new PublishGenerationStep(65, "B", "n65", "r60", "g60", 1, 1, "k63", ["chunk one", "chunk four"]),
+        new SettleStep(112, 20),
+        new ClockChangeStep(113, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(114, "A", SiteJob.ChunkCollection),
+    ]);
+
+    /// <summary>Round eighteen, part ten (ruling F-4): the collection of one of a source's tied generations is not compared, and is counted.</summary>
+    [Fact]
+    public async Task The_collection_of_a_generation_of_a_source_tied_on_configuration_identifiers_is_not_compared()
+    {
+        var report = await Run(CollectionOfATiedSource(), null);
+        Assert.False(report.Failed, "Seed 1466's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage["Excluded: P-8 decided by configuration identifiers each implementation derives its own way"] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-4): the 1466 shape with the model's collection shown collecting, instead of the
+    /// generation it collected, the other of the two (the one its own P-8 names lexically active): reported by the
+    /// invariant that holds each world to its own identifiers.
+    /// </summary>
+    [Fact]
+    public Task A_world_that_collects_the_generation_its_own_identifiers_name_active_is_reported()
+    {
+        var published = new List<EntityRef>();
+        return AssertReported(CollectionOfATiedSource(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (result is WriteOutcome<GenerationPublished> { IsCommitted: true } publication)
+                {
+                    published.Add(publication.Value.Generation);
+                }
+
+                return result is JobReport { GenerationsCollected.Count: 1 } job
+                    ? job with { GenerationsCollected = new ValueList<EntityRef>(published.Where(g => g != job.GenerationsCollected[0])) }
+                    : result;
+            },
+        },
+            "invariant", "Model collected the generation its own P-8 names lexically active");
+    }
+
+    /// <summary>Round eighteen, part ten (ruling F-4): the shape with no tie (the second generation at a higher extractor version).</summary>
+    private static History CollectionOfAnUntiedSource() => new(1466UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(19, "A", "k19", 0),
+        new CreatePageStep(60, "A", "g60", "r60", "p2", null, "shape 60"),
+        new PublishGenerationStep(62, "A", "n62", "r60", "g60", 1, 1, "k19", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(63, "A", "k63", 2),
+        new SettleStep(64, 20),
+        new PublishGenerationStep(65, "B", "n65", "r60", "g60", 2, 1, "k63", ["chunk one", "chunk four"]),
+        new SettleStep(112, 20),
+        new ClockChangeStep(113, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(114, "A", SiteJob.ChunkCollection),
+    ]);
+
+    /// <summary>Round eighteen, part ten (ruling F-4): at a source with no tie, a difference in what collection collected is still reported.</summary>
+    [Fact]
+    public Task A_difference_in_what_collection_collected_at_a_source_with_no_tie_is_still_reported() =>
+        AssertReported(CollectionOfAnUntiedSource(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) => result is JobReport { GenerationsCollected.Count: > 0 } job ? job with { GenerationsCollected = ValueList<EntityRef>.Empty } : result,
+        },
+            "product-model", "outcome differs at outcome.GenerationsCollected");
+
+    /// <summary>
+    /// Round eighteen, part twelve (ruling F-6, seed 1466): the 1466 shape followed by the steps given, ending at the last of
+    /// them, where every instance's record of removals and derived rows is compared.
+    /// </summary>
+    private static History CollectionOfATiedSourceThen(params Step[] then) => CollectionOfATiedSource() with
+    {
+        Steps = [.. CollectionOfATiedSource().Steps, .. then],
+    };
+
+    /// <summary>
+    /// Ruling F-6: the model shown collecting nothing at the tied source, and its record of removals at A shown without the
+    /// removals of chunks that collection wrote (<paramref name="keep"/> of them kept), as the product's collection of a tied
+    /// generation stands against a model that collected none of them (seed 1466 at A#5).
+    /// </summary>
+    private static Plant OnlyTheProductCollects(int keep = 0) => new()
+    {
+        Armed = true,
+        Outcome = (action, result) => result is JobReport { Job: SiteJob.ChunkCollection, GenerationsCollected.Count: > 0 } job
+            ? job with { GenerationsCollected = ValueList<EntityRef>.Empty }
+            : result,
+        Removals = (site, removals) =>
+        {
+            if (site.Name != "A")
+            {
+                return removals;
+            }
+
+            var chunks = removals.Where(r => r.Cause == RemovalKind.DerivedRows && r.Row is { } row && row.Kind == EntityKind.Chunk).Skip(keep).ToHashSet();
+            return new ValueList<RowRemoval>(removals.Where(r => !chunks.Contains(r)));
+        },
+    };
+
+    /// <summary>
+    /// Ruling F-6: the removals of the chunks of a tied generation that only one world's collection removed are left out of
+    /// the comparison of the record of removals at that instance, and counted.
+    /// </summary>
+    [Fact]
+    public async Task The_removals_of_a_tied_generation_only_one_worlds_collection_removed_are_not_compared()
+    {
+        var report = await Run(CollectionOfATiedSource(), OnlyTheProductCollects());
+        Assert.False(report.Failed, "The record of removals must compare without the tied generation's rows: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.TiedRemovals] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-6, no wider: the same plant with one of the model's two chunk removals kept, which no tied collection of the
+    /// model's explains, is still reported.
+    /// </summary>
+    [Fact]
+    public async Task A_removal_beside_those_of_a_tied_collection_is_still_reported()
+    {
+        var report = await Run(CollectionOfATiedSource(), OnlyTheProductCollects(keep: 1));
+        Assert.Contains(report.Findings, f => f.Comparison == "product-model" && f.Signature.StartsWith("Removals differs at", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Ruling F-6: an instance restored from a backup taken after the collection inherits what F-4 knows of the tie: each
+    /// world's restored instance holds the chunks its own identifiers kept, and that is not compared (seed 1466 at A#6).
+    /// </summary>
+    [Fact]
+    public async Task An_instance_restored_from_a_backup_taken_after_a_tied_collection_inherits_the_exclusion()
+    {
+        var report = await Run(CollectionOfATiedSourceThen(
+            new TakeBackupStep(115, "A", "b115"),
+            new RestoreBackupStep(116, "b115", true, false, true, false, null)), null);
+        Assert.False(report.Failed, "The restored instance must compare without the tied generations' chunks: " + report.Summary());
+    }
+
+    /// <summary>Ruling F-6: the same for an instance seeded from an export taken after the collection.</summary>
+    [Fact]
+    public async Task An_instance_seeded_from_an_export_taken_after_a_tied_collection_inherits_the_exclusion()
+    {
+        var report = await Run(CollectionOfATiedSourceThen(
+            new ExportSeedStep(115, "A", "e115"),
+            new SeedSiteStep(116, "e115", "B", false, null)), null);
+        Assert.False(report.Failed, "The seeded instance must compare without the tied generations' chunks: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Ruling F-6: the record of removals an instance restored from such a backup inherits is compared without the removals F-6
+    /// left out at the instance the backup was taken of.
+    /// </summary>
+    [Fact]
+    public async Task A_restored_instance_inherits_the_removals_left_out_where_its_backup_was_taken()
+    {
+        var report = await Run(CollectionOfATiedSourceThen(
+            new TakeBackupStep(115, "A", "b115"),
+            new RestoreBackupStep(116, "b115", true, false, true, false, null)), OnlyTheProductCollects());
+        Assert.False(report.Failed, "The inherited record of removals must compare without the tied generation's rows: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Ruling F-6, no wider: an instance restored from a backup taken before the collection inherits nothing of it; its chunks
+    /// of the tied source, shown collected in the model only, are still reported.
+    /// </summary>
+    [Fact]
+    public Task An_instance_restored_from_a_backup_taken_before_a_tied_collection_is_compared_in_full() =>
+        AssertReported(new History(1466UL, false,
+            [
+                .. CollectionOfATiedSource().Steps.Where(s => s.Id < 114),
+                new TakeBackupStep(1131, "A", "b1131"),
+                .. CollectionOfATiedSource().Steps.Where(s => s.Id >= 114),
+                new RestoreBackupStep(116, "b1131", true, false, true, false, null),
+            ]), new Plant
+            {
+                Armed = true,
+                Derived = (site, derived) => site is { Name: "A", Instance: > 1 }
+                    ? derived with { Generations = new ValueMap<EntityId, HeldGeneration>(derived.Generations.Select(g => KeyValuePair.Create(g.Key, new HeldGeneration(g.Value.Generation, false, false)))) }
+                    : derived,
+            },
+            "product-model", "Derived differs at");
+
+    /// <summary>
+    /// Round eighteen, part twelve (ruling F-8): seed 1970 reduced. An export of A; a convergence point; B seeded from it
+    /// (B#2, its clock 120 s ahead); a backup of A restored as A#2, rejoining, stopped before its replay; B seeded again from
+    /// the same export (B#3), adopting at the same HLC, B#2 stopped; a convergence point. A#2's request names B#2's
+    /// incarnation, the higher of the tie, as B's current, so B#3 fences itself (I-8); only the stopped B#2 holds what A#2's
+    /// mark needs. <paramref name="startHolder"/> starts B#2 before the last convergence point.
+    /// </summary>
+    private static History RetiredPeerWhoseCurrentNoneHolds(bool startHolder = false) => new(1970UL, true,
+    [
+        new ExportSeedStep(84, "A", "e84"),
+        new ConvergeStep(103),
+        new SeedSiteStep(118, "e84", "B", false, 120),
+        new TakeBackupStep(121, "A", "b121"),
+        new RestoreBackupStep(126, "b121", true, true, true, false, null),
+        new SeedSiteStep(158, "e84", "B", true, null),
+        .. (startHolder ? new Step[] { new StartInstanceStep(160, "B#2") } : []),
+        new ConvergeStep(162),
+    ]);
+
+    /// <summary>Ruling F-8: seed 1970's shape is excused at the convergence point and counted.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_whose_peers_current_incarnation_no_running_instance_holds_is_excused()
+    {
+        var report = await Run(RetiredPeerWhoseCurrentNoneHolds(), null);
+        Assert.False(report.Failed, "Seed 1970's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.RetiredPeerHolderGoneKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>Ruling F-8: the same shape with the holder started before the convergence point completes, and counts nothing.</summary>
+    [Fact]
+    public async Task The_same_restore_with_its_holder_started_completes_and_counts_nothing()
+    {
+        var report = await Run(RetiredPeerWhoseCurrentNoneHolds(startHolder: true), null);
+        Assert.False(report.Failed, "With the holder started the history must run clean: " + report.Summary());
+        Assert.Equal(0, report.Coverage[Oracle.RetiredPeerHolderGoneKey]);
+    }
+
+    /// <summary>Ruling F-8, no wider: the model's newest B shown not retired, A#2 left replaying beside it is still reported.</summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_a_newest_peer_instance_not_retired_is_still_reported() =>
+        AssertReported(RetiredPeerWhoseCurrentNoneHolds(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 3) && state.ReadOnly is ReadOnlyReason.IncarnationRetired ? state with { ReadOnly = null } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-8, no wider: the model's stopped B#2, which holds what A#2's mark needs, shown running and open under another
+    /// incarnation (so the current incarnation is still no running instance's): an open holder in reach, and A#2 left
+    /// replaying beside it is still reported though the newest instance of B is retired.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_beside_an_open_holder_in_reach_is_still_reported_though_the_newest_peer_is_retired() =>
+        AssertReported(RetiredPeerWhoseCurrentNoneHolds(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("B", 2) && state.Mode == SiteMode.Stopped ? state with { Mode = SiteMode.Open, CurrentIncarnation = ElsewhereIncarnation } : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Round eighteen, part thirteen (ruling F-9): seed 2631 reduced. A page written at A three hours ahead; B pulls it and
+    /// holds it for skew; a copy forged at the logical counter's top; a backup of B restored rejoining as B#2, which replays
+    /// from A and holds what its mark still needs of A's stream for skew; each acceptance of the skew there is refused because
+    /// the logical counter cannot stamp (T-5), and its wall clock does not move.
+    /// </summary>
+    private static History ReplayHeldForTheCounter() => new(2631UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new ConvergeStep(120),
+        new ClockChangeStep(121, "A", "Elapse", 10800, false, 0),
+        new CreatePageStep(127, "A", "g127", "r127", "p2", null, "shape 127"),
+        new PullStep(128, "B", "A", "Through", ["c127.0"], 0, 0L, null, false, null),
+        new ForgeStep(129, "B", "c127.0", "MaximalCounter"),
+        new TakeBackupStep(136, "B", "b136"),
+        new RestoreBackupStep(138, "b136", true, false, false, true, null),
+        new ConvergeStep(143),
+    ]);
+
+    private static readonly SiteRef RestoredB = new("B", 2);
+
+    /// <summary>Ruling F-9: seed 2631's shape is excused at the convergence point and counted.</summary>
+    [Fact]
+    public async Task A_restore_left_replaying_whose_mark_needs_only_what_it_holds_for_skew_under_the_counter_is_excused()
+    {
+        var report = await Run(ReplayHeldForTheCounter(), null);
+        Assert.False(report.Failed, "Seed 2631's shape must be excused: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.ReplayHeldForCounterKey] > 0, "the excuse was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's B#2 shown with a mark one above what it has received of a stream, which no buffer
+    /// holds, is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_mark_needs_what_it_has_not_received_is_still_reported() =>
+        AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == RestoredB && state.RestoreStep == RestoreStep.Replaying
+                ? state with { HighWaterMark = new ValueMap<OriginStream, Sequence>(state.HighWaterMark.Select(m => state.Cursors.TryGetValue(m.Key, out var c) && c.Applied < m.Value ? KeyValuePair.Create(m.Key, new Sequence(m.Value.Value + 1)) : m)) }
+                : state,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's B#2 shown holding the lowest change its mark needs as unknown rather than for skew is
+    /// still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_mark_needs_a_change_held_for_another_reason_is_still_reported() =>
+        AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) =>
+            {
+                if (site != RestoredB || state.RestoreStep != RestoreStep.Replaying)
+                {
+                    return state;
+                }
+
+                var lowest = state.Buffer.Where(b => b.Reason is BufferReason.ClockSkew).OrderBy(b => b.Change.Coordinates).FirstOrDefault();
+                return lowest is null ? state : state with { Buffer = new ValueList<BufferEntry>(state.Buffer.Select(b => b == lowest ? b with { Reason = BufferReason.UnknownOperation } : b)) };
+            },
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's acceptances of the skew at B#2 shown refused for maintenance rather than for the
+    /// logical counter; the restore left replaying is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_acceptance_was_refused_for_another_reason_is_still_reported() =>
+        AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) => action is AcceptSkew { Site: var site } && site == RestoredB
+                && result is WriteOutcome<Done> { Refusal: { ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted } refusal } refused
+                ? refused with { Refusal = refusal with { ReadOnlyReason = ReadOnlyReason.Maintenance } }
+                : result,
+        },
+            "invariant", "Model a restore left replaying");
+
+    /// <summary>
+    /// Ruling F-9, no wider: the model's B#2 shown with its wall clock a second later in every reading after each refusal but
+    /// the one the world takes as the refusal's own; the restore left replaying is still reported.
+    /// </summary>
+    [Fact]
+    public Task A_restore_left_replaying_whose_wall_clock_has_moved_since_the_refusal_is_still_reported()
+    {
+        var refused = false;
+        var refusalReading = false;
+        return AssertReported(ReplayHeldForTheCounter(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                if (action is AcceptSkew { Site: var site } && site == RestoredB && result is WriteOutcome<Done> { Refusal.ReadOnlyReason: ReadOnlyReason.LogicalCounterExhausted })
+                {
+                    refused = true;
+                    refusalReading = true;
+                }
+
+                return result;
+            },
+            Replication = (site, state) =>
+            {
+                if (site != RestoredB || !refused)
+                {
+                    return state;
+                }
+
+                if (refusalReading)
+                {
+                    refusalReading = false;
+                    return state;
+                }
+
+                return state with { Clocks = state.Clocks with { WallClock = state.Clocks.WallClock.AddSeconds(1) } };
+            },
+        },
+            "invariant", "Model a restore left replaying");
+    }
+
+    /// <summary>
+    /// Round eighteen, part thirteen c (ruling F-10): seed 2718 reduced. A backup of A restored isolated over A as A#2 and
+    /// enabled, the sites never registered; 91 days pass and A#2 prunes its own stream with no peer to wait for (K-4); the
+    /// same backup restored rejoining beside it as A#3; a convergence point. A#2's enable adopts an incarnation above A#3's, which fences A#3 as retired;
+    /// B meets pruned history and is seeded. Before the ruling the seed was exported from A#3, the newest, which lacks
+    /// what A#2 holds.
+    /// </summary>
+    private static History SeedBesideARetiredNewest() => new(2718UL, false,
+    [
+        new TakeBackupStep(12, "A", "b12"),
+        new RestoreBackupStep(16, "b12", false, true, true, false, null),
+        new EnableReplicationStep(17, "A", false),
+        new ClockChangeStep(20, null, "Elapse", 7862400, false, 0),
+        new RunJobStep(24, "A", SiteJob.ChangeLogPruning),
+        new RestoreBackupStep(36, "b12", true, false, false, false, null),
+        new ConvergeStep(70),
+    ])
+    {
+        Unregistered = true,
+    };
+
+    /// <summary>Ruling F-10: seed 2718's shape is seeded from the instance that answers and is not retired, comes to rest agreeing, and is counted.</summary>
+    [Fact]
+    public async Task A_site_is_seeded_from_its_peers_instance_that_answers_and_is_not_retired()
+    {
+        var report = await Run(SeedBesideARetiredNewest(), null);
+        Assert.False(report.Failed, "Seed 2718's shape must come to rest with the sites agreeing: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the choice was not counted");
+        Assert.True(report.ModelCoverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the model's choice was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-10, as before where there is none: the model's A#2 shown fenced as retired once B has met pruned history, so
+    /// that no instance of A answers unfenced; the model's world seeds B from the newest instance, as before the ruling,
+    /// and counts nothing, while the product's world, unplanted, seeds from A#2 and counts it.
+    /// </summary>
+    [Fact]
+    public async Task With_no_instance_of_the_peer_that_answers_unfenced_a_site_is_seeded_from_the_newest_as_before()
+    {
+        var pruned = false;
+        var report = await Run(SeedBesideARetiredNewest(), new Plant
+        {
+            Armed = true,
+            Report = (site, report) =>
+            {
+                pruned |= site.Name == "B" && report.Alerts.Any(a => a.IsActive && a.Kind == AlertKind.PrunedHistory);
+                return report;
+            },
+            Replication = (site, state) => pruned && site == new SiteRef("A", 2) ? state with { ReadOnly = ReadOnlyReason.IncarnationRetired } : state,
+        });
+        Assert.True(pruned, "B never met pruned history");
+        Assert.Equal(0, report.ModelCoverage[Oracle.SeedFromOtherThanNewestKey]);
+        Assert.True(report.Coverage[Oracle.SeedFromOtherThanNewestKey] > 0, "the product's choice was not counted");
+    }
+
+    /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-11): seed 3454 reduced. The 1466 shape (two generations of r33 tied on
+    /// configuration identifier), then a revision r44 that supersedes r33; 91 days later a chunk collection at A, where both
+    /// worlds collect both generations of the source no longer current (G-6).
+    /// </summary>
+    private static History CollectionOfATiedSourceNoLongerCurrent() => new(3454UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateChunkingConfigurationStep(4, "A", "k4", 0),
+        new CreatePageStep(33, "A", "g33", "r33", "p2", null, "shape 33"),
+        new PublishGenerationStep(35, "A", "n35", "r33", "g33", 1, 1, "k4", ["chunk one", "chunk two"]),
+        new CreateChunkingConfigurationStep(36, "A", "k36", 2),
+        new SettleStep(37, 20),
+        new PublishGenerationStep(38, "B", "n38", "r33", "g33", 1, 1, "k36", ["chunk one", "chunk four"]),
+        new AddRevisionStep(44, "A", "r44", "g33", "r33", [], false, "edit 44"),
+        new SettleStep(85, 20),
+        new ClockChangeStep(97, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(98, "A", SiteJob.ChunkCollection),
+    ]);
+
+    /// <summary>Ruling F-11: the collection of a tied generation of a source no longer current is not reported.</summary>
+    [Fact]
+    public async Task The_collection_of_a_tied_generation_of_a_source_no_longer_current_is_not_reported()
+    {
+        var report = await Run(CollectionOfATiedSourceNoLongerCurrent(), null);
+        Assert.False(report.Failed, "Seed 3454's shape must be clean: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Ruling F-11, no wider: the same history with the model's projections shown, once its chunk collection has run,
+    /// holding every source current; its collection of the generation its own P-8 names lexically active is reported, as
+    /// at a current source.
+    /// </summary>
+    [Fact]
+    public Task The_collection_of_a_tied_generation_of_a_source_shown_current_is_still_reported()
+    {
+        var collected = false;
+        return AssertReported(CollectionOfATiedSourceNoLongerCurrent(), new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                collected |= result is JobReport { Job: SiteJob.ChunkCollection };
+                return result;
+            },
+            State = (site, state) => !collected ? state : state with
+            {
+                Projections = state.Projections with
+                {
+                    Sources = new ValueMap<EntityId, SourceProjection>(state.Projections.Sources.Select(s => KeyValuePair.Create(s.Key, s.Value with { IsCurrent = true }))),
+                },
+            },
+        },
+            "invariant", "Model collected the generation its own P-8 names lexically active");
+    }
+
+    /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-12): seed 3393 reduced. A runs removal version 2 for pages and expunges a
+    /// page; B is backed up and writes; 91 days pass and A prunes; the backup is restored rejoining, degraded, as B#2,
+    /// which meets pruned history and holds A's purge as unknown; a backup of B restored isolated beside it; a convergence
+    /// point, which seeds B's newest instance and never reaches B#2.
+    /// </summary>
+    private static History UnknownAtAnOlderInstanceStoppedAtPrunedHistory() => new(3393UL, true,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SetBuildStep(4, "A", "Removal:Page:2"),
+        new CreatePageStep(25, "A", "g25", "r25", "p2", null, "shape 25"),
+        new ExpungeStep(29, "A", ["g25"]),
+        new SettleStep(43, 20),
+        new CreateProjectStep(44, "B", "p44", "dev"),
+        new TakeBackupStep(54, "B", "b54"),
+        new CreatePageStep(56, "B", "g56", "r56", "p44", null, "after the backup 56"),
+        new SettleStep(57, 20),
+        new ClockChangeStep(62, null, "Elapse", 7862400L, false, 0L),
+        new RunJobStep(71, "A", SiteJob.ChangeLogPruning),
+        new RestoreBackupStep(77, "b54", true, false, false, true, 120L),
+        new TakeBackupStep(100, "B", "b100"),
+        new RestoreBackupStep(102, "b100", false, false, false, true, null),
+        new ConvergeStep(146),
+    ]);
+
+    private static readonly SiteRef OlderB = new("B", 2);
+
+    /// <summary>Ruling F-12: seed 3393's shape is left out at rest and counted.</summary>
+    [Fact]
+    public async Task An_unknown_operation_held_by_an_older_instance_stopped_at_pruned_history_is_left_out()
+    {
+        var report = await Run(UnknownAtAnOlderInstanceStoppedAtPrunedHistory(), null);
+        Assert.False(report.Failed, "Seed 3393's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.UnknownAtOlderPrunedKey] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>Ruling F-12, no wider: the model's B#2 shown replaying rather than stopped at pruned history is still reported.</summary>
+    [Fact]
+    public Task An_unknown_operation_held_by_an_older_instance_not_stopped_at_pruned_history_is_still_reported() =>
+        AssertReported(UnknownAtAnOlderInstanceStoppedAtPrunedHistory(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == OlderB && state.RestoreStep == RestoreStep.PrunedHistory ? state with { RestoreStep = RestoreStep.Replaying } : state,
+        },
+            "invariant", "Model buffered at rest for UnknownOperation");
+
+    /// <summary>
+    /// Ruling F-12, no wider: the model's newest instance of B shown holding what B#2 holds as unknown; the newest is still
+    /// reported.
+    /// </summary>
+    [Fact]
+    public Task An_unknown_operation_held_by_the_newest_instance_is_still_reported()
+    {
+        var held = ValueList<BufferEntry>.Empty;
+        return AssertReported(UnknownAtAnOlderInstanceStoppedAtPrunedHistory(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) =>
+            {
+                if (site == OlderB)
+                {
+                    held = new ValueList<BufferEntry>(state.Buffer.Where(b => b.Reason is BufferReason.UnknownOperation));
+                    return state;
+                }
+
+                return site == new SiteRef("B", 4) && held.Count > 0 && state.Buffer.Count == 0 ? state with { Buffer = held } : state;
+            },
+        },
+            "invariant", "Model buffered at rest for UnknownOperation");
+    }
+
+    /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-13): seed 3755 reduced. B restarts two hours ahead; a backup of A restored
+    /// over A, rejoining, stopped before the replay; a conversation at B; A's wall clock jumps 61 seconds; a convergence
+    /// point. A#2 shows read-only maintenance, not a jumped clock, at the first put-right pass; before the ruling the clocks
+    /// were then set to its jumped time, the replay corroborated it there, and once open it refused every acceptance of
+    /// B's skew for the jump, holding B's conversation at rest.
+    /// </summary>
+    private static History JumpedClockInMaintenance() => new(3755UL, true,
+    [
+        new ClockChangeStep(5, "B", "Restart", 7200L, false, 0L),
+        new TakeBackupStep(12, "A", "b12"),
+        new RestoreBackupStep(17, "b12", true, true, true, false, null),
+        new CreateConversationStep(69, "B", "c69", ConversationKind.Documents, null),
+        new ClockChangeStep(70, "A", "Jump", 61L, false, 0L),
+        new ConvergeStep(74),
+    ]);
+
+    /// <summary>Ruling F-13: seed 3755's shape has A#2's clock put right in maintenance, comes to rest agreeing, and is counted.</summary>
+    [Fact]
+    public async Task A_jumped_clock_at_an_instance_in_maintenance_is_put_right_at_a_convergence_point()
+    {
+        var report = await Run(JumpedClockInMaintenance(), null);
+        Assert.False(report.Failed, "Seed 3755's shape must come to rest with the sites agreeing: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.PutRightInMaintenanceKey] > 0, "the put-right was not counted");
+        Assert.True(report.ModelCoverage[Oracle.PutRightInMaintenanceKey] > 0, "the model's put-right was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-13, no wider than its readings: the model's A#2 shown with no corroborated wall clock, so that its own
+    /// references give nothing to put its clock right to; it is left jumped, and what it then holds for skew is reported.
+    /// </summary>
+    [Fact]
+    public Task A_jumped_clock_in_maintenance_whose_readings_give_nothing_is_left_and_reported() =>
+        AssertReported(JumpedClockInMaintenance(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site == new SiteRef("A", 2) ? state with { Clocks = state.Clocks with { LastCorroboratedWallClock = null } } : state,
+        },
+            "invariant", "Model buffered at rest for ClockSkew");
+
+    /// <summary>
+    /// Round eighteen, part fourteen b (ruling F-14): seed 3439's step 109 made small. B disables its peer A; A deregisters B;
+    /// B's pull meets the refusal and fences B (K-4); A registers B again and writes a page; a convergence point. B cannot
+    /// enable A while fenced, and a disabled peer is not pulled from in a settle, so before the ruling B never had the page.
+    /// </summary>
+    private static History FencedWithItsPeerDisabled() => new(3439UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SettleStep(3, 20),
+        new ConfigurePeerStep(4, "B", "A", PeerAction.Disable),
+        new ConfigurePeerStep(5, "A", "B", PeerAction.Deregister),
+        new PullStep(6, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        new ConfigurePeerStep(7, "A", "B", PeerAction.Register),
+        new CreatePageStep(8, "A", "g8", "r8", "p2", null, "text 8"),
+        new ConvergeStep(9),
+    ]);
+
+    /// <summary>Ruling F-14: a site fenced as deregistered with its peer disabled is pulled for explicitly, comes to rest agreeing, and is counted.</summary>
+    [Fact]
+    public async Task A_site_fenced_as_deregistered_whose_peer_is_disabled_is_pulled_for_and_enables_it()
+    {
+        var report = await Run(FencedWithItsPeerDisabled(), null);
+        Assert.False(report.Failed, "The fenced site must come to rest agreeing: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.FencedWithPeerNotEnabledKey] > 0, "the pull was not counted");
+        Assert.True(report.ModelCoverage[Oracle.FencedWithPeerNotEnabledKey] > 0, "the model's pull was not counted");
+    }
+
+    /// <summary>
+    /// Ruling F-14, no wider: the model's B shown fenced for another reason (its clock jumped) rather than as deregistered;
+    /// no explicit pull is made for it, and the site it leaves apart is reported.
+    /// </summary>
+    [Fact]
+    public Task A_site_fenced_for_another_reason_with_its_peer_disabled_is_not_pulled_for() =>
+        AssertReported(FencedWithItsPeerDisabled(), new Plant
+        {
+            Armed = true,
+            Replication = (site, state) => site.Name == "B" && state.ReadOnly is ReadOnlyReason.DeregisteredByPeer ? state with { ReadOnly = ReadOnlyReason.ClockJumped } : state,
+        },
+            "site-site", "Model sites differ after settling");
+
+    /// <summary>
+    /// Round eighteen, part twelve (ruling F-7): seed 1973 reduced. A document at A; A restored beside itself as A#2 from a
+    /// backup, rejoining, stopped before the replay; B deletes the document; a convergence point; a copy of B's delete forged at
+    /// other coordinates to A#2, which applies it and stores a second delete record no stream holds; a convergence point.
+    /// </summary>
+    private static History ForgedCopyOfADelete() => new(1973UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new CreateDocumentStep(18, "A", "d18", "v18", "p2", "bytes 18"),
+        new TakeBackupStep(24, "A", "b24"),
+        new SettleStep(30, 20),
+        new RestoreBackupStep(33, "b24", true, true, true, false, null),
+        new DeleteStep(122, "B", "d18"),
+        new ConvergeStep(128),
+        new ForgeStep(129, "A#2", "c122.0", "Other"),
+        new ConvergeStep(148),
+    ]);
+
+    /// <summary>
+    /// Ruling F-7: a plant in the model's documents at <paramref name="name"/> once the forgery has been delivered, and the
+    /// forgery's own delete record left as it is.
+    /// </summary>
+    private static Plant AfterTheForgery(string name, Func<DocumentView, DocumentView> change)
+    {
+        var forged = false;
+        return new Plant
+        {
+            Armed = true,
+            Outcome = (action, result) =>
+            {
+                forged |= action is DeliverForged;
+                return result;
+            },
+            State = (site, state) => forged && site.Name == name && (name != "A" || site.Instance == 2)
+                ? state with { Registers = state.Registers with { Documents = new ValueMap<EntityId, DocumentView>(state.Registers.Documents.Select(d => KeyValuePair.Create(d.Key, change(d.Value)))) } }
+                : state,
+        };
+    }
+
+    /// <summary>Ruling F-7: the delete record a forgery at other coordinates left at A#2 is not compared site against site, and is counted.</summary>
+    [Fact]
+    public async Task A_delete_record_at_the_coordinates_of_a_forgery_at_other_coordinates_is_not_compared_site_against_site()
+    {
+        var report = await Run(ForgedCopyOfADelete(), null);
+        Assert.False(report.Failed, "Seed 1973's shape must be clean: " + report.Summary());
+        Assert.True(report.Coverage[Oracle.ForgedDeletes] > 0, "the exclusion was not counted");
+    }
+
+    /// <summary>Ruling F-7, no wider: a delete record missing at one site that no forgery explains is still reported.</summary>
+    [Fact]
+    public async Task A_delete_record_missing_at_one_site_that_no_forgery_explains_is_still_reported()
+    {
+        var report = await Run(ForgedCopyOfADelete(), AfterTheForgery("B", d => d with { Deletes = ValueSet<ContentDeleteRecord>.Empty }));
+        Assert.Contains(report.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling at Registers.Documents", StringComparison.Ordinal));
+    }
+
+    /// <summary>Ruling F-7, no wider: another register of the document that holds the forged delete record, differing, is still reported.</summary>
+    [Fact]
+    public async Task Another_register_of_a_document_holding_a_forged_delete_record_is_still_compared()
+    {
+        var report = await Run(ForgedCopyOfADelete(), AfterTheForgery("A", d => d with { Title = d.Title with { Value = d.Title.Value + " planted" } }));
+        Assert.Contains(report.Findings, f => f.Comparison == "site-site" && f.Signature.StartsWith("Model sites differ after settling at Registers.Documents", StringComparison.Ordinal));
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-5): seed 1876 reduced. A page deleted at A and at B at the same HLC; A's delete wins
+    /// the tie and was stored at day 0, B's arrived at day 91; retention at A at day 91 purges the page, as both worlds age
+    /// from the winning delete.
+    /// </summary>
+    private static History TwoDeletesAtOneHlc() => new(1876UL, false,
+    [
+        new CreateProjectStep(2, "A", "p2", "ops"),
+        new SettleStep(3, 20),
+        new CreatePageStep(4, "B", "g4", "r4", "p2", null, "text 4"),
+        new SettleStep(14, 20),
+        new DeleteStep(21, "A", "g4"),
+        new DeleteStep(26, "B", "g4"),
+        new ClockChangeStep(27, null, "Elapse", 7862400L, false, 0L),
+        new SettleStep(28, 20),
+        new RunJobStep(30, "A", SiteJob.Retention),
+    ]);
+
+    /// <summary>Round eighteen, part ten (ruling F-5): the age check takes the latest delete by the order of the writes, not the row stored last.</summary>
+    [Fact]
+    public async Task A_purge_aged_from_the_latest_delete_by_the_order_of_the_writes_is_not_accused()
+    {
+        var report = await Run(TwoDeletesAtOneHlc(), null);
+        Assert.False(report.Failed, "Seed 1876's shape must not be accused: " + report.Summary());
+    }
+
+    /// <summary>
+    /// Round eighteen, part ten (ruling F-5): the same history with the model's log shown holding the latest delete (by the
+    /// order of the writes) stored a day before the run, and the other delete of the page stored at day 0, old enough: the
+    /// purge is accused.
+    /// </summary>
+    [Fact]
+    public Task A_purge_before_the_minimum_age_of_the_latest_delete_is_accused_beside_an_older_delete() =>
+        AssertReported(TwoDeletesAtOneHlc(), new Plant
+        {
+            Armed = true,
+            Log = (site, log) =>
+            {
+                var deletes = log.Changes.Where(c => c.Envelope.Operation == OperationKind.Delete && c.Envelope.EntityType == EntityKind.Page).ToList();
+                if (deletes.Count < 2)
+                {
+                    return log;
+                }
+
+                var latest = deletes.MaxBy(c => c.Envelope.Hlc)!;
+                var start = new DateTimeOffset(2026, 1, 1, 0, 0, 0, TimeSpan.Zero);
+                return log with
+                {
+                    Changes = new ValueList<StoredChange>(log.Changes.Select(c => !deletes.Contains(c) ? c
+                        : c == latest ? c with { StoredAt = start.AddDays(90), StoredRunTime = new RunningTime(TimeSpan.FromDays(90)) }
+                        : c with { StoredAt = start, StoredRunTime = new RunningTime(TimeSpan.Zero) })),
+                };
+            },
+        },
+            "invariant", "Model X-3 retention purged before the minimum age");
+}

@@ -1,0 +1,16 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..16d9df8 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -482,6 +482,11 @@ public sealed partial class SiteService
+                     },
+                     cancellationToken);
+             }
++            else if (row is not null)
++            {
++                await writer.Put(row with { LastReportedIncarnations = new ValueList<PeerIncarnation>(answer.Incarnations.Select(i => i.ToKept())) }, cancellationToken);
++                await writer.Flush(cancellationToken);
++            }
+             if (await CreditedToCurrent(writer, peer, answer.Reporter, cancellationToken))
+             {
+                 if (row is null)

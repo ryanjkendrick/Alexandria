@@ -1,0 +1,44 @@
+diff --git a/src/Alexandria.Replication/Apply/ApplyContext.cs b/src/Alexandria.Replication/Apply/ApplyContext.cs
+index 5d84729..5c56640 100644
+--- a/src/Alexandria.Replication/Apply/ApplyContext.cs
++++ b/src/Alexandria.Replication/Apply/ApplyContext.cs
+@@ -149,6 +149,7 @@ public sealed class ApplyContext : IRuleContext
+     private readonly CancellationToken _cancellationToken;
+     private readonly Dictionary<EntityRef, ReplicatedRow?> _read = [];
+     private readonly List<RowWrite> _written = [];
++    private readonly HashSet<EntityRef> _stubsMade = [];
+ 
+     public ApplyContext(ISiteWriter data, SiteCounter counter, CancellationToken cancellationToken)
+     {
+@@ -200,6 +201,10 @@ public sealed class ApplyContext : IRuleContext
+         ArgumentNullException.ThrowIfNull(row);
+         Data.Add(row);
+         _written.Add(new RowWrite(null, row));
++        if (row is PageRevisionRow { IsStub: true })
++        {
++            _stubsMade.Add(row.Entity);
++        }
+     }
+ 
+     public void Replace(ReplicatedRow row)
+@@ -207,6 +212,10 @@ public sealed class ApplyContext : IRuleContext
+         ArgumentNullException.ThrowIfNull(row);
+         Data.Replace(row);
+         _written.Add(new RowWrite(_read.GetValueOrDefault(row.Entity), row));
++        if (row is PageRevisionRow { IsStub: true })
++        {
++            _stubsMade.Add(row.Entity);
++        }
+     }
+ 
+     /// <summary>
+@@ -217,7 +226,8 @@ public sealed class ApplyContext : IRuleContext
+     public void Remove(ReplicatedRow row, EntityRef purged)
+     {
+         ArgumentNullException.ThrowIfNull(row);
+-        Data.Remove(row, RemovalCause.Purge, purged);
++        var madeStubHere = _stubsMade.Contains(row.Entity);
++        Data.Remove(row, madeStubHere ? RemovalCause.Other : RemovalCause.Purge, madeStubHere ? null : purged);
+         _written.Add(new RowWrite(_read.GetValueOrDefault(row.Entity) ?? row, null));
+     }
+ 

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..ecc43b6 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -248,7 +248,7 @@ public sealed partial class SiteService
+         var offset = 0;
+         foreach (var segment in segments)
+         {
+-            var counted = observer is null ? null : new CountedObserver(observer, offset, changes.Count);
++            var counted = observer is null || (segment.Count == 1 && segment[0].Operation == OperationKind.Purge && offset + segment.Count == changes.Count) ? null : new CountedObserver(observer, offset, changes.Count);
+             var applied = await _transactions.Run(
+                 new ReceiveTransaction(segment, stream, _build, _environment.SkewBound, () => _environment.WallClock.GetUtcNow(), CurrentRunTime, counted),
+                 cancellationToken);

@@ -1,0 +1,20 @@
+diff --git a/src/Alexandria.Replication/Sites/Writes.Derived.cs b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+index af04347..c6f8b3f 100644
+--- a/src/Alexandria.Replication/Sites/Writes.Derived.cs
++++ b/src/Alexandria.Replication/Sites/Writes.Derived.cs
+@@ -371,15 +371,6 @@ public sealed class PublishEmbeddingsWrite(
+             return WriteRefusal.Invalid;
+         }
+ 
+-        // G-5 (decision 80, finding 153): the source must be embeddable in the space, its lexically
+-        // active generation with at least one chunk, whichever generation the set is of. Step 4 of
+-        // D-4, which judges the set below, reads only currency, liveness and the policy.
+-        var lexical = DerivedFacts.LexicallyActive(await rows.GenerationsOf(source), await DerivedFacts.ActiveConfiguration(rows));
+-        if (!(await DerivedFacts.EmbeddableIn(rows, facts, lexical)).Contains(space))
+-        {
+-            return WriteRefusal.Invalid;
+-        }
+-
+         _row = row;
+         _chunks = await reader.ChunksOf(generation, cancellationToken);
+         return _chunks.Count == 0 ? WriteRefusal.Invalid : null;
