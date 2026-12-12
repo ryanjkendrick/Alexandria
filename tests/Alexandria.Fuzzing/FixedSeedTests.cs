@@ -1810,6 +1810,19 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new RestoreBackupStep(107, "b102", true, true, true, false, null),
             new RunJobStep(122, "B", SiteJob.EmbeddingReconciler),
         ])),
+
+        // M84 (seed 4296 reduced; decision 82): B is restored from a backup taken before the convergence, opened beside
+        // its old instance, and A, which never registered B#2, deregisters B. B#2's pull is refused as deregistered: that
+        // refusal ends the alert of a refusal as not registered, whichever instance of A answers it (K-4, decision 82).
+        ("m84", new History(4296UL, true,
+        [
+            new SettleStep(69, 20),
+            new TakeBackupStep(70, "B", "b70"),
+            new ConvergeStep(91),
+            new RestoreBackupStep(99, "b70", false, true, false, false, null),
+            new ConfigurePeerStep(170, "A", "B", PeerAction.Deregister),
+            new PullStep(171, "B", "A", "Everything", [], 0, 0L, null, false, null),
+        ]) { Unregistered = true }),
     ];
 
     /// <summary>
@@ -2116,6 +2129,7 @@ public sealed class FixedSeedRuns : IAsyncLifetime
         ["m81"] = new(38, 11) { Facts = [(116, Fuzzing.Facts.All(Fuzzing.Facts.Restore("A"), Fuzzing.Facts.Instances()), "mode Open, restore Open, high-water mark of 5 streams; A Stopped, A#2 Maintenance, read-only IncarnationRetired, A#3 Stopped, A#4 Open, B Open, read-only IncarnationRetired, B#2 OpenDegraded")] },
         ["m82"] = new(27, 0) { Facts = [(87, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Alerts("B")), "pull Completed: DerivationGeneration.PublishGeneration Superseded, EmbeddingSet.PublishEmbeddings Discarded(step 3), EmbeddingSet.PublishEmbeddings Discarded(step 3); alerts GenerationOutputDiffers of 0")] },
         ["m83"] = new(14, 0) { Facts = [(122, Fuzzing.Facts.Outcome("B"), "job EmbeddingReconciler: 0 purged, 0 pruned, 0 collected, 0 vectors removed, 0 queued")] },
+        ["m84"] = new(6, 0) { Facts = [(171, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B"), Fuzzing.Facts.Clock("B")), "no alert; corroborated 00:00:00, read-only Maintenance")] },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],

@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..7477a2e 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -716,7 +716,7 @@ public sealed partial class SiteService
+             var deregistered = error == PeerError.Deregistered;
+             if ((await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer) is { } row)
+             {
+-                await writer.Put(row with { LastError = error, FencedAsDeregistered = row.FencedAsDeregistered || deregistered }, cancellationToken);
++                await writer.Put(row with { LastError = row.LastError == PeerError.NotRegistered && error != PeerError.NotRegistered ? row.LastError : error, FencedAsDeregistered = row.FencedAsDeregistered || deregistered }, cancellationToken);
+                 return TransactionEnd<bool>.Committed(true, null);
+             }
+ 
