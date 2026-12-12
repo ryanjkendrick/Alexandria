@@ -386,8 +386,19 @@ public sealed partial class SiteService
             return counter;
         }
 
+        return AcceptedOnAgreeingPeerClock(counter, now) ?? counter.Corroborated(now);
+    }
+
+    /// <summary>
+    /// The counter with a time that awaits corroboration after a reboot accepted now, on a peer's
+    /// clock that agrees within the bound (T-5); null where the time does not await, so that the
+    /// guard judges it from this boot's evidence. Shared by an exchange and by the answer to the call
+    /// an enable makes (decisions 84 and 85).
+    /// </summary>
+    private SiteCounter? AcceptedOnAgreeingPeerClock(SiteCounter counter, ClockNow now)
+    {
         var verdict = ClockGuard.Judge(counter.Evidence, now, _environment.SkewBound, () => false, hasPeer: true, () => true);
-        return verdict.Corroborated is not null ? counter.Accepted(now) : counter.Corroborated(now);
+        return verdict.Corroborated is not null ? counter.Accepted(now) : null;
     }
 
     private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };

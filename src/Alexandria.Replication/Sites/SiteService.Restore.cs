@@ -671,7 +671,9 @@ public sealed partial class SiteService
     /// <c>replication enable</c> under the exclusion: refused unless the site is opened isolated;
     /// left isolated when the peer could not be asked; otherwise a fresh adoption where the peer
     /// holds a higher incarnation of this site, and in either case the high-water mark captured and
-    /// the site back in maintenance for its replay.
+    /// the site back in maintenance for its replay. An enable that adopts nothing afresh accepts a
+    /// time that awaits corroboration on the peer's clock in the call's answer, as the fresh
+    /// adoption's guard does (T-5, decisions 84 and 85).
     /// </summary>
     private sealed class EnableTransaction(SiteService site, IncarnationCall? call) : ISiteTransaction<RestoreProgress>
     {
@@ -727,7 +729,16 @@ public sealed partial class SiteService
                     HighWaterMark = mark,
                 },
                 cancellationToken);
-            return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Adopted) { Incarnation = stream.Incarnation }, null);
+
+            // T-5 (decision 85): the answer to the call shows the instance its peer's clock whether or
+            // not the enable adopts afresh. Where the time awaits corroboration after a reboot and that
+            // clock agrees within the bound, the bound included, the time is accepted on it, as an
+            // exchange accepts it, with no audit event. Only an enable that commits accepts: one
+            // refused above, or not given an answer, accepts nothing.
+            var accepted = call is not null && ClockGuard.PeerClockAgrees(call.OwnWallClock, call.PeerWallClock, site._environment.SkewBound)
+                ? site.AcceptedOnAgreeingPeerClock(counter, site._environment.Now())
+                : null;
+            return TransactionEnd<RestoreProgress>.Committed(new RestoreProgress(RestorePhase.Adopted) { Incarnation = stream.Incarnation }, accepted);
         }
     }
 

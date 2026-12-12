@@ -158,6 +158,17 @@ incarnation of this site adopted above the isolated one, and otherwise keeps it;
 captures the mark and returns `Adopted`, so the engine replays and completes. A peer that cannot
 be asked leaves the site opened isolated, with no refusal; a site not opened isolated is refused
 as invalid before the peer is asked anything, so no answer of the peer is recorded (finding 150).
+The answer's wall clock is evidence about the site's clock either way (T-5; decisions 84 and 85,
+finding 157): a fresh adoption reads it in its guard, and an enable that keeps its incarnation,
+once it commits, accepts on it a time that awaits corroboration after a reboot where it agrees
+within the bound, the bound included, through what an exchange's corroboration uses
+(`SiteService.AcceptedOnAgreeingPeerClock`). What is stored is the counter's accepted time and
+the readings of that corroboration, as an exchange stores them; no audit event is written, nothing
+replicated, and nothing a backup or a seed did not already carry. A time that does not await is
+left as it is, with no corroboration recorded, as the fresh adoption's guard leaves it. An enable
+stopped at step 3, or refused at its fresh adoption, accepts nothing; nor does one given no answer.
+A completion's call that captures a pending mark accepts a time only where it adopts afresh, in
+that adoption's guard; the capture alone accepts nothing (not ruled).
 
 **As built in P0-12.** The projections of P-2 to P-7 are pure functions in
 `Alexandria.Core.Projections`. Their results are stored where the data model keeps them, as
