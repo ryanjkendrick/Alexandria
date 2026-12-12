@@ -33,6 +33,19 @@ public static class Facts
         return $"corroborated {corroborated}, read-only {state.ReadOnly?.ToString() ?? "no"}";
     };
 
+    /// <summary>
+    /// How long before the site's wall clock its last corroboration was taken, date and all, which <see cref="Clock"/>'s
+    /// time of day does not tell apart from one whole days earlier. Round twenty-one: decision 85, where the enable that
+    /// adopts nothing afresh accepts an awaiting time on its call's answer, so its last corroboration is the enable's.
+    /// </summary>
+    public static Func<WorldRun, StepResult, Task<string>> CorroboratedBefore(string site) => async (world, _) =>
+    {
+        var clocks = (await world.Observe.Replication(world.Site(site)!)).Clocks;
+        return clocks.LastCorroboratedWallClock is { } at
+            ? "last corroborated " + (clocks.WallClock - at).ToString("c", CultureInfo.InvariantCulture) + " before the wall clock"
+            : "never corroborated";
+    };
+
     /// <summary>The site's mode, restore step and how many streams its high-water mark names.</summary>
     public static Func<WorldRun, StepResult, Task<string>> Restore(string site) => async (world, _) =>
     {

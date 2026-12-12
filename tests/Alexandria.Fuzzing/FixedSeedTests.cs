@@ -2079,6 +2079,19 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new CreatePageStep(62, "A", "g62", "r62", "p2", null, "derived 62"),
             new PublishGenerationStep(121, "B", "n121", "t63", "g62", 1, 2, "k4", ["chunk 121"]),
         ])),
+
+        // F157 (built by hand in round twenty-one, and shortened under the fault T9-T5; decision 85, finding 157): B is
+        // restored isolated over itself and opened; 91 days pass; B reboots with the flag off, so its time awaits
+        // corroboration. Its enable, stopped before the replay, adopts nothing afresh, since A holds no later incarnation of
+        // B: the answer to the enable's call shows it A's clock, and its time is accepted on it (T-5, decision 85).
+        ("f157", new History(1UL, true,
+        [
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", false, false, true, false, null),
+            new ClockChangeStep(6, null, "Elapse", 7862400L, false, 0L),
+            new ClockChangeStep(8, "B", "Reboot", 0L, false, 0L),
+            new EnableReplicationStep(9, "B", true),
+        ])),
     ];
 
     /// <summary>
@@ -2425,6 +2438,12 @@ public sealed class FixedSeedRuns : IAsyncLifetime
                 + "own incarnations 1 current, 3 retired, writes under the current one; corroborated 00:00:00, read-only no")],
         },
         ["m91"] = new(8, 0) { Facts = [(121, Fuzzing.Facts.Outcome("B"), "refused Invalid, nothing logged")] },
+        ["f157"] = new(5, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B#2"), Fuzzing.Facts.CorroboratedBefore("B#2"), Fuzzing.Facts.Restore("B#2"), Fuzzing.Facts.Incarnations("B#2")),
+                "no alert; last corroborated 00:00:00 before the wall clock; mode Maintenance, restore Adopted, high-water mark of 2 streams; "
+                + "own incarnations 1 current, 1 retired, writes under the current one")],
+        },
         ["floors18-derived"] = new(21, 0)
         {
             Counters = ["D-4 Rejected(CoordinatesReused)", "D-4 step 6 applied", "D-7 Rejected(CoordinatesReused)", "Refusal ReadOnly/Stopped"],
