@@ -2092,6 +2092,44 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             new ClockChangeStep(8, "B", "Reboot", 0L, false, 0L),
             new EnableReplicationStep(9, "B", true),
         ])),
+
+        // Built by hand in round twenty-one's second part, no fault (it holds agreement): B is restored isolated over itself and
+        // opened; B reboots with its wall clock 91 days in error and the flag off, so its time awaits corroboration; B's wall
+        // clock is then set back to 30 s past its last HLC, no write between, so the alert ends and nothing has accepted the time
+        // (decision 83's "set back since"). Its enable, stopped before the replay, adopts nothing afresh and accepts that time on
+        // its answer: the choice of finding 157 that a time within the bound, not yet accepted, is accepted at an enable that
+        // adopts nothing afresh (decision 85). Both sides do it by different means: the product because its guard judges the time
+        // within the bound, the model because its record that the time awaits stands until something accepts it.
+        ("enable-set-back", new History(1UL, true,
+        [
+            new TakeBackupStep(4, "B", "b4"),
+            new RestoreBackupStep(5, "b4", false, false, true, false, null),
+            new ClockChangeStep(8, "B", "Reboot", 0L, false, 7862400L),
+            new ClockChangeStep(9, "B", "Jump", -7862370L, false, 0L),
+            new EnableReplicationStep(10, "B", true),
+            new CompleteRestoreStep(11, "B"),
+            new CreateLabelStep(12, "B", "l12", "after the enable"),
+        ])),
+
+        // Built by hand in round twenty-one's second part, no fault (it holds agreement). NOT RULED: T-5 names the answer to an
+        // exchange and to an enable's call as showing a site its peer's clock, not the answer to a completion's call. A rejoining
+        // restore of B with its peer out of reach, its mark pending; 91 days; B reboots with the flag off, so its time awaits
+        // corroboration; the link is healed and the restore completed. Both sides now take the mark from the completion's answer
+        // and open, and neither accepts the time on that answer: B#2 stays read-only as uncorroborated with its alert standing.
+        // The history holds the two sides' present agreement so that a change on one side alone shows; a ruling may change the fact.
+        ("completion-awaiting", new History(1UL, true,
+        [
+            new CreateProjectStep(2, "A", "p2", "ops"),
+            new SettleStep(3, 20),
+            new TakeBackupStep(4, "B", "b4"),
+            new LinkStep(5, "A", "B", false),
+            new RestoreBackupStep(6, "b4", true, false, true, false, null),
+            new ClockChangeStep(7, null, "Elapse", 7862400L, false, 0L),
+            new ClockChangeStep(8, "B", "Reboot", 0L, false, 0L),
+            new LinkStep(9, "A", "B", true),
+            new CompleteRestoreStep(10, "B"),
+            new CreateLabelStep(11, "B", "l11", "after the completion"),
+        ])),
     ];
 
     /// <summary>
@@ -2443,6 +2481,18 @@ public sealed class FixedSeedRuns : IAsyncLifetime
             Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B#2"), Fuzzing.Facts.CorroboratedBefore("B#2"), Fuzzing.Facts.Restore("B#2"), Fuzzing.Facts.Incarnations("B#2")),
                 "no alert; last corroborated 00:00:00 before the wall clock; mode Maintenance, restore Adopted, high-water mark of 2 streams; "
                 + "own incarnations 1 current, 1 retired, writes under the current one")],
+        },
+        ["enable-set-back"] = new(7, 0)
+        {
+            Facts = [(9, Fuzzing.Facts.All(Fuzzing.Facts.Alerts("B#2"), Fuzzing.Facts.CorroboratedBefore("B#2")), "no alert; last corroborated 00:00:30 before the wall clock"),
+                (10, Fuzzing.Facts.All(Fuzzing.Facts.CorroboratedBefore("B#2"), Fuzzing.Facts.Restore("B#2")),
+                    "last corroborated 00:00:00 before the wall clock; mode Maintenance, restore Adopted, high-water mark of 2 streams")],
+        },
+        ["completion-awaiting"] = new(10, 0)
+        {
+            Facts = [(10, Fuzzing.Facts.All(Fuzzing.Facts.Outcome("B"), Fuzzing.Facts.Restore("B#2"), Fuzzing.Facts.CorroboratedBefore("B#2"), Fuzzing.Facts.Clock("B#2"), Fuzzing.Facts.Alerts("B#2")),
+                "restore Open; mode Open, restore Open, high-water mark of 2 streams; last corroborated 91.00:00:00 before the wall clock; "
+                + "corroborated 00:00:00, read-only ClockUncorroborated; alerts ClockUncorroborated of 0")],
         },
         ["floors18-derived"] = new(21, 0)
         {

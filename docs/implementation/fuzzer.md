@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 103 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 105 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 103 fixed histories first without any fault (they must find nothing), then each of the 94 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 105 fixed histories first without any fault (they must find nothing), then each of the 94 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -731,13 +731,14 @@ reported as not applied, as "The reducer" warns of a scratch copy inside another
 | I14-I6 (patches `SiteService.Restore.cs`) | yes | yes | `f155` (seed 6001), step 151, `outcome` at `action` | 112 | 291 |
 | T7-T5 (patches `SiteService.Restore.cs`) | yes | yes | `m90` (seed 6062), step 123, `outcome` at `action` | 116 | 299 |
 
-`f157` runs last, after the core seeds, the extended seeds and the 102 histories before it, and the 117 before it ran clean
+`f157` ran last in that run (before the two histories below joined after it), after the core seeds, the extended seeds and
+the 102 histories before it, and the 117 before it ran clean
 and compared to their end under T9-T5: no older fixed item finds it. T5-T5 is found first where it was in round twenty.
 `git apply --check` (in a scratch copy, with `GIT_CEILING_DIRECTORIES` set): 96 of 96 patches apply.
 
 **Three probes built by hand**, where the product's engineer said the two sides may be built differently and nothing had
-run; each replayed at this head and traced, none added to the fixed set, the oracle not changed. Each is clean and compared
-to its end, and each was read in its trace to see that it reached its case:
+run; each replayed at this head and traced, the oracle not changed (two of them joined the fixed set afterwards, at the
+lead's word: below). Each is clean and compared to its end, and each was read in its trace to see that it reached its case:
 
 - (a) The wall clock within the bound of the last HLC after a reboot, the flag off, and nothing having accepted the time,
   then the same enable. Built first with a reboot whose downtime leaves the clock 30 s past the last HLC: both sides accept
@@ -755,18 +756,32 @@ to its end, and each was read in its trace to see that it reached its case:
   with the alert standing, and a write after it is refused alike (10 steps). T-5 names the answers to an exchange and to an
   enable's call as corroborating, not a completion's; the two sides agree, and this is not ruled.
 
-**Counters.** No floor, ceiling or planted test was added or raised. `f157` reaches no counter the fixed set did not reach
-before (its steps are a backup, an isolated restore, a reboot and an enable, all reached many times); the counters were not
-compared before and after.
+**Two probes joined the fixed set**, at the lead's word, as built: the reducer keeps a removal only where the same finding
+stands, and with no fault either runs clean, so neither was shortened. Each holds the two sides' present agreement, so **no
+seeded fault was written for either, and no line in `faults.txt` names them**. At this head each runs clean and compared to
+its end ("seed 1: 7 steps, 7 performed, 0 skipped" and "seed 1: 10 steps, 10 performed, 0 skipped").
+
+| History | Built from | What it asserts |
+|---|---|---|
+| `enable-set-back` | probe (a), second form | step 9 (after the set-back): no alert at B#2, its last corroboration 30 s before its wall clock (still the restore's); step 10 (the enable): its last corroboration 0 s before its wall clock (the enable's), in maintenance, restore `Adopted`, a mark of 2 streams. It holds the choice of finding 157 that a time within the bound, not yet accepted, is accepted at an enable that adopts nothing afresh; the product does it through its guard's verdict within the bound and the model through its record that the time awaits, different means to one result |
+| `completion-awaiting` | probe (c) | step 10 (the completion): restore `Open`; B#2 open, a mark of 2 streams taken from the answer; its last corroboration 91 days before its wall clock, read-only as uncorroborated, the alert standing. **Not ruled**: T-5 names the answer to an exchange and to an enable's call, not a completion's; the history holds the two sides' present agreement so that a change on one side alone shows, and a ruling may change the fact |
+
+**Counters.** No floor, ceiling or planted test was added or raised. `f157`, `enable-set-back` and `completion-awaiting`
+reach no counter the fixed set did not reach before as far as their steps go (backups, restores, reboots, clock jumps,
+enables, completions and writes, all reached many times); the counters were not compared before and after.
 
 **Checks** at `a79c2fb`, with this record the only change after it: `dotnet restore --locked-mode` exits 0; `dotnet build
 -warnaserror --no-incremental` of the whole solution gives 0 warnings and 0 errors; `dotnet format --verify-no-changes`
 exits 0; the fuzzing suite passes 327 of 327 (325 before, 2 new for `f157`; 6.7 minutes); the core tests pass 182 of 182.
-No test process was left after any run.
+No test process was left after any run. With `enable-set-back` and `completion-awaiting` in: restore, build and format as
+above (0 warnings, 0 errors, exit 0), and the fuzzing suite passes 331 of 331 (327 before, 4 new: two for each; 6.7
+minutes). No test process was left.
 
 **The fixed set's time.** The fixture (the 13 core seeds and 103 histories), the floors test alone: 268 s, the same as at the
-first part's head measured the same way, possibly under load. `f157` alone, the only history in its process (so paying for compilation), took 4.2 s by its own line; within the faults
-script's run it took 0.4 s.
+first part's head measured the same way, possibly under load. With the two in (105 histories), the same way: 269 s;
+within the whole suite, beside its other classes, 328 s. In the suite's run `f157` took 0.9 s, `enable-set-back` 1.2 s and
+`completion-awaiting` 1.6 s by their own lines. The faults script's baseline would now run 120 items (13 core seeds, 2
+extended and 105 histories); it was not run again after the two joined.
 
 **Not checked.** The whole seeded-faults script and the long run (both at the gate). Whether any other fault finds `f157`'s
 case first, beyond the four run. The counters before and after.
