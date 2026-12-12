@@ -469,7 +469,8 @@ one of those entities that waits as unknown or for skew. A message held redacted
 accounts for is `RedactionWithoutExpunge`, measured from its receipt: from when it was applied here
 redacted, not from its change's storing, since a change that waited in the buffer for skew or as
 unknown was not held meanwhile (decision 57, the fuzzer's 154), or, for one a seed carried, from the
-import; naming the message and its prompt sources as the message names them (not
+import, even where the site stores its change later, replayed onto the row; naming the message and
+its prompt sources as the message names them (not
 the page or document a source belongs to) and its change where the site holds one; while a purge
 that would account for it waits as unknown or for skew, that purge's alert takes the message's change
 instead, or the message itself where the site holds no change of it.
