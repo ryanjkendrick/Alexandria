@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.cs b/src/Alexandria.Replication/Sites/SiteService.cs
+index 97c016a..5da2d5d 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.cs
+@@ -74,7 +74,7 @@ public sealed partial class SiteService
+ 
+         if (counter is not null && state?.RestorePhase == RestorePhase.Loaded)
+         {
+-            await Adopt(peer, cancellationToken);
++            // Seeded fault M85: a start does not attempt the adoption of a loaded instance again.
+         }
+         else if (counter?.Incarnation is not null)
+         {

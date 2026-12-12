@@ -1,0 +1,13 @@
+diff --git a/src/Alexandria.Core/Clocks/ClockGuard.cs b/src/Alexandria.Core/Clocks/ClockGuard.cs
+index c660193..ede4981 100644
+--- a/src/Alexandria.Core/Clocks/ClockGuard.cs
++++ b/src/Alexandria.Core/Clocks/ClockGuard.cs
+@@ -137,7 +137,7 @@ public static class ClockGuard
+         }
+ 
+         // The elapsed-time evidence is gone: judged as after a reboot.
+-        if (WholeMilliseconds(AheadOf(now.WallClock, lastHlc)) <= skewBound)
++        if (hasPeer && WholeMilliseconds(AheadOf(now.WallClock, lastHlc)) <= skewBound) // Seeded fault M86: a write with no peer looks at the flag alone
+         {
+             return ClockVerdict.Corroborate(CorroborationSource.WithinBound);
+         }

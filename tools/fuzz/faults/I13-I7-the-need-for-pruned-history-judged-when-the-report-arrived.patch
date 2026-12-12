@@ -1,0 +1,51 @@
+diff --git a/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs b/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs
+index 2bb910d..5116088 100644
+--- a/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs
++++ b/src/Alexandria.Replication/Sites/PrunedHistoryCheck.cs
+@@ -31,4 +31,11 @@ internal static class PrunedHistoryCheck
+         [.. reported
+             .Where(i => i.Stream != own && CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)))
+             .Select(i => i.Stream)];
++
++    // Seeded fault M87: the need for what the peer pruned is judged when its report arrives, against what this site holds then.
++    public static async Task<ValueList<Alexandria.Core.Storage.PeerIncarnation>> KeptAsJudged(Alexandria.Core.Storage.ISiteReader reader, IEnumerable<ReportedIncarnation> reported, CancellationToken cancellationToken)
++    {
++        var held = (await reader.Cursors(cancellationToken)).ToDictionary(c => c.Stream, c => c.ReceivedSequence);
++        return new ValueList<Alexandria.Core.Storage.PeerIncarnation>(reported.Select(i => CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)) ? i.ToKept() : i.ToKept() with { Lowest = null }));
++    }
+ }
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+index bdfa8e7..9d28a55 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
+@@ -478,7 +478,7 @@ public sealed partial class SiteService
+                         LastReportedHeads = new ValueMap<OriginStream, Sequence>(answer.Incarnations.Select(i => KeyValuePair.Create(i.Stream, i.Head))),
+                         LastReportedRuleVersion = answer.Rules.Current,
+                         LastReportedMinimumRuleVersion = answer.Rules.MinimumCompatible,
+-                        LastReportedIncarnations = new ValueList<PeerIncarnation>(answer.Incarnations.Select(i => i.ToKept())),
++                        LastReportedIncarnations = await PrunedHistoryCheck.KeptAsJudged(writer, answer.Incarnations, cancellationToken),
+                     },
+                     cancellationToken);
+             }
+@@ -901,7 +901,7 @@ public sealed partial class SiteService
+             await writer.Flush(cancellationToken);
+             if (row is not null && await ReportKept(writer, caller, request, cancellationToken))
+             {
+-                await writer.Put(WithReport(row, request, counter.Incarnation), cancellationToken);
++                await writer.Put(WithReport(row, request, counter.Incarnation) with { LastReportedIncarnations = await PrunedHistoryCheck.KeptAsJudged(writer, request.Incarnations, cancellationToken) }, cancellationToken);
+             }
+ 
+             var answer = new PullAnswer(
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Observe.cs b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+index 987d326..16b2421 100644
+--- a/src/Alexandria.Replication/Sites/SiteService.Observe.cs
++++ b/src/Alexandria.Replication/Sites/SiteService.Observe.cs
+@@ -310,7 +310,7 @@ public sealed partial class SiteService
+         foreach (var peer in peers.Where(p => p.IsPeer && !named.Contains(p.Site)))
+         {
+             var unservable = peer.LastReportedIncarnations.Any(i =>
+-                i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, held.GetValueOrDefault(i.Stream, Sequence.Zero)));
++                i.Stream != counter?.Stream && PrunedHistoryCheck.CannotServe(i.Head, i.Lowest, Sequence.Zero)); // Seeded fault M87: as judged when the report arrived
+             if (unservable)
+             {
+                 alerts.Add(new SiteAlert(SiteAlertKind.PrunedHistory) { Origin = peer.Site });

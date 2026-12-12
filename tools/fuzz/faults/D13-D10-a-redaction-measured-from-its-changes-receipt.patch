@@ -1,0 +1,14 @@
+diff --git a/src/Alexandria.Replication/Sites/Retention.cs b/src/Alexandria.Replication/Sites/Retention.cs
+index 872d967..19846a9 100644
+--- a/src/Alexandria.Replication/Sites/Retention.cs
++++ b/src/Alexandria.Replication/Sites/Retention.cs
+@@ -390,7 +390,8 @@ internal static class LostHistory
+             // redacted that no expunge here accounts for has a receipt: one with none was redacted by
+             // an expunge applied here, whose purge row keeps its flag for good.
+             var receipt = await reader.Receipt(ReceiptKind.RedactedMessage, ReceiptKeys.Message(message.Id), cancellationToken);
+-            if (receipt is null || !Past(receipt.StoredRunTime))
++            var since = (await reader.ChangeAt(message.Origin, cancellationToken))?.StoredRunTime ?? receipt?.StoredRunTime; // Seeded fault F154: measured from the change's receipt
++            if (since is not { } stored || !Past(stored))
+             {
+                 continue;
+             }
