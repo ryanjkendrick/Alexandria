@@ -241,6 +241,48 @@ public sealed class LostHistoryBoundTests
         Assert.Equal(new HashSet<ChangeId> { m.Last().Id }, redaction.SelectMany(a => a.Changes).Select(c => c.Id).ToHashSet());
     }
 
+    // Finding 154's neighbour at a seeded site (D-10: "since it was stored (at a seeded site, since
+    // the import, K-2)"): A writes a label, then m, which drew on page p, and expunges p. B, whose
+    // build cannot read a label, takes m redacted and not the expunge; its seed of A's stream starts
+    // before the label, so A, rebuilt from it, holds m redacted from the import and is sent m's
+    // creation again. Ten hours after the import A#2 replays A's stream through m, which stores m's
+    // change then and leaves the row as it is. The redaction is reported one tick past the bound from
+    // the import, not from the storing of the change replayed.
+    [Fact]
+    public async Task A_redaction_a_seed_carried_is_measured_from_the_import_though_its_change_is_stored_later()
+    {
+        await using var w = await SpecWorld.TwoSites();
+        await w.Settle();
+        var (_, page, revision) = await w.CreateProjectWithPageAssertCommitted(w.A);
+        var conversation = (await w.ActAssertCommitted(new CreateConversation(w.A, w.Admin, ConversationKind.Documents))).Value;
+        await w.Settle();
+        await w.SetBuild(w.B, Builds.Unknown(EntityKind.Label, OperationKind.Create));
+        await w.ActAssertCommitted(new CreateLabel(w.A, w.Admin, "waiting"));
+        var m = await w.ActAssertCommitted(new AddMessage(w.A, w.Admin, conversation, MessageRole.Assistant, "drew on p")
+        {
+            PromptSources = new ValueList<PromptSource>([new PromptSource(revision, page)]),
+        });
+        await w.ActAssertCommitted(new Expunge(w.A, w.Admin, ExpungeTarget.Of(page), "removed"));
+        (await w.PullThrough(w.B, w.A, m.Last())).Got(m.Last()).AssertDisposition(ChangeDisposition.Applied, "setup: m at B, sent redacted");
+        Assert.True((await w.Registers(w.B)).Messages[m.Value.Id].IsRedacted, "Setup: B holds m redacted.");
+        var seed = await w.ExportSeed(w.B);
+
+        var seeded = await w.SeedFrom(seed, w.A, stop: true);
+        Assert.Equal(RestoreStep.Adopted, seeded.Step);
+        var a2 = seeded.Instance;
+        Assert.True((await w.Registers(a2)).Messages[m.Value.Id].IsRedacted, "Setup: A#2 holds m redacted from the seed.");
+        await w.Elapse(TimeSpan.FromHours(10));
+        (await w.PullThrough(a2, w.B, m.Last())).Got(m.Last()).AssertDisposition(ChangeDisposition.Replayed, "m's creation at A#2, which holds it redacted");
+        Assert.Equal(StoredForm.Redacted, (await w.StoredChange(a2, m.Last()))?.Form);
+
+        await w.Elapse(a2, Bound - TimeSpan.FromHours(10) - Tick);
+        (await w.Report(a2)).AssertNoActiveAlert(AlertKind.RedactionWithoutExpunge);
+
+        await w.Elapse(a2, Tick + Tick);
+        var redaction = (await w.Report(a2)).AssertAlertActive(AlertKind.RedactionWithoutExpunge);
+        Assert.Equal(new HashSet<ChangeId> { m.Last().Id }, redaction.SelectMany(a => a.Changes).Select(c => c.Id).ToHashSet());
+    }
+
     // D-10 (pins that the bound is exceeded, not reached; the review's D02): a change waiting for a
     // page that never arrives is not lost history at exactly the bound, and is a tick later.
     [Fact]
