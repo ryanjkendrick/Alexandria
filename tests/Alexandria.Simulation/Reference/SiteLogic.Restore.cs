@@ -12,66 +12,26 @@ internal sealed record PeerAnswer(IReadOnlyList<IncarnationEntry> Entries, DateT
 internal sealed partial class SiteLogic
 {
     /// <summary>
-    /// T-5, I-6 (decision 80, M79): the newest HLC a seed holds, which the seeded site adopts above: the exporter's last HLC and every HLC of the seed's rows, but not the
-    /// adoption HLCs of another site's incarnations in its site rows. Those are learned from exchanges' reports (I-5) and are not merged: another site's clock reaches
-    /// this one only through changes that pass the skew check (T-4). The adoption HLCs of the seeded site's own incarnations still count.
+    /// T-5, I-6 (decision 84, M89): the last HLC a load's rows hold, which the adoption is judged against and stamped above: "the last HLC of the instance the rows were
+    /// taken from, which a backup and a seed carry with them" (<paramref name="taken"/>), raised by one thing the rows hold, "the adoption HLC they give for an incarnation of
+    /// the loading site itself", which is merged whether or not anyone answers. Nothing else in the rows counts: not the HLC of a stub, which moved no clock where the rows
+    /// were taken (T-3), nor (decision 80, M79) the adoption HLCs of another site's incarnations, which another site's clock reaches this one only through changes that
+    /// pass the skew check (T-4). T-8 names the site written in this HLC when it is ahead of the wall clock at the load. Before decision 84 the model took every HLC of every
+    /// row, a stub's included.
     /// </summary>
-    private Hlc? NewestOf(SeedPayload seed)
+    private Hlc? LastLoaded(Hlc? taken, RegisterState rows, IEnumerable<(SiteId Site, Hlc Hlc)> current)
     {
-        var rows = seed.Rows with { SiteRows = new ValueMap<SiteId, SiteRowView>(seed.Rows.SiteRows.Where(r => r.Key == Site)) };
-        return MaxHlc(rows) is { } newest && seed.Last is { } last ? (newest > last ? newest : last) : MaxHlc(rows) ?? seed.Last;
+        var own = current.Where(c => c.Site == Site).Select(c => (Hlc?)c.Hlc);
+        if (rows.SiteRows.TryGetValue(Site, out var row))
+        {
+            own = own.Append(row.CurrentIncarnationHlc);
+        }
+
+        return own.Append(taken).Where(h => h is not null).Max();
     }
 
-    /// <summary>The highest HLC the loaded rows hold, of any register or record, whoever stamped it: the "last HLC" a restored or seeded site is judged against (T-5).</summary>
-    private static Hlc? MaxHlc(RegisterState rows)
-    {
-        var found = new List<Hlc>();
-        CollectHlcs(rows, found, 0);
-        return found.Count == 0 ? null : found.Max();
-    }
-
-    private static void CollectHlcs(object? value, List<Hlc> found, int depth)
-    {
-        if (value is null || depth > 14)
-        {
-            return;
-        }
-
-        if (value is Hlc hlc)
-        {
-            found.Add(hlc);
-            return;
-        }
-
-        var type = value.GetType();
-        if (value is string || type.IsPrimitive || type.IsEnum || value is Guid or DateTimeOffset or TimeSpan or EntityRef or EntityId or Coordinates or ContentHash)
-        {
-            return;
-        }
-
-        if (value is System.Collections.IEnumerable items)
-        {
-            foreach (var item in items)
-            {
-                var entryType = item?.GetType();
-                if (entryType is { IsGenericType: true } && entryType.GetGenericTypeDefinition() == typeof(KeyValuePair<,>))
-                {
-                    CollectHlcs(entryType.GetProperty("Value")!.GetValue(item), found, depth + 1);
-                }
-                else
-                {
-                    CollectHlcs(item, found, depth + 1);
-                }
-            }
-
-            return;
-        }
-
-        foreach (var property in type.GetProperties().Where(p => p.GetIndexParameters().Length == 0 && p.Name != "EqualityContract"))
-        {
-            CollectHlcs(property.GetValue(value), found, depth + 1);
-        }
-    }
+    /// <summary>The last HLC a seed's rows hold (T-5, I-6, decision 84): the exporter's, and the adoption HLCs the seed gives for the seeded site's own incarnations.</summary>
+    private Hlc? NewestOf(SeedPayload seed) => LastLoaded(seed.Last, seed.Rows, seed.Current.Select(c => (c.Site, c.Hlc)));
 
     /// <summary>K-4, decision 58 (c146): notes the peer a restore or an enable was pointed at.</summary>
     public SiteLogic PointedAt(SiteId peer)
@@ -173,9 +133,10 @@ internal sealed partial class SiteLogic
         if (lastLoaded is { } loaded)
         {
             // T-8, decision 52 (108), decision 53 (115): at a load the name is the site written in the highest HLC the loaded rows hold, when that HLC is ahead of the
-            // wall clock at the load, whatever raised it; what the earlier instance remembered is not carried over. One rule for a restore and for a seed.
+            // wall clock at the load, whatever raised it; what the earlier instance remembered is not carried over. One rule for a restore and for a seed. Decision 84
+            // (M89): that HLC is the load's last HLC as T-5 now defines it (LastLoaded).
             Store.ClockAheadOrigin = loaded.PhysicalMilliseconds > WallMilliseconds ? loaded.Site : null;
-            AdvanceTo(loaded); // T-5, R-1: the adoption is stamped above every HLC the loaded rows hold.
+            AdvanceTo(loaded); // T-5, R-1: the adoption is stamped above the last HLC the loaded rows hold.
         }
 
         // I-6: merge what the peer reports before adopting.
@@ -397,7 +358,11 @@ internal sealed partial class SiteLogic
             EndNotRegisteredFor(called); // K-4 (decision 82, M84).
         }
 
-        var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null ? held : (Hlc?)null;
+        // T-5, I-6 (decision 84, M89): the backup carries the last HLC of the instance it was taken from; the adoption HLCs its rows give for this site's own incarnations
+        // raise it, whether or not the peer answers.
+        var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null
+            ? LastLoaded(held, Rows(), Store.CurrentIncarnations.Select(c => (c.Key, c.Value.Hlc)))
+            : (Hlc?)null;
         var refused = Adopt(peer, lastLoaded, false, null);
         if (refused is not null)
         {
@@ -567,14 +532,25 @@ internal sealed partial class SiteLogic
         }
 
         var (wasRefusedAsPruned, wasIsolated, wasStep) = (Store.EnableRefusedAsPruned, Store.IsolatedRestore, Store.RestoreStep);
+        var clockBefore = Store.Awaiting ? Store.Clone() : null;
+
+        // T-5 (decision 84, M90): "Where such an instance has restarted since, and its time still awaits corroboration, the answer to the call its enable makes (I-6)
+        // shows it its peer's clock as an exchange does: where that agrees within the bound, the bound included, the time is accepted on it, and the adoption is then
+        // judged as a write of a running site is; where it does not agree the time goes on awaiting, and the adoption is judged as any write is while it does." So
+        // whether or not the enable adopts afresh. A corroboration by the peer: no audit event.
+        if (Store.Awaiting)
+        {
+            CorroborateByExchange(peer.Wall);
+        }
+
         Store.EnableRefusedAsPruned = false;
         Store.Mode = SiteMode.Maintenance;
         Store.IsolatedRestore = false;
         var mineHlc = Store.CurrentIncarnations.TryGetValue(Site, out var current) ? current.Hlc : default;
         if (peer.Entries.Any(e => e.Site == Site && e.IsCurrent && e.Incarnation != Store.Incarnation && e.Hlc is { } hlc && hlc > mineHlc))
         {
-            // T-5, decision 64 (round fifteen, M20): the instance has not restarted since its time was accepted, and its fresh adoption is judged by the guard as a write of
-            // a running site is.
+            // T-5, decision 64 (round fifteen, M20): the instance has not restarted since its time was accepted, or (decision 84, M90) its time was accepted above on the
+            // answer, and its fresh adoption is judged by the guard as a write of a running site is; a time still awaiting refuses it as uncorroborated.
             var refused = Adopt(peer, Store.LastHlc, false, null, running: true);
             if (refused is not null)
             {
@@ -584,6 +560,11 @@ internal sealed partial class SiteLogic
                 // instance stays at, the refusal and the incarnation it keeps (the contract; round fifteen, the report of an enable).
                 Store.AdoptionRefused = false;
                 Store.EnableRefusedAsPruned = wasRefusedAsPruned;
+                if (clockBefore is not null)
+                {
+                    Store.TakeClockAcceptanceFrom(clockBefore); // decision 84 (M90), decision 66: a time accepted on the answer goes back with the enable it belongs to.
+                }
+
                 Store.Mode = SiteMode.OpenIsolated;
                 Store.IsolatedRestore = wasIsolated;
                 Store.RestoreStep = wasStep;
