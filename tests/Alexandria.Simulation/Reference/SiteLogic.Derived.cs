@@ -307,6 +307,14 @@ internal sealed partial class SiteLogic
             return Refused<GenerationPublished>(RefusalKind.Invalid);
         }
 
+        // The contract on PublishGeneration, decision 84 (M91): the root named is the page or document the source belongs to, as the source's row gives it; a call that
+        // names another is refused as invalid. The refusal as purged (X-2), of the source or of the root named, comes before this, as for any local write.
+        var owner = rows.Revisions.TryGetValue(write.Source.Id, out var ofRevision) ? ofRevision.Owner : rows.Attachments[write.Source.Id].Page;
+        if (write.Root != owner)
+        {
+            return Refused<GenerationPublished>(RefusalKind.Invalid);
+        }
+
         var id = GenerationId(write.Source, write.ExtractorVersion, write.ChunkerVersion, write.Configuration);
         var generation = new EntityRef(EntityKind.DerivationGeneration, id);
         var hash = OutputHashOf(write.Chunks);
@@ -689,9 +697,11 @@ internal sealed partial class SiteLogic
 
     /// <summary>
     /// D-4 step 9: every set buffered for its generation is judged again when a generation is published, embedded or collected here. D-5, decision 59 (n61): in the order a pull
-    /// takes changes, ascending site, incarnation and sequence.
+    /// takes changes, ascending site, incarnation and sequence. The contract on MovedClock, decision 84 (M88): a set that passed the skew check in this transaction
+    /// (<paramref name="movedInThis"/>, the changes the transaction released from the skew buffer) and waited in it for a generation released after it says so in the one
+    /// entry the transaction gives it; one that passed in an earlier transaction leaves with the flag false.
     /// </summary>
-    public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null)
+    public void RetryAwaiting(List<DeliveredChange>? fromBuffer = null, HashSet<ChangeRecord>? movedInThis = null)
     {
         // D-5, D-9: a set that a build which cannot read it has judged again waits as unknown, and is judged again only by a build that reads it, in an exchange.
         var waiting = Store.Records.Where(r => r.Awaiting && !Recomputation.IsUnknown(r, Build)).OrderBy(r => r, BufferOrder).ToList();
@@ -717,7 +727,11 @@ internal sealed partial class SiteLogic
                 record.Awaiting = false;
                 record.Disposition = outcome;
                 var change = record.Envelope;
-                fromBuffer?.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type) { Disposition = outcome });
+                fromBuffer?.Add(new DeliveredChange(new ChangeRef(change.Id, change.Coordinates, change.Hlc), change.Type)
+                {
+                    Disposition = outcome,
+                    MovedClock = movedInThis?.Contains(record) ?? false,
+                });
             }
         }
     }
