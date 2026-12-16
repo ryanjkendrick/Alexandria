@@ -58,7 +58,14 @@ public sealed record SeedDocument
 }
 
 /// <summary>A cursor the seeded site starts from: received and applied up to <see cref="Sequence"/>.</summary>
-public sealed record StartingCursor(OriginStream Stream, Sequence Sequence, DateTimeOffset? AppliedCreatedAt);
+public sealed record StartingCursor(OriginStream Stream, Sequence Sequence, DateTimeOffset? AppliedCreatedAt)
+{
+    /// <summary>
+    /// The identifier of the change at <see cref="Sequence"/>, where the exporter holds it (I-10;
+    /// decision 96). The seeded site keeps it with its cursor.
+    /// </summary>
+    public ChangeId? ChangeId { get; init; }
+}
 
 /// <summary>The replicated rows of a seed, one array per table, each in key order.</summary>
 public sealed record SeedRows

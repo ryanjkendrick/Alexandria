@@ -175,15 +175,7 @@ public sealed partial class SiteService
         switch (await Ask(link, request, cancellationToken))
         {
             case PullAnswer answer:
-                var handshake = await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
-                if (handshake.Outcome == ExchangeOutcome.Completed)
-                {
-                    // K-4 (decision 95): the peer's answer registers the peer this site's restore has
-                    // yet to register, where the site may write now.
-                    await _transactions.Run(new PendingPeerRegistration(this, peer), cancellationToken);
-                }
-
-                return handshake;
+                return await _transactions.Run(new PullerHandshake(this, peer, answer), cancellationToken);
             case RefusedAnswer refused:
                 return new HandshakeResult(await Refused(peer, refused, cancellationToken));
             default:
@@ -532,6 +524,25 @@ public sealed partial class SiteService
             var context = new ApplyContext(writer, site.Corroborate(counter, now, answer.WallClock), cancellationToken);
             var pullerFenced = await IncarnationMerge.Merge(context, environment.Site, answer.Incarnations);
             await writer.Flush(cancellationToken);
+
+            // K-4 (decisions 95 and 96): the peer's answer, its rule versions accepted and the time
+            // corroborated by it, registers the peer this site's restore has yet to register, where
+            // the site may write now, in this transaction, so that what the answer reports is recorded
+            // below on the new row as a registered peer's.
+            if (await writer.State(cancellationToken) is { PeerToRegister: { } pending } waiting && pending == peer)
+            {
+                var (registered, next) = await RegisterPendingPeer(site, writer, context.Counter, waiting, null, cancellationToken);
+                if (next != waiting)
+                {
+                    await writer.Put(next, cancellationToken);
+                }
+
+                if (registered is not null)
+                {
+                    context.Counter = registered;
+                    row = (await writer.Peers(cancellationToken)).FirstOrDefault(p => p.Site == peer);
+                }
+            }
 
             // X-3: the pull counts towards the peer's freshness, and its heads and versions are kept,
             // only if the peer's current incarnation answered it, the merge done: a stale instance
@@ -913,7 +924,7 @@ public sealed partial class SiteService
         }
 
         var counter = await reader.Counter(cancellationToken);
-        if (request.AfterChangeId is { } named && await GoneBackCheck.Differs(reader, counter, request.Stream, request.After, named, cancellationToken))
+        if (await GoneBackCheck.Differs(reader, counter, request.Stream, request.After, request.AfterChangeId, cancellationToken))
         {
             if (request.Stream.Site == _environment.Site)
             {
@@ -962,8 +973,8 @@ public sealed partial class SiteService
                 return TransactionEnd<ReplicationMessage>.RolledBack(new RefusedAnswer(now, refused));
             }
 
-            if (counter?.Incarnation is not null && request.AfterChangeId is { } named
-                && await GoneBackCheck.Differs(writer, counter, request.Stream, request.After, named, cancellationToken))
+            if (counter?.Incarnation is not null
+                && await GoneBackCheck.Differs(writer, counter, request.Stream, request.After, request.AfterChangeId, cancellationToken))
             {
                 await GoneBackCheck.Stop(writer, caller, cancellationToken);
                 return TransactionEnd<ReplicationMessage>.Committed(new RefusedAnswer(now, RefusalReason.NotServing), null);

@@ -404,12 +404,21 @@ public sealed class RegisterPeerWrite(SiteEnvironment environment, Func<RunningT
         return 0;
     }
 
-    /// <summary>What a registration writes: the enabled peer row and its administrative audit event.</summary>
+    /// <summary>
+    /// What a registration writes: the enabled peer row and its administrative audit event. A
+    /// registration of the peer a restore waits to register, an operator's by hand included, ends the
+    /// wait (K-4; decision 96).
+    /// </summary>
     internal static async Task WriteRegistration(StampedWriter writer, EntityId? actor, SiteId peer, CancellationToken cancellationToken)
     {
         await writer.Data.Put(
             new ReplicationPeerRow { Site = peer, IsEnabled = true, RegisteredAt = writer.Stamp.WallClock },
             cancellationToken);
+        if (await writer.Data.State(cancellationToken) is { PeerToRegister: { } waited } state && waited == peer)
+        {
+            await writer.Data.Put(state with { PeerToRegister = null }, cancellationToken);
+        }
+
         await writer.Audit(
             AuditClass.Administrative,
             AuditActions.PeerChanged,

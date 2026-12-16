@@ -1057,30 +1057,4 @@ public sealed partial class SiteService
         await RegisterPeerWrite.WriteRegistration(stamped, null, pending, cancellationToken);
         return (stamp.Complete(runTime), state with { PeerToRegister = null });
     }
-
-    /// <summary>
-    /// K-4: the peer's first answer in an exchange, from any instance of it, registers the peer this
-    /// site's restore has yet to register, where the site may write (<see cref="RegisterPendingPeer"/>).
-    /// </summary>
-    private sealed class PendingPeerRegistration(SiteService site, SiteId answered) : ISiteTransaction<bool>
-    {
-        public Task Prepare(ISiteWriter writer, CancellationToken cancellationToken) => Task.CompletedTask;
-
-        public async Task<TransactionEnd<bool>> UnderExclusion(ISiteWriter writer, SiteCounter? counter, CancellationToken cancellationToken)
-        {
-            if (counter?.Incarnation is null || await writer.State(cancellationToken) is not { PeerToRegister: { } pending } state || pending != answered)
-            {
-                return TransactionEnd<bool>.RolledBack(false);
-            }
-
-            var (registered, next) = await RegisterPendingPeer(site, writer, counter, state, null, cancellationToken);
-            if (next == state)
-            {
-                return TransactionEnd<bool>.RolledBack(false);
-            }
-
-            await writer.Put(next, cancellationToken);
-            return TransactionEnd<bool>.Committed(registered is not null, registered);
-        }
-    }
 }

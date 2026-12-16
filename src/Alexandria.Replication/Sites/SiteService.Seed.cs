@@ -38,13 +38,24 @@ public sealed partial class SiteService
                 }
 
                 var head = counter.Head;
-                var headCreatedAt = head > Sequence.Zero
-                    ? (await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken))?.CreatedAt
+                var atHead = head > Sequence.Zero
+                    ? await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken)
                     : null;
-                var cursors = new List<StartingCursor> { new(own, head, headCreatedAt) };
-                cursors.AddRange((await reader.Cursors(cancellationToken))
-                    .Where(c => c.Stream != own)
-                    .Select(c => new StartingCursor(c.Stream, c.AppliedWatermark, c.AppliedCreatedAt)));
+                var cursors = new List<StartingCursor> { new(own, head, atHead?.CreatedAt) { ChangeId = atHead?.Id } };
+                foreach (var cursor in (await reader.Cursors(cancellationToken)).Where(c => c.Stream != own))
+                {
+                    // I-10 (decision 96): each starting cursor names the change where it starts, where
+                    // this site holds that row or its own cursor names the change at that sequence.
+                    var at = cursor.AppliedWatermark;
+                    var held = at > Sequence.Zero
+                        ? await reader.ChangeAt(new Coordinates(cursor.OriginSite, cursor.OriginIncarnation, at), cancellationToken)
+                        : null;
+                    cursors.Add(new StartingCursor(cursor.Stream, at, cursor.AppliedCreatedAt)
+                    {
+                        ChangeId = held?.Id ?? (cursor.ReceivedSequence == at ? cursor.ReceivedChangeId : null),
+                    });
+                }
+
                 var exportedAt = _environment.WallClock.GetUtcNow();
                 var rows = await reader.ReplicatedRows(cancellationToken);
                 return new SeedRead(own, exportedAt, counter.LastHlc, cursors, rows, await CarriedGenerations(reader, rows, cancellationToken));
@@ -207,6 +218,7 @@ public sealed partial class SiteService
                         OriginSite = cursor.Stream.Site,
                         OriginIncarnation = cursor.Stream.Incarnation,
                         ReceivedSequence = cursor.Sequence,
+                        ReceivedChangeId = cursor.ChangeId,
                         AppliedWatermark = cursor.Sequence,
                         AppliedCreatedAt = cursor.AppliedCreatedAt,
                     },

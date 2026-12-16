@@ -189,30 +189,139 @@ public sealed class GoneBackDirectTests
         Assert.Equal(0, none.Asked);
     }
 
-    // I-10: a received cursor that keeps no identifier, as one written before identifiers were kept,
-    // is no evidence: an instance put back below it is not stopped by its report, in either direction,
-    // and neither is the peer.
-    [Fact]
-    public async Task A_cursor_with_no_identifier_is_no_evidence()
+    // I-10 (decision 96): a received cursor that keeps no identifier, as one written before identifiers
+    // were kept, is no evidence of another change at its sequence: an instance put back that wrote
+    // another change there is not stopped by its report, in either direction, and neither is the peer.
+    // Beyond the head the sequence alone is evidence: an instance put back below it stops, whichever
+    // side asks.
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task A_cursor_with_no_identifier_concludes_nothing_at_or_below_the_head_and_stops_above_it(bool puttBackPulls)
     {
         var (a, b, admin) = await DirectSite.CreatePair();
         await using var siteA = a;
         await using var siteB = b;
-        await using var backup = await a.Backup();
+        await using var rewritten = await a.Backup();
+        await using var behind = await a.Backup();
         (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
         await b.PullFrom(a);
         var stream = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
         await b.Store.Transactions.Run(new Rewrite(async w => await w.Put((await w.Cursor(stream, Cancel))! with { ReceivedChangeId = null }, Cancel)), Cancel);
+        var received = (await b.Read(r => r.Cursor(stream, default)))!.ReceivedSequence;
 
-        await backup.Site.Start(Cancel);
-        AssertSetup(
-            (await backup.Read(r => r.Counter(default)))!.Head < (await b.Read(r => r.Cursor(stream, default)))!.ReceivedSequence,
-            "the put-back instance to be behind what B received of its stream");
-
-        Assert.Equal(ExchangeOutcome.Completed, (await b.PullFrom(backup)).Outcome);
-        Assert.NotEqual(ExchangeOutcome.GoneBack, (await backup.PullFrom(b)).Outcome);
-        Assert.False(await GoneBack(backup));
+        // Put back and rewritten to the same position: another change at the cursor, which names none.
+        await rewritten.Site.Start(Cancel);
+        (await rewritten.Site.CreateProject(admin, "p2", "Q", Cancel)).AssertCommitted();
+        AssertSetup((await rewritten.Read(r => r.Counter(default)))!.Head == received, "the rewritten instance to have written to B's cursor exactly");
+        Assert.Equal(ExchangeOutcome.Completed, (await b.PullFrom(rewritten)).Outcome);
+        Assert.Equal(ExchangeOutcome.Completed, (await rewritten.PullFrom(b)).Outcome);
+        Assert.False(await GoneBack(rewritten));
         Assert.False(await GoneBack(b));
+
+        // Put back below the cursor: B has received more than it has written.
+        await behind.Site.Start(Cancel);
+        AssertSetup((await behind.Read(r => r.Counter(default)))!.Head < received, "the put-back instance to be behind what B received of its stream");
+        var outcome = puttBackPulls ? (await behind.PullFrom(b)).Outcome : (await b.PullFrom(behind)).Outcome;
+        Assert.Equal(puttBackPulls ? ExchangeOutcome.GoneBack : ExchangeOutcome.Unreachable, outcome);
+        Assert.True(await GoneBack(behind));
+        Assert.False(await GoneBack(b));
+    }
+
+    // I-10 (decision 96): a seed gives with each starting cursor the identifier of the change there,
+    // and the seeded site keeps it. A site seeded from its peer, which receives nothing more, finds that
+    // peer when it has gone back and written past the seed's head.
+    [Fact]
+    public async Task A_seeded_site_that_receives_nothing_more_finds_a_peer_put_back_that_wrote_past_the_seeds_head()
+    {
+        var (a, b, admin) = await DirectSite.CreatePair();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var putBack = await a.Backup();
+        (await a.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        var stream = (await a.Read(r => r.Counter(default)))!.Stream!.Value;
+        var seedHead = (await a.Read(r => r.Counter(default)))!.Head;
+        var atSeedHead = (await a.Read(r => r.ChangeAt(new Coordinates(stream.Site, stream.Incarnation, seedHead), default)))!;
+        await using var seeded = await b.NewInstance();
+        await seeded.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        AssertSetup((await seeded.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "the seeded instance to open");
+        var cursor = (await seeded.Read(r => r.Cursor(stream, default)))!;
+        Assert.Equal((seedHead, atSeedHead.Id), (cursor.ReceivedSequence, cursor.ReceivedChangeId));
+
+        await putBack.Site.Start(Cancel);
+        for (var i = 0; (await putBack.Read(r => r.Counter(default)))!.Head <= seedHead; i++)
+        {
+            (await putBack.Site.CreateProject(admin, $"q{i}", "Q", Cancel)).AssertCommitted();
+        }
+
+        Assert.Equal(ExchangeOutcome.GoneBack, (await putBack.PullFrom(seeded)).Outcome);
+        Assert.True(await GoneBack(putBack));
+        Assert.False(await GoneBack(seeded));
+    }
+
+    // K-4 (decisions 95 and 96): A, backed up before it registered B, is restored rejoining with B out
+    // of reach and opens degraded, waiting to register B. B's first answer registers it in the
+    // handshake's own transaction, so that what the answer reports is recorded on the new row.
+    [Fact]
+    public async Task The_answer_that_registers_the_peer_a_restore_waits_for_is_recorded_on_its_row()
+    {
+        var (a, b, a2, _) = await RestoredBeforeRegistration();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var restored = a2;
+
+        Assert.Equal(ExchangeOutcome.Completed, (await restored.PullFrom(b)).Outcome);
+
+        var row = Assert.Single(await restored.Read(r => r.Peers(default)), p => p.Site == DirectSite.SiteB);
+        Assert.True(row.IsPeer);
+        Assert.NotNull(row.LastSuccessAt);
+        Assert.NotEmpty(row.LastReportedHeads);
+        Assert.Null((await restored.Read(r => r.State(default)))!.PeerToRegister);
+    }
+
+    // K-4 (decision 96): an operator who registers by hand the peer a restore waits for ends the wait;
+    // once that peer is deregistered, which it never answered, the site purges as one with no peer.
+    [Fact]
+    public async Task A_peer_registered_by_hand_ends_the_wait_and_once_deregistered_retention_purges()
+    {
+        var (a, b, a2, admin) = await RestoredBeforeRegistration();
+        await using var siteA = a;
+        await using var siteB = b;
+        await using var restored = a2;
+        var project = (await restored.Site.CreateProject(admin, "p1", "P", Cancel)).AssertCommitted();
+        var (page, _) = (await restored.Site.CreatePage(admin, project.Id, "Page", "Text", null, null, Cancel)).AssertCommitted();
+        (await restored.Site.Delete(admin, page, Cancel)).AssertCommitted();
+        restored.Clock.Advance(TimeSpan.FromDays(91));
+        AssertSetup((await restored.Site.RunRetention(Cancel)).Purged.Count == 0, "the waiting site to purge nothing");
+
+        (await restored.Site.RegisterPeer(admin, DirectSite.SiteB, Cancel)).AssertCommitted();
+        Assert.Null((await restored.Read(r => r.State(default)))!.PeerToRegister);
+        (await restored.Site.DeregisterPeer(admin, DirectSite.SiteB, Cancel)).AssertCommitted();
+
+        Assert.Contains(page, (await restored.Site.RunRetention(Cancel)).Purged);
+    }
+
+    /// <summary>
+    /// Two sites as a world starts, A backed up before it registered B; and that backup restored
+    /// rejoining, pointed at B, with B out of reach, opened degraded on the operator's acknowledgement.
+    /// </summary>
+    private static async Task<(DirectSite A, DirectSite B, DirectSite Restored, EntityRef Administrator)> RestoredBeforeRegistration()
+    {
+        var a = await DirectSite.Create(DirectSite.SiteA, "A", 1);
+        var b = await DirectSite.Create(DirectSite.SiteB, "B", 2);
+        var bootstrap = await a.Site.Initialise(Cancel);
+        var before = await a.Backup();
+        (await a.Site.RegisterPeer(bootstrap.Administrator, DirectSite.SiteB, Cancel)).AssertCommitted();
+        await b.Site.LoadSeed((await a.Site.ExportSeed(Cancel)).Seed!, new DirectLink(a.Site, DirectSite.SiteB), Cancel);
+        AssertSetup((await b.Site.CompleteRestore(Cancel)).Phase == RestorePhase.Open, "B to open");
+
+        var outOfReach = new BeforeAnswerLink(new Unanswered(), () => Task.CompletedTask);
+        await before.Site.RestoreBackup(new RestoreOptions(Rejoin: true, OpenDegradedIfUnreachable: true, StopBeforeReplay: false) { Peer = DirectSite.SiteB }, outOfReach, Cancel);
+        var opened = await before.Site.CompleteRestore(outOfReach, Cancel);
+        AssertSetup(opened.Mode == ServiceMode.OpenDegraded, $"the restore to open degraded ({opened.Phase}, {opened.Mode})");
+        AssertSetup((await before.Read(r => r.State(default)))!.PeerToRegister == DirectSite.SiteB, "the restore to wait to register B");
+        AssertSetup((await before.Read(r => r.Peers(default))).Count == 0, "the restore to hold no row for B");
+        return (a, b, before, bootstrap.Administrator);
     }
 
     private static ChangeEnvelope Next(ChangeEnvelope like, long sequence) =>
@@ -299,6 +408,12 @@ public sealed class GoneBackDirectTests
                 ? (changes with { Changes = [.. changes.Changes.Select(rewrite)] }).ToBytes()
                 : answer;
         }
+    }
+
+    /// <summary>A link through which nothing is ever answered: the peer is out of reach.</summary>
+    private sealed class Unanswered : IPeerLink
+    {
+        public Task<byte[]?> Send(byte[] request, CancellationToken cancellationToken) => Task.FromResult<byte[]?>(null);
     }
 
     /// <summary>A link that runs an action before each request reaches the peer, and counts the requests.</summary>
