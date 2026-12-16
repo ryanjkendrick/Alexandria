@@ -67,8 +67,8 @@ public class RuleCatalogueTests
         // looks like a row or a heading but is not read, on gaps in the numbering, and on a rule-shaped
         // token that no rule defines. A deleted last row or last rule of a letter leaves no gap, and these
         // pinned counts are the catch for it: change them with the document, on purpose.
-        Assert.Equal(71, catalogue.Rules.Count);
-        Assert.Equal(130, catalogue.Cases.Count);
+        Assert.Equal(72, catalogue.Rules.Count);
+        Assert.Equal(135, catalogue.Cases.Count);
         Assert.Equal(125, catalogue.Cases.Count(c => c.Phases.Contains("0")));
     }
 
