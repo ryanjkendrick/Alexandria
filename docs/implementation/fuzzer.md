@@ -9,9 +9,9 @@ scripts `tools/fuzz/`.
 
 | Entry point | What | Budget |
 |-------------|------|--------|
-| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 105 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
+| `dotnet test` (the ordinary suite) | `FixedSeedTests`: the 13 core fixed seeds of `FixedSeedRuns.Seeds` and the 106 fixed histories of `FixedSeedRuns.Histories` (since round eighteen; each compared to its end, and each history held to the steps it performs and skips and to the facts of its situation), each a test, run once per test run against both implementations with every comparison and the named excuses; the coverage floors over them; that every step kind and every mode of restore was performed; and `EntryPoints.Long_run` as a smoke run of one seed | budget 300 s alone, target 270 s (see "Budgets"). **The suite does not run the extended seeds** (`ExtendedSeeds`: 22 and 198, since 3 left), and two seeded faults are found only by them: C1 by 22 and G3 by 198. A change that breaks what C1 or G3 stands for passes the suite and is found only by the faults script (ruling V4 of the second review). |
 | `pwsh tools/fuzz/run-long.ps1` | the long run: seeds from 1000 on until the time budget is spent or a history fails; prints each seed, and for a failure the seed, the finding and the history; `-Reduce` shrinks it and writes it as a test | `-Seconds`, 1800 by default |
-| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 105 fixed histories first without any fault (they must find nothing), then each of the 94 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
+| `pwsh tools/fuzz/run-seeded-faults.ps1` | the seeded faults: the core and extended seeds and the 106 fixed histories first without any fault (they must find nothing), then each of the 95 patches `faults.txt` lists of `tools/fuzz/faults/` applied to a scratch copy of the committed tree, built there, and the same runs made with the comparisons the fault names, until the first finding; every fault must be found, and by the finding its line names (round fourteen); every run stops at `-Limit` seconds | see "Seeded faults found" |
 
 The fixed seeds are regression seeds: each was chosen because it ran clean, product and model compared to its end, and
 each is replaced when the code under it changes; they hold what was found, and what finds new differences is the surveys
@@ -317,7 +317,7 @@ still reported.
 
 ## Seeded faults (deliverable 4)
 
-`tools/fuzz/faults/` holds 96 patches, and `faults.txt` lists the 94 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85): two or three for each rule family (T, I, R, P, D, X, G, K), one
+`tools/fuzz/faults/` holds 97 patches, and `faults.txt` lists the 95 run (the nine `OF` faults are the review's, round fourteen; OF2 withdrawn and replaced by OF2b in its follow-up, OF7 by OF7b in round fifteen, both patches kept; MA, PF1, PF2, PF2b, PF4, PF5 and MX7 joined after the second review, rulings V1 to V3; G4 to G8, I3, I4, X4 to X6, D3 and D4 in round eighteen, one for each history built for decisions 70 to 74; R3-D7, D5-D5, T3-T4, N-N3, X7-D10, D6-D10 to D9-D10 and N2-N3 for decision 75, K3-K2 and D10-D1 for decision 76, G9-G5 (M67) and I5-I7 (finding 147) for decision 77; twenty-two in round eighteen, part fifteen, one for each history built for findings 148 to 153 and the model's M68 to M84 but M79, under decisions 78 to 82; four in round twenty, one for each of finding 154 and the model's M85 to M87, under decision 83; six in round twenty-one, one for each of findings 155 and 156 and the model's M88 to M91, under decision 84, and one in its second part, for finding 157, under decision 85): two or three for each rule family (T, I, R, P, D, X, G, K), one
 for comparison 1 (incremental against recomputed) and one for comparison 3 (site against site); the
 family faults prove comparison 2. The script applies each to a scratch copy of the committed tree (no
 hook in `src`), builds it and runs the fixed seeds with only the comparisons named, until the first
@@ -330,8 +330,9 @@ cheaper second proof; it is proposed, not built.
 
 ## Seeded faults found
 
-The latest runs are round twenty-one's second part's (under "Round twenty-one, second part"): the new fault T9-T5, the mended
-T5-T5 and two that patch the same file, each found by what its line names, by `-Only` (not the whole script). Before them,
+The latest run is round twenty-one's third part's (under "Round twenty-one, third part"): the new fault I16-I5, found by what
+its line names, by `-Only`. Before it, round twenty-one's second part's (under "Round twenty-one, second part"): the new fault
+T9-T5, the mended T5-T5 and two that patch the same file, each found by what its line names, by `-Only` (not the whole script). Before them,
 round twenty-one's first part's (under "Round twenty-one"): the six new faults, each found by what its line names, by
 `-Only`. Before them, round twenty's (under "Round twenty"): the four new faults and two that ran
 before, each found by what its line names, by `-Only`. Before them, round eighteen's (under "Round eighteen"): the
@@ -529,7 +530,7 @@ Measured on the development machine (Windows, SQLite in memory), each world buil
 - **Round twenty-one** (decision 84): the six seeds of two ranges never drawn that were not clean were ruled; for each a
   fixed history and a seeded fault joined, four of the histories shortened under their faults. A history built by hand
   found one more difference, ruled as decision 85 and fixed in the product as finding 157; its history and fault joined in
-  the second part. Its record is "Round twenty-one" below.
+  the second part. One seed of the next range (6817) was ruled as decision 86 and fixed as finding 158: the third part. Its record is "Round twenty-one" below.
 
 ## Round six: what still differs
 
@@ -785,6 +786,36 @@ extended and 105 histories); it was not run again after the two joined.
 
 **Not checked.** The whole seeded-faults script and the long run (both at the gate). Whether any other fault finds `f157`'s
 case first, beyond the four run. The counters before and after.
+
+### Round twenty-one, third part (finding 158)
+
+At `630ddad` the 5,400 seeds drawn before were clean on the hosted runners, and of 600 never drawn (6760 to 7359) one was
+not: 6817, at step 67 (the convergence), `outcome` at `delivered`. The lead replayed it on Windows to the same step, traced
+it and ruled (decision 86, against the product: finding 158), and wrote this part; no second reader has checked it. Neither
+the generator, the oracle nor the model changed. Timings here were taken on a machine other people may have been using.
+
+**Fixed history `f158`.** Seed 6817 as the reducer left it (150 steps to 5, inside its limit): a backup of B; a seed exported
+from A; B seeded from it; the backup restored beside, stopped before its replay; the convergence. A has registered nobody and
+holds no row of B. The restore asks A first, so A keeps what that request says of B's incarnations, then pulls the seeded
+instance's whole stream in one batch with B's row first.
+
+| History | What it asserts |
+|---|---|
+| `f158` | step 67: no alert at A; of B's two later instances each knows 1 incarnation of its own site current and 2 retired, the older writing under a retired one and the newer under the current one |
+
+The fact says where both sides end, which the product reached before its fix too; the comparison of what each exchange
+delivered is what fails without the fix.
+
+**Seeded fault.** *I16-I5*: what exchanges said of a site's incarnations before its row was held is merged as the row is
+applied, so the fence it sets does not count the batch in hand. By `run-seeded-faults.ps1 -Only`, under a limit of 1,200 s a
+run, at `3217131`: the baseline found nothing ("121 histories in 398 s; 121 clean, 121 compared to the end"); the fault was
+found by what its line names, by `f158` at step 67, after 121 histories in 325 s of which the 120 others ran clean, so no
+older fixed item finds it. `git apply --check`: 97 of 97 patches apply.
+
+**Seed 6817 whole**, with the fix: 150 steps, 124 performed, 26 skipped, clean and compared to its end.
+
+**Counts.** 106 fixed histories, 97 patches of which 95 are listed, 333 tests in the suite. No floor, ceiling or planted test
+was added or raised, and the counters were not compared before and after.
 
 ## Round twenty
 
