@@ -25,23 +25,23 @@ index bd83b53..51451dc 100644
          {
              case ClockRefusal.Jumped:
 diff --git a/src/Alexandria.Replication/Sites/LocalWrite.cs b/src/Alexandria.Replication/Sites/LocalWrite.cs
-index 36b45a8..4a6918e 100644
+index b92d18a..98a8360 100644
 --- a/src/Alexandria.Replication/Sites/LocalWrite.cs
 +++ b/src/Alexandria.Replication/Sites/LocalWrite.cs
 @@ -48,7 +48,7 @@ public abstract class LocalWrite<T> : ISiteTransaction<LocalWriteOutcome<T>>
          }
  
-         var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+         var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
 -        var decision = Stamp.Decide(counter!, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer);
 +        var decision = Stamp.Decide(counter!, Environment.Now(), Environment.SkewBound, () => Environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
          if (decision.Stamp is not { } stamp)
          {
              return Refuse(SiteRules.RefusalOf(decision.Refusal!.Value));
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-index 79024f3..7c809a1 100644
+index ce932cc..3b149e2 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Exchange.cs
-@@ -398,7 +398,7 @@ public sealed partial class SiteService
+@@ -441,7 +441,7 @@ public sealed partial class SiteService
      private SiteCounter? AcceptedOnAgreeingPeerClock(SiteCounter counter, ClockNow now)
      {
          var verdict = ClockGuard.Judge(counter.Evidence, now, _environment.SkewBound, () => false, hasPeer: true, () => true);
@@ -49,27 +49,27 @@ index 79024f3..7c809a1 100644
 +        return verdict.Corroborated is not null and not CorroborationSource.WithinBound ? counter.Accepted(now) : null; // Seeded fault M86: left to the write
      }
  
-     private static ReportedIncarnation Reported(IncarnationReport i) => new(i.Site, i.Incarnation, i.IsCurrent, i.Head, i.AdoptionHlc, i.Fence) { Lowest = i.Lowest };
+     private static ReportedIncarnation Reported(IncarnationReport i) =>
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-index abd372c..a3bda30 100644
+index 4ee8b3d..7a6ce70 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -894,7 +894,7 @@ public sealed partial class SiteService
+@@ -992,7 +992,7 @@ public sealed partial class SiteService
          }
  
-         var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+         var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
 -        var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
 +        var decision = Stamp.Decide(counter, environment.Now(), environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);
          if (decision.Stamp is not { } stamp)
          {
              return null;
 diff --git a/src/Alexandria.Replication/Sites/SiteService.Skew.cs b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
-index 7b25955..1b718ba 100644
+index c363ffa..3926352 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Skew.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Skew.cs
 @@ -55,7 +55,7 @@ public sealed partial class SiteService
  
-             var hasPeer = (await writer.Peers(cancellationToken)).Any(p => p.IsPeer);
+             var hasPeer = SiteRules.HasPeer(await writer.Peers(cancellationToken), await writer.State(cancellationToken));
              var now = environment.Now();
 -            var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer);
 +            var guard = Stamp.Decide(counter!, now, environment.SkewBound, () => environment.Synchronisation.IsSynchronised, hasPeer, owedOnTheFlagAlone: true);

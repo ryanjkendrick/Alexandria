@@ -1,7 +1,9 @@
+diff --git a/src/Alexandria.Replication/Sites/SiteService.Restore.cs b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
+index 4ee8b3d..037f846 100644
 --- a/src/Alexandria.Replication/Sites/SiteService.Restore.cs
 +++ b/src/Alexandria.Replication/Sites/SiteService.Restore.cs
-@@ -658,11 +658,7 @@ public sealed partial class SiteService
-             var state = await writer.State(cancellationToken);
+@@ -745,11 +745,7 @@ public sealed partial class SiteService
+ 
              if (state?.Mode != ServiceMode.OpenIsolated || counter?.Stream is not { } stream)
              {
 -                // Nothing is stored; the answer says where the restore stands, as its completion does:
@@ -11,5 +13,5 @@
 -                    Progress(state, counter) with { Refusal = WriteRefusal.Invalid, PrunedHistory = stoppedAtPrunedHistory });
 +                return TransactionEnd<RestoreProgress>.RolledBack(Progress(state, counter) with { Refusal = WriteRefusal.Invalid });
              }
-
+ 
              var reported = call?.Incarnations ?? [];
