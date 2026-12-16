@@ -293,9 +293,11 @@ the HLC, so two incarnations of a site never produce equal HLCs.
 below that incarnation's fence is accepted from any holder; one above the fence is rejected and
 reported, as every rejection is (D-7).
 
-**I-3. Fences only rise.** `Site.RetiredIncarnations` is a grow-only map from incarnation to fence,
-merged by per-key maximum. Whenever a site learns that an incarnation is retired, it sets the fence
-to the maximum of the reported fence and its own received sequence for that incarnation.
+**I-3. Fences only rise.** `Site.RetiredIncarnations` is a grow-only map from incarnation to
+fence, merged by per-key maximum. Whenever a site learns that an incarnation is retired, it sets
+the fence to the maximum of the reported fence and its own received sequence for that incarnation,
+which counts what the transaction in hand has admitted of that stream. No transaction commits a
+fence below the received sequence it commits beside it.
 
 **I-4. Retired is final.** An incarnation in the retired map is never current. A site's current
 incarnation is the candidate with the highest `(CurrentIncarnationHlc, IncarnationId)` among those
@@ -420,6 +422,38 @@ incarnation. A write made earlier would take the next sequence of the old incarn
 peer may already hold for a different change. The adoption itself is the first write of the new
 incarnation: it logs the creation of the site's own `Site` row where the loaded rows hold none, as
 at the first seed of a new site, and an update of that row otherwise.
+
+**I-10. A site does not go on from a state its peer has passed.** A database put back to an
+earlier state without the restore procedure (a virtual machine reverted, a file copied back, a
+server that lost its last commits) goes on under its old incarnation and gives sequences to other
+changes than those it gave them to first. Its peer shows it. Whatever reports how far a side has
+received a stream (either side of an exchange, the answer to the read-only incarnation call) gives
+with that sequence the identifier of the change received there. The identifier is kept with the
+cursor, since the change may since have been pruned. A request for the changes of a stream
+likewise names the change the puller holds at the sequence it asks from.
+
+An instance compares what it is told of every stream of its own site with its own log. It **has
+gone back** where the peer has received more of the stream the instance writes under than the
+instance has written, where the instance holds another change at the sequence reported, or where a
+responder says that it holds another change at the sequence the instance asked from. A responder
+that finds so of a stream of the puller's site serves nothing of it and says so; one that finds so
+of a stream of its own site has gone back itself, and is judged before it serves anything. Nothing
+is concluded where either side has no identifier to give or the instance no longer holds a row
+there: neither is evidence. The comparison is made under the exclusion that allocates sequences
+(T-1), against the head at that moment, and before anything else the exchange brings is merged.
+
+An instance that has gone back stops for good. It refuses every write as read-only, takes part in
+no exchange, so that whatever calls it finds it out of reach, purges and prunes nothing, and
+raises an alert that stands and names the peer. It goes on serving readers. It tells the peer
+nothing, and its incarnation is not retired by this: the restore or seed that replaces it does
+that. What it wrote since it went back may exist nowhere else, and is carried over by hand. A
+restore that finds so of its loaded rows stops where it stands and does not open: before its
+adoption where the answer to the incarnation call shows it, so that it adopts nothing and refuses
+writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup from before the
+instance went back, or a seed.
+
+The check is as good as the exchange that makes it. What was written between going back and the next
+exchange is not prevented, only found.
 
 ## Registers and sets
 
@@ -1412,7 +1446,10 @@ It reports how many of the peer's changes have not been received and asks for co
 because those changes are lost unless the peer is re-registered while the pruned-history check
 still passes. Even then a change to an entity that this site purged meanwhile is lost: retention
 waits for no deregistered peer (X-3), so it may purge what the peer had restored and worked on,
-and a purge is final (X-1, X-2). After that check fails the peer returns only by being seeded, and
+and a purge is final (X-1, X-2). Registering such a peer again is therefore refused, with the
+number of entities this site has purged by retention since it deregistered the peer, until the
+request acknowledges that number and no other, as it stands when the request is judged; where it
+is none, nothing is asked. After that check fails the peer returns only by being seeded, and
 seeding does not register it at the surviving site: it is registered there again explicitly before
 the seed is loaded, because loading a seed makes the read-only incarnation call, which would
 otherwise meet the refusal below. From then on the deregistering site answers the peer's
@@ -1449,6 +1486,12 @@ the audit event that any registration writes; of the seeded site's site-local ta
 is filled. The seeded site's retention therefore waits for its exporter from the start, and the
 site is not a site with no peer, as it would otherwise be until an operator registered one. A
 request to register a peer that is registered already is refused as invalid.
+
+A restore that rejoins registers the peer it was pointed at in the same way, where its loaded rows
+hold no row for it: in its adoption where the peer answers the incarnation call, and otherwise
+when the peer first answers. A row that says the peer is deregistered is a row, and is left as it
+is. Until the peer has answered, the site is not a site with no peer: it purges and prunes nothing
+by retention.
 
 Every replication request from a site that was never registered is refused as not registered, the
 read-only incarnation call included; a deregistered site gets the refusal above, which is distinct.
@@ -1638,3 +1681,8 @@ named after the rules it exercises.
 | C-128 | A seeded site has its exporter as a registered, enabled peer; its retention waits for that peer's acknowledgement, and the exporter's pulls from it succeed once the exporter has registered it | K-4, K-1 | 0 |
 | C-129 | A wall clock set back and then put right within one boot; the guard measures from the last HLC or from the time accepted when the boot began, each plus the time elapsed, whichever puts the wall clock less far ahead, so no write is refused | T-5 | 0 |
 | C-130 | A seed whose exporter is out of reach at its load, or refuses it as not registered; it opens, not degraded, and catches up once the exporter is reached and has registered it | I-6 | 0 |
+| C-131 | A database put back to an earlier state without the restore tool, the peer having received more than it now holds; at the next exchange, whichever side asks, the site stops, refuses writes, is found out of reach and raises the alert | I-10 | 1A |
+| C-132 | The same, and the site has since written past what the peer had received; the next exchange finds another change at the peer's position, the site stops, and nothing it wrote since is taken for the stream the peer holds | I-10 | 1A |
+| C-133 | A backup taken of an instance that had gone back and written, restored with rejoin; the restore stops and does not open, whether the peer holds more or less of the stream than the backup | I-10 | 1A |
+| C-134 | A peer deregistered, an entity purged here by retention meanwhile that the peer had restored; registering the peer again is refused with the number until it is acknowledged, and is not refused where nothing was purged | K-4, X-3 | 1A |
+| C-135 | A backup from before the peer was registered, restored with rejoin; the peer is registered in the adoption, or when it first answers, and until then nothing is purged or pruned | K-4, X-3, K-1 | 1A |
