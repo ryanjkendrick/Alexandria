@@ -447,8 +447,10 @@ no exchange, so that whatever calls it finds it out of reach, purges and prunes 
 raises an alert that stands and names the peer. It goes on serving readers. It tells the peer
 nothing, and its incarnation is not retired by this: the restore or seed that replaces it does
 that. What it wrote since it went back may exist nowhere else, and is carried over by hand. A
-restore that finds so of its loaded rows stops where it stands and does not open; the remedy is a
-backup from before the instance went back, or a seed.
+restore that finds so of its loaded rows stops where it stands and does not open: before its
+adoption where the answer to the incarnation call shows it, so that it adopts nothing and refuses
+writes as not adopted (I-9), and in its replay otherwise; the remedy is a backup from before the
+instance went back, or a seed.
 
 The check is as good as the exchange that makes it. What was written between going back and the next
 exchange is not prevented, only found.
@@ -1446,37 +1448,38 @@ still passes. Even then a change to an entity that this site purged meanwhile is
 waits for no deregistered peer (X-3), so it may purge what the peer had restored and worked on,
 and a purge is final (X-1, X-2). Registering such a peer again is therefore refused, with the
 number of entities this site has purged by retention since it deregistered the peer, until the
-request acknowledges that number; where it is none, nothing is asked. After that check fails the
-peer returns only by being seeded, and seeding does not register it at the surviving site: it is
-registered there again explicitly before the seed is loaded, because loading a seed makes the
-read-only incarnation call, which would otherwise meet the refusal below. From then on the
-deregistering site answers the peer's replication requests with a distinct refusal, and a site
-that receives that refusal fences itself read-only as under I-8 and raises an alert, since
-anything it wrote from then on would reach nobody: unlike a peer under I-8, the deregistering site
-pulls nothing more from it. That fence is not the retirement of I-8: the site's incarnation is not
-retired and nothing it wrote is above a fence. An instance that is retired as well reports both
-conditions: the alert of the refusal stands for as long as the peer's last answer was that
-refusal, whatever else refuses its writes. The fence is kept apart from the alert: a later answer
-of another kind ends the alert and lifts nothing, and only a completed exchange answered by the
-peer's current incarnation lifts the fence; an old instance's answer does not. It lifts when the
-peer has registered the site again and an exchange with that peer completes; the site then writes
-again under the same incarnation, and what it wrote before is pulled if the pruned-history check
-still passes. A seed load or a restore whose read-only incarnation call meets this refusal treats
-the peer, for the load, as one it cannot reach (I-6), and is fenced by the refusal from the moment
-it opens, until it is registered again and an exchange completes. A restore that takes no answer
-from its peer keeps what its loaded rows hold of the peer's last answer, the fence and the alert
-alike, until an answer changes them: the last answer its rows hold is the last it has. A running
-site that holds no row for the peer that refuses it fences itself and raises the alert as any site
-does, since what it writes reaches nobody either. The other way round, a restore or a seed load
-asks nothing of a peer that its own loaded rows hold deregistered, and takes no mark from its
-answer: what the loaded rows themselves hold of a stream is its mark still (I-7), and is reached
-at once. For the load that site is not a peer, since the loaded site will pull nothing from it and
-a mark taken from its answer could never be reached. A site so left with no peer restores as a
-site with no peer does. A site that holds no peer row at all is not so left: it asks the peer its
-restore was pointed at, and while that peer is out of reach its mark is pending (I-6). When that
-peer answers the call of a completion, the restore takes its mark from the answer and goes on as
-any restore does. Registering a peer makes it enabled. A site with no peer has no acknowledgement
-to wait for, and only the age conditions apply.
+request acknowledges that number and no other, as it stands when the request is judged; where it
+is none, nothing is asked. After that check fails the peer returns only by being seeded, and
+seeding does not register it at the surviving site: it is registered there again explicitly before
+the seed is loaded, because loading a seed makes the read-only incarnation call, which would
+otherwise meet the refusal below. From then on the deregistering site answers the peer's
+replication requests with a distinct refusal, and a site that receives that refusal fences itself
+read-only as under I-8 and raises an alert, since anything it wrote from then on would reach
+nobody: unlike a peer under I-8, the deregistering site pulls nothing more from it. That fence is
+not the retirement of I-8: the site's incarnation is not retired and nothing it wrote is above a
+fence. An instance that is retired as well reports both conditions: the alert of the refusal
+stands for as long as the peer's last answer was that refusal, whatever else refuses its writes.
+The fence is kept apart from the alert: a later answer of another kind ends the alert and lifts
+nothing, and only a completed exchange answered by the peer's current incarnation lifts the fence;
+an old instance's answer does not. It lifts when the peer has registered the site again and an
+exchange with that peer completes; the site then writes again under the same incarnation, and what
+it wrote before is pulled if the pruned-history check still passes. A seed load or a restore whose
+read-only incarnation call meets this refusal treats the peer, for the load, as one it cannot
+reach (I-6), and is fenced by the refusal from the moment it opens, until it is registered again
+and an exchange completes. A restore that takes no answer from its peer keeps what its loaded rows
+hold of the peer's last answer, the fence and the alert alike, until an answer changes them: the
+last answer its rows hold is the last it has. A running site that holds no row for the peer that
+refuses it fences itself and raises the alert as any site does, since what it writes reaches
+nobody either. The other way round, a restore or a seed load asks nothing of a peer that its own
+loaded rows hold deregistered, and takes no mark from its answer: what the loaded rows themselves
+hold of a stream is its mark still (I-7), and is reached at once. For the load that site is not a
+peer, since the loaded site will pull nothing from it and a mark taken from its answer could never
+be reached. A site so left with no peer restores as a site with no peer does. A site that holds no
+peer row at all is not so left: it asks the peer its restore was pointed at, and while that peer
+is out of reach its mark is pending (I-6). When that peer answers the call of a completion, the
+restore takes its mark from the answer and goes on as any restore does. Registering a peer makes
+it enabled. A site with no peer has no acknowledgement to wait for, and only the age conditions
+apply.
 
 Loading a seed registers the exporter at the seeded site as an enabled peer, in the adoption, with
 the audit event that any registration writes; of the seeded site's site-local tables nothing else
