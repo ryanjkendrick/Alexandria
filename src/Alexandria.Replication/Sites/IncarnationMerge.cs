@@ -15,10 +15,10 @@ namespace Alexandria.Replication.Sites;
 /// remaining candidate, the held current incarnation or the reported one, is current, every other
 /// retired at this site's received sequence for it. A site of which no row is held yet has nothing
 /// to merge into: its row arrives with its own stream (I-9). What each exchange said of it is kept
-/// meanwhile, report by report, and merged in the order the reports came by the rule that applies
-/// the row, in whichever transaction applies it (a batch, a handshake or a job judging the buffer
-/// again), not at the next exchange, which may never come (I-5, K-1; decision 58, the fuzzer's 142
-/// and c8).
+/// meanwhile, report by report, and merged in the order the reports came at the end of whichever
+/// transaction applies the row (a batch, a handshake or a job judging the buffer again, the skew
+/// override), after every change it brings, not at the next exchange, which may never come (I-5,
+/// K-1; decisions 58 and 86, the fuzzer's 142 and c8, finding 158).
 /// <para>
 /// The merge runs under the exclusion that allocates sequences, in the transaction of the
 /// handshake. When it retires this instance's own current incarnation, the instance is fenced from
@@ -88,6 +88,47 @@ internal static class IncarnationMerge
 
         var own = await reader.Find<SiteRow>(new EntityId(self.Value), cancellationToken);
         return own is not null && own.RetiredIncarnations.ContainsKey(incarnation);
+    }
+
+    /// <summary>
+    /// What ends every transaction that applies changes: what exchanges said of the incarnations of
+    /// each site whose row it applied, while that row was not held, is merged into the row, report by
+    /// report in the order they came, and then forgotten (I-5; decisions 58 and 86). It runs after
+    /// every change the transaction brings, the received cursors moved over them, so that a fence the
+    /// merge sets counts all of them (I-3) and turns none of them away. A merge that retires this
+    /// instance's own incarnation fences it from the transaction's commit (I-8).
+    /// </summary>
+    public static async Task MergeKept(ApplyContext context)
+    {
+        ArgumentNullException.ThrowIfNull(context);
+        if (context.SiteRowsArrived.Count == 0)
+        {
+            return;
+        }
+
+        await context.Data.Flush(context.CancellationToken);
+        var kept = await context.Data.PendingIncarnations(context.CancellationToken);
+        foreach (var site in context.SiteRowsArrived.Order())
+        {
+            if (await context.Find<SiteRow>(new EntityId(site.Value)) is { } row)
+            {
+                var merged = row;
+                foreach (var report in kept.Where(p => p.Site == site).OrderBy(p => p.Number))
+                {
+                    merged = await Evaluate(context, merged, Reported(report));
+                }
+
+                if (!merged.Equals(row))
+                {
+                    context.Replace(merged);
+                }
+            }
+
+            await context.Data.RemovePendingIncarnations(site, context.CancellationToken);
+        }
+
+        context.SiteRowsArrived.Clear();
+        await context.Data.Flush(context.CancellationToken);
     }
 
     /// <summary>A report as it was kept, as the exchange reported it.</summary>
