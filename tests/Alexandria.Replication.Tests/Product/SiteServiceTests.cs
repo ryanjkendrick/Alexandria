@@ -55,7 +55,8 @@ public sealed class SiteServiceTests
         var document = SeedDocument.FromBytes(seed);
         var rowsAtA = await a.Read(r => r.ReplicatedRows(default));
         Assert.Equal(rowsAtA, document.Rows.All());
-        Assert.Equal(new StartingCursor(exporter.Stream!.Value, exporter.Head, (await a.Read(r => r.Changes(default)))[^1].CreatedAt), Assert.Single(document.StartingCursors));
+        var last = (await a.Read(r => r.Changes(default)))[^1];
+        Assert.Equal(new StartingCursor(exporter.Stream!.Value, exporter.Head, last.CreatedAt) { ChangeId = last.Id }, Assert.Single(document.StartingCursors));
         Assert.Equal(exporter.LastHlc, document.Clock);
 
         b.Clock.Advance(TimeSpan.FromSeconds(5));
