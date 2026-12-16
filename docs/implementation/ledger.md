@@ -39,7 +39,7 @@ accepted the seven race tests without a proof (decision 93). Gate 0 is closed.
 
 | Package | State | Branch | Pull request | Model, effort used | Review record | Evidence | Open findings |
 |---------|-------|--------|--------------|--------------------|---------------|----------|---------------|
-| P1A-0 | in implementation | `feature/p1a-0-contract` | rules: [134](https://github.com/ryanjkendrick/Alexandria/pull/134), [135](https://github.com/ryanjkendrick/Alexandria/pull/135) | contract and tests: Opus, high; model: Opus, high | - | - | [Brief](briefs/P1A-0.md) |
+| P1A-0 | in implementation | `feature/p1a-0-contract` | rules: [134](https://github.com/ryanjkendrick/Alexandria/pull/134), [135](https://github.com/ryanjkendrick/Alexandria/pull/135); contract, tests and model: [136](https://github.com/ryanjkendrick/Alexandria/pull/136) | contract and tests: Opus, high; model: Opus, high | - | - | [Brief](briefs/P1A-0.md) |
 
 ## Notes for whoever picks this up
 
