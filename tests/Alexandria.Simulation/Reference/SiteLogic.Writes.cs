@@ -895,6 +895,11 @@ internal sealed partial class SiteLogic
                 }
 
                 Store.Peers[peer] = new PeerRecord();
+                if (Store.PeerToRegister == peer)
+                {
+                    Store.PeerToRegister = null; // K-4 (decision 95): a peer that never answers is registered by an operator.
+                }
+
                 break;
             case PeerAction.Enable or PeerAction.Disable:
                 if (!Store.Peers.TryGetValue(peer, out var held) || held.Status == PeerStatus.Deregistered)

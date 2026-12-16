@@ -104,9 +104,11 @@ internal sealed partial class SiteLogic
     }
 
     /// <summary>
-    /// K-4 (decision 91): a restore that rejoined while the peer it was pointed at did not answer, and whose loaded rows held no row for it, registers that peer when the
-    /// peer first answers, as an enabled peer, with the audit event any registration writes, where the site may write then; until then it purges and prunes nothing by
-    /// retention. Returns whether it registered one.
+    /// K-4 (decisions 91 and 95): a restore that rejoined, an enabling after an isolated restore included, and could not register the peer it was pointed at in its
+    /// adoption, its loaded rows holding no row for it, registers that peer at the peer's first answer (an exchange's or a completion's call's, from any instance of the
+    /// peer; a refusal is none) at which the site may write: an enabled peer and the audit event any registration writes, in one transaction. Where the site may not
+    /// write at that answer (a time awaiting corroboration, an exhausted counter, a fence, a site that has gone back) nothing is registered, and it waits for a later
+    /// answer; until then it purges and prunes nothing by retention, and is not a site with no peer. Returns whether it registered one.
     /// </summary>
     public bool RegisterThePeerPointedAt(SiteId answered)
     {
@@ -115,19 +117,21 @@ internal sealed partial class SiteLogic
             return false;
         }
 
-        Store.PeerToRegister = null;
         if (Store.Peers.ContainsKey(pointed))
         {
+            Store.PeerToRegister = null;
             return false; // a row that says the peer is deregistered is a row, and is left as it is; so is one an operator registered meanwhile.
         }
 
-        Store.Peers[pointed] = new PeerRecord();
-        if (ReadOnlyRefusal(lookAgain: false, replayingMayWrite: true) is null)
+        if (ReadOnlyRefusal(replayingMayWrite: true) is not null)
         {
-            var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = true }; // the site registers, not a principal.
-            AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(pointed.Value)));
+            return false; // the registration is a write: it waits for an answer at which the site may write.
         }
 
+        Store.PeerToRegister = null;
+        Store.Peers[pointed] = new PeerRecord();
+        var tx = new Transaction(this, Stamp(), new EntityRef(EntityKind.Principal, NewId())) { NoActor = true, PaysAcceptance = true }; // the site registers, not a principal.
+        AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(pointed.Value)));
         return true;
     }
 }

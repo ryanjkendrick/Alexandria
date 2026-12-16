@@ -458,11 +458,6 @@ internal sealed partial class SiteLogic
             return new PullHandshake(ExchangeResult.GoneBack);
         }
 
-        if (result == "Ok")
-        {
-            RegisterThePeerPointedAt(peerSite); // K-4 (decision 91): a restore registers the peer it was pointed at when that peer first answers.
-        }
-
         Store.Peers.TryGetValue(peerSite, out var peer);
         if (result == "NotRegistered")
         {
@@ -508,6 +503,13 @@ internal sealed partial class SiteLogic
         var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
+
+        // K-4 (decisions 91 and 95): an answer, not a refusal, is the peer answering: a restore that has yet to register the peer it was pointed at does so now, where the
+        // site may write, after what the answer corroborates of its time. The answer is then that of a registered peer.
+        if (RegisterThePeerPointedAt(peerSite))
+        {
+            Store.Peers.TryGetValue(peerSite, out peer);
+        }
 
         // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
         // an answer from any other instance delivers its changes and records nothing of the peer.

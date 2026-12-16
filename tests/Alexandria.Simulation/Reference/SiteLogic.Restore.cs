@@ -595,7 +595,9 @@ internal sealed partial class SiteLogic
         {
             // T-5, decision 64 (round fifteen, M20): the instance has not restarted since its time was accepted, or (decision 84, M90) its time was accepted above on the
             // answer, and its fresh adoption is judged by the guard as a write of a running site is; a time still awaiting refuses it as uncorroborated.
-            var refused = Adopt(peer, Store.LastHlc, false, null, running: true);
+            // K-4 (decision 95): enabling replication after an isolated restore is a restore that rejoins: the fresh adoption registers the peer where the instance holds
+            // no row for it, and a refused one registers nothing.
+            var refused = Adopt(peer, Store.LastHlc, false, null, running: true, rejoins: true);
             if (refused is not null)
             {
                 // The contract on EnableReplication (round fifteen, M19): a refused enable changes nothing. A re-adoption refused here (T-5) leaves the instance opened
@@ -621,6 +623,14 @@ internal sealed partial class SiteLogic
             CaptureHighWaterMark(peer.Entries.Select(e => KeyValuePair.Create(e.Stream, e.Head)));
             AddLoadedMarks();
             Store.RestoreStep = RestoreStep.Adopted;
+
+            // K-4 (decision 95): an enabling that adopts nothing afresh registers the peer at the answer to its call, where the instance holds no row for it and may
+            // write; where it may not, at the peer's first later answer at which it may.
+            if (Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed))
+            {
+                Store.PeerToRegister = pointed;
+                RegisterThePeerPointedAt(peer.Peer);
+            }
         }
 
         return new RestoreReport(Context.Instance, RestoreStep.Adopted) { Incarnation = Store.Incarnation };

@@ -571,8 +571,12 @@ public sealed class FuzzRoundFourteenModelTests
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.RefusedDeregistered);
         var refused = await w.TakeBackup(w.B);
-        var a2 = (await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = false, StopBeforeReplay = false, ReplaceInstance = true })).Instance;
-        AssertSetup((await w.Act(new EnableReplication(a2))).Step == RestoreStep.Open, "A#2 to enable replication and open");
+        // K-4 (decisions 91 and 95): a restore that rejoins, an enabling included, registers the peer it was pointed at when that peer answers, so A#2 is restored with
+        // B out of reach and opens degraded; it pulls nothing from B, and B's requests are not B answering it.
+        await w.Cut(w.A, w.B);
+        var a2 = (await w.Restore(new RestoreBackup(beforeRegistration) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Heal(a2, w.B);
+        AssertSetup((await w.Replication(a2)).Mode == SiteMode.OpenDegraded && (await w.Replication(a2)).Peers.Count == 0, "A#2 to open degraded with no peer row");
         var loading = load == "restore"
             ? (await w.Restore(new RestoreBackup(refused) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true, OpenDegradedIfUnreachable = true })).Instance
             : (await w.SeedFrom(await w.ExportSeed(a2), w.B, stop: true)).Instance;
