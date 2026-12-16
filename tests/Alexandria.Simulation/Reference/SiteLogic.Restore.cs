@@ -87,9 +87,11 @@ internal sealed partial class SiteLogic
     /// starting at what the site holds; and the adoption is the first write of the new incarnation. Returns a
     /// refusal when the time is uncorroborated, and then nothing replicated is written. With <paramref name="running"/>, the fresh adoption of an instance opened isolated
     /// when its replication is enabled: it has not restarted since its time was accepted, and is judged by the guard as a write of a running site is, not as after a reboot
-    /// (T-5, decision 64; round fifteen, M20).
+    /// (T-5, decision 64; round fifteen, M20). With <paramref name="rejoins"/>, the adoption of a restore that rejoins: K-4 (decision 91), where its loaded rows hold no
+    /// row for the peer it was pointed at, it registers that peer in the adoption if the peer answered, as a seed load registers its exporter, and otherwise when the peer
+    /// first answers.
     /// </summary>
-    private RestoreReport? Adopt(PeerAnswer? peer, Hlc? lastLoaded, bool seeded, SiteId? exporter, bool running = false)
+    private RestoreReport? Adopt(PeerAnswer? peer, Hlc? lastLoaded, bool seeded, SiteId? exporter, bool running = false, bool rejoins = false)
     {
         // T-5, I-9, decision 61 (l62): the adoption is a write, and a logical counter that would overflow stops writes rather than wrapping. Where the stamp the adoption would
         // take is at the largest counter of the millisecond it would be stamped in, the adoption is refused as a write is, before anything is merged or written, in the shape
@@ -130,6 +132,22 @@ internal sealed partial class SiteLogic
 
         Store.AdoptionRefused = false;
         Store.NotAdopted = false;
+        SiteId? registered = null;
+        if (rejoins && Store.RestorePeer is { } pointed && !Store.Peers.ContainsKey(pointed))
+        {
+            // K-4 (decision 91): a row that says the peer is deregistered is a row, and is left as it is.
+            if (peer is not null)
+            {
+                Store.Peers[pointed] = new PeerRecord();
+                Store.PeerToRegister = null;
+                registered = pointed;
+            }
+            else
+            {
+                Store.PeerToRegister = pointed;
+            }
+        }
+
         if (lastLoaded is { } loaded)
         {
             // T-8, decision 52 (108), decision 53 (115): at a load the name is the site written in the highest HLC the loaded rows hold, when that HLC is ahead of the
@@ -155,9 +173,11 @@ internal sealed partial class SiteLogic
 
         var oldIncarnation = Store.Incarnation;
         var oldSequence = Store.OwnSequence;
+        var oldHeadId = Store.OwnHeadId;
         var incarnation = IncarnationId.NewRandom(Context.Sources.Random);
         Store.Incarnation = incarnation;
         Store.OwnSequence = 0;
+        Store.OwnHeadId = null;
         var adoption = Stamp();
 
         var mine = new HashSet<IncarnationId>(Store.Retired.Where(r => r.Value.Site == Site).Select(r => r.Key));
@@ -186,7 +206,8 @@ internal sealed partial class SiteLogic
                 Store.Retired.TryGetValue(other, out var known) ? known.Fence.Value : 0,
             }.Max();
             Store.Retired[other] = (Site, new Sequence(fence));
-            Store.Cursors.TryAdd(stream, new CursorRecord(held, null)); // I-7: the cursor starts at what the site holds.
+            // I-7: the cursor starts at what the site holds; I-10: with the identifier of the change there, the last the old instance wrote for its own stream.
+            Store.Cursors.TryAdd(stream, new CursorRecord(held, null, other == oldIncarnation ? oldHeadId : ReceivedId(stream)));
         }
 
         Store.CurrentIncarnations[Site] = (incarnation, adoption);
@@ -206,9 +227,9 @@ internal sealed partial class SiteLogic
             noActor: true); // R-7: a change to a site's own row carries no actor.
         var siteRef = new EntityRef(EntityKind.Site, new EntityId(Site.Value));
         AddAudit(tx, AuditClass.Administrative, AuditActions.IncarnationAdopted, siteRef);
-        if (exporter is { } source)
+        if ((exporter ?? registered) is { } source)
         {
-            // Loading a seed registers its exporter, with the audit event that any registration writes.
+            // Loading a seed registers its exporter, and a restore that rejoins the peer it was pointed at, with the audit event that any registration writes.
             AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(source.Value)));
         }
 
@@ -256,7 +277,9 @@ internal sealed partial class SiteLogic
         Store.BaseHidden = seed.Hidden;
         foreach (var (stream, sequence) in seed.Cursors)
         {
-            Store.Cursors[stream] = new CursorRecord(sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null); // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries.
+            // T-7: the cursor keeps the creation time of the change at the watermark, which the seed carries; I-10: and the identifier of the change there.
+            Store.Cursors[stream] = new CursorRecord(
+                sequence, seed.CreatedAt.TryGetValue(stream, out var created) ? created : null, seed.ReceivedIds.TryGetValue(stream, out var id) ? id : null);
         }
 
         foreach (var (site, incarnation, hlc) in seed.Current)
@@ -345,6 +368,16 @@ internal sealed partial class SiteLogic
         Store.IsolatedRestore = false;
         Store.EnableRefusedAsPruned = false;
         Store.AcknowledgedDegraded = restore.OpenDegradedIfUnreachable;
+        Store.GoneBackFrom = null; // I-10: the instance the backup was taken of may have stopped for it; this one is judged afresh.
+        Store.PeerToRegister = null;
+
+        // I-10, decision 94: a restore whose loaded rows the answer to the incarnation call shows have gone back stops before its adoption, adopting nothing. The loaded
+        // rows are compared by identifier alone: a peer that holds more of a stream than a backup is no evidence. The check comes first: the answer is merged by nothing
+        // before it.
+        if (peer is not null && ShowsGoneBack(peer.Entries, loaded: true))
+        {
+            return StopGoneBackBeforeAdoption(peer.Peer);
+        }
 
         // Step 3, I-7: before any replay, and before the adoption writes anything: a peer that serves a stream only from above what this site holds,
         // while it holds more than this site, no longer has the history the replay needs. The restore stops there, having adopted no incarnation.
@@ -363,7 +396,7 @@ internal sealed partial class SiteLogic
         var lastLoaded = Store.LastHlc is { } held && Store.Incarnation is not null
             ? LastLoaded(held, Rows(), Store.CurrentIncarnations.Select(c => (c.Key, c.Value.Hlc)))
             : (Hlc?)null;
-        var refused = Adopt(peer, lastLoaded, false, null);
+        var refused = Adopt(peer, lastLoaded, false, null, rejoins: restore.Rejoin);
         if (refused is not null)
         {
             Store.PendingAdoption = new PendingAdoption(peer, lastLoaded, false, null, restore, refusedAsDeregistered); // K-4: kept for the attempt that adopts.
@@ -460,6 +493,11 @@ internal sealed partial class SiteLogic
             EndNotRegisteredFor(called); // K-4 (decision 82, M84): the read-only call refused as deregistered.
         }
 
+        if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Entries, loaded: true))
+        {
+            return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, on what the peer answers now, before the adoption.
+        }
+
         if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
         {
             // I-7, as at the load and at a completion (M25): the check is made on what the peer answers now, before the adoption.
@@ -468,7 +506,7 @@ internal sealed partial class SiteLogic
             return StopAtThePrunedHistoryCheck(peer);
         }
 
-        if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
+        if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter, rejoins: pending.Restore is { Rejoin: true }) is { } again)
         {
             Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
             return again;
@@ -521,6 +559,12 @@ internal sealed partial class SiteLogic
         if (peer is null)
         {
             return new RestoreReport(Context.Instance, Store.RestoreStep ?? RestoreStep.OpenIsolated) { Incarnation = Store.Incarnation };
+        }
+
+        // I-10: the answer to the enabling's incarnation call is compared first, as a restore's is; a restore opened isolated has adopted, and refuses writes as gone back.
+        if (ShowsGoneBack(peer.Entries))
+        {
+            return StopGoneBackAfterAdoption(peer.Peer);
         }
 
         // I-7: the pruned-history check comes before anything changes: a refused enable leaves the instance opened isolated.
@@ -598,6 +642,12 @@ internal sealed partial class SiteLogic
         RestoreReport Report(RestoreStep step, Refusal? refusal = null) =>
             new(Context.Instance, step) { Incarnation = AdoptedNone ? null : Store.Incarnation, Refusal = refusal };
 
+        if (HasGoneBack)
+        {
+            // I-10, the contract on CompleteRestore: an instance that stopped because it has gone back answers so, with the refusal its writes meet, and asks nothing.
+            return Report(RestoreStep.GoneBack, ReadOnlyRefusal(lookAgain: false));
+        }
+
         if (Store.Mode != SiteMode.Maintenance)
         {
             return Report(Store.RestoreStep ?? RestoreStep.Open);
@@ -621,6 +671,11 @@ internal sealed partial class SiteLogic
                 EndNotRegisteredFor(called); // K-4 (decision 82, M84).
             }
 
+            if (pending.Restore is not null && peer is not null && ShowsGoneBack(peer.Entries, loaded: true))
+            {
+                return StopGoneBackBeforeAdoption(peer.Peer); // I-10, decision 94: as at the load, before the adoption attempted again.
+            }
+
             if (pending.Restore is { Rejoin: true } && peer is not null && PrunedBeyond(peer))
             {
                 // T-5, I-7, K-1, I-9 (round sixteen, M25): an adoption attempted again is the whole adoption: it asks the peer again and makes the pruned-history check on
@@ -630,7 +685,7 @@ internal sealed partial class SiteLogic
                 return StopAtThePrunedHistoryCheck(peer);
             }
 
-            if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter) is { } again)
+            if (Adopt(peer, pending.LastLoaded, pending.Seeded, pending.Exporter, rejoins: pending.Restore is { Rejoin: true }) is { } again)
             {
                 Store.PendingAdoption = pending with { Peer = peer, Deregistered = deregistered };
                 return Report(RestoreStep.Replaying, again.Refusal);
@@ -652,6 +707,18 @@ internal sealed partial class SiteLogic
                 Store.RestoreStep = RestoreStep.OpenIsolated;
                 return Report(RestoreStep.OpenIsolated);
             }
+        }
+
+        if (Store.HwmUnknown && markAnswer is not null)
+        {
+            // I-10, decision 94: the answer to a completion's incarnation call, after the adoption, is compared first; a restore that finds it has gone back stops in its
+            // replay, having adopted. K-4 (decision 91): otherwise the peer has answered, and a restore that has yet to register it does so now.
+            if (ShowsGoneBack(markAnswer.Entries))
+            {
+                return StopGoneBackAfterAdoption(markAnswer.Peer);
+            }
+
+            RegisterThePeerPointedAt(markAnswer.Peer);
         }
 
         if (Store.HwmUnknown && markAnswer is not null && HoldsAHigherIncarnationOfThisSite(markAnswer))

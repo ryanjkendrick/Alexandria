@@ -413,6 +413,11 @@ internal sealed partial class SiteLogic
             alerts.Add(new Alert(AlertKind.SelfFenced, true));
         }
 
+        if (HasGoneBack)
+        {
+            alerts.Add(new Alert(AlertKind.GoneBack, true) { Origin = Store.GoneBackFrom }); // I-10: it stands for good and names the peer.
+        }
+
         if (Store.LastAnswerDeregistered && Store.Incarnation is not null && Store.Mode != SiteMode.Maintenance) // K-4: a restore is fenced by the refusal from the moment it opens.
         {
             alerts.Add(new Alert(AlertKind.DeregisteredByPeer, true));

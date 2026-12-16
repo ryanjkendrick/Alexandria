@@ -122,7 +122,9 @@ internal sealed partial class SiteLogic
     /// </summary>
     public JobReport? RetentionStep(RetentionState state)
     {
-        if (Store.Mode == SiteMode.Maintenance || IsFenced)
+        // I-10: a site that has gone back purges nothing. K-4 (decision 91): nor does a restore that has yet to register the peer it was pointed at, which is not a site
+        // with no peer until that peer has answered.
+        if (Store.Mode == SiteMode.Maintenance || IsFenced || HasGoneBack || Store.PeerToRegister is not null)
         {
             return new JobReport(SiteJob.Retention) { PurgesIssued = new ValueList<EntityRef>(state.Issued) };
         }
@@ -191,6 +193,10 @@ internal sealed partial class SiteLogic
         PurgeEntity(tx, rows, set, entity, PurgeReason.Retention, null);
         AddAudit(tx, AuditClass.Administrative, AuditActions.RetentionPurge, entity);
         state.Issued.Add(entity);
+        foreach (var deregistered in Store.Peers.Values.Where(p => p.Status == PeerStatus.Deregistered))
+        {
+            deregistered.PurgedSinceDeregistered++; // K-4: what registering such a peer again must acknowledge.
+        }
         return null;
     }
 
@@ -215,9 +221,10 @@ internal sealed partial class SiteLogic
     /// </summary>
     public JobReport PruneChangeLog()
     {
-        if (Store.Mode == SiteMode.Maintenance)
+        // K-1: a site in maintenance prunes nothing, as it purges nothing by retention (X-3) and removes no audit event (K-3): the jobs that remove wait until it has opened.
+        // I-10: a site that has gone back prunes nothing. K-4 (decision 91): nor does a restore that has yet to register the peer it was pointed at.
+        if (Store.Mode == SiteMode.Maintenance || HasGoneBack || Store.PeerToRegister is not null)
         {
-            // K-1: a site in maintenance prunes nothing, as it purges nothing by retention (X-3) and removes no audit event (K-3): the jobs that remove wait until it has opened.
             return new JobReport(SiteJob.ChangeLogPruning) { ChangesPruned = ValueList<ChangeRef>.Empty };
         }
 
@@ -320,6 +327,7 @@ internal sealed partial class SiteLogic
             .Where(h => h.Key.Site == peer)
             .Sum(h => Math.Max(0, h.Value.Value - Received(h.Key).Value));
         record.Status = PeerStatus.Deregistered;
+        record.PurgedSinceDeregistered = 0; // K-4: the purges a registration again must acknowledge are counted from here.
         var tx = Begin(write.Actor);
         AddAudit(tx, AuditClass.Administrative, AuditActions.PeerChanged, new EntityRef(EntityKind.Site, new EntityId(peer.Value)));
         return tx.Done(new PeerResult(unreceived));
