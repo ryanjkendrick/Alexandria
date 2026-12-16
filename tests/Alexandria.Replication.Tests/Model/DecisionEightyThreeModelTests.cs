@@ -193,25 +193,28 @@ public sealed class DecisionEightyThreeModelTests
     // ---- Helpers ----------------------------------------------------------------------------------------------------------------------------------
 
     /// <summary>
-    /// M86's history up to the first write: in the world whose sites start unregistered (A holds no peer row), A is backed up and restored rejoining, stopped before its
-    /// replay, in place; 91 days pass; A#2 reboots with its wall clock about half a year ahead and the flag off, its restore unfinished.
+    /// M86's history up to the first write: in the world whose sites start unregistered, A registers B and deregisters it, so that it is left with no peer; it is backed
+    /// up and restored rejoining, stopped before its replay, in place; 91 days pass; A#2 reboots with its wall clock about half a year ahead and the flag off, its restore
+    /// unfinished. K-4 (decision 91): a restore whose loaded rows hold no row for its peer registers that peer and is not a site with no peer, so the seed's history,
+    /// with no row at all, no longer leaves A#2 with no peer; a row that says the peer is deregistered is left as it is.
     /// </summary>
     private static async Task<SiteRef> RestoreOfAWhoseAcceptanceIsOwed(SpecWorld w)
     {
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
+        await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Deregister));
         var backup = await w.TakeBackup(w.A);
         var restored = await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = true, ReplaceInstance = true });
         AssertSetup(restored.Step == RestoreStep.Adopted && restored.Refusal is null, "A#2 to adopt");
         var a2 = restored.Instance;
-        AssertSetup((await w.Replication(a2)).Peers.Count == 0, "A#2 to hold no peer row");
+        AssertSetup((await w.Replication(a2)).Peers.All(p => p.Status == PeerStatus.Deregistered), "A#2 to be left with no peer");
         await w.Elapse(NinetyOneDays);
         await w.Clock(a2, new ClockStep.Reboot(TimeSpan.Zero, OperatingSystemSynchronised: false) { WallClockError = TimeSpan.FromDays(182) });
         return a2;
     }
 
-    /// <summary>The restore replays from B, which holds a row for A and answers it (B was seeded from A), and opens. Nothing of this is a write of A#2's.</summary>
+    /// <summary>The restore, left with no peer, has nothing to replay, and opens (K-4, decision 48). Nothing of this is a write of A#2's.</summary>
     private static async Task ReplayAndOpen(SpecWorld w, SiteRef a2)
     {
-        AssertSetup((await w.Pull(a2, w.B)).Result == ExchangeResult.Completed, "B to answer A#2's replay");
         var opened = await w.Act(new CompleteRestore(a2));
         AssertSetup(opened.Step == RestoreStep.Open, $"A#2 to open: {opened}");
     }

@@ -887,7 +887,19 @@ internal sealed partial class SiteLogic
                     return Refused<PeerResult>(RefusalKind.Invalid);
                 }
 
+                // K-4 (decisions 91 and 94): a peer this site deregistered is registered again only once the request acknowledges the number of entities purged here by
+                // retention since, as it stands now, and no other; where it is none, nothing is asked. The refusal comes last of the refusals, and keeps nothing.
+                if (registered is { PurgedSinceDeregistered: > 0 and var purged } && write.AcknowledgedPurges != purged)
+                {
+                    return new WriteOutcome<PeerResult>(default, new Refusal(RefusalKind.Unacknowledged) { PurgedEntities = purged }, ValueList<ChangeRef>.Empty);
+                }
+
                 Store.Peers[peer] = new PeerRecord();
+                if (Store.PeerToRegister == peer)
+                {
+                    Store.PeerToRegister = null; // K-4 (decision 95): a peer that never answers is registered by an operator.
+                }
+
                 break;
             case PeerAction.Enable or PeerAction.Disable:
                 if (!Store.Peers.TryGetValue(peer, out var held) || held.Status == PeerStatus.Deregistered)

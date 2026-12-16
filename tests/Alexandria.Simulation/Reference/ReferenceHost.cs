@@ -66,6 +66,7 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         logic.NoteWaiting();
         logic.LearnPending();
         logic.SyncCursorTimes();
+        logic.AssertNoFenceBelowItsCursor(); // I-3 (decision 92): no transaction commits a fence below the received sequence it commits beside it.
         if (!(storesWhen?.Invoke(result) ?? true) || copy.Incarnation is null || copy.NotAdopted || copy.AdoptionRefused) // K-2, I-9 (round fifteen, M18): AdoptedNone's predicate.
         {
             // K-2: a transaction that stores nothing leaves the counter as last stored.
@@ -86,9 +87,9 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
     /// <summary>
     /// I-9, I-7, Semantics.cs (round fifteen, M18, M21): an instance that takes part in no exchange: one that has adopted no incarnation, and one refused by the
     /// pruned-history check, whether before its adoption or at a handshake of its replay after it ("An instance refused by the pruned-history check ... refuses every
-    /// write and takes part in no exchange"). It can only be seeded or restored again.
+    /// write and takes part in no exchange"). It can only be seeded or restored again. I-10: nor does an instance that has gone back.
     /// </summary>
-    private static bool OutOfExchange(SiteLogic logic) => logic.AdoptedNone || logic.Store.RestoreStep == RestoreStep.PrunedHistory;
+    private static bool OutOfExchange(SiteLogic logic) => logic.AdoptedNone || logic.Store.RestoreStep == RestoreStep.PrunedHistory || logic.HasGoneBack;
 
     private SiteId PeerSite(SiteRef peer) => context.Directory.IdOf(peer);
 
@@ -223,8 +224,10 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
 
         var request = Observe(l => l.Request("Pull"));
         var answer = await responder.Send(Wire.Message(request));
-        if (answer is null)
+        if (answer is null || (string?)Wire.Read(answer)["Result"] == SiteLogic.OutOfExchange)
         {
+            // I-10, the contract on Respond: a responder that has gone back answers only that it takes part in no exchange, which the puller treats as no answer: it
+            // records nothing of it, and its link does not follow that instance.
             return new PullHandshake(ExchangeResult.Unreachable);
         }
 
@@ -245,12 +248,25 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
             ["Kind"] = "Changes",
             ["Stream"] = Payload.StreamKey(fetch.Stream),
             ["After"] = Observe(l => l.Received(fetch.Stream)).Value,
+            ["AfterId"] = Observe(l => l.ReceivedId(fetch.Stream)) is { } afterId ? afterId.Value.ToString("D") : null, // I-10: the change this site holds where it asks from.
             ["Through"] = fetch.Through.Value,
             ["Limit"] = fetch.Limit ?? SiteLogic.BatchLimit,
         };
         var answer = await responder.Send(Wire.Message(request));
-        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok")
+        if (answer is not null && (string?)Wire.Read(answer)["Result"] == SiteLogic.HoldsAnother)
         {
+            // I-10: the responder holds another change of this site's stream where this site asked from: this instance has gone back, and stops for good.
+            await Transact(l =>
+            {
+                l.StopGoneBack(PeerSite(responder.Peer));
+                return 0;
+            });
+            return new BatchOutcome(ExchangeResult.GoneBack, ValueList<DeliveredChange>.Empty);
+        }
+
+        if (answer is null || Wire.Read(answer) is not { } json || (string)json["Result"]! != "Ok" || Observe(OutOfExchange))
+        {
+            // I-10: an instance that has stopped meanwhile, as a responder, merges nothing more.
             return new BatchOutcome(ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
 
@@ -354,9 +370,24 @@ internal sealed class ReferenceHost(SiteHostContext context) : ISiteHost
         var kind = (string)json["Kind"]!;
         // K-2, decisions 52 (106) and 58: answering a pull records something and stores the counter; serving batches and chunk sets are reads. Decision 59 (n150, c43): a
         // refusal as not registered or as deregistered is given from a read and records nothing, so it stores nothing; a refusal by rule version records the peer's versions.
+        if (Observe(l => l.HasGoneBack))
+        {
+            return Wire.Message(new JsonObject { ["Result"] = SiteLogic.OutOfExchange }); // I-10: it takes part in no exchange, and records nothing.
+        }
+
         var answer = kind == "Pull"
             ? await Transact(l => l.Respond(caller, json), storesWhen: a => (string?)a["Result"] is not ("NotRegistered" or "Deregistered"))
             : Observe(l => l.Respond(caller, json));
+        if (kind != "Pull" && (string?)answer["Result"] == SiteLogic.OutOfExchange)
+        {
+            // I-10: a request for changes of this site's own stream showed that it has gone back. Serving is a read; the stop is committed by a transaction of its own.
+            await Transact(l =>
+            {
+                l.StopGoneBack(caller);
+                return 0;
+            });
+        }
+
         return Wire.Message(answer);
     }
 

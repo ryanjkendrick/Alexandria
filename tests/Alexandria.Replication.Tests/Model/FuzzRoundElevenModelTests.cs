@@ -388,15 +388,21 @@ public sealed class FuzzRoundElevenModelTests
 
     // Seed c42, made smaller, in the unregistered world: A is backed up, then registers B; A is restored beside from the backup, so its current instance has not registered B.
     // The pull of the current instance by B is refused as not registered; the pull of the old instance completes. Only an answer credited to the current incarnation of the
-    // peer clears the alert; the old instance says nothing of whether the current one has registered B (decision 58).
+    // peer clears the alert; the old instance says nothing of whether the current one has registered B (decision 58). K-4 (decision 91): a restore that rejoins registers
+    // the peer it was pointed at when that peer answers, so B is out of reach while A is restored and A#2 opens degraded; B's pull of A#2 is refused; A#2 then pulls B,
+    // registering it, and B learns from that pull that A#2 is A's current instance, as the seed's replay taught it.
     [RuleFact("K-1", "K-4")]
     public async Task Fc42_an_old_instances_answer_does_not_clear_the_alert_of_a_refusal_as_not_registered()
     {
         await using var w = await SpecWorld.TwoSites(spec => spec with { RegisterPeers = false });
         var backup = await w.TakeBackup(w.A);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
-        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        await w.Cut(w.A, w.B);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Heal(w.A, w.B);
+        await w.Heal(a2, w.B);
         (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.NotRegistered);
+        AssertSetup((await w.Pull(a2, w.B)).Result == ExchangeResult.Completed, "B to answer A#2's pull");
         AssertSetup((await w.Report(w.B)).Alerts.Any(a => a.Kind == AlertKind.PeerNotRegistered && a.IsActive), "the alert to stand at B");
 
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);

@@ -150,6 +150,22 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             ? new Sequence(Store.OwnSequence)
             : Store.Cursors.TryGetValue(stream, out var cursor) ? cursor.Received : Sequence.Zero;
 
+    /// <summary>
+    /// I-10: the identifier of the change received at <see cref="Received"/>, as it was kept with the cursor (for the stream this site writes, the change it wrote last),
+    /// never looked up in the log, where another change may sit at that sequence (a forgery) or none (pruned). Null where none is known.
+    /// </summary>
+    public ChangeId? ReceivedId(OriginStream stream) =>
+        Store.Incarnation is { } own && stream == new OriginStream(Site, own)
+            ? Store.OwnHeadId
+            : Store.Cursors.TryGetValue(stream, out var cursor) ? cursor.ReceivedId : null;
+
+    /// <summary>
+    /// I-10: the change this site holds at <paramref name="sequence"/> of <paramref name="stream"/>, in its log, a stub included; null where it holds no row there. A
+    /// forged change is no part of its stream (Semantics.cs).
+    /// </summary>
+    public ChangeId? HeldAt(OriginStream stream, Sequence sequence) =>
+        Store.Records.FirstOrDefault(r => !r.Forged && r.Stream == stream && r.Envelope.Coordinates.Sequence == sequence)?.Envelope.Id;
+
     /// <summary>D-5: the applied watermark is the highest sequence below which nothing is buffered.</summary>
     public Sequence Applied(OriginStream stream, IReadOnlyList<ChangeRecord>? buffered = null)
     {
@@ -213,6 +229,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
             purge?.Root,
             purge?.Stub);
         Store.Records.Add(new ChangeRecord(envelope, true, Store.NextArrival++, Now, RunTime));
+        Store.OwnHeadId = envelope.Id; // I-10: kept with the head, as a cursor keeps the change received there.
         if (operation == OperationKind.Delete)
         {
             Store.Receipts[coordinates] = (Now, RunTime); // K-2: when this site stored the delete record, kept apart from the change row.
@@ -266,7 +283,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         {
             if (moveCursor && stream != CurrentStream && change.Coordinates.Sequence > Received(stream))
             {
-                Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var passed) ? passed.AppliedCreatedAt : null);
+                // I-10, D-5: the change the cursor passes is the one received there, and its identifier is the one kept, not that of the row held at those coordinates.
+                Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var passed) ? passed.AppliedCreatedAt : null, change.Id);
             }
 
             return Turned(ChangeDisposition.Rejected(RejectionReason.CoordinatesReused), true); // D-5: recorded as rejected; the cursor may pass it.
@@ -279,7 +297,7 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
         }
 
         Store.AdmissionRejections.RemoveAll(r => r.Change.Id == change.Id); // D-5: the record of a rejection above a fence goes when the change is admitted under the raised fence.
-        var record = new ChangeRecord(change, false, Store.NextArrival++, Now, RunTime) { JudgedUnder = Build };
+        var record = new ChangeRecord(change, false, Store.NextArrival++, Now, RunTime) { JudgedUnder = Build, Forged = !moveCursor }; // only a forged delivery moves no cursor.
         Store.Records.Add(record);
         if (change.Operation == OperationKind.Delete && !change.IsStub)
         {
@@ -293,7 +311,8 @@ internal sealed partial class SiteLogic(SiteHostContext context, ReferenceStore 
 
         if (moveCursor && stream != CurrentStream)
         {
-            Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var held) ? held.AppliedCreatedAt : null);
+            // I-10, D-5: the identifier of the change received is kept with the cursor, whatever becomes of the change: applied, buffered, or a recorded no-op.
+            Store.Cursors[stream] = new CursorRecord(change.Coordinates.Sequence, Store.Cursors.TryGetValue(stream, out var held) ? held.AppliedCreatedAt : null, change.Id);
         }
 
         // D-7 step 1: the purge check. A stub is a recorded no-op; a purge is stage 3.
