@@ -1,0 +1,402 @@
+using System.Globalization;
+using System.Text;
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// The harness's own record of what was committed and where it went (P1A-0, part D). It asks neither the product nor the model what
+/// should have survived. After every action a world performs (and after a race) it reads, through the contract, the log and the
+/// cursors of each instance the action could have changed, and notes:
+/// <list type="bullet">
+/// <item>every change an instance commits: a row of its own current stream that it shows for the first time, with its
+/// identifier, coordinates and envelope as committed;</item>
+/// <item>what each instance holds: every committed change whose row it has stored (a rejected row is not held), and what it took
+/// over from an artefact at a restore, a seed or a put back;</item>
+/// <item>what each artefact holds: a backup what its instance held when it was taken; a seed what its exporter held at or below the
+/// starting cursors the seed reports;</item>
+/// <item>which changes are forgeries (the outcome of <see cref="DeliverForged"/>), which no instance committed.</item>
+/// </list>
+/// At each convergence point, at every newest instance that is open, every noted change is received by its cursor, with the same
+/// identifier and content where its row is kept, or is named as exactly one of the names below, each worked out from this record and
+/// never from the instance's own excuse: written after going back, above a fence, lost with its instance; a change received in
+/// another form is a stub or purged where the purge is held there. Anything else is a finding (<c>[ledger]</c>).
+/// </summary>
+public sealed class Ledger
+{
+    public const string Received = "Ledger received";
+    public const string StubOrPurged = "Ledger a stub or purged";
+    public const string LostWithItsInstance = "Ledger lost with its instance";
+    public const string AboveAFence = "Ledger above a fence";
+    public const string AfterGoingBack = "Ledger written after going back";
+    public const string HeldWhereNothingAnswers = "Excluded ledger: a change held only at an instance that no exchange reaches at rest";
+
+    private readonly WorldRun _world;
+    private readonly Dictionary<ChangeId, Noted> _noted = [];
+    private readonly Dictionary<Coordinates, List<ChangeId>> _at = [];
+    private readonly HashSet<ChangeId> _forged = [];
+    private readonly Dictionary<SiteRef, Holding> _instances = [];
+    private readonly Dictionary<BackupRef, Holding> _backups = [];
+    private readonly Dictionary<SeedRef, Holding> _seeds = [];
+    private readonly Dictionary<SiteRef, Seen> _seen = [];
+
+    internal Ledger(WorldRun world) => _world = world;
+
+    /// <summary>One change as its instance committed it.</summary>
+    private sealed record Noted(ChangeEnvelope Envelope, SiteRef Writer, bool AfterGoingBack)
+    {
+        /// <summary>The sites of every instance that has held it, its writer's included.</summary>
+        public HashSet<string> HeldAt { get; } = new(StringComparer.Ordinal);
+    }
+
+    /// <summary>What an instance or an artefact holds, by this record.</summary>
+    private sealed class Holding
+    {
+        public HashSet<ChangeId> Has { get; init; } = [];
+
+        /// <summary>The stream the instance wrote under when this was taken (for a backup: its instance's).</summary>
+        public OriginStream? Own { get; set; }
+
+        /// <summary>Set by a put back that lost changes of the instance's own stream: what it writes there afterwards.</summary>
+        public OriginStream? WentBack { get; set; }
+
+        public Holding Copy() => new() { Has = [.. Has], Own = Own };
+    }
+
+    /// <summary>What an instance showed when it was last read.</summary>
+    private sealed record Seen(ReplicationState Replication, ChangeLogState? Log);
+
+    /// <summary>Reads every instance once, as the world stands when the run begins: what each holds is where it starts.</summary>
+    internal async Task Start()
+    {
+        await LookAll();
+
+        // The second site was seeded from the first when the world was built (World.cs): what its cursors pass, it holds.
+        foreach (var (site, seen) in _seen)
+        {
+            var holding = HoldingOf(site);
+            foreach (var (stream, cursor) in seen.Replication.Cursors)
+            {
+                foreach (var noted in _noted.Values.Where(n => n.Envelope.Coordinates.Stream == stream && n.Envelope.Coordinates.Sequence <= cursor.Received))
+                {
+                    Hold(site, holding, noted.Envelope.Id);
+                }
+            }
+        }
+    }
+
+    /// <summary>After an action: notes what it committed and what it moved, from its outcome and what the instances now show.</summary>
+    internal async Task After(SimulationAction action, object? outcome)
+    {
+        switch (action)
+        {
+            case DeliverForged forged when outcome is DeliveryReport report:
+                foreach (var delivered in report.Delivered)
+                {
+                    _forged.Add(delivered.Change.Id);
+                }
+
+                await Look([forged.Receiver]);
+                return;
+            case TakeBackup taken when outcome is BackupRef backup:
+                await Look([taken.Site]);
+                _backups[backup] = HoldingOf(taken.Site).Copy();
+                return;
+            case ExportSeed export when outcome is SeedRef seed:
+                await Look([export.Exporter]);
+                var cursors = (await _world.Observe.Seed(seed)).StartingCursors;
+                var exporter = HoldingOf(export.Exporter);
+                _seeds[seed] = new Holding
+                {
+                    Has = [.. exporter.Has.Where(id => _noted.TryGetValue(id, out var n)
+                        && cursors.TryGetValue(n.Envelope.Coordinates.Stream, out var through) && n.Envelope.Coordinates.Sequence <= through)],
+                };
+                return;
+            case PutBack put when _backups.TryGetValue(put.Backup, out var from):
+            {
+                var holding = HoldingOf(put.Backup.Site);
+                if (from.Own is { } stream && Highest(holding.Has, stream) > Highest(from.Has, stream))
+                {
+                    holding.WentBack = stream; // it gives again sequences it gave before (I-10)
+                }
+
+                holding.Has.Clear();
+                holding.Has.UnionWith(from.Has);
+                break;
+            }
+
+            case RestoreBackup restore when outcome is RestoreReport report && _backups.TryGetValue(restore.Backup, out var from) && !_instances.ContainsKey(report.Instance):
+                _instances[report.Instance] = from.Copy();
+                break;
+            case SeedSite seeded when outcome is RestoreReport report && _seeds.TryGetValue(seeded.Seed, out var from) && !_instances.ContainsKey(report.Instance):
+                _instances[report.Instance] = from.Copy();
+                break;
+            case SimulationAction when action.GetType().BaseType is { IsGenericType: true } type && type.GetGenericTypeDefinition() == typeof(SiteWrite<>):
+                await Look([(SiteRef)type.GetProperty(nameof(SiteWrite<int>.Site))!.GetValue(action)!]);
+                return;
+        }
+
+        await LookAll();
+    }
+
+    /// <summary>After a race: both actions may have written and moved changes anywhere.</summary>
+    internal Task AfterRace() => LookAll();
+
+    private Task LookAll() => Look([.. _world.Sim.Sites]);
+
+    private static long Highest(IEnumerable<ChangeId> has, OriginStream stream, IReadOnlyDictionary<ChangeId, Noted> noted) =>
+        has.Select(id => noted.TryGetValue(id, out var n) && n.Envelope.Coordinates.Stream == stream ? n.Envelope.Coordinates.Sequence.Value : 0).DefaultIfEmpty(0).Max();
+
+    private long Highest(IEnumerable<ChangeId> has, OriginStream stream) => Highest(has, stream, _noted);
+
+    private Holding HoldingOf(SiteRef site) => _instances.TryGetValue(site, out var held) ? held : _instances[site] = new Holding();
+
+    private void Hold(SiteRef site, Holding holding, ChangeId id)
+    {
+        if (holding.Has.Add(id) && _noted.TryGetValue(id, out var noted))
+        {
+            noted.HeldAt.Add(site.Name);
+        }
+    }
+
+    /// <summary>
+    /// Reads the instances named (a stopped one only once: its database does not change while it is down) and notes, first, every
+    /// change an instance shows of its own current stream for the first time, then what each holds, so that a change written and
+    /// received within one race is noted as its writer's.
+    /// </summary>
+    private async Task Look(IReadOnlyList<SiteRef> sites)
+    {
+        var read = new List<(SiteRef Site, Seen Seen)>();
+        foreach (var site in sites)
+        {
+            var replication = await _world.Observe.Replication(site);
+            if (replication.Mode == SiteMode.Stopped && _seen.TryGetValue(site, out var was) && was.Replication.Mode == SiteMode.Stopped)
+            {
+                continue;
+            }
+
+            var seen = new Seen(replication, await _world.Observe.Log(site));
+            _seen[site] = seen;
+            read.Add((site, seen));
+        }
+
+        foreach (var (site, seen) in read)
+        {
+            var own = new OriginStream(seen.Replication.Site, seen.Replication.CurrentIncarnation);
+            var holding = HoldingOf(site);
+            holding.Own = own;
+            foreach (var row in seen.Log!.Changes)
+            {
+                var envelope = row.Envelope;
+                if (_forged.Contains(envelope.Id) || _noted.ContainsKey(envelope.Id) || envelope.Coordinates.Stream != own)
+                {
+                    continue;
+                }
+
+                _noted[envelope.Id] = new Noted(envelope, site, holding.WentBack == own);
+                (_at.TryGetValue(envelope.Coordinates, out var ids) ? ids : _at[envelope.Coordinates] = []).Add(envelope.Id);
+            }
+        }
+
+        foreach (var (site, seen) in read)
+        {
+            var holding = HoldingOf(site);
+            foreach (var row in seen.Log!.Changes)
+            {
+                if (row.Disposition is not { Kind: DispositionKind.Rejected } && _noted.ContainsKey(row.Envelope.Id))
+                {
+                    Hold(site, holding, row.Envelope.Id);
+                }
+            }
+        }
+    }
+
+    /// <summary>
+    /// At a convergence point, after its last action: every noted change at every newest instance that is open (open or degraded),
+    /// received or named. Each name is counted; what fits none is a finding.
+    /// </summary>
+    internal async Task<List<Finding>> Judge(int step, Coverage coverage)
+    {
+        await LookAll();
+        var findings = new List<Finding>();
+        var newest = new HashSet<SiteRef>(_world.Sim.Sites.GroupBy(s => s.Name).Select(g => g.OrderBy(s => s.Instance).Last()));
+        foreach (var site in newest.OrderBy(s => s.Name, StringComparer.Ordinal))
+        {
+            var seen = _seen[site];
+            if (seen.Replication.Mode is not (SiteMode.Open or SiteMode.OpenDegraded))
+            {
+                coverage.Count($"Ledger: a newest instance not judged ({seen.Replication.Mode})");
+                continue;
+            }
+
+            findings.AddRange(await JudgeAt(site, seen, newest, step, coverage));
+        }
+
+        return findings;
+    }
+
+    private async Task<List<Finding>> JudgeAt(SiteRef site, Seen seen, HashSet<SiteRef> newest, int step, Coverage coverage)
+    {
+        var findings = new List<Finding>();
+        void Find(string what, string detail) => findings.Add(new Finding("ledger", $"{_world.Implementation}: {what}", step, $"at {site}: {detail}"));
+
+        var replication = seen.Replication;
+        var own = new OriginStream(replication.Site, replication.CurrentIncarnation);
+        var holding = HoldingOf(site);
+        var rows = new Dictionary<Coordinates, StoredChange>();
+        foreach (var row in seen.Log!.Changes)
+        {
+            rows[row.Envelope.Coordinates] = row;
+        }
+
+        // A change received is one that was committed, with the same identifier, coordinates and content.
+        foreach (var row in seen.Log.Changes)
+        {
+            var envelope = row.Envelope;
+            if (_forged.Contains(envelope.Id) || row.Disposition is { Kind: DispositionKind.Rejected })
+            {
+                continue;
+            }
+
+            if (!_noted.TryGetValue(envelope.Id, out var noted))
+            {
+                Find("a change stored that no instance committed", $"{Describe(envelope)}, {row.Form}");
+            }
+            else if (Differs(noted.Envelope, envelope, row.Form) is { } differs)
+            {
+                Find("a change stored with other content than was committed", $"{Describe(envelope)}: {differs}; committed by {noted.Writer}");
+            }
+        }
+
+        var purged = (await _world.Observe.State(site)).Registers.PurgeSet;
+        foreach (var noted in _noted.Values.OrderBy(n => n.Envelope.Coordinates))
+        {
+            var c = noted.Envelope;
+            var at = c.Coordinates;
+            bool received;
+            if (at.Stream == own)
+            {
+                received = holding.Has.Contains(c.Id);
+            }
+            else
+            {
+                var cursor = replication.Cursors.TryGetValue(at.Stream, out var s) ? s.Received : Sequence.Zero;
+                var displaced = _at[at].Any(other => other != c.Id && holding.Has.Contains(other));
+                if (cursor >= at.Sequence)
+                {
+                    received = holding.Has.Contains(c.Id);
+                    if (!received && !displaced)
+                    {
+                        Find("the received cursor passed a committed change the instance never stored", $"{Describe(c)}, committed by {noted.Writer}; the cursor is at {cursor.Value.ToString(CultureInfo.InvariantCulture)}");
+                        continue;
+                    }
+                }
+                else
+                {
+                    received = false;
+                    if (holding.Has.Contains(c.Id))
+                    {
+                        Find("a change held above its received cursor", $"{Describe(c)}, committed by {noted.Writer}; the cursor is at {cursor.Value.ToString(CultureInfo.InvariantCulture)}");
+                        continue;
+                    }
+                }
+            }
+
+            if (received)
+            {
+                if (rows.TryGetValue(at, out var row) && row.Envelope.Id == c.Id && row.Form != StoredForm.Whole && !c.IsStub)
+                {
+                    // Held in another form: a stub of X-2 or X-5 where an entity of its scope is purged here, or a message's
+                    // redacted or blanked form (X-5, X-7) where a purge is held here.
+                    var held = row.Form == StoredForm.Stub ? c.PurgeScope.Entities.Any(e => purged.ContainsKey(e.Id)) : purged.Count > 0;
+                    if (!held)
+                    {
+                        Find("a change held in another form where its purge is not held", $"{Describe(c)}, {row.Form}");
+                        continue;
+                    }
+
+                    coverage.Count(StubOrPurged);
+                }
+                else
+                {
+                    coverage.Count(Received);
+                }
+
+                continue;
+            }
+
+            // Not received: who could still give it, and to whom. An instance that holds its row and answers exchanges (open or
+            // degraded) could give it to the other site, which gives it on; one that is stopped, has gone back, no longer holds it, or
+            // is not the newest of its site and does not answer, is gone. A newest instance that does not answer at rest is neither.
+            var answering = new List<SiteRef>();
+            var waiting = new List<SiteRef>();
+            foreach (var (other, held) in _instances)
+            {
+                if (other == site || !held.Has.Contains(c.Id) || !_seen.TryGetValue(other, out var o))
+                {
+                    continue;
+                }
+
+                var mode = o.Replication.Mode;
+                var hasRow = o.Log?.Changes.Any(r => r.Envelope.Id == c.Id) == true;
+                if (mode is SiteMode.Open or SiteMode.OpenDegraded && hasRow)
+                {
+                    answering.Add(other);
+                }
+                else if (mode is SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.Open or SiteMode.OpenDegraded && newest.Contains(other))
+                {
+                    waiting.Add(other);
+                }
+            }
+
+            if (answering.Count > 0)
+            {
+                Find("a committed change not received while an instance that answers holds it", $"{Describe(c)}, committed by {noted.Writer}; held by {string.Join(", ", answering)}");
+            }
+            else if (waiting.Count > 0)
+            {
+                coverage.Count(HeldWhereNothingAnswers);
+            }
+            else if (noted.AfterGoingBack)
+            {
+                coverage.Count(AfterGoingBack);
+            }
+            else if (replication.Incarnations.FirstOrDefault(i => i.Site == at.Origin && i.Incarnation == at.Incarnation && !i.IsCurrent) is { Fence: { } fence }
+                && fence < at.Sequence && noted.HeldAt.All(name => name == noted.Writer.Name))
+            {
+                coverage.Count(AboveAFence);
+            }
+            else
+            {
+                coverage.Count(LostWithItsInstance);
+            }
+        }
+
+        return findings;
+    }
+
+    /// <summary>What differs between a change as committed and as stored, or null. A form other than whole is judged apart.</summary>
+    private static string? Differs(ChangeEnvelope committed, ChangeEnvelope stored, StoredForm form)
+    {
+        var parts = new StringBuilder();
+        if (committed.Coordinates != stored.Coordinates)
+        {
+            parts.Append("coordinates ").Append(stored.Coordinates).Append(", committed at ").Append(committed.Coordinates).Append("; ");
+        }
+
+        if (committed.Hlc != stored.Hlc || committed.EntityType != stored.EntityType || committed.EntityId != stored.EntityId || committed.Operation != stored.Operation)
+        {
+            parts.Append(CultureInfo.InvariantCulture, $"HLC, entity or operation {stored.Hlc} {stored.EntityType} {stored.Operation}, committed {committed.Hlc} {committed.EntityType} {committed.Operation}; ");
+        }
+
+        if (form == StoredForm.Whole && !stored.IsStub && !committed.IsStub && !string.Equals(committed.Payload, stored.Payload, StringComparison.Ordinal))
+        {
+            parts.Append("the payload; ");
+        }
+
+        return parts.Length == 0 ? null : parts.ToString().TrimEnd(' ', ';');
+    }
+
+    private static string Describe(ChangeEnvelope change) =>
+        $"{change.EntityType} {change.Operation} at {change.Coordinates.Origin.Value.ToString()[..8]}/{change.Coordinates.Incarnation.Value.ToString()[..8]}#{change.Coordinates.Sequence.Value.ToString(CultureInfo.InvariantCulture)}";
+}

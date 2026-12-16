@@ -1,0 +1,301 @@
+using Alexandria.Simulation;
+
+namespace Alexandria.Fuzzing;
+
+/// <summary>
+/// The ledger's own tests (P1A-0, part D), on worlds of the reference model driven action by action. For each name, a world where
+/// the name is due and counted with nothing found; and for each name a planted case where the instance's own state is made to
+/// look like the name (an instance replaced, a fence below the change, a stub, a put back) while the ledger's record says the change
+/// could still be given or was never lost: the ledger must object. A plant changes only what the model's world reports
+/// (<see cref="PlantedWorld"/>); nothing in the product or the model is touched.
+/// </summary>
+public sealed class LedgerTests(ITestOutputHelper output)
+{
+    private static readonly SiteRef A = new("A");
+    private static readonly SiteRef B = new("B");
+
+    /// <summary>What a plant hides or changes at one instance: rows by coordinates, with the received cursor lowered below them.</summary>
+    private sealed class Lie
+    {
+        public SiteRef? At { get; set; }
+
+        public HashSet<Coordinates> Hidden { get; } = [];
+
+        public HashSet<Coordinates> ShownAsStubs { get; } = [];
+
+        public (OriginStream Stream, Sequence Fence)? Fence { get; set; }
+
+        public ChangeEnvelope? Extra { get; set; }
+
+        /// <summary>Hidden rows leave the received cursor where it is.</summary>
+        public bool KeepCursor { get; init; }
+
+        public ISimulation Wrap(Implementation implementation, ISimulation inner) => new PlantedWorld(inner)
+        {
+            Log = (site, log) => site != At ? log : new ChangeLogState(new ValueList<StoredChange>(
+                log.Changes.Where(c => !Hidden.Contains(c.Envelope.Coordinates))
+                    .Select(c => ShownAsStubs.Contains(c.Envelope.Coordinates) ? new StoredChange(c.Envelope, StoredForm.Stub, c.StoredAt, c.StoredRunTime) { Disposition = c.Disposition } : c)
+                    .Concat(Extra is { } extra && log.Changes.Count > 0 ? [new StoredChange(extra, StoredForm.Whole, log.Changes[0].StoredAt, log.Changes[0].StoredRunTime)] : []))),
+            Replication = (site, state) => site != At ? state : KeepCursor ? state : state with
+            {
+                Cursors = new ValueMap<OriginStream, StreamCursor>(state.Cursors.Select(kv =>
+                {
+                    var below = Hidden.Where(h => h.Stream == kv.Key).Select(h => h.Sequence.Value).DefaultIfEmpty(long.MaxValue).Min();
+                    return KeyValuePair.Create(kv.Key, kv.Value.Received.Value >= below ? new StreamCursor(new Sequence(below - 1), new Sequence(Math.Min(kv.Value.Applied.Value, below - 1))) : kv.Value);
+                })),
+                Incarnations = Fence is not { } fence ? state.Incarnations : new ValueList<KnownIncarnation>(state.Incarnations.Select(i =>
+                    i.Site == fence.Stream.Site && i.Incarnation == fence.Stream.Incarnation ? i with { IsCurrent = false, Fence = fence.Fence } : i)),
+            },
+        };
+    }
+
+    private static async Task<WorldRun> World(Lie? lie = null) =>
+        await WorldRun.Create(Implementation.Model, new History(3UL, false, []), lie is null ? null : lie.Wrap, ledger: true);
+
+    private static async Task<ValueList<ChangeRef>> Write<T>(WorldRun world, SiteWrite<T> write)
+    {
+        var outcome = (WriteOutcome<T>)(await world.Perform(write))!;
+        Assert.True(outcome.IsCommitted, $"{write.GetType().Name} at {write.Site} was refused: {outcome.Refusal}");
+        return outcome.Changes;
+    }
+
+    private static async Task<EntityRef> Project(WorldRun world)
+    {
+        await Write(world, new CreateProject(A, world.Sim.Administrator, "ops", "Ops"));
+        var state = await world.Observe.State(A);
+        return state.Registers.Projects.Keys.Select(k => new EntityRef(EntityKind.Project, k)).Single();
+    }
+
+    private static Task<ValueList<ChangeRef>> Page(WorldRun world, SiteRef site, EntityRef project, string title) =>
+        Write(world, new CreatePage(site, world.Sim.Administrator, project, title, "text of " + title));
+
+    private static Task Settle(WorldRun world) => world.Perform(new Settle());
+
+    private async Task<(List<Finding> Findings, Coverage Coverage)> Judge(WorldRun world)
+    {
+        var coverage = new Coverage();
+        var findings = await world.Ledger!.Judge(1, coverage);
+        output.WriteLine(coverage.Describe());
+        foreach (var finding in findings)
+        {
+            output.WriteLine(finding.ToString());
+        }
+
+        return (findings, coverage);
+    }
+
+    private static void Objects(List<Finding> findings, string signature) =>
+        Assert.Contains(findings, f => f.Comparison == "ledger" && f.Signature == "Model: " + signature);
+
+    // ---- Each name, where it is due --------------------------------------------------------------
+
+    /// <summary>A change its writer was put back from before any other instance received it is lost with its instance.</summary>
+    [Fact]
+    public async Task A_change_whose_only_holder_was_put_back_is_lost_with_its_instance()
+    {
+        await using var world = await World();
+        await Settle(world);
+        var project = await Project(world);
+        await Settle(world);
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+        await Page(world, A, project, "lost");
+        await world.Perform(new PutBack(backup));
+        await Settle(world);
+        var (findings, coverage) = await Judge(world);
+        Assert.Empty(findings);
+        Assert.True(coverage[Ledger.LostWithItsInstance] > 0, "the change was not named lost with its instance");
+        Assert.Equal(0, coverage[Ledger.AboveAFence] + coverage[Ledger.AfterGoingBack]);
+    }
+
+    /// <summary>A change its writer never reported before a restore replaced it is above the fence the restore set (I-8).</summary>
+    [Fact]
+    public async Task A_change_never_reported_before_its_instance_was_replaced_is_above_a_fence()
+    {
+        await using var world = await World();
+        await Settle(world);
+        var project = await Project(world);
+        await Settle(world);
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+        await Page(world, A, project, "unreported");
+        await world.Perform(new RestoreBackup(backup) { Rejoin = true });
+        await Settle(world);
+        var (findings, coverage) = await Judge(world);
+        Assert.Empty(findings);
+        Assert.True(coverage[Ledger.AboveAFence] > 0, "the change was not named above a fence");
+        Assert.Equal(0, coverage[Ledger.LostWithItsInstance] + coverage[Ledger.AfterGoingBack]);
+    }
+
+    /// <summary>A change written at a sequence the peer already holds another change at, after a put back, is written after going back (I-10).</summary>
+    [Fact]
+    public async Task A_change_written_after_its_instance_went_back_is_named_so()
+    {
+        await using var world = await World();
+        await Settle(world);
+        var project = await Project(world);
+        await Settle(world);
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+        await Page(world, A, project, "first");
+        await Settle(world);
+        await world.Perform(new PutBack(backup));
+        await Page(world, A, project, "second");
+        await Settle(world);
+        Assert.Equal(SiteMode.GoneBack, (await world.Observe.Replication(A)).Mode);
+        var (findings, coverage) = await Judge(world);
+        Assert.Empty(findings);
+        Assert.True(coverage[Ledger.AfterGoingBack] > 0, "the change was not named written after going back");
+        Assert.True(coverage["Ledger: a newest instance not judged (GoneBack)"] > 0, "the instance gone back was judged");
+    }
+
+    /// <summary>The changes of an expunged page are held as stubs, with the purge held there: a stub or purged.</summary>
+    [Fact]
+    public async Task A_change_held_as_a_stub_where_its_purge_is_held_is_named_so()
+    {
+        await using var world = await World();
+        await Settle(world);
+        var project = await Project(world);
+        var page = (await Page(world, A, project, "expunged"))[0];
+        await Settle(world);
+        var entity = (await world.Observe.Log(A)).Changes.Single(c => c.Envelope.Id == page.Id).Envelope.Entity;
+        await Write(world, new Expunge(A, world.Sim.Administrator, new ExpungeTarget.Entities(new ValueList<EntityRef>([entity])), "a test"));
+        await Settle(world);
+        var (findings, coverage) = await Judge(world);
+        Assert.Empty(findings);
+        Assert.True(coverage[Ledger.StubOrPurged] > 0, "no change was named a stub or purged");
+    }
+
+    // ---- Each name used wrongly: the ledger objects ------------------------------------------------
+
+    /// <summary>
+    /// Its writer was replaced, so the change looks lost with its instance; but the peer received it before, and still answers.
+    /// The restored instance is planted without it.
+    /// </summary>
+    [Fact]
+    public async Task A_change_is_not_lost_with_its_instance_while_an_instance_that_answers_holds_it()
+    {
+        foreach (var planted in new[] { false, true })
+        {
+            var lie = new Lie();
+            await using var world = await World(lie);
+            await Settle(world);
+            var project = await Project(world);
+            await Settle(world);
+            var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+            var written = await Page(world, A, project, "given");
+            await Settle(world);
+            if (planted)
+            {
+                lie.At = new SiteRef("A", 2);
+                lie.Hidden.UnionWith(written.Select(c => c.Coordinates));
+            }
+
+            await world.Perform(new RestoreBackup(backup) { Rejoin = true });
+            await Settle(world);
+            var (findings, coverage) = await Judge(world);
+            if (!planted)
+            {
+                Assert.Empty(findings);
+                Assert.Equal(0, coverage[Ledger.LostWithItsInstance]);
+                continue;
+            }
+
+            Objects(findings, "a committed change not received while an instance that answers holds it");
+            Assert.Equal(0, coverage[Ledger.LostWithItsInstance]);
+        }
+    }
+
+    /// <summary>The restored instance is planted with the old incarnation's fence below the change; but the peer holds it and answers.</summary>
+    [Fact]
+    public async Task A_change_is_not_above_a_fence_when_it_was_reported_and_an_instance_that_answers_holds_it()
+    {
+        var lie = new Lie();
+        await using var world = await World(lie);
+        await Settle(world);
+        var project = await Project(world);
+        await Settle(world);
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+        var written = await Page(world, A, project, "reported");
+        await Settle(world);
+        lie.At = new SiteRef("A", 2);
+        lie.Hidden.UnionWith(written.Select(c => c.Coordinates));
+        lie.Fence = (written[0].Coordinates.Stream, new Sequence(written[0].Coordinates.Sequence.Value - 1));
+        await world.Perform(new RestoreBackup(backup) { Rejoin = true });
+        await Settle(world);
+        var (findings, coverage) = await Judge(world);
+        Objects(findings, "a committed change not received while an instance that answers holds it");
+        Assert.Equal(0, coverage[Ledger.AboveAFence]);
+    }
+
+    /// <summary>A change shown as a stub where nothing of its scope is purged.</summary>
+    [Fact]
+    public async Task A_change_is_not_a_stub_or_purged_where_its_purge_is_not_held()
+    {
+        var lie = new Lie();
+        await using var world = await World(lie);
+        await Settle(world);
+        var project = await Project(world);
+        var written = await Page(world, A, project, "whole");
+        await Settle(world);
+        lie.At = B;
+        lie.ShownAsStubs.UnionWith(written.Select(c => c.Coordinates));
+        var (findings, coverage) = await Judge(world);
+        Objects(findings, "a change held in another form where its purge is not held");
+        Assert.Equal(0, coverage[Ledger.StubOrPurged]);
+    }
+
+    /// <summary>Its writer was put back, but to the state it had: nothing went back, and the peer is planted without the change.</summary>
+    [Fact]
+    public async Task A_change_is_not_written_after_going_back_where_nothing_went_back()
+    {
+        var lie = new Lie();
+        await using var world = await World(lie);
+        await Settle(world);
+        var project = await Project(world);
+        await Settle(world);
+        var backup = (BackupRef)(await world.Perform(new TakeBackup(A)))!;
+        await world.Perform(new PutBack(backup));
+        lie.At = B;
+        var written = await Page(world, A, project, "after");
+        lie.Hidden.UnionWith(written.Select(c => c.Coordinates));
+        await Settle(world);
+        var (findings, coverage) = await Judge(world);
+        Objects(findings, "a committed change not received while an instance that answers holds it");
+        Assert.Equal(0, coverage[Ledger.AfterGoingBack]);
+    }
+
+    // ---- What is received is what was committed ---------------------------------------------------
+
+    /// <summary>The peer's cursor passes the change, and its rows are planted away from the start, its cursor left as it is: never stored.</summary>
+    [Fact]
+    public async Task A_cursor_past_a_change_never_stored_is_found()
+    {
+        var lie = new Lie { KeepCursor = true };
+        await using var world = await World(lie);
+        await Settle(world);
+        var project = await Project(world);
+        var written = await Page(world, A, project, "skipped");
+        lie.At = B;
+        lie.Hidden.UnionWith(written.Select(c => c.Coordinates));
+        await Settle(world);
+        var (findings, _) = await Judge(world);
+        Objects(findings, "the received cursor passed a committed change the instance never stored");
+    }
+
+    /// <summary>A row the peer shows that no instance committed.</summary>
+    [Fact]
+    public async Task A_change_stored_that_no_instance_committed_is_found()
+    {
+        var lie = new Lie();
+        await using var world = await World(lie);
+        await Settle(world);
+        var project = await Project(world);
+        var written = await Page(world, A, project, "copied");
+        await Settle(world);
+        var original = (await world.Observe.Log(B)).Changes.Single(c => c.Envelope.Id == written[0].Id).Envelope;
+        lie.At = B;
+        lie.Extra = new ChangeEnvelope(new ChangeId(Guid.NewGuid()), original.Coordinates with { Sequence = new Sequence(original.Coordinates.Sequence.Value + 1000) }, original.Hlc,
+            original.CreatedAt, original.EntityType, original.EntityId, original.PurgeScope, original.Operation, original.Payload, original.Dependencies,
+            original.ActorId, original.BlobHashes, original.IsStub, original.RevisionGraph);
+        var (findings, _) = await Judge(world);
+        Objects(findings, "a change stored that no instance committed");
+    }
+}
