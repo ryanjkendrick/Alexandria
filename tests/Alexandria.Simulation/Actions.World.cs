@@ -310,7 +310,8 @@ public abstract record Forgery
     /// <summary>
     /// A new change identifier, the same row and content, at the original's coordinates: the failure
     /// I-9 prevents. Rejected at admission as coordinates reused where the receiver's log holds the
-    /// original; skipped as replayed where it does not (ruling Q1).
+    /// original; skipped as replayed where it does not (ruling Q1). Defined only where the receiver has
+    /// received the stream through the original (decision 95): tests and generators forge it nowhere else.
     /// </summary>
     public sealed record ReusedCoordinates : Forgery;
 
@@ -386,7 +387,9 @@ public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
 /// otherwise the adoption is refused as uncorroborated. A restore that finds its loaded rows have
 /// gone back (I-10), from what the peer reports of a stream of its own site or from the peer saying
 /// it holds another change where the replay asks from, stops where it stands and does not open: it
-/// reports <see cref="RestoreStep.GoneBack"/>, and so does every later completion of it.
+/// reports <see cref="RestoreStep.GoneBack"/>, and so does every later completion of it. With
+/// <see cref="Rejoin"/> and no row for the peer in the loaded rows, the restore registers the peer it
+/// was pointed at: in its adoption, or at the peer's first answer at which the site may write (K-4).
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -427,7 +430,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
 /// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
-/// keeps.
+/// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
+/// (K-4, decision 95).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
@@ -461,8 +465,8 @@ public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreRep
 /// A seed carries rows and, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them (G-6, the data model); it carries nothing of
 /// a superseded source. A row that a purge removed at the exporter before the seed was taken never reaches the seeded site, which records no removal for it: the record of removals at an instance names
 /// rows that instance held (decision 55, findings 124 and 133).
-/// Defined only for an instance that has adopted an incarnation; on any other it is outside the contract (the
-/// action cannot carry a refusal, and the product refuses it as not adopted), and tests and generators do not do it.
+/// Defined only for an instance that has adopted an incarnation and has not gone back (I-10); on any other it is outside the contract (the
+/// action cannot carry a refusal, and the product refuses it, as not adopted or as gone back), and tests and generators do not do it.
 /// </summary>
 public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 
