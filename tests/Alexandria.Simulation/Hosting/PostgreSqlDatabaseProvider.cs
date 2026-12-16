@@ -168,6 +168,24 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         return await copy.Copy.Server.CopyOf(copy.Copy.DatabaseName, Owner());
     }
 
+    /// <summary>
+    /// The database is renamed aside, a copy of the snapshot is made under its name, so that its
+    /// connection string reaches the copy, and the one set aside is emptied and freed for the next new
+    /// database, as a released one is. A copy that fails puts the name back on the database set aside.
+    /// </summary>
+    public async Task PutBack(SiteDatabase database, DatabaseSnapshot snapshot)
+    {
+        var target = Require(database);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot is not PostgreSqlSnapshot copy)
+        {
+            throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
+        }
+
+        target.CloseIdleConnections();
+        await target.Server.PutBack(target.DatabaseName, copy.Copy.DatabaseName);
+    }
+
     public async Task<string?> DescribeSessions(IReadOnlyCollection<int> sessions)
     {
         ArgumentNullException.ThrowIfNull(sessions);
@@ -420,6 +438,39 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
         }
 
         /// <summary>
+        /// Makes the database <paramref name="name"/> hold what <paramref name="template"/> holds now, under the
+        /// same name: the database is renamed aside once every session on it has ended, a copy of the template is
+        /// made under the name, and the one set aside is emptied and freed for the next new database.
+        /// </summary>
+        public async Task PutBack(string name, string template)
+        {
+            await Execute($"SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname = '{name}' AND pid <> pg_backend_pid()");
+            var aside = NextName();
+            await Execute($"ALTER DATABASE {Quoted(name)} RENAME TO {Quoted(aside)}");
+            try
+            {
+                await Execute($"CREATE DATABASE {Quoted(name)} TEMPLATE {Quoted(template)}");
+            }
+            catch
+            {
+                await Execute($"ALTER DATABASE {Quoted(aside)} RENAME TO {Quoted(name)}");
+                throw;
+            }
+
+            await Execute($"COMMENT ON DATABASE {Quoted(name)} IS '{Marker}'");
+            await Execute($"ALTER DATABASE {Quoted(aside)} RESET ALL");
+            var connection = new NpgsqlConnectionStringBuilder(_siteConnection.ConnectionString) { Database = aside, Pooling = false };
+            await using (var session = new NpgsqlConnection(connection.ConnectionString))
+            {
+                await session.OpenAsync();
+                await using var command = new NpgsqlCommand(EmptySchemas, session);
+                await command.ExecuteNonQueryAsync();
+            }
+
+            _free.Enqueue(aside);
+        }
+
+        /// <summary>
         /// Checks what was sent to the database, ends every session on it, empties it, renames it and makes it
         /// the next new database. A database that cannot be emptied is not used again; a later run drops it.
         /// What the check found is thrown after the database is freed.
@@ -441,22 +492,7 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
                     await session.OpenAsync();
                     offences = statements.Count == 0 ? [] : SqlOrderingGuard.Offences(statements, await ColumnTypes(session));
                     scans = underTheCounter.Count == 0 ? [] : await ScanGuard.Offences(underTheCounter, session);
-                    await using var command = new NpgsqlCommand(
-                        """
-                        DO $$
-                        DECLARE s name;
-                        BEGIN
-                          FOR s IN SELECT nspname FROM pg_namespace
-                                   WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
-                          LOOP
-                            EXECUTE format('DROP SCHEMA %I CASCADE', s);
-                          END LOOP;
-                        END $$;
-                        CREATE SCHEMA public AUTHORIZATION pg_database_owner;
-                        GRANT USAGE ON SCHEMA public TO PUBLIC;
-                        COMMENT ON SCHEMA public IS 'standard public schema';
-                        """,
-                        session);
+                    await using var command = new NpgsqlCommand(EmptySchemas, session);
                     await command.ExecuteNonQueryAsync();
                 }
 
@@ -718,6 +754,23 @@ public sealed partial class PostgreSqlDatabaseProvider : ISiteDatabaseProvider
             _capacity = (DateTime.UtcNow, capacity, alone);
             return (capacity, alone);
         }
+
+        /// <summary>Drops every schema of a database but the server's own, and makes the public schema again as a new database has it.</summary>
+        private const string EmptySchemas =
+            """
+            DO $$
+            DECLARE s name;
+            BEGIN
+              FOR s IN SELECT nspname FROM pg_namespace
+                       WHERE nspname NOT LIKE 'pg\_%' AND nspname <> 'information_schema'
+              LOOP
+                EXECUTE format('DROP SCHEMA %I CASCADE', s);
+              END LOOP;
+            END $$;
+            CREATE SCHEMA public AUTHORIZATION pg_database_owner;
+            GRANT USAGE ON SCHEMA public TO PUBLIC;
+            COMMENT ON SCHEMA public IS 'standard public schema';
+            """;
 
         private string NextName() => string.Create(CultureInfo.InvariantCulture, $"{RunName}_{Interlocked.Increment(ref _lastNumber)}");
 

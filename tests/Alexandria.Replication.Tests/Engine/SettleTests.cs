@@ -27,7 +27,7 @@ public class SettleTests
     }
 
     [Fact]
-    public async Task Settle_leaves_out_instances_stopped_in_maintenance_or_isolated_links_down_and_peers_not_enabled()
+    public async Task Settle_leaves_out_instances_stopped_in_maintenance_isolated_or_gone_back_links_down_and_peers_not_enabled()
     {
         var (world, site) = await Create();
         await using var _ = world;
@@ -35,6 +35,9 @@ public class SettleTests
         var restored = (await world.Act(new RestoreBackup(backup) { Rejoin = true, ReplaceInstance = false })).Instance;
 
         site[restored].Mode = SiteMode.Maintenance;
+        Assert.Equal("A<-B B<-A", Pairs(await world.Act(new Settle())));
+
+        site[restored].Mode = SiteMode.GoneBack;
         Assert.Equal("A<-B B<-A", Pairs(await world.Act(new Settle())));
 
         site[restored].Mode = SiteMode.OpenIsolated;

@@ -357,6 +357,7 @@ public sealed partial class SimulatedWorld : ISimulation, ISimulationObserver
             Settle a => await Settle(a),
             DeliverForged a => await DeliverForged(a),
             TakeBackup a => await TakeBackup(a),
+            PutBack a => await PutBack(a),
             RestoreBackup a => await RestoreBackup(a),
             EnableReplication a => await EnableReplication(a),
             CompleteRestore a => await CompleteRestore(a),

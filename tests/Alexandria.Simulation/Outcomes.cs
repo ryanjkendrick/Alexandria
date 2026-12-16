@@ -30,8 +30,9 @@ public sealed record WriteOutcome<T>(T? Result, Refusal? Refusal, ValueList<Chan
 /// <see cref="RefusalKind.NotAdopted"/>; then <see cref="RefusalKind.Purged"/>, whenever an entity in
 /// the write's purge scope, or the project a page or document is created in or moved into, is in
 /// the purge set, whether or not its rows remain; then <see cref="RefusalKind.Forbidden"/>; then
-/// <see cref="RefusalKind.Invalid"/>. The sources and citations of a message are purge references
-/// of the other kind (X-2): they change what the write stores and never refuse it.
+/// <see cref="RefusalKind.Invalid"/>; then <see cref="RefusalKind.Unacknowledged"/>. The sources and
+/// citations of a message are purge references of the other kind (X-2): they change what the write
+/// stores and never refuse it.
 /// </summary>
 public sealed record Refusal(RefusalKind Kind)
 {
@@ -40,11 +41,18 @@ public sealed record Refusal(RefusalKind Kind)
 
     /// <summary>For <see cref="RefusalKind.ReadOnly"/>: why the site is read-only.</summary>
     public ReadOnlyReason? ReadOnlyReason { get; init; }
+
+    /// <summary>
+    /// For <see cref="RefusalKind.Unacknowledged"/>: the number of entities this site has purged by
+    /// retention since it deregistered the peer the request registers again (K-4), counted when the
+    /// request was judged. It is never zero: where none was purged, nothing is asked.
+    /// </summary>
+    public long? PurgedEntities { get; init; }
 }
 
 public enum RefusalKind
 {
-    /// <summary>The site refuses all writes for now (T-5, I-8, K-4, maintenance, stopped).</summary>
+    /// <summary>The site refuses all writes for now (T-5, I-8, I-10, K-4, maintenance, stopped).</summary>
     ReadOnly,
 
     /// <summary>A restored or seeded site has not yet adopted its new incarnation (I-9).</summary>
@@ -67,6 +75,14 @@ public enum RefusalKind
     /// own restore, its confirming delete, and any purge (X-3, X-7).
     /// </summary>
     Invalid,
+
+    /// <summary>
+    /// The request has not acknowledged what it would accept: registering again a peer this site
+    /// deregistered, where retention has purged entities here since (K-4). The refusal carries the
+    /// number (<see cref="Refusal.PurgedEntities"/>), and the same request with that number in
+    /// <see cref="ConfigurePeer.AcknowledgedPurges"/> registers the peer.
+    /// </summary>
+    Unacknowledged,
 }
 
 public enum ReadOnlyReason
@@ -101,6 +117,15 @@ public enum ReadOnlyReason
 
     /// <summary>The instance is stopped.</summary>
     Stopped,
+
+    /// <summary>
+    /// This instance has gone back (I-10): its database was put back to a state its peer has passed,
+    /// and an exchange showed it. It is stopped for good, with <see cref="SiteMode.GoneBack"/> and the
+    /// alert <see cref="AlertKind.GoneBack"/>; nothing lifts it, and a restore or a seed replaces it.
+    /// An instance that has adopted no incarnation is refused as <see cref="RefusalKind.NotAdopted"/>
+    /// first, as ever.
+    /// </summary>
+    GoneBack,
 }
 
 /// <summary>What one pull exchange did: its result, and what became of every change it brought.</summary>
@@ -168,7 +193,9 @@ public enum ExchangeResult
 
     /// <summary>
     /// The link is down, either instance is stopped, the responder is in maintenance or opened
-    /// isolated, or the puller is opened isolated.
+    /// isolated, the puller is opened isolated, or either has gone back (I-10). A responder that
+    /// finds from the request that it has gone back stops before it serves anything and tells the
+    /// puller nothing: the puller finds it out of reach in that exchange too.
     /// </summary>
     Unreachable,
 
@@ -190,6 +217,18 @@ public enum ExchangeResult
 
     /// <summary>The puller stopped mid-batch (<see cref="Pull.StopAfterApplying"/>); the batch rolled back.</summary>
     PullerStopped,
+
+    /// <summary>
+    /// The puller found in this exchange that it has gone back (I-10): the responder reported having
+    /// received more of the stream the puller writes under than the puller has written, or the
+    /// puller holds another change at a sequence the responder reported of a stream of the puller's
+    /// site, or the responder said that it holds another change at the sequence the puller asked
+    /// from. The puller stopped for good before it merged anything else the answer brought; what an
+    /// earlier batch of the same exchange applied stays. It told the responder nothing. Nothing is
+    /// concluded where either side has no identifier to give, or where the puller no longer holds a
+    /// row at the sequence reported.
+    /// </summary>
+    GoneBack,
 }
 
 /// <summary>What one pass of a job did.</summary>
@@ -253,4 +292,17 @@ public enum RestoreStep
     Open,
     OpenIsolated,
     OpenDegraded,
+
+    /// <summary>
+    /// The restore found that its loaded rows have gone back (I-10): the peer reported, of a stream
+    /// of the restoring site, a change other than the one the loaded rows hold at that sequence, or
+    /// said that it holds another change at the sequence the replay asked from. It stopped where it
+    /// stood and does not open, takes part in no exchange, and completing it again answers the same;
+    /// the remedy is a backup from before the instance went back, or a seed. It shows
+    /// <see cref="SiteMode.GoneBack"/> and the alert <see cref="AlertKind.GoneBack"/>. One that stopped
+    /// before it adopted an incarnation refuses writes as <see cref="RefusalKind.NotAdopted"/>, as
+    /// every such instance does (I-9), and reports no incarnation; one that had adopted refuses them
+    /// as read-only, <see cref="ReadOnlyReason.GoneBack"/>. The report carries that refusal.
+    /// </summary>
+    GoneBack,
 }

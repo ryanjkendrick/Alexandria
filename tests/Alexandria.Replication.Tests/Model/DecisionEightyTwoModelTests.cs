@@ -106,6 +106,7 @@ public sealed class DecisionEightyTwoModelTests
     {
         await using var w = await ModelWorld();
         var a2 = await AlertStandsAtB(w);
+        await BLearnsTheCurrentInstance(w, a2);
         var current = (await w.Replication(a2)).CurrentIncarnation;
         AssertSetup((await w.Replication(w.B)).Incarnations.Any(i => i.Incarnation == current && i.IsCurrent), "B to hold A#2 as A's current incarnation");
         await w.SetBuild(w.B, Builds.Rules(2, 2));
@@ -120,7 +121,7 @@ public sealed class DecisionEightyTwoModelTests
     public async Task M84_shape6_a_completed_exchange_answered_by_an_old_instance_leaves_the_alert()
     {
         await using var w = await ModelWorld();
-        await AlertStandsAtB(w);
+        await BLearnsTheCurrentInstance(w, await AlertStandsAtB(w));
 
         (await w.Pull(w.B, w.A)).AssertExchange(ExchangeResult.Completed);
 
@@ -131,16 +132,32 @@ public sealed class DecisionEightyTwoModelTests
 
     /// <summary>
     /// Seed c42's start: in the unregistered world, A is backed up and then registers B; A is restored beside from the backup (A#2), so its current instance has not
-    /// registered B; B pulls A#2 and is refused as not registered, and the alert stands at B. A#1 is an old instance that has registered B.
+    /// registered B; B pulls A#2 and is refused as not registered, and the alert stands at B. A#1 is an old instance that has registered B. K-4 (decision 91): a restore
+    /// that rejoins registers the peer it was pointed at when that peer answers, so B is out of reach while A#2 is restored, and A#2 opens degraded; B's pull of A#2 is
+    /// not B answering A#2, and A#2 still holds no row for B.
     /// </summary>
     private static async Task<SiteRef> AlertStandsAtB(SpecWorld w)
     {
         var backup = await w.TakeBackup(w.A);
         await w.ActAssertCommitted(new ConfigurePeer(w.A, w.Admin, w.B, PeerAction.Register));
-        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false })).Instance;
+        await w.Cut(w.A, w.B);
+        var a2 = (await w.Restore(new RestoreBackup(backup) { Rejoin = true, StopBeforeReplay = false, ReplaceInstance = false, OpenDegradedIfUnreachable = true })).Instance;
+        await w.Heal(w.A, w.B);
+        await w.Heal(a2, w.B); // a new instance takes the links its site had, down here.
+        AssertSetup((await w.Replication(a2)).Peers.Count == 0, "A#2 to hold no peer row");
         (await w.Pull(w.B, a2)).AssertExchange(ExchangeResult.NotRegistered);
         AssertSetup((await w.Report(w.B)).Alerts.Any(a => a.Kind == AlertKind.PeerNotRegistered && a.IsActive), "the alert to stand at B");
         return a2;
+    }
+
+    /// <summary>
+    /// B learns that A#2 is A's current instance from A#2's pull, which B answers; K-4 (decision 91): A#2 registers B then, as the peer its restore was pointed at. B
+    /// has pulled nothing since, and the alert still stands.
+    /// </summary>
+    private static async Task BLearnsTheCurrentInstance(SpecWorld w, SiteRef a2)
+    {
+        AssertSetup((await w.Pull(a2, w.B)).Result == ExchangeResult.Completed, "B to answer A#2's pull");
+        AssertSetup((await w.Report(w.B)).Alerts.Any(a => a.Kind == AlertKind.PeerNotRegistered && a.IsActive), "the alert to stand at B still");
     }
 
     private static void AssertNoAlert(SiteReport report) =>

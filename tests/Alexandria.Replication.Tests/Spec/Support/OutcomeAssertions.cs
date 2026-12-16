@@ -214,11 +214,12 @@ public static class OutcomeAssertions
 
     private static string Rule(RefusalKind kind) => kind switch
     {
-        RefusalKind.ReadOnly => "T-5, I-8, K-4 or maintenance",
+        RefusalKind.ReadOnly => "T-5, I-8, I-10, K-4 or maintenance",
         RefusalKind.NotAdopted => "I-9: nothing is written before a restored site adopts",
         RefusalKind.Purged => "X-2: an entity of its purge scope or purge references is purged",
         RefusalKind.Forbidden => "the permissions checked at the origin",
         RefusalKind.Invalid => "validation, or a write into a project the site sees as deleted (P-6)",
+        RefusalKind.Unacknowledged => "K-4: the purges since the peer was deregistered are not acknowledged",
         _ => "?",
     };
 
@@ -252,6 +253,7 @@ public static class OutcomeAssertions
         ExchangeResult.RefusedRuleVersion => "a rule version below the minimum compatible one (P-9)",
         ExchangeResult.NotRegistered => "the responder has not registered the puller's site",
         ExchangeResult.PullerStopped => "the puller stopped mid-batch",
+        ExchangeResult.GoneBack => "the puller found it has gone back and stopped (I-10)",
         _ => "?",
     };
 }

@@ -237,6 +237,12 @@ public sealed class SpecWorld : IAsyncDisposable
     public Task<BackupRef> TakeBackup(SiteRef site) => Sim.Act(new TakeBackup(site));
 
     /// <summary>
+    /// <c>PutBack(bk)</c>: puts the database of the instance the backup was taken of back, in place, to
+    /// what the backup holds, and starts its service again; no restore (I-10).
+    /// </summary>
+    public Task PutBack(BackupRef backup) => Sim.Act(new PutBack(backup));
+
+    /// <summary>
     /// <c>A#2 = Restore(bk){..}</c>: runs the restore as configured and returns its report, whose
     /// <c>Instance</c> is <c>A#2</c>. "stop" in the coverage is <c>StopBeforeReplay = true</c>.
     /// </summary>

@@ -53,3 +53,12 @@
 # Group P0-16 (Spec/P0-16: retention, pruning, deregistration and lost history). Every case of the
 # group passes at P0-16: C-006, C-049, C-057, C-060, C-061, C-070, C-075, C-083, C-096, C-101,
 # C-104, C-116 and C-128, with C-077 and C-123, whose tests other groups wrote too.
+
+# P1A-0 (Spec/P1A-0): a site that has gone back (I-10) and a peer registered again or rejoined by a
+# restore (K-4). The tests are written from the rules; the product and the model implement them in
+# parts B and C of the package, and each line goes when both pass its case.
+C-131 1A
+C-132 1A
+C-133 1A
+C-134 1A
+C-135 1A

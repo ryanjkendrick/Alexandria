@@ -69,6 +69,17 @@ public enum SiteMode
     OpenIsolated,
     OpenDegraded,
     Stopped,
+
+    /// <summary>
+    /// The instance has gone back (I-10) and stopped for good: it goes on serving readers, refuses
+    /// every write (<see cref="ReadOnlyReason.GoneBack"/>, or not adopted where it adopted nothing),
+    /// takes part in no exchange, so that whatever calls it finds it out of reach, purges and prunes
+    /// nothing, and raises <see cref="AlertKind.GoneBack"/>. Its incarnation is not retired by this,
+    /// and it lists it as it did: the restore or seed that replaces it retires it. A restore that
+    /// stopped for it shows this mode too, with <see cref="RestoreStep.GoneBack"/>. Stopped and started
+    /// again, it is in this mode again: nothing lifts it.
+    /// </summary>
+    GoneBack,
 }
 
 /// <summary>

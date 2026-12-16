@@ -48,6 +48,23 @@ public sealed class ReferenceDatabaseProvider : ISiteDatabaseProvider
     }
 
     /// <summary>
+    /// The contract's PutBack (I-10): the database is put back in place to what the snapshot holds. The store keeps its key, and the host on it keeps the same object,
+    /// so the snapshot's content is copied into it and nothing written since stays. The snapshot is kept.
+    /// </summary>
+    public Task PutBack(SiteDatabase database, DatabaseSnapshot snapshot)
+    {
+        var target = StoreOf(database);
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (snapshot is not ReferenceSnapshot reference)
+        {
+            throw new ArgumentException("The snapshot was not taken by this provider.", nameof(snapshot));
+        }
+
+        target.CopyFrom(StoreOf(reference.Copy).Clone());
+        return Task.CompletedTask;
+    }
+
+    /// <summary>
     /// For the model's own tests only, never the fuzzer's or the specification's: sets the last HLC that a backup of the reference model holds to the largest logical counter
     /// of the millisecond <paramref name="at"/>, as a change forged at that counter leaves it, so that the adoption of a restore from it cannot stamp (T-5; P0-17, round
     /// thirteen, l62). No step of the contract can stamp so many times in one millisecond, and the contract's forgery kinds hold none at that counter.
@@ -244,8 +261,15 @@ internal sealed class ChangeRecord(ChangeEnvelope envelope, bool own, long arriv
     /// <summary>K-2, D-10, decision 56 (144): when, in running time, a received change was applied: what a decision ages from its application ages from this.</summary>
     public RunningTime? AppliedRunTime { get; set; }
 
+    /// <summary>
+    /// The harness forged this change and delivered it here (<see cref="SiteLogic.ReceiveForged"/>). Semantics.cs (I-10): "A forged change moves no cursor and is no
+    /// part of what is reported"; nor is it part of its stream where this site compares what a peer reports with its own log.
+    /// </summary>
+    public bool Forged { get; init; }
+
     public ChangeRecord Copy() => new(Envelope, Own, Arrival, StoredAt, StoredRunTime)
     {
+        Forged = Forged,
         Disposition = Disposition,
         Form = Form,
         JudgedUnder = JudgedUnder,
@@ -350,8 +374,15 @@ internal sealed class PeerRecord
     /// <summary>P-9: the peer's rule version is below this site's minimum compatible version; cleared when an exchange succeeds.</summary>
     public bool BelowMinimum { get; set; }
 
+    /// <summary>
+    /// K-4 (decisions 91 and 94): the number of entities this site has purged by retention since it deregistered this peer, which registering it again must acknowledge.
+    /// Counted at each purge retention issues while the peer is deregistered; a registration makes a new record, which starts at none.
+    /// </summary>
+    public long PurgedSinceDeregistered { get; set; }
+
     public PeerRecord Copy() => new()
     {
+        PurgedSinceDeregistered = PurgedSinceDeregistered,
         Status = Status,
         LastSuccessAt = LastSuccessAt,
         LastReachedRun = LastReachedRun,
@@ -383,8 +414,12 @@ internal readonly record struct PrunedStream(Sequence Low, Sequence Through)
     public bool StillNeeded(Sequence received) => received < Through && received.Value + 1 < Low.Value;
 }
 
-/// <summary>The received cursor of one stream (D-5). The applied watermark is not stored: it is read from the set.</summary>
-internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCreatedAt);
+/// <summary>
+/// The received cursor of one stream (D-5). The applied watermark is not stored: it is read from the set. I-10: <paramref name="ReceivedId"/> is the identifier of the
+/// change received at <paramref name="Received"/>, kept with the cursor because the change may since have been pruned: the one that moved the cursor there, whether it
+/// was applied, buffered or rejected (D-5). Null where none is known (nothing received, or a seed that could name none); nothing is concluded from a report without one.
+/// </summary>
+internal sealed record CursorRecord(Sequence Received, DateTimeOffset? AppliedCreatedAt, ChangeId? ReceivedId = null);
 
 /// <summary>The chunks a site holds of one generation, with the output hash they were stored under (G-6, G-8).</summary>
 internal sealed record HeldChunks(ContentHash Hash, IReadOnlyList<string> Texts);
@@ -424,6 +459,24 @@ internal sealed class ReferenceStore
     public IncarnationId? Incarnation { get; set; }
 
     public long OwnSequence { get; set; }
+
+    /// <summary>
+    /// I-10: the identifier of the change this site wrote at <see cref="OwnSequence"/>, kept as a cursor keeps the one it received, since the row may since have been
+    /// pruned. A seed carries it with the exporter's own cursor, and an adoption with the cursor of the incarnation it retires. Null while nothing is written.
+    /// </summary>
+    public ChangeId? OwnHeadId { get; set; }
+
+    /// <summary>
+    /// I-10: the peer whose report, request or answer showed that this instance has gone back, set when it stops for good (<see cref="SiteMode.GoneBack"/>). The
+    /// alert names it.
+    /// </summary>
+    public SiteId? GoneBackFrom { get; set; }
+
+    /// <summary>
+    /// K-4 (decision 91): a restore that rejoins, whose loaded rows hold no row for the peer it was pointed at, and whose incarnation call that peer did not answer. It
+    /// registers the peer when the peer first answers; until then it is not a site with no peer, and purges and prunes nothing by retention.
+    /// </summary>
+    public SiteId? PeerToRegister { get; set; }
 
     public Hlc? LastHlc { get; set; }
 
@@ -619,6 +672,9 @@ internal sealed class ReferenceStore
         Retired = new(Retired),
         Incarnation = Incarnation,
         OwnSequence = OwnSequence,
+        OwnHeadId = OwnHeadId,
+        GoneBackFrom = GoneBackFrom,
+        PeerToRegister = PeerToRegister,
         LastHlc = LastHlc,
         LastStamped = LastStamped,
         AdoptionRefused = AdoptionRefused,
@@ -708,6 +764,9 @@ internal sealed class ReferenceStore
         Retired = other.Retired;
         Incarnation = other.Incarnation;
         OwnSequence = other.OwnSequence;
+        OwnHeadId = other.OwnHeadId;
+        GoneBackFrom = other.GoneBackFrom;
+        PeerToRegister = other.PeerToRegister;
         LastHlc = other.LastHlc;
         LastStamped = other.LastStamped;
         AdoptionRefused = other.AdoptionRefused;

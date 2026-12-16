@@ -103,7 +103,11 @@ internal sealed partial class SiteLogic
         }
     }
 
-    private bool HasPeer() => Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered);
+    /// <summary>
+    /// T-5: whether the site has a peer, for the acceptance of its time without one. K-4 (decision 91): a restore that rejoins and has yet to register the peer it was
+    /// pointed at is not a site with no peer until that peer has answered.
+    /// </summary>
+    private bool HasPeer() => Store.Peers.Values.Any(p => p.Status != PeerStatus.Deregistered) || Store.PeerToRegister is not null;
 
     /// <summary>
     /// K-4, decision 48, decision 58 (c146): a restore is left with no peer only when the site holds peer rows and all are deregistered. A site that holds no peer
@@ -144,7 +148,7 @@ internal sealed partial class SiteLogic
         }
         else if (!HasPeer())
         {
-            if (Store.Mode != SiteMode.Maintenance && CanStampAbove(Store.LastHlc))
+            if (Store.Mode is not (SiteMode.Maintenance or SiteMode.GoneBack) && CanStampAbove(Store.LastHlc)) // I-10: one that has gone back writes nothing.
             {
                 Accept();
                 WriteClockAcceptedWithoutPeer();
@@ -236,6 +240,11 @@ internal sealed partial class SiteLogic
         if (AdoptedNone)
         {
             return new Refusal(RefusalKind.NotAdopted); // I-9: an instance that has adopted no incarnation refuses every write as not adopted, before any other refusal.
+        }
+
+        if (HasGoneBack)
+        {
+            return new Refusal(RefusalKind.ReadOnly) { ReadOnlyReason = ReadOnlyReason.GoneBack }; // I-10: stopped for good; nothing lifts it.
         }
 
         if (IsFenced)

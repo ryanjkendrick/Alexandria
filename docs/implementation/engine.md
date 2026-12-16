@@ -1128,7 +1128,9 @@ and in how many repetitions, is `docs/implementation/evidence/P0-19-race-proofs-
 ## What a race cannot be on PostgreSQL
 
 A template copy needs its source free of sessions, and fails after five seconds with the provider's
-message if a transaction is open on it: no race can have `TakeBackup` as an action there. The two
+message if a transaction is open on it: no race can have `TakeBackup` or `PutBack` as an action there.
+`PutBack` (P1A-0) renames the database aside and copies the backup under its name, so that its
+connection string reaches the copy; the one set aside is emptied and freed as a released one is. The two
 threads of a race share their test's admission, and a site's pools hold two connections each: at
 most two writers of one site at once, which is what a race needs.
 

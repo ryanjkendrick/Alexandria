@@ -5,11 +5,27 @@ namespace Alexandria.Simulation;
 /// <summary>
 /// Registers, enables, disables or deregisters a peer at a site (K-4). Deregistering reports how
 /// many of the peer's changes this site has not received, from the head sequences the peer last
-/// reported (a site cannot count changes it never heard of).
+/// reported (a site cannot count changes it never heard of). Registering again a peer this site
+/// deregistered is refused as <see cref="RefusalKind.Unacknowledged"/>, with the number of entities
+/// this site has purged by retention since it deregistered the peer
+/// (<see cref="Refusal.PurgedEntities"/>), until the request acknowledges that number
+/// (<see cref="AcknowledgedPurges"/>); where the number is none, nothing is asked and the request
+/// registers as it always did (K-4, decision 91).
 /// Logs: an administrative audit event (<see cref="AuditActions.PeerChanged"/>).
 /// </summary>
 public sealed record ConfigurePeer(SiteRef Site, EntityRef Actor, SiteRef Peer, PeerAction Action)
-    : SiteWrite<PeerResult>(Site, Actor);
+    : SiteWrite<PeerResult>(Site, Actor)
+{
+    /// <summary>
+    /// The number of entities purged here by retention since the peer was deregistered that the
+    /// operator acknowledges in registering it again (K-4): the number a refusal gave. Null
+    /// acknowledges nothing. Read only by <see cref="PeerAction.Register"/>; the other actions
+    /// ignore it. The number is counted when the request is judged: a request that acknowledges
+    /// any other number, higher or lower, is refused again with the number counted then, so an
+    /// acknowledgement given before a further purge does not cover it (decision 94).
+    /// </summary>
+    public long? AcknowledgedPurges { get; init; }
+}
 
 public enum PeerAction
 {
@@ -191,6 +207,14 @@ public sealed record SetLink(SiteRef A, SiteRef B, bool IsUp) : SimulationAction
 /// exchange (T-4). Changes of one origin incarnation are always applied in sequence order (T-1,
 /// D-7): naming a change delivers whatever of its stream precedes it first. The order across
 /// streams is the test's to choose. Each change is judged in the order of ruling N1.
+/// Whatever either side reports of how far it has received a stream gives the identifier of the
+/// change received there, and a request for a stream's changes names the change the puller holds
+/// where it asks from (I-10). Each side compares what it is told of the streams of its own site with
+/// its own log, before anything else the exchange brings is merged: a puller that finds it has gone
+/// back stops for good and the exchange ends <see cref="ExchangeResult.GoneBack"/>; a responder that
+/// finds it has gone back stops for good before it serves anything, and the puller finds it out of
+/// reach; a responder that finds a stream of the puller's site has gone back serves nothing of it and
+/// says so, and the puller, told so, has gone back.
 /// </summary>
 public sealed record Pull(SiteRef Puller, SiteRef Responder, PullSelection Selection) : SimulationAction<DeliveryReport>
 {
@@ -250,7 +274,7 @@ public abstract record PullSelection
 
 /// <summary>
 /// Rounds of pulls until quiet. In each round, for every ordered pair (X, Y) of open instances of
-/// different sites (running, and neither in maintenance nor opened isolated) whose link is up and
+/// different sites (running, and neither in maintenance nor opened isolated nor gone back) whose link is up and
 /// where X's site has Y's site registered as an enabled peer, X pulls
 /// <see cref="PullSelection.Everything"/> from Y; pairs are taken in order of site name, then
 /// instance number, puller first. It stops after a round in which no exchange brought a change, a
@@ -286,7 +310,8 @@ public abstract record Forgery
     /// <summary>
     /// A new change identifier, the same row and content, at the original's coordinates: the failure
     /// I-9 prevents. Rejected at admission as coordinates reused where the receiver's log holds the
-    /// original; skipped as replayed where it does not (ruling Q1).
+    /// original; skipped as replayed where it does not (ruling Q1). Defined only where the receiver has
+    /// received the stream through the original (decision 95): tests and generators forge it nowhere else.
     /// </summary>
     public sealed record ReusedCoordinates : Forgery;
 
@@ -329,6 +354,26 @@ public abstract record Forgery
 public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 
 /// <summary>
+/// Puts the database of the instance a backup was taken of (<see cref="BackupRef.Site"/>) back, in
+/// place, to the state the backup holds, without the restore procedure: a virtual machine reverted,
+/// a file copied back, a server that lost its last commits (I-10). It is no restore. The instance is
+/// the same one, with its links, its machine and its build; nothing is adopted, so it goes on under
+/// the incarnation the backup holds, and it gives the sequences after the backup's head to whatever
+/// it writes next. A running instance is stopped first, as a crash stops it; its database is then
+/// overwritten with the backup's copy, and its service is started again within the same boot, as
+/// <see cref="StartInstance"/> starts it, a stopped instance too. The machine's clocks are not
+/// moved: the wall clock, the boot and both monotonic readings go on from where they are. What the
+/// database stored goes back with it: the last HLC and the evidence stored beside it (T-5), the
+/// running-time counter as last stored (K-2), the cursors, the peers and their reports. The backup
+/// is kept, and can be put back again or restored. No race on PostgreSQL has it as an action, as
+/// none has <see cref="TakeBackup"/>: a copy there needs its source free of sessions.
+/// The earlier state is named by the backup artefact because a backup is the engine's copy of the
+/// database as it then was, made by the provider on SQLite and on PostgreSQL alike, and noted by
+/// whatever counts what each artefact holds; no second kind of artefact is needed.
+/// </summary>
+public sealed record PutBack(BackupRef Backup) : SimulationAction<Done>;
+
+/// <summary>
 /// Restores a backup into a new instance of the backed-up site (see Semantics.cs for the steps that
 /// exist in phase 0). It loads the backup, adopts a fresh incarnation through the product's
 /// adoption procedure (merging the peer's HLCs first if it is reachable, I-6; a peer that refuses
@@ -339,7 +384,12 @@ public sealed record TakeBackup(SiteRef Site) : SimulationAction<BackupRef>;
 /// The new instance is judged by T-5 at its adoption, as after a reboot, against the last HLC the
 /// backup holds: a time beyond the skew bound is accepted on the operating system's flag or on the
 /// peer's clock in the incarnation answer, a site with no peer accepts it with an audit event, and
-/// otherwise the adoption is refused as uncorroborated.
+/// otherwise the adoption is refused as uncorroborated. A restore that finds its loaded rows have
+/// gone back (I-10), from what the peer reports of a stream of its own site or from the peer saying
+/// it holds another change where the replay asks from, stops where it stands and does not open: it
+/// reports <see cref="RestoreStep.GoneBack"/>, and so does every later completion of it. With
+/// <see cref="Rejoin"/> and no row for the peer in the loaded rows, the restore registers the peer it
+/// was pointed at: in its adoption, or at the peer's first answer at which the site may write (K-4).
 /// </summary>
 public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreReport>
 {
@@ -380,7 +430,8 @@ public sealed record RestoreBackup(BackupRef Backup) : SimulationAction<RestoreR
 /// enable changes nothing: refused for pruned history, the instance stays opened isolated and the alert says
 /// why (dispute 3; ruling of P0-17, finding 69). An enable refused at its fresh adoption reports the
 /// step the instance stays at, <c>OpenIsolated</c>, with the refusal and the incarnation the instance
-/// keeps.
+/// keeps. It registers the peer, as a restore that rejoins does, where the instance holds no row for it
+/// (K-4, decision 95).
 /// </summary>
 public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreReport>
 {
@@ -403,7 +454,9 @@ public sealed record EnableReplication(SiteRef Site) : SimulationAction<RestoreR
 /// unreachable, a refusal included; where none has answered since, it reaches the one its restore,
 /// its seed or its enabling was given. The link lasts for the life of the instance, across a stop and
 /// a start. Completing an instance that is already open answers <see cref="RestoreStep.Open"/> and
-/// changes nothing: it records nothing and stores nothing (K-2, decision 79).
+/// changes nothing: it records nothing and stores nothing (K-2, decision 79). Completing one that
+/// stopped because it has gone back answers <see cref="RestoreStep.GoneBack"/> and asks nothing of
+/// the peer (I-10).
 /// </summary>
 public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreReport>;
 
@@ -412,8 +465,8 @@ public sealed record CompleteRestore(SiteRef Site) : SimulationAction<RestoreRep
 /// A seed carries rows and, for each current source its exporter holds, live or not, the chunks of its lexically active generation and the vectors on them (G-6, the data model); it carries nothing of
 /// a superseded source. A row that a purge removed at the exporter before the seed was taken never reaches the seeded site, which records no removal for it: the record of removals at an instance names
 /// rows that instance held (decision 55, findings 124 and 133).
-/// Defined only for an instance that has adopted an incarnation; on any other it is outside the contract (the
-/// action cannot carry a refusal, and the product refuses it as not adopted), and tests and generators do not do it.
+/// Defined only for an instance that has adopted an incarnation and has not gone back (I-10); on any other it is outside the contract (the
+/// action cannot carry a refusal, and the product refuses it, as not adopted or as gone back), and tests and generators do not do it.
 /// </summary>
 public sealed record ExportSeed(SiteRef Exporter) : SimulationAction<SeedRef>;
 

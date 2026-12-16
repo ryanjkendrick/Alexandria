@@ -100,6 +100,7 @@ fixture `SpecWorld` and its members, the extensions of `Reading`, `OutcomeAssert
   Elapse(d)`: `w.RestartServiceWhileOtherRuns(A, B, d)`.
 - `job A kind`: `w.RunJob(A, kind)`; `Unknown(T)`, `Removal(K: n)`, `Rules(n, min m)`:
   `Builds.Unknown`, `Builds.Removal`, `Builds.Rules`, with `w.SetBuild`.
+- `PutBack(bk)`: `w.PutBack(bk)`, the instance the backup was taken of put back in place (I-10).
 - `bk = TakeBackup(A)`, `A#2 = Restore(bk){..}`: `w.TakeBackup(A)`,
   `w.Restore(new RestoreBackup(bk) { .. })`; `complete X`: `w.CompleteAssertOpen(X, from)`, which
   holds only when `from` holds everything up to the high-water mark; otherwise the test first

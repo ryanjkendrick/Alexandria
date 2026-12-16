@@ -27,7 +27,7 @@ public sealed partial class SimulatedWorld
         }
 
         var exchange = new ExchangeRecord(puller.Ref, responder.Ref);
-        if (!await CanReach(puller, responder) || await ModeOf(puller) == SiteMode.OpenIsolated)
+        if (!await CanReach(puller, responder) || await ModeOf(puller) is SiteMode.OpenIsolated or SiteMode.GoneBack)
         {
             Record($"pull {puller}<-{responder}: unreachable");
             return exchange.Report(ExchangeResult.Unreachable);
@@ -118,7 +118,7 @@ public sealed partial class SimulatedWorld
         foreach (var instance in OrderedInstances().Where(i => i.IsRunning))
         {
             var state = await instance.RequireHost.Replication();
-            if (state.Mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.Stopped))
+            if (state.Mode is not (SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.Stopped or SiteMode.GoneBack))
             {
                 open.Add((instance, state));
             }
@@ -144,15 +144,15 @@ public sealed partial class SimulatedWorld
     /// <summary>
     /// A forged change is built by the receiver's host from the original, found in the log of the
     /// first instance, by site name and instance, that holds it whole (or in any form if none does).
-    /// The report names that instance as the responder. A stopped receiver, or one opened isolated
-    /// (it takes part in no exchange), is unreachable.
+    /// The report names that instance as the responder. A stopped receiver, or one opened isolated or
+    /// gone back (it takes part in no exchange), is unreachable.
     /// </summary>
     private async Task<DeliveryReport> DeliverForged(DeliverForged forged)
     {
         ArgumentNullException.ThrowIfNull(forged.Forgery);
         var receiver = Get(forged.Receiver);
         var (source, original) = await FindChange(forged.Original);
-        if (!receiver.IsRunning || await ModeOf(receiver) == SiteMode.OpenIsolated)
+        if (!receiver.IsRunning || await ModeOf(receiver) is SiteMode.OpenIsolated or SiteMode.GoneBack)
         {
             return new DeliveryReport(receiver.Ref, source, ExchangeResult.Unreachable, ValueList<DeliveredChange>.Empty);
         }
@@ -185,14 +185,15 @@ public sealed partial class SimulatedWorld
 
     /// <summary>
     /// Whether a request from one instance can reach another: different sites, the link up, both
-    /// running, and the peer neither in maintenance nor opened isolated (it answers no one then).
+    /// running, and the peer neither in maintenance nor opened isolated nor gone back (it answers no
+    /// one then).
     /// </summary>
     private async Task<bool> CanReach(Instance caller, Instance peer) =>
         caller.Ref.Name != peer.Ref.Name
         && IsLinkUp(caller.Ref, peer.Ref)
         && caller.IsRunning
         && peer.IsRunning
-        && await ModeOf(peer) is not (SiteMode.Maintenance or SiteMode.OpenIsolated);
+        && await ModeOf(peer) is not (SiteMode.Maintenance or SiteMode.OpenIsolated or SiteMode.GoneBack);
 
     private static async Task<SiteMode> ModeOf(Instance instance) => (await instance.RequireHost.Replication()).Mode;
 

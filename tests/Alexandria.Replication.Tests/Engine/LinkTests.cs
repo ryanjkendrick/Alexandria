@@ -46,6 +46,7 @@ public class LinkTests
     [InlineData(SiteMode.Maintenance, ExchangeResult.Unreachable, ExchangeResult.Completed)]
     [InlineData(SiteMode.OpenIsolated, ExchangeResult.Unreachable, ExchangeResult.Unreachable)]
     [InlineData(SiteMode.OpenDegraded, ExchangeResult.Completed, ExchangeResult.Completed)]
+    [InlineData(SiteMode.GoneBack, ExchangeResult.Unreachable, ExchangeResult.Unreachable)]
     public async Task An_instance_in_maintenance_answers_no_one_and_one_opened_isolated_takes_part_in_nothing(
         SiteMode mode, ExchangeResult asResponder, ExchangeResult asPuller)
     {

@@ -13,6 +13,9 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
     /// <summary>I-7, K-1: where the reporting site serves the stream from: its lowest row, or the sequence after its head when it holds no row.</summary>
     public Sequence Low { get; init; } = new(1);
 
+    /// <summary>I-10: the identifier of the change the reporting site received at <see cref="Head"/>, kept with its cursor; null where it can give none.</summary>
+    public ChangeId? Id { get; init; }
+
     public OriginStream Stream => new(Site, Incarnation);
 
     public JsonObject ToJson()
@@ -35,6 +38,11 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
             json["Fence"] = fence.Value;
         }
 
+        if (Id is { } id)
+        {
+            json["Id"] = id.Value.ToString("D", CultureInfo.InvariantCulture);
+        }
+
         return json;
     }
 
@@ -47,6 +55,7 @@ internal sealed record IncarnationEntry(SiteId Site, IncarnationId Incarnation, 
         new Sequence((long)node["Head"]!))
     {
         Low = node["Low"] is { } low ? new Sequence((long)low) : new Sequence(1),
+        Id = node["Id"] is { } id ? new ChangeId(Guid.Parse((string)id!)) : null,
     };
 }
 
@@ -65,6 +74,9 @@ internal sealed record SeedPayload(
 
     /// <summary>T-7: the creation time of the change at each cursor's watermark, which a seed's cursors carry.</summary>
     public IReadOnlyDictionary<OriginStream, DateTimeOffset> CreatedAt { get; init; } = new Dictionary<OriginStream, DateTimeOffset>();
+
+    /// <summary>I-10: the identifier of the change at each cursor, which a seed's cursors carry as the exporter's do; a stream it can name none of is left out.</summary>
+    public IReadOnlyDictionary<OriginStream, ChangeId> ReceivedIds { get; init; } = new Dictionary<OriginStream, ChangeId>();
 
     /// <summary>X-8 (round fourteen, F-36): what a flag reads of the audit event rows the seed carries (their details), which the rows of the contract do not show.</summary>
     public IReadOnlyDictionary<EntityId, string> AuditDetails { get; init; } = new Dictionary<EntityId, string>();
@@ -153,11 +165,13 @@ internal sealed partial class SiteLogic
 
     // ---- Incarnations (I-3, I-4, I-5) --------------------------------------------------------------------
 
-    /// <summary>What this site knows of incarnations, with the heads it holds.</summary>
+    /// <summary>
+    /// What this site knows of incarnations, with the heads it holds. I-10: every head is given with the identifier of the change received there, kept with the cursor.
+    /// </summary>
     public List<IncarnationEntry> Entries() =>
     [
-        .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)) }),
-        .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)) }),
+        .. Store.CurrentIncarnations.OrderBy(e => e.Key).Select(e => new IncarnationEntry(e.Key, e.Value.Incarnation, true, e.Value.Hlc, null, Received(new OriginStream(e.Key, e.Value.Incarnation))) { Low = ServedFrom(new OriginStream(e.Key, e.Value.Incarnation)), Id = ReceivedId(new OriginStream(e.Key, e.Value.Incarnation)) }),
+        .. Store.Retired.OrderBy(e => e.Value.Site, IdentifierOrder.Sites).ThenBy(e => e.Key, IdentifierOrder.Incarnations).Select(e => new IncarnationEntry(e.Value.Site, e.Key, false, null, e.Value.Fence, Received(new OriginStream(e.Value.Site, e.Key))) { Low = ServedFrom(new OriginStream(e.Value.Site, e.Key)), Id = ReceivedId(new OriginStream(e.Value.Site, e.Key)) }),
     ];
 
     /// <summary>I-7, K-1: a site holds each stream without a gap from its lowest row to its head, and serves it from there; with no row, from the sequence after its head.</summary>
@@ -268,10 +282,24 @@ internal sealed partial class SiteLogic
     private bool RulesRefused(RuleVersions theirs) =>
         theirs.Current < Build.Rules.MinimumCompatible || Build.Rules.Current < theirs.MinimumCompatible;
 
+    /// <summary>
+    /// I-10, the contract on Respond: the answer of an instance that has gone back, which says nothing but that it takes part in no exchange. The caller treats it as no
+    /// answer and records nothing of it.
+    /// </summary>
+    public const string OutOfExchange = "OutOfExchange";
+
+    /// <summary>I-10: a responder's answer to a request for a stream of the puller's site, where it holds another change at the sequence the puller asked from.</summary>
+    public const string HoldsAnother = "HoldsAnother";
+
     /// <summary>Answers one request of a registered peer (K-4); a handshake is recorded, the read-only incarnation call is not.</summary>
     public JsonObject Respond(SiteId caller, JsonObject request)
     {
         JsonObject Refusal(string result) => new() { ["Result"] = result };
+        if (HasGoneBack)
+        {
+            return Refusal(OutOfExchange); // I-10: it takes part in no exchange.
+        }
+
         if (!Store.Peers.TryGetValue(caller, out var peer))
         {
             return Refusal("NotRegistered");
@@ -286,7 +314,7 @@ internal sealed partial class SiteLogic
         var fenced = false;
         if (kind == "Changes")
         {
-            return Serve(request);
+            return Serve(caller, request);
         }
 
         if (kind == "Chunks")
@@ -296,6 +324,16 @@ internal sealed partial class SiteLogic
 
         if (kind == "Pull")
         {
+            // I-10: the puller's request reports how far it has received every stream it knows, with the identifier of the change there. A responder that finds there
+            // that it has gone back is judged before it serves anything and before it merges anything else of the request, its rule version included: it stops, and
+            // tells the puller nothing.
+            var reported = ((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
+            if (ShowsGoneBack(reported))
+            {
+                StopGoneBack(caller);
+                return Refusal(OutOfExchange);
+            }
+
             var theirs = ReadRules(request["Rules"]!);
             peer.LastRules = theirs;
             var requestedBy = request["By"] is { } named0 ? new IncarnationId(Guid.Parse((string)named0!)) : (IncarnationId?)null;
@@ -313,8 +351,6 @@ internal sealed partial class SiteLogic
             }
 
             peer.BelowMinimum = false;
-
-            var reported = ((JsonArray)request["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
             fenced = Learn(reported);
             CorroborateByExchange(new DateTimeOffset((long)request["Wall"]!, TimeSpan.Zero));
 
@@ -354,11 +390,27 @@ internal sealed partial class SiteLogic
         };
     }
 
-    /// <summary>I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds.</summary>
-    private JsonObject Serve(JsonObject request)
+    /// <summary>
+    /// I-7: a responder serves every stream it holds, whoever its origin, in sequence order, up to the head it holds. I-10: the request names the change the puller holds
+    /// where it asks from. Of a stream of this responder's own site that is a report like any other, judged before anything is served: one that shows the responder has
+    /// gone back is answered as out of exchange, and the host stops the responder (this is a read). Of a stream of the puller's site, a responder that holds another change
+    /// there serves nothing of it and says so.
+    /// </summary>
+    private JsonObject Serve(SiteId caller, JsonObject request)
     {
         var stream = Payload.ParseStream((string)request["Stream"]!);
         var after = (long)request["After"]!;
+        var afterId = request["AfterId"] is { } named ? new ChangeId(Guid.Parse((string)named!)) : (ChangeId?)null;
+        if (PassedBy(stream, new Sequence(after), afterId))
+        {
+            return new JsonObject { ["Result"] = OutOfExchange };
+        }
+
+        if (stream.Site == caller && HoldsAnotherAt(stream, new Sequence(after), afterId))
+        {
+            return new JsonObject { ["Result"] = HoldsAnother };
+        }
+
         var through = Math.Min((long)request["Through"]!, Received(stream).Value);
         var limit = (int)(long)request["Limit"]!;
 
@@ -397,6 +449,15 @@ internal sealed partial class SiteLogic
     public PullHandshake EvaluateHandshake(SiteId peerSite, JsonObject answer, List<DeliveredChange> fromBuffer)
     {
         var result = (string)answer["Result"]!;
+
+        // I-10: the answer reports how far the responder has received every stream it knows, with the identifier of the change there. The puller compares what it says of
+        // the streams of its own site with its log as it stands now, before it merges anything else of the answer, and stops for good where it has gone back.
+        if (result == "Ok" && ShowsGoneBack(((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!))))
+        {
+            StopGoneBack(peerSite);
+            return new PullHandshake(ExchangeResult.GoneBack);
+        }
+
         Store.Peers.TryGetValue(peerSite, out var peer);
         if (result == "NotRegistered")
         {
@@ -442,6 +503,13 @@ internal sealed partial class SiteLogic
         var entries = ((JsonArray)answer["Incs"]!).Select(n => IncarnationEntry.FromJson(n!)).ToList();
         var pullerFenced = Learn(entries);
         CorroborateByExchange(new DateTimeOffset((long)answer["Wall"]!, TimeSpan.Zero));
+
+        // K-4 (decisions 91 and 95): an answer, not a refusal, is the peer answering: a restore that has yet to register the peer it was pointed at does so now, where the
+        // site may write, after what the answer corroborates of its time. The answer is then that of a registered peer.
+        if (RegisterThePeerPointedAt(peerSite))
+        {
+            Store.Peers.TryGetValue(peerSite, out peer);
+        }
 
         // X-3: a pull counts only if the peer's current incarnation answered it, as this site knows once it has merged the answer;
         // an answer from any other instance delivers its changes and records nothing of the peer.
@@ -613,6 +681,19 @@ internal sealed partial class SiteLogic
             }
         }
 
+        // I-10: each cursor is carried with the identifier of the change at it. The exporter's own is the change it wrote last; another stream's cursor is its applied
+        // watermark, which names the change kept with the received cursor where the two meet, and otherwise the change the exporter holds there, a forgery apart. Where
+        // neither is known the seed names none, and nothing is concluded from it.
+        var ids = new Dictionary<OriginStream, ChangeId>();
+        foreach (var (stream, sequence) in cursors.Where(c => c.Value > Sequence.Zero))
+        {
+            var id = stream == CurrentStream || sequence == Received(stream) ? ReceivedId(stream) : HeldAt(stream, sequence);
+            if (id is { } known)
+            {
+                ids[stream] = known;
+            }
+        }
+
         var counted = Counted();
         var rows = Rows();
         return new SeedPayload(
@@ -626,6 +707,7 @@ internal sealed partial class SiteLogic
         {
             Last = Store.LastHlc,
             CreatedAt = created,
+            ReceivedIds = ids,
             AuditDetails = HeldAuditDetails(counted).Where(e => rows.AuditEvents.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value.ToJsonString()),
             MessagesWritten = HeldMessageTimes(counted).Where(e => rows.Messages.ContainsKey(e.Key)).ToDictionary(e => e.Key, e => e.Value),
             Hidden = Hidden(counted.Where(r => r.Own || r.Disposition is not null), Store.BaseHidden),
