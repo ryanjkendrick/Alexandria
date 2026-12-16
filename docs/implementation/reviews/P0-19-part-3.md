@@ -86,7 +86,7 @@ purge step (phase 1B).
 ## Left open
 
 - The design says SQLite runs with a write-ahead log; nothing in the product sets the journal
-  mode. Outside this package; to be settled before gate 0.
+  mode. Outside this package; settled at gate 0 (decision 87): the provider sets it.
 - One whole run on PostgreSQL on the development machine failed one test with a connection
   refused for want of a free local port, and passed when run again.
 
