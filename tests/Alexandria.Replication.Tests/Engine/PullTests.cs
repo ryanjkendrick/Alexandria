@@ -281,6 +281,8 @@ public class PullTests
 
         site[B].Mode = SiteMode.OpenIsolated;
         Assert.Equal(ExchangeResult.Unreachable, (await world.Act(new DeliverForged(B, reference, new Forgery.OtherCoordinates()))).Result);
+        site[B].Mode = SiteMode.GoneBack;
+        Assert.Equal(ExchangeResult.Unreachable, (await world.Act(new DeliverForged(B, reference, new Forgery.OtherCoordinates()))).Result);
     }
 
     [Fact]

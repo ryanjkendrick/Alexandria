@@ -31,6 +31,40 @@ public class BackupAndSeedTests
     }
 
     [Fact]
+    public async Task Putting_an_instance_back_overwrites_its_database_in_place_and_starts_it_again_on_the_same_machine()
+    {
+        var (world, site) = await Create();
+        await using var _ = world;
+        await world.Act(Project(world, A, "M1"));
+        var backup = await world.Act(new TakeBackup(A));
+        await world.Act(Project(world, A, "M2"));
+        await world.Act(new ChangeClock(null, new ClockStep.Elapse(TimeSpan.FromMinutes(5))));
+        var host = site[A];
+        var before = await Clocks(world, A);
+
+        var mark = site.Journal.Count;
+        await world.Act(new PutBack(backup));
+
+        Assert.Equal([A, B], world.Sites);
+        Assert.Same(host, site[A]);
+        Assert.True(host.IsRunning);
+        Assert.Equal(["A stop", "A start"], site.Journal.Skip(mark).Select(e => e.Split(':')[0]));
+        var after = await Clocks(world, A);
+        Assert.Equal(
+            (before.WallClock, before.Boot, before.SinceBootIncludingSuspend, before.SinceBootAwake),
+            (after.WallClock, after.Boot, after.SinceBootIncludingSuspend, after.SinceBootAwake));
+        Assert.Equal((1, 0), (await Found(world, new TextScope.Site(A), "M1"), await Found(world, new TextScope.Site(A), "M2")));
+        Assert.Equal(1, await Found(world, new TextScope.Backup(backup), "M1"));
+
+        // The backup is kept, and a stopped instance is started again too.
+        await world.Act(Project(world, A, "M3"));
+        await world.Act(new StopInstance(A));
+        await world.Act(new PutBack(backup));
+        Assert.True(host.IsRunning);
+        Assert.Equal((1, 0), (await Found(world, new TextScope.Site(A), "M1"), await Found(world, new TextScope.Site(A), "M3")));
+    }
+
+    [Fact]
     public async Task A_restore_adopts_then_replays_from_the_peer_and_completes_unless_it_stops_before_the_replay()
     {
         var (world, site) = await Create();
