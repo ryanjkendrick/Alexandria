@@ -197,8 +197,7 @@ public sealed partial class SiteService
     /// one transaction (D-7). Called again with a link that replays earlier answers, it receives them
     /// again, and admission skips what it holds. It may be called with no handshake before it, so it
     /// judges for itself whether this site takes part: an instance that has adopted nothing, has gone
-    /// back, or otherwise takes part in no exchange asks nothing, and the stream this site writes
-    /// under, which is its own to hold, is never asked for. The request names the change received at
+    /// back, or otherwise takes part in no exchange asks nothing. The request names the change received at
     /// the sequence it asks from (I-10); a responder that says it holds another change there, of a
     /// stream of this site, has shown that this site has gone back.
     /// </summary>
@@ -213,23 +212,18 @@ public sealed partial class SiteService
     {
         ArgumentNullException.ThrowIfNull(link);
         var most = limit ?? ReplicationProtocol.DefaultBatchLimit;
-        var held = await _store.Read(
-            async r => await r.Counter(cancellationToken) is { Incarnation: not null } counter && !TakesNoPart(await r.State(cancellationToken))
-                ? (counter.Stream == stream, Cursor: await r.Cursor(stream, cancellationToken))
-                : ((bool Own, ReplicationCursorRow? Cursor)?)null,
+        var (takesPart, cursor) = await _store.Read(
+            async r => await r.Counter(cancellationToken) is { Incarnation: not null } && !TakesNoPart(await r.State(cancellationToken))
+                ? (true, await r.Cursor(stream, cancellationToken))
+                : (false, null),
             cancellationToken);
-        if (held is not { } taking)
+        if (!takesPart)
         {
             return PullResult.Of(ExchangeOutcome.Unreachable);
         }
 
-        if (taking.Own)
-        {
-            return PullResult.Of(ExchangeOutcome.Completed);
-        }
-
-        var after = taking.Cursor?.ReceivedSequence ?? Sequence.Zero;
-        var request = new ChangesRequest(_environment.WallClock.GetUtcNow(), stream, after, through, most) { AfterChangeId = taking.Cursor?.ReceivedChangeId };
+        var after = cursor?.ReceivedSequence ?? Sequence.Zero;
+        var request = new ChangesRequest(_environment.WallClock.GetUtcNow(), stream, after, through, most) { AfterChangeId = cursor?.ReceivedChangeId };
         switch (await Ask(link, request, cancellationToken))
         {
             case ChangesAnswer { HoldsAnother: true } when stream.Site == _environment.Site:

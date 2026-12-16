@@ -30,6 +30,13 @@ public sealed partial class SiteService
                     return null;
                 }
 
+                // I-10 (decision 95): an instance that has gone back gives no seed, which would carry
+                // the state its peer has passed to that peer.
+                if ((await reader.State(cancellationToken))?.GoneBack == true)
+                {
+                    return new SeedRead(own, default, counter.LastHlc, [], [], new HashSet<EntityId>()) { GoneBack = true };
+                }
+
                 var head = counter.Head;
                 var headCreatedAt = head > Sequence.Zero
                     ? (await reader.ChangeAt(new Coordinates(own.Site, own.Incarnation, head), cancellationToken))?.CreatedAt
@@ -46,6 +53,11 @@ public sealed partial class SiteService
         if (read is null)
         {
             return new SeedExport(null, WriteRefusal.NotAdopted);
+        }
+
+        if (read.GoneBack)
+        {
+            return new SeedExport(null, WriteRefusal.ReadOnlyBecause(ReadOnlyCause.GoneBack));
         }
 
         // The document is built once the read has ended (P0-19, part 3): sorting a million rows into their
@@ -75,7 +87,11 @@ public sealed partial class SiteService
         Hlc? Clock,
         IReadOnlyList<StartingCursor> Cursors,
         IReadOnlyList<ReplicatedRow> Rows,
-        IReadOnlySet<EntityId> Carried);
+        IReadOnlySet<EntityId> Carried)
+    {
+        /// <summary>The instance has gone back, and gives no seed (I-10).</summary>
+        public bool GoneBack { get; init; }
+    }
 
     /// <summary>
     /// The generations whose derived rows a seed carries, of the rows read: of derived rows only the

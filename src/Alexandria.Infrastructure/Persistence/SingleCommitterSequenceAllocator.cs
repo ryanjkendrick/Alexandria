@@ -271,6 +271,7 @@ internal sealed class SingleCommitterSequenceAllocator : ISequenceAllocator, IAs
                         }
 
                         await context.SaveChangesAsync(CancellationToken.None);
+                        await context.CheckFencesBeforeCommit(CancellationToken.None);
                         // A part that lifted the writer's limits (a seed load) has them put back before the
                         // next part runs in the same database transaction (P0-19, part 3).
                         await data!.PutBackLimits(CancellationToken.None);

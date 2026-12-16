@@ -46,22 +46,61 @@ public sealed class SiteDbContext(DbContextOptions<SiteDbContext> options) : DbC
     {
         ChangeTracker.Clear();
         _declaredRemovals.Clear();
+        _fencesOrCursorsSaved = false;
     }
+
+    /// <summary>Whether this transaction has saved a site row or a received cursor, which the check of I-3 at its commit reads.</summary>
+    private bool _fencesOrCursorsSaved;
 
     public override int SaveChanges(bool acceptAllChangesOnSuccess)
     {
+        NoteFencesOrCursors();
         RecordRemovals(Set<RowRemovalRow>().Max(r => (long?)r.Number));
         return base.SaveChanges(acceptAllChangesOnSuccess);
     }
 
     public override async Task<int> SaveChangesAsync(bool acceptAllChangesOnSuccess, CancellationToken cancellationToken = default)
     {
+        NoteFencesOrCursors();
         if (ChangeTracker.Entries<ReplicatedRow>().Any(e => e.State == EntityState.Deleted))
         {
             RecordRemovals(await Set<RowRemovalRow>().MaxAsync(r => (long?)r.Number, cancellationToken));
         }
 
         return await base.SaveChangesAsync(acceptAllChangesOnSuccess, cancellationToken);
+    }
+
+    private void NoteFencesOrCursors() =>
+        _fencesOrCursorsSaved |= ChangeTracker.Entries()
+            .Any(e => e.Entity is SiteRow or ReplicationCursorRow && e.State is EntityState.Added or EntityState.Modified);
+
+    /// <summary>
+    /// I-3 (decision 92), checked as a transaction that saved a site row or a received cursor
+    /// commits, everything it wrote saved: no fence of a retired incarnation is below the received
+    /// sequence this site holds for that incarnation's stream. A transaction that would commit one is
+    /// refused, and rolls back.
+    /// </summary>
+    internal async Task CheckFencesBeforeCommit(CancellationToken cancellationToken)
+    {
+        if (!_fencesOrCursorsSaved)
+        {
+            return;
+        }
+
+        _fencesOrCursorsSaved = false;
+        var received = (await Set<ReplicationCursorRow>().AsNoTracking().ToListAsync(cancellationToken))
+            .ToDictionary(c => c.Stream, c => c.ReceivedSequence);
+        foreach (var site in await Set<SiteRow>().AsNoTracking().ToListAsync(cancellationToken))
+        {
+            foreach (var (incarnation, fence) in site.RetiredIncarnations)
+            {
+                if (received.TryGetValue(new OriginStream(site.Id, incarnation), out var cursor) && fence < cursor)
+                {
+                    throw new InvalidOperationException(
+                        $"A transaction would commit the fence {fence.Value} of a retired incarnation of site {site.Id} below the received sequence {cursor.Value} beside it (I-3).");
+                }
+            }
+        }
     }
 
     protected override void ConfigureConventions(ModelConfigurationBuilder configurationBuilder)
