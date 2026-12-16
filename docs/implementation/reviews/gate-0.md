@@ -42,8 +42,9 @@ The rules changed far more than the plan expected. Decisions 24 to 86 of the
 | The scanner of the architecture tests | 40 |
 
 The fuzzer's record numbers 158 findings, the early ones of either side and the later ones of the
-product, and 91 corrections of the model, M1 to M91. By the log's own
-words most of the rule changes complete a rule that was silent, and fewer correct one that was wrong. The rule version stays 1, as nothing is deployed (decision 3).
+product, and 91 corrections of the model, M1 to M91. By the log's own words most of the rule
+changes complete a rule that was silent, and fewer correct one that was wrong. The rule version
+stays 1, as nothing is deployed (decision 3).
 
 **The rules named by the most decisions** are I-7, retired streams and the high-water mark of a
 restore (15); T-5, writing after a clock jumped (14); K-2, ages that must pass on two clocks (12);
@@ -143,10 +144,10 @@ settled. The rate did not fall steadily (1 of 600, 5 of 1,200, 6 of 1,200, 1 of 
 differences are there to be found. The owner decided to close on the gate and go on drawing fresh
 ranges on hosted runners beside phase 1A, each finding handled as an ordinary defect.
 
-The two sides were written by agents told not to read each other's code. The lapses are few and are
-recorded ([P0-17](P0-17.md), "Independence"); in one the lead let a modeller read nineteen tests of the
-product. Both sides share the rules document and the lead. A mistake in a rule both follow shows only where an invariant or the
-comparison of the two sites catches it.
+The two sides were written by agents told not to read each other's code. The lapses are few and
+are recorded ([P0-17](P0-17.md), "Independence"); in one the lead let a modeller read nineteen
+tests of the product. Both sides share the rules document and the lead. A mistake in a rule both
+follow shows only where an invariant or the comparison of the two sites catches it.
 
 ## Known limits of the design, as built
 
@@ -170,11 +171,12 @@ Each is a behaviour of the rules and not a defect. The last column says who take
 | A source whose chunks no site can supply holds a cut-over until the tool chain is raised | Phase 2 |
 
 **Time under the counter**, at a million changes on the development machine, a debug build: a
-re-projection holds it for 19 to 36 s, one purge step of retention for 11 to 16 s, a handshake with 5,000 changes buffered for about 20 s, and a
-transaction of activity audit retention for up to 3.4 s. Writers wait meanwhile, and a wait beyond 5 s
-is refused as retryable. Three ways to cut these were left: moving work outside the counter (decision
-56), not judging the whole buffer at every handshake (T-4), and storing the audit class on the
-receipt. The last is a column, so it belongs to P1A-1.
+re-projection holds it for 19 to 36 s, one purge step of retention for 11 to 16 s, a handshake
+with 5,000 changes buffered for about 20 s, and a transaction of activity audit retention for up
+to 3.4 s. Writers wait meanwhile, and a wait beyond 5 s is refused as retryable. Three ways to cut
+these were left: moving work outside the counter (decision 56), not judging the whole buffer at
+every handshake (T-4), and storing the audit class on the receipt. The last is a column, so it
+belongs to P1A-1.
 
 On SQLite a consistent read takes the write lock, so a long read and a write wait for each other
 although the write-ahead log would let them run together. P1A-1 owns SQLite's access and takes this
